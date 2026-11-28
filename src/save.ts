@@ -15,6 +15,7 @@ import { geographicDistanceMeters, isAtlasState, type AtlasState, type Geographi
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { isOnboardingState, type OnboardingState } from './onboarding';
 import { isTreeHarvestRecord, type TreeHarvestRecord } from './tree-harvest';
+import { isResourceStock, type ResourceStock } from './storage';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -27,7 +28,7 @@ export interface SaveData {
   player: { x: number; z: number; y?: number };
   npc: { x: number; z: number };
   resources: Inventory;
-  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean }>;
+  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock }>;
   torch?: TorchState;
   structures?: StructuralPiece[];
   autoRoof?: boolean;
@@ -115,6 +116,7 @@ export function isSaveData(value: unknown): value is SaveData {
   if (!value.buildings.every(b => isObject(b) && typeof b.kind === 'string'
     && Object.hasOwn(buildingCosts, b.kind) && isPosition(b, coordinateLimit) && isNumber(b.y) && isNumber(b.rotation)
     && (b.charge === undefined || (isNumber(b.charge) && b.charge >= 0 && b.charge <= 20))
+    && (b.contents === undefined || (b.kind === 'storage' && isResourceStock(b.contents)))
     && (version >= 8 || b.kind !== 'smelter')
     && (b.kind !== 'torchpost' || (version >= 9 && typeof b.id === 'string' && b.id.length > 0 && b.id.length <= 128 && typeof b.lit === 'boolean'))
     && (b.smelting === undefined || (version >= 8 && b.kind === 'smelter' && isSmeltingJob(b.smelting)

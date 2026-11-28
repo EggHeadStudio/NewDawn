@@ -1,5 +1,12 @@
 # Development status
 
+## Phase 1C — Pack and resource storage
+
+- The existing Pack now shows all carried resource units against **120**, with a fill bar and a compact HUD count. Basic resources, minerals, ingots/glass and the independently consumed throwing stones count; tools, the iron-pickaxe upgrade and equipment do not. Wearing/removing the cosmetic backpack does not change capacity. Old over-capacity inventories are loaded exactly, without truncation.
+- Manual deposit mining, loose-resource collection and cut-log collection check the whole yield before touching the world, preserving mining progress, uncollected logs and resource nodes when there is insufficient space. Existing automatic hunting and smelting rewards are retained rather than discarded; if they leave the Pack over capacity, further gathering/withdrawals are blocked until resources are deposited.
+- Interact near an existing Storage to open its resource transfer panel: **600** units per building, one-unit deposit/take and one press to deposit everything that fits. Transfers preserve each resource separately; remaining items stay in Pack when Storage fills, and withdrawals obey Pack capacity. Old buildings with no optional `contents` field start empty. Taru now deposits into the actual store, chooses one with room and keeps her saved bundle if all stores are full.
+- Targeted capacity/conservation/save/runtime units pass **25/25**. Storage, mining and equipment checks passed **14/14**, followed by **3/3** exact-Pack-boundary checks in installed Chrome, including desktop and touch-emulated **390×844 / 844×390**, and a normally harvested, paid desktop Storage imported into production and continued offline. The final sequential gate passes **299/299 units**, production build and **317/317** serial Chrome cases in **55.6 minutes**; application/test source remained unchanged during that run, and all **731** protected historical image hashes match. Physical devices were not tested; A3.2 and the existing rover/hairstyle limitations are unchanged.
+
 ## Phase 1B — equipped tools
 
 - Tools now includes the crafted pickaxe, with the selected icon and existing hand model. Successful axe or pickaxe crafting equips it immediately through the same ownership-checked selection path. Hard deposits require an owned, selected pickaxe; feedback distinguishes crafting from equipping. Clay/sand, finite mining progress, the doubled iron-pickaxe yield and independent torch state remain.

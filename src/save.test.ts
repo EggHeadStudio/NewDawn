@@ -3,6 +3,7 @@ import { isSaveData, toolsFromSave } from './save';
 import { defaultAppearance } from './appearance';
 import { emptyMinerals } from './economy';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
+import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY } from './storage';
 
 function oldSave() {
   return {
@@ -15,6 +16,22 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('preserves independent storage contents and over-capacity legacy packs without truncation', () => {
+    const save = oldSave();
+    save.resources.wood = PACK_CAPACITY + 200;
+    const contents = { ...emptyStock(), wood: STORAGE_CAPACITY, food: 0.5 };
+    const stored = { ...save, buildings: [
+      { ...save.buildings[0], contents },
+      { ...save.buildings[0], x: 12, contents: { ...emptyStock(), coal: 4 } },
+    ] };
+    const reloaded = JSON.parse(JSON.stringify(stored));
+    expect(isSaveData(reloaded)).toBe(true);
+    expect(reloaded).toEqual(stored);
+    expect(isSaveData(save)).toBe(true);
+    expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], contents: { ...contents, wood: -1 } }] })).toBe(false);
+    expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], contents: { wood: 1 } }] })).toBe(false);
+    expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], kind: 'shelter', contents }] })).toBe(false);
+  });
   it('accepts legacy saves and current state', () => {
     expect(isSaveData(oldSave())).toBe(true);
     expect(isSaveData({ ...oldSave(), version: 2, depleted: ['0,3'], health: 80, tools: ['axe'], npcState: { recruited: true, job: 'wood', carrying: 'wood' } })).toBe(true);

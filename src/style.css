@@ -91,6 +91,13 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 .pack-action:disabled { opacity: .48; }
 .pack-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 5px 2px; }
 .pack-item b { color: #edf4df; }
+.pack-hud { align-self: center; padding: 5px; border-radius: 6px; background: #123b3b; font-size: 10px; white-space: nowrap; }
+.pack-panel progress { width: 100%; height: 10px; accent-color: #d9b56b; }
+.storage-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #49615a; }
+.storage-row > div { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.storage-row small { display: block; color: #c4d2c1; font-size: 10px; }
+.storage-row button { min-height: 44px; border: 1px solid #7b8b67; border-radius: 8px; color: #edf4df; background: #244b45; font-size: 22px; }
+.storage-row button:disabled { opacity: .4; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; font-size: 12px; }
 .setting input[type="range"] { width: 115px; accent-color: #d9b56b; }
 .setting input[type="checkbox"] { accent-color: #d9b56b; width: 20px; height: 20px; }

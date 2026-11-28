@@ -37,6 +37,7 @@ import { reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './r
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, startSmelting, type SmeltableOre, type SmeltingJob } from './smelting';
+import { PACK_CAPACITY, STORAGE_CAPACITY, depositAll, emptyStock, packStock, stockKeys, stockRoom, stockTotal, transferStock, type ResourceStock, type StockKey } from './storage';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting } from './environment-lighting';
 import { celestialState, Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -59,7 +60,7 @@ import {
 } from './assets';
 
 type Resources = Inventory;
-type BuildingRecord = PowerNode & { y: number; rotation: number; smelting?: SmeltingJob; id?: string; lit?: boolean };
+type BuildingRecord = PowerNode & { y: number; rotation: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock };
 type TorchPostRecord = BuildingRecord & { kind: 'torchpost'; id: string; lit: boolean };
 function isTorchPost(record: BuildingRecord): record is TorchPostRecord {
   return record.kind === 'torchpost' && typeof record.id === 'string' && typeof record.lit === 'boolean';
@@ -142,6 +143,7 @@ app.innerHTML = `
         <span aria-hidden="true">▣</span><span id="resourceSummary"></span><span class="resource-chevron" aria-hidden="true">⌃</span>
       </button>
       <div id="resourceCounts" class="resource-counts"></div>
+      <span id="packHud" class="pack-hud"></span>
     </div>
     <div id="controlsHint">Click world for mouse look · WASD move · E interact · Space gather · B build</div>
     <div id="joystick"><div id="stick"></div></div>
@@ -229,6 +231,7 @@ app.innerHTML = `
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
     <button id="closeCraft" class="close" aria-label="Close pack">×</button>
     <h2 id="packTitle">PACK &amp; CRAFTING</h2>
+    <p id="packCapacity"></p><progress id="packFill" max="${PACK_CAPACITY}" value="0" aria-label="Pack capacity"></progress>
     <p>Your starter saw is in Tools. Select it to fell trees and saw trunks; gather the cut wood separately. Craft and select a pickaxe in Tools to mine hard deposits.</p>
     <h3>CRAFT</h3>
     <div class="pack-grid">
@@ -247,6 +250,15 @@ app.innerHTML = `
     <p id="torchStatus" aria-live="polite"></p>
     <h3>RESOURCES</h3><div id="basicInventory" class="pack-grid pack-items"></div>
     <h3>MINERALS &amp; MATERIALS</h3><div id="mineralInventory" class="pack-grid pack-items"></div>
+  </div>
+  <div id="storagePanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="storageTitle">
+    <button id="closeStorage" class="close" aria-label="Close storage">×</button>
+    <h2 id="storageTitle">STORAGE</h2>
+    <p id="storageCapacity"></p><progress id="storageFill" max="${STORAGE_CAPACITY}" value="0" aria-label="Storage capacity"></progress>
+    <p id="storagePackCapacity"></p>
+    <button id="depositAll" class="secondary">DEPOSIT ALL THAT FITS</button>
+    <p>Deposit → storage · Take → Pack · one unit per press</p>
+    <div id="storageItems"></div>
   </div>
   <div id="smelterPanel" class="panel hidden"><button id="closeSmelter" class="close" aria-label="Close smelter">×</button><h2>SMELTER &amp; FURNACE</h2><p id="smelterStatus"></p><button data-smelt="ironOre" class="secondary">IRON INGOT · 2 IRON ORE + 1 COAL</button><button data-smelt="copperOre" class="secondary">COPPER INGOT · 2 COPPER ORE + 1 COAL</button><button data-smelt="sand" class="secondary">GLASS · 2 SAND + 1 COAL</button><button id="forgePickaxe" class="secondary">IRON PICKAXE · 2 IRON + 2 WOOD</button><p>Close this panel to let production run. The iron pickaxe doubles mineral yield.</p></div>
   <div id="pausePanel" class="panel hidden"><h2>PAUSED</h2>
@@ -405,6 +417,7 @@ const mineralInventory = emptyMinerals();
 const ingots = { iron: 0, copper: 0, glass: 0 };
 let ironPickaxe = false;
 let activeSmelter: BuildingRecord | null = null;
+let activeStorage: BuildingRecord | null = null;
 const tools: Tool[] = [];
 const torch: TorchState = { crafted: false, equipped: false, lit: false };
 let visiblePostLights: TorchPostRecord[] = [];
@@ -735,6 +748,7 @@ addEventListener('keydown', event => {
     else if (!document.querySelector('#buildPanel')!.classList.contains('hidden') || buildMode) cancelBuild();
     else if (!document.querySelector('#craftPanel')!.classList.contains('hidden')) document.querySelector('#craftPanel')!.classList.add('hidden');
     else if (!document.querySelector('#smelterPanel')!.classList.contains('hidden')) document.querySelector('#smelterPanel')!.classList.add('hidden');
+    else if (!document.querySelector('#storagePanel')!.classList.contains('hidden')) closeStorage();
     else if (!document.querySelector('#npcPanel')!.classList.contains('hidden')) document.querySelector('#npcPanel')!.classList.add('hidden');
     else if (toolMode !== 'normal') exitToolModes();
     else if (performance.now() - lastPointerUnlock > 300) togglePause();
@@ -1315,6 +1329,7 @@ atlasCanvas.addEventListener('wheel', event => {
 }, { passive: false });
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
   if (paused || driving || buildMode || !document.querySelector('#npcPanel')!.classList.contains('hidden')
+    || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#smelterPanel')!.classList.contains('hidden')) return;
   closeResourceDetails();
   releasePointerLock();
@@ -1436,7 +1451,7 @@ function refreshEquipmentPanel() {
   backpack.setAttribute('aria-pressed', String(backpackEquipped));
   backpack.querySelector('small')!.textContent = backpackEquipped ? 'Worn' : 'Not worn';
   document.querySelector('#backpackStatus')!.textContent =
-    `Backpack: ${backpackEquipped ? 'worn' : 'not worn'}. Pack storage has no capacity limit yet.`;
+    `Backpack: ${backpackEquipped ? 'worn' : 'not worn'}. Carrying limit: ${PACK_CAPACITY} resource units, independent of appearance. Tools and equipment use no space.`;
   document.querySelector('#torchStatus')!.textContent = !torch.crafted ? 'Torch: not crafted'
     : !torch.equipped ? 'Torch: unequipped' : torch.lit ? 'Torch: equipped and burning' : 'Torch: equipped and extinguished';
   const craft = document.querySelector<HTMLButtonElement>('#craftTorch')!;
@@ -1621,7 +1636,9 @@ function resetWorld() {
   Object.assign(ingots, { iron: 0, copper: 0, glass: 0 });
   ironPickaxe = false;
   activeSmelter = null;
+  closeStorage();
   document.querySelector('#smelterPanel')!.classList.add('hidden');
+  closeStorage();
   tools.length = 0;
   Object.assign(torch, { crafted: false, equipped: false, lit: false });
   backpackEquipped = true;
@@ -1936,6 +1953,7 @@ function gameplayBlocked() {
   return paused || updatePending || !document.querySelector('#buildPanel')!.classList.contains('hidden')
     || !document.querySelector('#craftPanel')!.classList.contains('hidden')
     || !document.querySelector('#smelterPanel')!.classList.contains('hidden')
+    || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#updatePanel')!.classList.contains('hidden')
     || !document.querySelector('#atlasPanel')!.classList.contains('hidden');
@@ -2494,6 +2512,8 @@ function gather(includeCombat = true) {
       toast(requirement === 'craft' ? 'Craft a pickaxe to mine this deposit' : 'Select the pickaxe in Tools to mine this deposit');
       return;
     }
+    const amount = ironPickaxe ? 2 : 1;
+    if (!packCanCollect(amount)) return;
     const result = world.mineDeposit(target.object, selectedWeapon === 'pickaxe' && tools.includes('pickaxe'));
     if (!result) return;
     if (result.needsPickaxe) { toast('Craft a pickaxe to mine this deposit'); return; }
@@ -2502,7 +2522,6 @@ function gather(includeCombat = true) {
     animationActionTime = 0.6;
     effects.burst(result.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 'stone');
     onboarding.gathered = true;
-    const amount = ironPickaxe ? 2 : 1;
     if (result.mineral === 'stone') resources.stone += amount;
     else mineralInventory[result.mineral] += amount;
     toast(`+${amount} ${result.mineral} · ${result.progress}/3`);
@@ -2514,6 +2533,8 @@ function gather(includeCombat = true) {
   const natural = target?.object;
   if (natural?.userData.resource === 'wood') {
     if (attackCooldown > 0) return;
+    const harvest = world.treeHarvestState(natural);
+    if (harvest?.phase === 'logs' && !packCanCollect(Math.min(3, harvest.remaining))) return;
     const result = world.workTree(natural, selectedWeapon === 'saw', player.position);
     if (!result) return;
     if (result.kind === 'needs-saw') { toast('Select the starter saw in Tools to cut trees'); return; }
@@ -2542,6 +2563,10 @@ function gather(includeCombat = true) {
     updateObjective();
     void saveGame(false);
     return;
+  }
+  if (natural) {
+    const amount = natural.userData.resource === 'stone' && tools.includes('pickaxe') ? 4 : 2;
+    if (!packCanCollect(amount * (natural.userData.resource === 'stone' ? 2 : 1))) return;
   }
   const found = world.gatherNearest(player.position.x, player.position.z, 3.2);
   if (!found) { toast('Move closer to a tree, rock, or berry bush'); return; }
@@ -2607,8 +2632,11 @@ function interact() {
   const smelter = buildingRecords.filter(record => record.kind === 'smelter')
     .map(record => ({ record, distance: planetDistanceMeters(record, player.position) }))
     .filter(candidate => candidate.distance < 3.2).sort((a, b) => a.distance - b.distance)[0];
+  const storage = buildingRecords.filter(record => record.kind === 'storage')
+    .map(record => ({ record, distance: planetDistanceMeters(record, player.position) }))
+    .filter(candidate => candidate.distance < 3.2).sort((a, b) => a.distance - b.distance)[0];
   const post = nearestPost();
-  if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity)) {
+  if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity, storage?.distance ?? Infinity)) {
     if (door.piece.open && pieceBlocks({ ...door.piece, open: false }, player.position.x, player.position.y, player.position.z)) {
       toast('Step out of the doorway first');
       return;
@@ -2619,14 +2647,22 @@ function interact() {
     void saveGame(false);
     return;
   }
-  if (post && post.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity)) {
+  if (post && post.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, storage?.distance ?? Infinity)) {
     if (!togglePostFlame(post.record, torch)) { toast('Equip and ignite your torch first'); return; }
     postLightTimer = 0;
     toast(post.record.lit ? 'Torch post lit' : 'Torch post extinguished');
     void saveGame(false);
     return;
   }
-  if (smelter && smelter.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position))) {
+  if (storage && storage.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity)) {
+    releasePointerLock();
+    clearMovement();
+    activeStorage = storage.record;
+    activeStorage.contents ??= emptyStock();
+    document.querySelector('#storagePanel')!.classList.remove('hidden');
+    refreshStorage();
+    document.querySelector<HTMLButtonElement>('#closeStorage')!.focus();
+  } else if (smelter && smelter.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position))) {
     releasePointerLock();
     activeSmelter = smelter.record;
     refreshSmelter();
@@ -2667,12 +2703,17 @@ function updateResources() {
   document.querySelector('#resourceCounts')!.innerHTML =
     `<div><b>🌲</b><span>${resources.wood}</span></div><div><b>◆</b><span>${resources.stone}</span></div><div><b>◒</b><span>${resources.food}</span></div><div><b>💧</b><span>${resources.water}</span></div>`;
   document.querySelector('#resourceSummary')!.textContent = `🌲 ${resources.wood} · ◆ ${resources.stone}`;
+  const total = stockTotal(currentPack());
+  document.querySelector('#packCapacity')!.textContent = `Pack ${total}/${PACK_CAPACITY} units${total > PACK_CAPACITY ? ' · Over capacity: deposit resources to collect more' : ''}`;
+  document.querySelector<HTMLProgressElement>('#packFill')!.value = total;
+  document.querySelector('#packHud')!.textContent = `${total}/${PACK_CAPACITY}`;
+  document.querySelector('#packHud')!.setAttribute('aria-label', `Pack ${total} of ${PACK_CAPACITY} resource units`);
   (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
   const item = (name: string, count: number, image: IconName) =>
     `<div class="pack-item">${icon(image)}<span>${name} <b>${count}</b></span></div>`;
   document.querySelector('#basicInventory')!.innerHTML =
     item('wood', resources.wood, 'wood') + item('stone', resources.stone, 'stone')
-    + item('food', resources.food, 'food') + item('water', resources.water, 'water');
+    + item('food', resources.food, 'food') + item('water', resources.water, 'water') + item('throwing stones', stones, 'stones');
   document.querySelector('#mineralInventory')!.innerHTML =
     item('clay', mineralInventory.clay, 'mineral') + item('sand', mineralInventory.sand, 'mineral')
     + item('coal', mineralInventory.coal, 'mineral') + item('copper ore', mineralInventory.copperOre, 'mineral')
@@ -2684,7 +2725,90 @@ function updateResources() {
     button.disabled = tools.includes(button.dataset.craft as Tool);
   });
   refreshEquipmentPanel();
+  if (activeStorage) refreshStorage();
 }
+
+function currentPack(): ResourceStock {
+  return packStock(resources, mineralInventory, ingots, stones);
+}
+
+function packCanCollect(amount: number): boolean {
+  if (stockRoom(currentPack(), PACK_CAPACITY) >= amount) return true;
+  toast(`Pack full · Need ${amount} free units. Deposit resources in Storage.`);
+  return false;
+}
+
+function applyPack(stock: ResourceStock) {
+  for (const key of ['wood', 'stone', 'food', 'water'] as const) resources[key] = stock[key];
+  for (const key of ['clay', 'sand', 'coal', 'copperOre', 'ironOre', 'limestone'] as const) mineralInventory[key] = stock[key];
+  for (const key of ['iron', 'copper', 'glass'] as const) ingots[key] = stock[key];
+  stones = stock.throwingStones;
+}
+
+function closeStorage() {
+  activeStorage = null;
+  document.querySelector('#storagePanel')!.classList.add('hidden');
+}
+
+const stockLabels: Record<StockKey, string> = {
+  wood: 'Wood', stone: 'Stone', food: 'Food', water: 'Water', clay: 'Clay', sand: 'Sand',
+  coal: 'Coal', copperOre: 'Copper ore', ironOre: 'Iron ore', limestone: 'Limestone',
+  iron: 'Iron ingots', copper: 'Copper ingots', glass: 'Glass', throwingStones: 'Throwing stones',
+};
+
+function refreshStorage() {
+  if (!activeStorage) return;
+  const contents = activeStorage.contents ??= emptyStock();
+  const pack = currentPack();
+  const stored = stockTotal(contents);
+  document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;
+  document.querySelector<HTMLProgressElement>('#storageFill')!.value = stored;
+  document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack)}/${PACK_CAPACITY} units`;
+  const grid = document.querySelector('#storageItems')!;
+  if (!grid.children.length) {
+    grid.innerHTML = stockKeys.map(key => {
+      const image: IconName = key === 'wood' || key === 'stone' || key === 'food' || key === 'water' ? key
+        : key === 'throwingStones' ? 'stones' : key === 'iron' || key === 'copper' || key === 'glass' ? 'ingot' : 'mineral';
+      return `<div class="storage-row" data-stock="${key}"><div>${icon(image)}<span>${stockLabels[key]}<small data-count></small></span></div>
+        <button data-deposit="${key}" aria-label="Deposit one ${stockLabels[key]}">↓</button>
+        <button data-take="${key}" aria-label="Take one ${stockLabels[key]}">↑</button></div>`;
+    }).join('');
+  }
+  for (const key of stockKeys) {
+    const row = grid.querySelector(`[data-stock="${key}"]`)!;
+    row.querySelector('[data-count]')!.textContent = `Pack ${pack[key]} · Stored ${contents[key]}`;
+    row.querySelector<HTMLButtonElement>('[data-deposit]')!.disabled = pack[key] <= 0 || stockRoom(contents, STORAGE_CAPACITY) < Math.min(1, pack[key]);
+    row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, PACK_CAPACITY) < Math.min(1, contents[key]);
+  }
+  document.querySelector<HTMLButtonElement>('#depositAll')!.disabled = stockTotal(pack) === 0 || stockRoom(contents, STORAGE_CAPACITY) === 0;
+}
+
+function transferStorage(key?: StockKey, take = false) {
+  if (!activeStorage || !buildingRecords.includes(activeStorage)
+    || planetDistanceMeters(activeStorage, player.position) >= 3.2) {
+    closeStorage();
+    toast('Move closer to Storage');
+    return;
+  }
+  const contents = activeStorage.contents ??= emptyStock();
+  const pack = currentPack();
+  const amount = key === undefined ? depositAll(pack, contents)
+    : take ? transferStock(contents, pack, key, 1, PACK_CAPACITY)
+    : transferStock(pack, contents, key, 1, STORAGE_CAPACITY);
+  if (amount === 0) { toast(take ? 'Pack full or no stored resources' : 'Storage full or nothing to deposit'); return; }
+  applyPack(pack);
+  updateResources();
+  toast(`${take ? 'Taken' : 'Deposited'} ${amount}${key ? ` ${stockLabels[key]}` : ' resource units'}`);
+  void saveGame(false);
+}
+
+document.querySelector('#closeStorage')!.addEventListener('click', closeStorage);
+document.querySelector('#depositAll')!.addEventListener('click', () => transferStorage());
+document.querySelector('#storageItems')!.addEventListener('click', event => {
+  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
+  const key = button?.dataset.deposit ?? button?.dataset.take;
+  if (key && stockKeys.some(candidate => candidate === key)) transferStorage(key as StockKey, button?.dataset.take !== undefined);
+});
 
 function closeResourceDetails() {
   document.querySelector('#resources')!.classList.remove('expanded');
@@ -3720,10 +3844,14 @@ function updateGame(dt: number) {
       .reduce((distance, piece) => Math.min(distance, planetDistanceMeters(piece, player.position)), Infinity);
     const closestSmelter = buildingRecords.filter(record => record.kind === 'smelter')
       .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, player.position)), Infinity);
-    const nearby = post && post.distance < Math.min(closestDoor, closestSmelter, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
-    const hint = nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : 'Interact';
+    const closestStorage = buildingRecords.filter(record => record.kind === 'storage')
+      .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, player.position)), Infinity);
+    const otherDistance = Math.min(closestDoor, closestSmelter, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
+    const nearby = post && post.distance < Math.min(otherDistance, closestStorage);
+    const storageNearby = closestStorage < 3.2 && closestStorage < Math.min(otherDistance, post?.distance ?? Infinity);
+    const hint = nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage' : 'Interact';
     document.querySelector('#actionB span')!.textContent = hint;
-    updateCameraHint(nearby ? hint : undefined);
+    updateCameraHint(nearby || storageNearby ? hint : undefined);
   }
   drawMinimap();
   autoSaveTimer += dt;
@@ -3808,7 +3936,9 @@ function updatePowerLines() {
 
 function updateNpc(dt: number) {
   npc.userData.workTimer = Math.max(0, ((npc.userData.workTimer as number | undefined) ?? 0) - dt);
-  const storage = buildings.find(b => b.userData.building === 'storage');
+  const storageIndex = buildingRecords.findIndex(b => b.kind === 'storage'
+    && (npcState.carrying === null || stockRoom(b.contents ?? emptyStock(), STORAGE_CAPACITY) >= (npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2))));
+  const storage = buildings[storageIndex];
   const threat = enemies.find(enemy => worldDistance(enemy.position, npc.position) < 6);
   const activity = chooseNpcActivity(npcState, Boolean(storage), Boolean(threat));
   let destination: THREE.Vector3 | undefined;
@@ -3852,7 +3982,10 @@ function updateNpc(dt: number) {
     destination = storage.position;
     if (geographicDistanceMeters(npcGeographic,
       planetPositionToGeographic(storage.position.x, storage.position.z)) < 2) {
-      if (npcState.carrying) resources[npcState.carrying] += npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2);
+      if (npcState.carrying) {
+        const contents = buildingRecords[storageIndex].contents ??= emptyStock();
+        contents[npcState.carrying] += npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2);
+      }
       npcState.carrying = null;
       npcState.carryingAmount = undefined;
       destination = undefined;

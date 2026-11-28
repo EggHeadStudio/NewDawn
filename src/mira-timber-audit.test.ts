@@ -21,12 +21,13 @@ import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
+import { PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, packStock, stockRoom } from './storage';
 
 // Exercise the actual, non-exported runtime functions without importing main.ts,
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'nearestGatherTarget', 'gather', 'updateNpc', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'nearestGatherTarget', 'currentPack', 'packCanCollect', 'gather', 'updateNpc', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -148,6 +149,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     saveQueue: Promise.resolve(), openDatabase,
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
+    PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, packStock, stockRoom,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
     gameplayBlocked: () => false,
@@ -220,6 +222,72 @@ function deliver(ctx: any) {
 }
 
 describe('Mira timber conservation audit', () => {
+  it('blocks full-pack log and loose-stone collection before depleting the world', async () => {
+    const f = fixture();
+    const { ctx, tree } = f;
+    try {
+      ctx.npcState.job = 'idle';
+      for (let i = 0; i < 3; i++) playerWork(ctx);
+      ctx.world.animate(0, 0, 1.6);
+      playerWork(ctx);
+      playerWork(ctx);
+      const logs = structuredClone(ctx.world.treeHarvestState(tree));
+      ctx.resources.wood = PACK_CAPACITY - 6;
+      playerWork(ctx);
+      expect(ctx.world.treeHarvestState(tree)).toEqual(logs);
+      expect(ctx.resources.wood).toBe(PACK_CAPACITY - 6);
+      expect(f.toastMessages.at(-1)).toContain('Pack full');
+      ctx.resources.wood -= 3;
+      playerWork(ctx);
+      expect(ctx.world.treeHarvestState(tree).remaining).toBe(logs.remaining - 3);
+
+      const stone = ctx.world.group.children.find((object: THREE.Object3D) => object.userData.resource === 'stone');
+      expect(stone).toBeDefined();
+      const location = ctx.world.resourceLocation(stone);
+      movePlayer(ctx, location.x, location.z);
+      ctx.tools.push('pickaxe');
+      ctx.selectedWeapon = 'pickaxe';
+      const depleted = ctx.world.depletedSnapshot();
+      ctx.resources.wood = PACK_CAPACITY - 6 - 7;
+      playerWork(ctx);
+      expect(ctx.world.depletedSnapshot()).toEqual(depleted);
+      expect(ctx.resources.stone).toBe(0);
+      expect(ctx.stones).toBe(0);
+      ctx.resources.wood--;
+      playerWork(ctx);
+      expect(ctx.resources.stone).toBe(4);
+      expect(ctx.stones).toBe(4);
+      expect(stockRoom(ctx.currentPack(), PACK_CAPACITY)).toBe(0);
+      await ctx.saveQueue;
+      expect(f.errors).toEqual([]);
+    } finally { f.dispose(); }
+  });
+
+  it('keeps Taru carrying when Storage is full, then deposits the exact bundle after reload', async () => {
+    const f = fixture();
+    const { ctx } = f;
+    try {
+      const storage = ctx.buildingRecords[0];
+      storage.contents = { ...emptyStock(), wood: STORAGE_CAPACITY };
+      ctx.npcState.carrying = 'wood';
+      ctx.npcState.carryingAmount = 3;
+      ctx.updateNpc(1);
+      expect(ctx.npcState).toMatchObject({ carrying: 'wood', carryingAmount: 3 });
+      expect(storage.contents.wood).toBe(STORAGE_CAPACITY);
+      expect(await ctx.saveGame(false)).toBe(true);
+      expect(await ctx.loadGame()).toBe(true);
+      expect(ctx.npcState.carryingAmount).toBe(3);
+      ctx.buildingRecords[0].contents.wood -= 3;
+      deliver(ctx);
+      expect(ctx.buildingRecords[0].contents.wood).toBe(STORAGE_CAPACITY);
+      expect(ctx.resources.wood).toBe(0);
+      expect(await ctx.saveGame(false)).toBe(true);
+      expect(await ctx.loadGame()).toBe(true);
+      expect(ctx.buildingRecords[0].contents.wood).toBe(STORAGE_CAPACITY);
+      expect(ctx.npcState.carrying).toBeNull();
+      expect(f.errors).toEqual([]);
+    } finally { f.dispose(); }
+  });
   it('interleaves Mira and the player, streams a partial tree, and reloads while carrying', async () => {
     const f = fixture();
     const { ctx, location, tree } = f;
@@ -297,11 +365,12 @@ describe('Mira timber conservation audit', () => {
       expect(ctx.world.depletedSnapshot()).toContain(id);
       expect(ctx.resources.wood + ctx.npcState.carryingAmount).toBe(total);
       deliver(ctx);
-      expect(ctx.resources.wood).toBe(total);
+      expect(ctx.buildingRecords[0].contents.wood).toBe(3);
+      expect(ctx.resources.wood + ctx.buildingRecords[0].contents.wood).toBe(total);
       await ctx.saveQueue;
       expect(isSaveData(f.records.get('primary'))).toBe(true);
       expect(await ctx.loadGame()).toBe(true);
-      expect(ctx.resources.wood).toBe(total);
+      expect(ctx.resources.wood + ctx.buildingRecords[0].contents.wood).toBe(total);
       expect(ctx.npcState.carrying).toBeNull();
       movePlayer(ctx, location.x - 0.7, location.z);
       expect(ctx.world.group.children.some((object: THREE.Object3D) => object.userData.resourceId === id)).toBe(false);
@@ -337,10 +406,11 @@ describe('Mira timber conservation audit', () => {
       expect(await ctx.loadGame()).toBe(true);
       expect(ctx.npcState).toMatchObject({ carrying: 'wood', carryingAmount: remaining });
       deliver(ctx);
-      expect(ctx.resources.wood).toBe(total);
+      expect(ctx.buildingRecords[0].contents.wood).toBe(remaining);
+      expect(ctx.resources.wood + ctx.buildingRecords[0].contents.wood).toBe(total);
       expect(await ctx.saveGame(false)).toBe(true);
       expect(await ctx.loadGame()).toBe(true);
-      expect(ctx.resources.wood).toBe(total);
+      expect(ctx.resources.wood + ctx.buildingRecords[0].contents.wood).toBe(total);
       expect(ctx.npcState.carrying).toBeNull();
       movePlayer(ctx, location.x + 150, location.z);
       movePlayer(ctx, location.x - 0.7, location.z);
@@ -380,13 +450,15 @@ describe('Mira timber conservation audit', () => {
       expect(ctx.npcState).toMatchObject({ carrying: 'wood', carryingAmount: 3 });
       expect(ctx.world.depletedSnapshot()).toContain(id);
       deliver(ctx);
-      expect(ctx.resources.wood).toBe(5);
+      expect(ctx.resources.wood).toBe(2);
+      expect(ctx.buildingRecords[0].contents.wood).toBe(3);
       expect(await ctx.saveGame(false)).toBe(true);
       const migrated = f.records.get('primary')!;
       expect(migrated.version).toBe(13);
       expect(isSaveData(migrated)).toBe(true);
       expect(await ctx.loadGame()).toBe(true);
-      expect(ctx.resources.wood).toBe(5);
+      expect(ctx.resources.wood).toBe(2);
+      expect(ctx.buildingRecords[0].contents.wood).toBe(3);
       expect(ctx.npcState.carrying).toBeNull();
       expect(ctx.world.depletedSnapshot()).toContain(id);
       expect(f.errors).toEqual([]);
