@@ -37,7 +37,7 @@ import { reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './r
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, startSmelting, type SmeltableOre, type SmeltingJob } from './smelting';
-import { PACK_CAPACITY, STORAGE_CAPACITY, depositAll, emptyStock, packStock, stockKeys, stockRoom, stockTotal, transferStock, type ResourceStock, type StockKey } from './storage';
+import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, depositAll, emptyStock, packStock, stockKeys, stockRoom, stockTotal, takeAll, transferStock, type ResourceStock, type StockKey } from './storage';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting } from './environment-lighting';
 import { celestialState, Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -257,6 +257,7 @@ app.innerHTML = `
     <p id="storageCapacity"></p><progress id="storageFill" max="${STORAGE_CAPACITY}" value="0" aria-label="Storage capacity"></progress>
     <p id="storagePackCapacity"></p>
     <button id="depositAll" class="secondary">DEPOSIT ALL THAT FITS</button>
+    <button id="takeAll" class="secondary">TAKE ALL THAT FITS</button>
     <p>Deposit → storage · Take → Pack · one unit per press</p>
     <div id="storageItems"></div>
   </div>
@@ -1451,7 +1452,7 @@ function refreshEquipmentPanel() {
   backpack.setAttribute('aria-pressed', String(backpackEquipped));
   backpack.querySelector('small')!.textContent = backpackEquipped ? 'Worn' : 'Not worn';
   document.querySelector('#backpackStatus')!.textContent =
-    `Backpack: ${backpackEquipped ? 'worn' : 'not worn'}. Carrying limit: ${PACK_CAPACITY} resource units, independent of appearance. Tools and equipment use no space.`;
+    `Backpack: ${backpackEquipped ? 'worn' : 'not worn'}. Carrying limit: ${carryingCapacity(backpackEquipped)} resource units. Tools and equipment use no space.`;
   document.querySelector('#torchStatus')!.textContent = !torch.crafted ? 'Torch: not crafted'
     : !torch.equipped ? 'Torch: unequipped' : torch.lit ? 'Torch: equipped and burning' : 'Torch: equipped and extinguished';
   const craft = document.querySelector<HTMLButtonElement>('#craftTorch')!;
@@ -1466,9 +1467,13 @@ function refreshEquipmentPanel() {
   ignite.setAttribute('aria-pressed', String(torch.lit));
 }
 document.querySelector('#equipBackpack')!.addEventListener('click', () => {
+  if (backpackEquipped && !canRemoveBackpack(currentPack())) {
+    toast(`Cannot remove backpack · Carry ${POCKET_CAPACITY} units or fewer. Deposit resources in Storage.`);
+    return;
+  }
   backpackEquipped = !backpackEquipped;
   setAuthoredBackpackVisible(player, backpackEquipped);
-  refreshEquipmentPanel();
+  updateResources();
   toast(backpackEquipped ? 'Backpack equipped' : 'Backpack unequipped');
   void saveGame(false);
 });
@@ -1536,9 +1541,14 @@ document.querySelectorAll<HTMLButtonElement>('[data-job]').forEach(button => but
 document.querySelector('#closeNpc')!.addEventListener('click', () => document.querySelector('#npcPanel')!.classList.add('hidden'));
 
 function refreshNpcPanel() {
-  document.querySelector('#npcStatus')!.textContent = npcState.recruited
-    ? `Assigned: ${npcState.job}. ${npcState.carrying ? `Carrying ${npcState.carrying}.` : 'Build storage for deliveries.'}`
+  const cargo = npcState.carrying ? `Carrying ${npcDeliveryAmount()} ${npcState.carrying}. ${deliveryStorageIndex() < 0
+    ? 'No Storage has room for my delivery. I will keep it and deliver when space is available.'
+    : 'Storage has room for my delivery.'}` : 'Build storage for deliveries.';
+  const status = npcState.recruited
+    ? `Assigned: ${npcState.job}. ${cargo}`
     : 'A friendly survivor. Recruit Taru to assign a gathering task.';
+  const element = document.querySelector('#npcStatus')!;
+  if (element.textContent !== status) element.textContent = status;
   (document.querySelector('#npcRecruit') as HTMLButtonElement).disabled = npcState.recruited;
 }
 
@@ -2704,10 +2714,13 @@ function updateResources() {
     `<div><b>🌲</b><span>${resources.wood}</span></div><div><b>◆</b><span>${resources.stone}</span></div><div><b>◒</b><span>${resources.food}</span></div><div><b>💧</b><span>${resources.water}</span></div>`;
   document.querySelector('#resourceSummary')!.textContent = `🌲 ${resources.wood} · ◆ ${resources.stone}`;
   const total = stockTotal(currentPack());
-  document.querySelector('#packCapacity')!.textContent = `Pack ${total}/${PACK_CAPACITY} units${total > PACK_CAPACITY ? ' · Over capacity: deposit resources to collect more' : ''}`;
-  document.querySelector<HTMLProgressElement>('#packFill')!.value = total;
-  document.querySelector('#packHud')!.textContent = `${total}/${PACK_CAPACITY}`;
-  document.querySelector('#packHud')!.setAttribute('aria-label', `Pack ${total} of ${PACK_CAPACITY} resource units`);
+  const capacity = carryingCapacity(backpackEquipped);
+  document.querySelector('#packCapacity')!.textContent = `Pack ${total}/${capacity} units${total > capacity ? ` · Over capacity: deposit resources${backpackEquipped ? '' : ' or equip backpack'} to collect more` : ''}`;
+  const fill = document.querySelector<HTMLProgressElement>('#packFill')!;
+  fill.max = capacity;
+  fill.value = total;
+  document.querySelector('#packHud')!.textContent = `${total}/${capacity}`;
+  document.querySelector('#packHud')!.setAttribute('aria-label', `Pack ${total} of ${capacity} resource units`);
   (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
   const item = (name: string, count: number, image: IconName) =>
     `<div class="pack-item">${icon(image)}<span>${name} <b>${count}</b></span></div>`;
@@ -2733,8 +2746,8 @@ function currentPack(): ResourceStock {
 }
 
 function packCanCollect(amount: number): boolean {
-  if (stockRoom(currentPack(), PACK_CAPACITY) >= amount) return true;
-  toast(`Pack full · Need ${amount} free units. Deposit resources in Storage.`);
+  if (stockRoom(currentPack(), carryingCapacity(backpackEquipped)) >= amount) return true;
+  toast(`Pack full · Need ${amount} free units. Deposit resources in Storage${backpackEquipped ? '.' : ' or equip backpack.'}`);
   return false;
 }
 
@@ -2763,7 +2776,8 @@ function refreshStorage() {
   const stored = stockTotal(contents);
   document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;
   document.querySelector<HTMLProgressElement>('#storageFill')!.value = stored;
-  document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack)}/${PACK_CAPACITY} units`;
+  const capacity = carryingCapacity(backpackEquipped);
+  document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack)}/${capacity} units`;
   const grid = document.querySelector('#storageItems')!;
   if (!grid.children.length) {
     grid.innerHTML = stockKeys.map(key => {
@@ -2778,9 +2792,10 @@ function refreshStorage() {
     const row = grid.querySelector(`[data-stock="${key}"]`)!;
     row.querySelector('[data-count]')!.textContent = `Pack ${pack[key]} · Stored ${contents[key]}`;
     row.querySelector<HTMLButtonElement>('[data-deposit]')!.disabled = pack[key] <= 0 || stockRoom(contents, STORAGE_CAPACITY) < Math.min(1, pack[key]);
-    row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, PACK_CAPACITY) < Math.min(1, contents[key]);
+    row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, capacity) < Math.min(1, contents[key]);
   }
   document.querySelector<HTMLButtonElement>('#depositAll')!.disabled = stockTotal(pack) === 0 || stockRoom(contents, STORAGE_CAPACITY) === 0;
+  document.querySelector<HTMLButtonElement>('#takeAll')!.disabled = stockTotal(contents) === 0 || stockRoom(pack, capacity) === 0;
 }
 
 function transferStorage(key?: StockKey, take = false) {
@@ -2792,8 +2807,9 @@ function transferStorage(key?: StockKey, take = false) {
   }
   const contents = activeStorage.contents ??= emptyStock();
   const pack = currentPack();
-  const amount = key === undefined ? depositAll(pack, contents)
-    : take ? transferStock(contents, pack, key, 1, PACK_CAPACITY)
+  const capacity = carryingCapacity(backpackEquipped);
+  const amount = key === undefined ? take ? takeAll(contents, pack, capacity) : depositAll(pack, contents)
+    : take ? transferStock(contents, pack, key, 1, capacity)
     : transferStock(pack, contents, key, 1, STORAGE_CAPACITY);
   if (amount === 0) { toast(take ? 'Pack full or no stored resources' : 'Storage full or nothing to deposit'); return; }
   applyPack(pack);
@@ -2804,6 +2820,7 @@ function transferStorage(key?: StockKey, take = false) {
 
 document.querySelector('#closeStorage')!.addEventListener('click', closeStorage);
 document.querySelector('#depositAll')!.addEventListener('click', () => transferStorage());
+document.querySelector('#takeAll')!.addEventListener('click', () => transferStorage(undefined, true));
 document.querySelector('#storageItems')!.addEventListener('click', event => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
   const key = button?.dataset.deposit ?? button?.dataset.take;
@@ -3934,10 +3951,18 @@ function updatePowerLines() {
   }
 }
 
+function npcDeliveryAmount(): number {
+  return npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2);
+}
+
+function deliveryStorageIndex(): number {
+  return buildingRecords.findIndex(b => b.kind === 'storage'
+    && (npcState.carrying === null || stockRoom(b.contents ?? emptyStock(), STORAGE_CAPACITY) >= npcDeliveryAmount()));
+}
+
 function updateNpc(dt: number) {
   npc.userData.workTimer = Math.max(0, ((npc.userData.workTimer as number | undefined) ?? 0) - dt);
-  const storageIndex = buildingRecords.findIndex(b => b.kind === 'storage'
-    && (npcState.carrying === null || stockRoom(b.contents ?? emptyStock(), STORAGE_CAPACITY) >= (npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2))));
+  const storageIndex = deliveryStorageIndex();
   const storage = buildings[storageIndex];
   const threat = enemies.find(enemy => worldDistance(enemy.position, npc.position) < 6);
   const activity = chooseNpcActivity(npcState, Boolean(storage), Boolean(threat));
@@ -3984,7 +4009,7 @@ function updateNpc(dt: number) {
       planetPositionToGeographic(storage.position.x, storage.position.z)) < 2) {
       if (npcState.carrying) {
         const contents = buildingRecords[storageIndex].contents ??= emptyStock();
-        contents[npcState.carrying] += npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2);
+        contents[npcState.carrying] += npcDeliveryAmount();
       }
       npcState.carrying = null;
       npcState.carryingAmount = undefined;

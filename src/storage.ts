@@ -3,6 +3,7 @@ import type { MineralInventory } from './economy';
 import type { Ingots } from './smelting';
 
 export const PACK_CAPACITY = 120;
+export const POCKET_CAPACITY = 40;
 export const STORAGE_CAPACITY = 600;
 export const stockKeys = [
   'wood', 'stone', 'food', 'water', 'clay', 'sand', 'coal', 'copperOre',
@@ -30,16 +31,29 @@ export function stockRoom(stock: ResourceStock, capacity: number): number {
   return Math.max(0, capacity - stockTotal(stock));
 }
 
+export function carryingCapacity(backpackEquipped: boolean): number {
+  return backpackEquipped ? PACK_CAPACITY : POCKET_CAPACITY;
+}
+
+export function canRemoveBackpack(stock: ResourceStock): boolean {
+  return stockTotal(stock) <= POCKET_CAPACITY;
+}
+
 export function transferStock(source: ResourceStock, destination: ResourceStock, key: StockKey, requested: number, capacity: number): number {
   if (!Number.isFinite(requested) || requested <= 0) return 0;
-  const amount = Math.min(source[key], requested, stockRoom(destination, capacity));
+  const available = Math.min(source[key], requested, stockRoom(destination, capacity));
+  const amount = ['wood', 'stone', 'food', 'water'].includes(key) ? available : Math.floor(available);
   source[key] -= amount;
   destination[key] += amount;
   return amount;
 }
 
 export function depositAll(source: ResourceStock, destination: ResourceStock): number {
-  return stockKeys.reduce((amount, key) => amount + transferStock(source, destination, key, source[key], STORAGE_CAPACITY), 0);
+  return takeAll(source, destination, STORAGE_CAPACITY);
+}
+
+export function takeAll(source: ResourceStock, destination: ResourceStock, capacity: number): number {
+  return stockKeys.reduce((amount, key) => amount + transferStock(source, destination, key, source[key], capacity), 0);
 }
 
 export function isResourceStock(value: unknown): value is ResourceStock {

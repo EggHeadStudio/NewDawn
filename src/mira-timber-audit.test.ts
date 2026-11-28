@@ -21,13 +21,13 @@ import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
-import { PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, packStock, stockRoom } from './storage';
+import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom } from './storage';
 
 // Exercise the actual, non-exported runtime functions without importing main.ts,
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'nearestGatherTarget', 'currentPack', 'packCanCollect', 'gather', 'updateNpc', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'nearestGatherTarget', 'currentPack', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -149,7 +149,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     saveQueue: Promise.resolve(), openDatabase,
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
-    PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, packStock, stockRoom,
+    PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
     gameplayBlocked: () => false,

@@ -1,5 +1,13 @@
 # Development status
 
+## Phase 1D — functional backpack
+
+- Wearing the existing backpack gives **120** resource units; pockets without it hold **40**. Pack, its fill bar and the HUD update immediately. Removal above 40 is refused with a deposit-first explanation. Loading never clamps resources: old pocket/backpack overflow remains intact and can be deposited or relieved by wearing the pack.
+- Existing Storage adds **Take all that fits**, using the current carrying limit and deterministic resource order. Integer minerals/materials/ammunition never become fractional when basic resources leave fractional free space. Deposit and withdrawal preserve every resource type.
+- Taru's survivor panel explains when no store can accept her whole saved cargo. Her existing delivery logic retains it, including through reload, and resumes after space is freed and gameplay resumes; menus continue to pause simulation.
+- The supplied hairstyle reference was opened and compared once. The compact spherical bun was enlarged into a taller, slightly asymmetric brown bun using the existing procedural geometry; inspected at normal gameplay distance. No new assets, wearable system or physics were introduced.
+- Targeted desktop and touch-emulated **390×844 / 844×390** capacity, removal, bulk transfer, migration, mining refusal and reload journeys pass. Existing storage/equipment/offline journeys and Taru's blocked-delivery/reload/resume case pass. Final sequential gate: **303/303 units**, production build, **321/321** serial Chrome browser cases in **57.2 minutes**. The first full run exposed a desktop house targeting race; bounded real-input re-aiming retained all its assertions, two targeted house repeats passed, and the final full rerun passed. Source/test hashes were unchanged throughout each full run; all **741** protected historical images retain their hashes. Physical devices remain untested, and automatic hunting/smelting rewards still intentionally preserve overflow. A3.2 and broader game requirements remain unfinished.
+
 ## Phase 1C — Pack and resource storage
 
 - The existing Pack now shows all carried resource units against **120**, with a fill bar and a compact HUD count. Basic resources, minerals, ingots/glass and the independently consumed throwing stones count; tools, the iron-pickaxe upgrade and equipment do not. Wearing/removing the cosmetic backpack does not change capacity. Old over-capacity inventories are loaded exactly, without truncation.

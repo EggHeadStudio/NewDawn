@@ -282,12 +282,15 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
   }
   expect(floorPoint, `No clear site for a two-cell house: ${rejected.join('; ')}`).not.toBeNull();
   const aim = async (target: { x: number; z: number }, onlyReady = true) => {
-    const point = await scan(target, onlyReady);
-    expect(point, `No target for ${target.x},${target.z}`).not.toBeNull();
-    if (viewport.touch) await page.touchscreen.tap(point!.x, point!.y);
-    else await page.mouse.move(point!.x, point!.y);
-    await expect(page.locator('#placementCoordinates')).toContainText(`Grid ${target.x}, ${target.z}`);
-    if (onlyReady) await expect(page.locator('#placementStatus')).toHaveText(/Ready to place|Replace wall/);
+    // Camera easing can invalidate a scanned ray between discovery and real input.
+    await expect(async () => {
+      const point = await scan(target, onlyReady);
+      expect(point, `No target for ${target.x},${target.z}`).not.toBeNull();
+      if (viewport.touch) await page.touchscreen.tap(point!.x, point!.y);
+      else await page.mouse.move(point!.x, point!.y);
+      await expect(page.locator('#placementCoordinates')).toContainText(`Grid ${target.x}, ${target.z}`, { timeout: 250 });
+      if (onlyReady) await expect(page.locator('#placementStatus')).toHaveText(/Ready to place|Replace wall/, { timeout: 250 });
+    }).toPass({ timeout: 5000, intervals: [100, 250, 500] });
   };
   const place = async () => press(viewport.touch ? '#actionA' : '#confirmBuild');
   await aim(floorPoint!.grid);

@@ -284,9 +284,15 @@ export function createHighBun() {
   bun.name = 'taru-high-bun';
   const hair = new THREE.MeshStandardMaterial({ color: '#563a2c', roughness: 0.9 });
   const main = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 10), hair);
-  main.scale.set(1, 0.85, 0.85);
+  main.scale.set(1.25, 1.55, 1.15);
   main.castShadow = true;
   bun.add(main);
+  const fold = new THREE.Mesh(main.geometry, hair);
+  fold.scale.set(0.75, 1.1, 0.8);
+  fold.position.set(0.045, 0.045, -0.018);
+  fold.rotation.z = -0.35;
+  fold.castShadow = true;
+  bun.add(fold);
   return bun;
 }
 

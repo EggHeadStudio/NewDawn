@@ -32,6 +32,13 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], contents: { wood: 1 } }] })).toBe(false);
     expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], kind: 'shelter', contents }] })).toBe(false);
   });
+  it('retains legacy pocket overflow and the worn choice without deleting resources on reload', () => {
+    const save = { ...oldSave(), backpackEquipped: false, resources: { wood: 200, stone: 2, food: 3.5, water: 3 } };
+    const reloaded = JSON.parse(JSON.stringify(save));
+    expect(isSaveData(reloaded)).toBe(true);
+    expect(reloaded).toEqual(save);
+    expect(isSaveData({ ...save, backpackEquipped: true })).toBe(true);
+  });
   it('accepts legacy saves and current state', () => {
     expect(isSaveData(oldSave())).toBe(true);
     expect(isSaveData({ ...oldSave(), version: 2, depleted: ['0,3'], health: 80, tools: ['axe'], npcState: { recruited: true, job: 'wood', carrying: 'wood' } })).toBe(true);
