@@ -143,6 +143,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
     npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined },
     health: 100, needs: initialNeeds(), serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
+    handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
     gameStarted: true, driving: false, buildMode: false, attackCooldown: 0,
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
@@ -160,6 +161,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     },
     animateCharacter() {}, disposeCharacter() {}, updateResources() {}, updateObjective() {},
     refreshRoads() {}, refreshPaintMarkers() {}, updatePowerLines() {}, rebaseWorld() {}, updateRoverVisual() {},
+    refreshDroppedStoneModels() {}, updateHeldStoneVisual() {},
     initializeServiceStation(saved: unknown) { ctx.serviceStation = saved ? structuredClone(saved) : null; },
     constructionStages: { hiddenPieceIds: () => new Set() },
     constructionRenderer: { setHiddenPieceIds() {}, refresh() {} },
@@ -187,6 +189,8 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.surfacePaint.length = 0;
     ctx.pendingRoofs.clear();
     ctx.tools.length = 0;
+    ctx.handledStones.hand = null;
+    ctx.handledStones.dropped.length = 0;
     ctx.backpackEquipped = true;
     Object.assign(ctx.needs, initialNeeds());
     ctx.serviceStation = null;

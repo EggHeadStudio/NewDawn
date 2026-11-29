@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { planetPositionToGeographic } from '../src/planet';
+import { emptyStock } from '../src/storage';
 import type { SaveData } from '../src/save';
 
 type Layout = { name: string; width: number; height: number; touch: boolean };
@@ -9,6 +10,7 @@ type Debug = {
   cameraAngle: number;
   grounded: boolean;
   removal: { active: boolean; target: string | null };
+  paintTarget: string | null;
   constructionStages: Array<{ key: string; direction: string; phase: string }>;
   serviceStation: NonNullable<SaveData['serviceStation']> | null;
   trees: Array<{ id: string; x: number; z: number; harvest: unknown }>;
@@ -187,6 +189,27 @@ async function enterRemoveFromHub(page: Page, layout: Layout) {
   expect((await state(page)).removal.active).toBe(true);
 }
 
+async function aimPaint(page: Page, key: string, position: { x: number; y: number; z: number }) {
+  return page.evaluate(({ key, position }) => {
+    const debug = window as unknown as { __newDawnState(): Debug;
+      __newDawnProject(p: { x: number; y: number; z: number }): Point };
+    const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+    const center = debug.__newDawnProject(position);
+    for (let radius = 0; radius <= 168; radius += 8) {
+      for (let dy = -radius; dy <= radius; dy += 8) for (let dx = -radius; dx <= radius; dx += 8) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+        const x = center.x + dx, y = center.y + dy;
+        if (x < 2 || x >= innerWidth - 2 || y < 2 || y >= innerHeight - 2
+          || document.elementFromPoint(x, y) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+        const target = debug.__newDawnState().paintTarget;
+        if (target === key || (key.endsWith(':') && target?.startsWith(key))) return { x, y };
+      }
+    }
+    return null;
+  }, { key, position });
+}
+
 async function dragCamera(page: Page, layout: Layout, point: Point, button: 'left' | 'right' = 'right', dx = 45, dy = 20) {
   if (!layout.touch) {
     await page.mouse.move(point.x, point.y);
@@ -279,6 +302,138 @@ async function interact(page: Page, layout: Layout) {
 }
 
 for (const layout of layouts) {
+  test(`whole-object paint, undo and legacy data in ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await startFixture(page, layout);
+      await press(page, layout, '[data-tool="build"]');
+      await press(page, layout, '[data-building="wall"]');
+      const location = await findPlacement(page, 2.5, 5.5, layout.touch);
+      expect(location).not.toBeNull();
+      await aimAndPlace(page, layout, location!);
+      const save = await saveWhilePaused(page, layout);
+      const wall = save.structures!.find(piece => piece.kind === 'wall')!;
+      const neighbor = { ...wall, id: 'paint-neighbor', x: wall.x + 2 };
+      save.structures!.push(neighbor);
+      const legacy = { pieceId: wall.id, surface: 'front' as const, color: '#a94f43',
+        strokes: [{ x: 0.5, y: 0.5, color: '#a94f43', size: 0.3 }] };
+      save.paint = [legacy];
+      relocate(save, { x: wall.x, y: wall.y, z: wall.z + 2 });
+      await writeSave(page, save);
+      await reloadGame(page, layout);
+      await enterRemoveFromHub(page, layout);
+      await press(page, layout, '#removeExit');
+      await press(page, layout, '#toolHubButton');
+      await press(page, layout, '[data-hub="paint"]');
+      await press(page, layout, '[data-paint="blue"]');
+      let point = await aimPaint(page, `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      for (const dx of [100, -200, 200, -100]) {
+        if (point) break;
+        await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
+        await page.waitForTimeout(500);
+        point = await aimPaint(page, `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      }
+      expect(point).not.toBeNull();
+      await tapAt(page, layout, point!);
+      await expect.poll(async () => (await readSave(page)).paint?.find(paint => paint.pieceId === wall.id)?.wholeColor).toBe('#557d91');
+      let updated = await readSave(page);
+      expect(updated.paint!.find(paint => paint.pieceId === wall.id)?.strokes).toEqual(legacy.strokes);
+      expect(updated.paint!.some(paint => paint.pieceId === neighbor.id)).toBe(false);
+      await page.screenshot({ path: testInfo.outputPath('painted-wall.png') });
+      await press(page, layout, '#paintUndo');
+      await expect.poll(async () => (await readSave(page)).paint).toEqual([legacy]);
+      await tapAt(page, layout, point!);
+      await expect.poll(async () => (await readSave(page)).paint?.[0]?.wholeColor).toBe('#557d91');
+      await press(page, layout, '#paintPalette');
+      await press(page, layout, '#paintErase');
+      await tapAt(page, layout, point!);
+      await expect.poll(async () => (await readSave(page)).paint?.[0]?.wholeColor).toBeNull();
+      updated = await readSave(page);
+      expect(updated.paint![0].strokes).toEqual(legacy.strokes);
+      await reloadGame(page, layout);
+      expect((await readSave(page)).paint).toEqual(updated.paint);
+    } finally { await context.close(); }
+  });
+
+  test(`paint floor, roof and Storage without affecting other objects in ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await startFixture(page, layout);
+      await press(page, layout, '[data-tool="build"]');
+      await press(page, layout, '[data-building="wall"]');
+      const location = await findPlacement(page, 2.5, 5.5, layout.touch);
+      expect(location).not.toBeNull();
+      await aimAndPlace(page, layout, location!);
+      const baseline = await saveWhilePaused(page, layout);
+      const wall = baseline.structures!.find(piece => piece.kind === 'wall')!;
+      const x = Math.round(wall.x / 2) * 2, z = Math.round(wall.z / 2) * 2;
+      for (const kind of ['floor', 'roof', 'storage'] as const) {
+        const save = structuredClone(baseline);
+        save.paint = [];
+        save.structures = kind === 'storage' ? [] : [{
+          ...wall, id: 'paint-target', kind, x, z,
+          ...(kind === 'roof' ? { automatic: true, roofShape: { style: 'gable', axis: 0, heights: [0, 0.9, 0] } as const } : {}),
+        }];
+        save.buildings = kind === 'storage'
+          ? [{ kind: 'storage', x, y: wall.y, z, rotation: 0, charge: 0, contents: { ...emptyStock(), wood: 3 } },
+            { kind: 'storage', x: x + 5, y: wall.y, z, rotation: 0, charge: 0 }] : [];
+        relocate(save, { x, y: wall.y, z: z + 3 });
+        await writeSave(page, save);
+        await reloadGame(page, layout);
+        await press(page, layout, '#toolHubButton');
+        await press(page, layout, '[data-hub="paint"]');
+        await press(page, layout, '[data-paint="green"]');
+        const key = kind === 'storage' ? 'building:' : 'piece:paint-target';
+        const position = { x, y: wall.y + (kind === 'roof' ? 2.8 : kind === 'floor' ? 0.15 : 0.9), z };
+        let point = await aimPaint(page, key, position);
+        for (const dx of [100, -200, 200, -100]) {
+          if (point) break;
+          await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
+          await page.waitForTimeout(500);
+          point = await aimPaint(page, key, position);
+        }
+        expect(point, `${kind} is visible and targetable`).not.toBeNull();
+        await tapAt(page, layout, point!);
+        const color = async () => {
+          const current = await readSave(page);
+          return kind === 'storage' ? current.buildings[0].paintColor : current.paint?.[0]?.wholeColor;
+        };
+        await expect.poll(color).toBe('#66805a');
+        if (kind === 'storage') {
+          expect((await readSave(page)).buildings[0].contents?.wood).toBe(3);
+          expect((await readSave(page)).buildings[1].paintColor).toBeUndefined();
+        }
+        await page.screenshot({ path: testInfo.outputPath(`painted-${kind}.png`) });
+        await reloadGame(page, layout);
+        expect(await color()).toBe('#66805a');
+        if (kind === 'storage') {
+          await press(page, layout, '#toolHubButton');
+          await press(page, layout, '[data-hub="paint"]');
+          await press(page, layout, '#paintErase');
+          point = await aimPaint(page, key, position);
+          for (const dx of [100, -200, 200, -100]) {
+            if (point) break;
+            await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
+            await page.waitForTimeout(500);
+            point = await aimPaint(page, key, position);
+          }
+          expect(point).not.toBeNull();
+          await tapAt(page, layout, point!);
+          await expect.poll(color).toBeUndefined();
+          await press(page, layout, '#paintUndo');
+          await expect.poll(color).toBe('#66805a');
+          expect((await readSave(page)).buildings[0].contents?.wood).toBe(3);
+        }
+      }
+    } finally { await context.close(); }
+  });
+
   test(`persistent removal, stage saves and collision in ${layout.name}`, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },

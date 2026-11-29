@@ -16,6 +16,24 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('retains physical stones without allowing an occupied hand or duplicate drops', () => {
+    const save = { ...oldSave(), handledStones: { hand: 'right', dropped: [{ id: 'one', x: 2, y: 1, z: 3 }] } };
+    expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
+    expect(isSaveData({ ...save, selectedWeapon: 'saw' })).toBe(false);
+    const withTorch = { ...save, version: 9, appearance: defaultAppearance(), playerName: 'Survivor',
+      npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 1, z: 5 }, structures: [],
+      minerals: emptyMinerals(), mining: {}, ingots: { iron: 0, copper: 0, glass: 0 }, ironPickaxe: false,
+      torch: { crafted: true, equipped: true, lit: false } };
+    expect(isSaveData({ ...withTorch, handledStones: { hand: null, dropped: [] } })).toBe(true);
+    expect(isSaveData({ ...withTorch, handledStones: { hand: 'left', dropped: [] } })).toBe(false);
+    expect(isSaveData({ ...save, handledStones: { hand: null, dropped: [save.handledStones.dropped[0], save.handledStones.dropped[0]] } })).toBe(false);
+  });
+  it('validates a saved building color while accepting old unpainted buildings', () => {
+    const save = oldSave();
+    expect(isSaveData(save)).toBe(true);
+    expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], paintColor: '#557d91' }] })).toBe(true);
+    expect(isSaveData({ ...save, buildings: [{ ...save.buildings[0], paintColor: 'blue' }] })).toBe(false);
+  });
   it('preserves independent storage contents and over-capacity legacy packs without truncation', () => {
     const save = oldSave();
     save.resources.wood = PACK_CAPACITY + 200;

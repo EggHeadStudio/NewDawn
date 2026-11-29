@@ -26,7 +26,7 @@ function offlineShell(): Plugin {
         .filter(name => name.endsWith('.glb'))
         .map(name => `./assets/environment/ground/${name}`);
       const construction = readdirSync(resolve('public/assets/environment/construction'))
-        .filter(name => /^weathered-wood-(color|normal)\.jpg$/.test(name))
+        .filter(name => /^(weathered-wood|station-concrete)-(color|normal)\.jpg$/.test(name))
         .map(name => `./assets/environment/construction/${name}`);
       const core = [
         './', './manifest.webmanifest', './icon-192.png', './icon-512.png',
@@ -35,6 +35,8 @@ function offlineShell(): Plugin {
         './assets/branding/newdawn-logo.png', './assets/environment/sky/moon.jpg',
         './assets/environment/sky/moon-LICENSE.txt',
         './assets/characters/equipment/hiking-backpack.glb',
+        './assets/characters/equipment/denim-color.jpg',
+        './assets/characters/equipment/denim-normal.jpg',
         './assets/animals/sheep.glb',
         './assets/animals/mountain-hare.glb',
         './assets/animals/dairy-cow.glb',

@@ -6,6 +6,33 @@ import { geographicToPlanetPosition, PlanetTangentFrame } from './planet';
 import { resolvePlanetActorMove } from './physics';
 
 describe('construction visibility', () => {
+  it.each([false, true])('colors adjoining %s pitched roofs independently, including faded surfaces', pitched => {
+    const shape = { style: 'gable' as const, axis: 0 as const, heights: [0, 0.9, 0] as [number, number, number] };
+    const roofs: StructuralPiece[] = [0, 2].map((x, i) => ({
+      id: `roof-${i}`, kind: 'roof', x, z: 0, y: 0, level: 0, rotation: 0, open: false,
+      ...(pitched ? { roofShape: shape } : {}),
+    }));
+    const renderer = new ConstructionRenderer();
+    renderer.refresh(roofs, [{ pieceId: 'roof-0', surface: 'floor', color: '#a94f43', strokes: [] }]);
+    const meshes = renderer.group.children.filter((child): child is THREE.InstancedMesh =>
+      child instanceof THREE.InstancedMesh && Boolean(child.instanceColor));
+    const color = new THREE.Color();
+    const colors = meshes.flatMap(mesh => Array.from({ length: mesh.count }, (_, index) => {
+      mesh.getColorAt(index, color);
+      return color.getHexString();
+    }));
+    expect(colors).toContain('a94f43');
+    expect(colors).toContain('704c38');
+    expect(meshes.every(mesh => mesh.instanceColor !== null)).toBe(true);
+    renderer.refresh(roofs, [{ pieceId: 'roof-0', surface: 'floor', color: '#a94f43', strokes: [], wholeColor: null }]);
+    const reset = renderer.group.children.filter((child): child is THREE.InstancedMesh =>
+      child instanceof THREE.InstancedMesh && Boolean(child.instanceColor));
+    for (const mesh of reset) for (let index = 0; index < mesh.count; index++) {
+      mesh.getColorAt(index, color);
+      expect(color.getHexString()).toBe('704c38');
+    }
+  });
+
   it.each([
     { name: 'flat', shape: undefined },
     { name: 'gable east-west', shape: { style: 'gable' as const, axis: 0 as const, heights: [0, 0.9, 0] as [number, number, number] } },

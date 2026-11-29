@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { connectionLayout, roadCosts, roadSlots, type RoadSegment } from './roads';
-import { isSurfacePaint, paintColors } from './paint';
+import { isSurfacePaint, paintColors, surfaceColor } from './paint';
 
 describe('roads and paint', () => {
   it('connects straight, corner and junction road layouts', () => {
@@ -22,5 +22,17 @@ describe('roads and paint', () => {
       pieceId: 'wall-1', surface: 'front', color: 'red',
       strokes: [],
     })).toBe(false);
+  });
+
+  it('preserves legacy strokes while validating whole-object color and restoration', () => {
+    const legacy = { pieceId: 'wall', surface: 'front' as const, color: '#a94f43',
+      strokes: [{ x: 0.5, y: 0.5, color: '#a94f43', size: 0.2 }] };
+    expect(surfaceColor(legacy, '#abcdef')).toBe('#a94f43');
+    expect(surfaceColor({ ...legacy, wholeColor: '#557d91' }, '#abcdef')).toBe('#557d91');
+    expect(surfaceColor({ ...legacy, wholeColor: null }, '#abcdef')).toBe('#abcdef');
+    expect(isSurfacePaint({ ...legacy, wholeColor: null })).toBe(true);
+    expect(isSurfacePaint({ ...legacy, wholeColor: '#557d91' })).toBe(true);
+    expect(isSurfacePaint({ ...legacy, wholeColor: 'blue' })).toBe(false);
+    expect(legacy.strokes).toHaveLength(1);
   });
 });

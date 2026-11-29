@@ -877,6 +877,7 @@ export class World {
           child instanceof THREE.Mesh && child.userData.depositRock);
         if (rock) this.groundAssets.installStone(rock, variation, true);
       }
+
     } else if (object instanceof THREE.InstancedMesh && object.userData.groundCover === kind
       && (kind === 'grass' || kind === 'fern')) {
       this.groundAssets.installCover(object, kind);
@@ -886,6 +887,14 @@ export class World {
         if (placeholder) { object.remove(placeholder); disposeObject(placeholder); }
       }
     }
+  }
+
+  copyGroundStoneVisual() {
+    return this.groundAssets?.copyVisual('stone') ?? null;
+  }
+
+  copyGroundCoverVisual(kind: 'fern' | 'shrub') {
+    return this.groundAssets?.copyVisual(kind) ?? null;
   }
 
   private treeColliders(id: string, x: number, z: number, ground: number, size: number,

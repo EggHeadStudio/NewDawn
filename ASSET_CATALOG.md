@@ -2,11 +2,17 @@
 
 Runtime environment geometry combines locally bundled authored nature assets with original procedural fallbacks. Authored character assets and ground textures are listed below.
 
+## Prompt #7 — station and jeans textures
+
+[Cracked Concrete Wall](https://polyhaven.com/a/cracked_concrete_wall) by Dimitrios Savva (photography and processing), with guidance from Rico Cilliers, is distributed by Poly Haven under [CC0](https://polyhaven.com/license), including commercial use and redistribution. The 1k color and OpenGL normal source JPEGs matched MD5 `46d9751f0dcd35ea8f40962a577b7ece` and `1a3db636c2527165a8902f08dc13a2ee`; both were resized to 512² JPEG for the offline shell. Their bundled SHA-256 values are `dc69d2b597fbce3b336cb6ff9b351267be737208be9c7e8e3599dd3e41624036` and `a7f282927a0e6e5cc19ef4789b648b2e97a18490f2d79bc7557c0b0f0cc99805`. The station remains procedural geometry; this material alone does not establish final art acceptance.
+
+[Denim Fabric](https://polyhaven.com/a/denim_fabric) by Rob Tuytel is distributed under [CC0](https://polyhaven.com/license), including commercial use. Its 1k color and OpenGL normal JPEGs matched MD5 `3835b5e277dd99784bfe68d985da14ae` and `9008fe723671f9cb3e6d0889eab9adb0`. The 512² offline JPEGs are 61,536 and 26,079 bytes, SHA-256 `4447b8b9ee1a6422db2137e907e0a17ed4da83f866440febc164fa1b25cbf0a1` and `bb97cabf76dc30c12a7d2b4f210ae66b24d0e3ee818cca1f782c7c55006b086e`. These shared maps improve jacket-outfit jeans but do not make the underlying rig photorealistic. The station also reuses the already bundled CC0 fern and shrub assets cataloged below; its 13 fern/shrub instances add two batches, excluding shadow passes.
+
 ## Prompt #6 — compatible procedural clothing and station
 
 The work shirt and field jacket reuse the locally bundled Quaternius CC0 humanoid rig, arms, trousers, boots and animations listed below. `src/modern-character.ts` generates a new weighted torso, pockets, trim, hair/headwear details and a shared 64×64 procedural cloth texture; no new downloaded character model or paid asset is used. Individual generated meshes/materials are disposed with their avatar. The outfits remain stylized and do not establish physical-device or final art acceptance.
 
-The service station, its weathered material and vegetation details, the construction/removal stage geometry, and the rover's springs, dampers and mounts are original procedural assets; repository licensing applies. The material-batched station has at most 13 meshes and the suspension uses four instances of one shared assembly. They require no network asset.
+The original procedural station geometry, construction/removal stages and rover springs, dampers and mounts remain in use; repository licensing applies. The station now also uses the offline photographic maps and existing foliage described above. The suspension uses four instances of one shared assembly.
 
 ## Prompt #5 — original procedural snake
 
@@ -208,6 +214,8 @@ These Poly Haven models and their original 1k texture dependencies were checked 
 | [Grass Medium 02](https://polyhaven.com/a/grass_medium_02), `grass_medium_02_a` | Rico Cilliers | `public/assets/environment/ground/grass.glb` | 819,384 bytes | 95 per clump |
 | [Fern 02](https://polyhaven.com/a/fern_02), `fern_02_a` | Rob Tuytel (scanning), Rico Cilliers (model) | `public/assets/environment/ground/fern.glb` | 1,269,108 bytes | 162 per clump |
 | [Shrub 03](https://polyhaven.com/a/shrub_03) | Rico Cilliers | `public/assets/environment/ground/shrub.glb` | 1,758,900 bytes | optimized foliage |
+
+Prompt #7 also copies one existing Rock Moss mesh and material for the hand and dropped-stone visual, normalized to hand size; its independent texture objects survive streamed-world disposal. The original ground-asset attribution and CC0 license above still apply. An original faceted mesh is only a loading fallback.
 
 `scripts/optimize-nature.mjs` reads a downloaded glTF and its neighboring buffer/textures, selects an optional named node, welds and simplifies geometry, and writes GLB. The foliage-specific path samples disconnected tree leaf/needle clusters, enlarges retained clusters, simplifies each, and preserves larger conifer twigs; plant conversion retains each disconnected component. Grass and fern conversion merges the source 1k alpha PNG into base color and uses alpha masking. Source glTF/texture dependencies and alpha PNGs are available from the source API. With the source asset directories under `$trees` and `$ground`, reproduce the current assets with:
 

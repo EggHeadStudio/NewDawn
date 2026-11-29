@@ -115,6 +115,41 @@ test('loads locally bundled house materials after an offline production reload',
       return images;
     });
     expect(dimensions).toEqual([[512, 512], [512, 512]]);
+    const stationTextures: Array<{ name: string; status: number; fromWorker: boolean }> = [];
+    production.on('response', response => {
+      const name = new URL(response.url()).pathname.split('/').pop() ?? '';
+      if (/^station-concrete-(color|normal)\.jpg$/.test(name)) {
+        stationTextures.push({ name, status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+    });
+    const stationDimensions = await production.evaluate(async () => Promise.all(['color', 'normal'].map(async name => {
+      const response = await fetch(`assets/environment/construction/station-concrete-${name}.jpg`);
+      if (!response.ok) throw new Error(`Offline station texture failed: ${response.status}`);
+      const image = await createImageBitmap(await response.blob());
+      const size = [image.width, image.height];
+      image.close();
+      return size;
+    })));
+    expect(stationDimensions).toEqual([[512, 512], [512, 512]]);
+    expect(stationTextures).toHaveLength(2);
+    expect(stationTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
+    const denimTextures: Array<{ status: number; fromWorker: boolean }> = [];
+    production.on('response', response => {
+      if (/\/denim-(color|normal)\.jpg$/.test(new URL(response.url()).pathname)) {
+        denimTextures.push({ status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+    });
+    const denimDimensions = await production.evaluate(async () => Promise.all(['color', 'normal'].map(async name => {
+      const response = await fetch(`assets/characters/equipment/denim-${name}.jpg`);
+      if (!response.ok) throw new Error(`Offline denim texture failed: ${response.status}`);
+      const image = await createImageBitmap(await response.blob());
+      const size = [image.width, image.height];
+      image.close();
+      return size;
+    })));
+    expect(denimDimensions).toEqual([[512, 512], [512, 512]]);
+    expect(denimTextures).toHaveLength(2);
+    expect(denimTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
     expect((await readSave(production)).structures).toEqual(saved.structures);
     await production.screenshot({ path: testInfo.outputPath('offline-floor.png') });
     expect(errors).toEqual([]);

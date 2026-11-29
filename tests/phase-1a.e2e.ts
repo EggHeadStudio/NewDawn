@@ -146,9 +146,12 @@ test('Taru appears in gameplay and retains the saved survivor state', async ({ p
   await page.reload();
   await page.locator('#continueGame').click();
   await expect.poll(async () => (await state(page)).npcVisual.bunBone, { timeout: 30000 }).toBe('Head');
-  const restoredNpc = (await state(page)).npcVisual;
-  await walkTo(page, { x: restoredNpc.x + 1, z: restoredNpc.z });
-  await page.keyboard.press('e');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const restoredNpc = (await state(page)).npcVisual;
+    await walkTo(page, { x: restoredNpc.x + 0.4, z: restoredNpc.z });
+    await page.keyboard.press('e');
+    if (await page.locator('#npcPanel').isVisible()) break;
+  }
   await expect(page.locator('#npcPanel')).toBeVisible();
   await expect(page.locator('#npcRecruit')).toBeDisabled();
 });

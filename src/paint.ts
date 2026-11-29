@@ -13,6 +13,11 @@ export interface SurfacePaint {
   surface: 'front' | 'floor';
   color: string;
   strokes: PaintStroke[];
+  wholeColor?: string | null;
+}
+
+export function surfaceColor(paint: SurfacePaint | undefined, fallback: string) {
+  return paint?.wholeColor === null ? fallback : paint?.wholeColor ?? paint?.color ?? fallback;
 }
 
 export const paintColors: Record<PaintPreset, { color: string; label: string }> = {
@@ -32,6 +37,8 @@ export function isSurfacePaint(value: unknown): value is SurfacePaint {
     && (paint.surface === 'front' || paint.surface === 'floor')
     && typeof paint.color === 'string'
     && /^#[0-9a-f]{6}$/i.test(paint.color)
+    && (paint.wholeColor === undefined || paint.wholeColor === null
+      || (typeof paint.wholeColor === 'string' && /^#[0-9a-f]{6}$/i.test(paint.wholeColor)))
     && Array.isArray(paint.strokes) && paint.strokes.length <= 500
     && paint.strokes.every(stroke => {
       if (typeof stroke !== 'object' || stroke === null) return false;

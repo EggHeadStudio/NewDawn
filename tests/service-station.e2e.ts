@@ -6,6 +6,7 @@ import { walkTo } from './timber-helpers';
 
 type State = { player: { x: number; z: number }; needs: { hunger: number; thirst: number };
   npcVisual: { x: number; z: number };
+  stationGrowth: string[];
   serviceStation: NonNullable<SaveData['serviceStation']> | null };
 
 async function state(page: Page): Promise<State> {
@@ -75,6 +76,7 @@ for (const layout of [
     await press('#continueGame');
     await expect(page.locator('#pauseButton')).toBeVisible();
     await walkTo(page, { x: initial.x, z: initial.z + 0.9 }, layout.touch);
+    await expect.poll(async () => (await state(page)).stationGrowth, { timeout: 30000 }).toEqual(['fern', 'shrub']);
     await expect.poll(async () => (await state(page)).serviceStation?.discovered).toBe(true);
     expect((await state(page)).player.z - initial.z).toBeLessThan(2.35);
     await page.screenshot({ path: testInfo.outputPath('station-gameplay.png') });
@@ -135,6 +137,20 @@ for (const layout of [
     await context.close();
   });
 }
+
+test('a new world can reach the station entrance from spawn without relocation', async ({ page }, testInfo) => {
+  test.setTimeout(180000);
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await expect.poll(async () => (await state(page)).serviceStation).not.toBeNull();
+  const station = (await state(page)).serviceStation!;
+  await walkTo(page, { x: station.x, z: station.z + 4 });
+  await walkTo(page, { x: station.x, z: station.z + 1 });
+  await expect.poll(async () => (await state(page)).serviceStation?.discovered).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('station-from-spawn.png') });
+  await page.keyboard.press('e');
+  await expect(page.locator('#stationPanel')).toBeVisible();
+});
 
 test('legacy overflow is preserved and the station avoids a saved building', async ({ page }) => {
   await page.goto('./');

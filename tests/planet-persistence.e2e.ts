@@ -8,7 +8,8 @@ type PlayerSnapshot = {
   player: { x: number; y: number; z: number };
   cameraAngle: number;
   roads: Array<{ id: string; x: number; z: number; modelX: number; modelZ: number }>;
-  paintMarkers: Array<{ pieceId: string; x: number; z: number }>;
+  paint: Array<{ pieceId: string; surface: string; color: string;
+    strokes: Array<{ x: number; y: number; color: string; size: number }> }>;
   powerLines: Array<{ x: number; y: number; z: number;
     first: { x: number; y: number; z: number }; second: { x: number; y: number; z: number } }>;
   lighting: {
@@ -114,10 +115,8 @@ test('roads and painted structures across the longitude seam survive travel and 
     expect(road.modelZ).toBe(road.z);
     expect(planetDistanceMeters(road, expected.roads[index])).toBeLessThan(0.01);
   }
-  expect(before.paintMarkers).toHaveLength(1);
-  expect(before.paintMarkers[0].pieceId).toBe(expected.wall.id);
-  expect(before.paintMarkers[0].x).toBe(expected.wall.x - expected.width);
-  expect(before.paintMarkers[0].z).toBeCloseTo(expected.wall.z + 0.09, 6);
+  expect(before.paint).toEqual([{ pieceId: expected.wall.id, surface: 'front', color: '#a94f43',
+    strokes: [{ x: 0.5, y: 0.5, color: '#a94f43', size: 0.3 }] }]);
   const review = join(process.cwd(), 'art-review', 'batch-005c');
   await mkdir(review, { recursive: true });
   await page.waitForTimeout(1000);
@@ -149,7 +148,7 @@ test('roads and painted structures across the longitude seam survive travel and 
   await page.reload();
   await page.locator('#continueGame').click();
   await expect.poll(async () => (await snapshot()).roads).toEqual(before.roads);
-  expect((await snapshot()).paintMarkers).toEqual(before.paintMarkers);
+  expect((await snapshot()).paint).toEqual(before.paint);
   await page.locator('#toolHubButton').tap();
   await page.locator('[data-hub="road"]').tap();
   for (const point of [{ x: 25, y: 380 }, { x: 25, y: 480 }, { x: 25, y: 570 }]) {

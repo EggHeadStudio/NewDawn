@@ -24,3 +24,10 @@ it('translates the desktop removal-mode control hint', () => {
   expect(translate('Right-drag camera · WASD move · E Service station · Space gather · B build', 'fi'))
     .toContain('E huoltopiste');
 });
+
+it('translates physical stone controls and hand-specific feedback', () => {
+  expect(translate('Pick up nearby stone', 'fi')).toBe('Poimi lähellä oleva kivi');
+  expect(translate('Stone in left hand · G swap · H pack · J drop', 'fi'))
+    .toBe('Kivi vasemmassa kädessä · G vaihda · H reppuun · J pudota');
+  expect(translate('Left hand holds the torch', 'fi')).toBe('Vasemmassa kädessä on soihtu');
+});

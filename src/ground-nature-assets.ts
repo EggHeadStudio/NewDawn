@@ -85,6 +85,20 @@ export class GroundNatureAssets {
     return true;
   }
 
+  copyVisual(kind: GroundAssetKind) {
+    const geometry = this.geometries.get(kind)?.[0];
+    const source = this.materials.get(kind);
+    if (!geometry || !source) return null;
+    const material = source.clone();
+    for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const) {
+      if (source[key]) {
+        material[key] = source[key]!.clone();
+        material[key]!.needsUpdate = true;
+      }
+    }
+    return { geometry: geometry.clone(), material };
+  }
+
   installCover(mesh: THREE.InstancedMesh, kind: 'grass' | 'fern') {
     const geometry = this.geometries.get(kind)?.[0];
     const source = this.materials.get(kind);

@@ -13,6 +13,21 @@ const jacketColors = { ember: '#765347', sage: '#596c58', azure: '#4c6873' } as 
 const workColors = { ember: '#ad8d70', sage: '#828b6c', azure: '#71878a' } as const;
 
 let clothTexture: THREE.DataTexture | undefined;
+let denimTextures: { color: THREE.Texture; normal: THREE.Texture } | undefined;
+
+function denim() {
+  if (denimTextures || typeof document === 'undefined') return denimTextures;
+  const loader = new THREE.TextureLoader();
+  const load = (name: string) => {
+    const path = `${import.meta.env.BASE_URL}assets/characters/equipment/denim-${name}.jpg`;
+    return loader.load(path, undefined, undefined, error => console.error(`Failed to load denim texture ${path}`, error));
+  };
+  const color = load('color');
+  color.colorSpace = THREE.SRGBColorSpace;
+  denimTextures = { color, normal: load('normal') };
+  return denimTextures;
+}
+
 function cloth() {
   if (clothTexture) return clothTexture;
   const size = 64;
@@ -129,6 +144,13 @@ export function dressModernCharacter(model: THREE.Object3D, appearance: Characte
   const jacket = appearance.clothing === 'jacket';
   const top = surface(owned, jacket ? jacketColors[appearance.outfit] : workColors[appearance.outfit], true);
   const trousers = surface(owned, jacket ? '#435d69' : '#595647', true);
+  const jeans = jacket ? denim() : undefined;
+  if (jeans) {
+    trousers.color.set('#c8c8c8');
+    trousers.map = jeans.color;
+    trousers.normalMap = jeans.normal;
+    trousers.normalScale.set(0.5, 0.5);
+  }
   const boots = surface(owned, jacket ? '#393632' : '#493e31');
   const skin = surface(owned, skinColors[appearance.skin]);
   model.traverse(object => {

@@ -56,7 +56,13 @@ for (const layout of [
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
     const errors: string[] = [];
+    const denimResponses: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
+    page.on('response', response => {
+      if (response.url().includes('/assets/characters/equipment/denim-') && response.ok()) {
+        denimResponses.push(new URL(response.url()).pathname.split('/').pop()!);
+      }
+    });
     try {
       await page.goto('./');
       await page.locator('#customizeCharacter').click();
@@ -72,6 +78,9 @@ for (const layout of [
       await page.locator('#appearance-outfit').selectOption('azure');
       await page.locator('#appearance-height').selectOption('tall');
       await page.waitForTimeout(2500);
+      if (layout.clothing === 'jacket') {
+        await expect.poll(() => [...new Set(denimResponses)].sort()).toEqual(['denim-color.jpg', 'denim-normal.jpg']);
+      }
       await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('preview.png') });
       await page.locator('#finishCharacter').click();
       await page.locator('#newGame').click();

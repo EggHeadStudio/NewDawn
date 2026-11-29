@@ -18,6 +18,7 @@ import { isTreeHarvestRecord, type TreeHarvestRecord } from './tree-harvest';
 import { isResourceStock, type ResourceStock } from './storage';
 import { isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
+import { isHandledStones, type HandledStones } from './handled-stones';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -30,7 +31,7 @@ export interface SaveData {
   player: { x: number; z: number; y?: number };
   npc: { x: number; z: number };
   resources: Inventory;
-  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock }>;
+  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string }>;
   torch?: TorchState;
   structures?: StructuralPiece[];
   autoRoof?: boolean;
@@ -42,6 +43,7 @@ export interface SaveData {
   paint?: SurfacePaint[];
   atlas?: AtlasState;
   stones?: number;
+  handledStones?: HandledStones;
   selectedWeapon?: HandTool;
   axeRequiresCrafting?: true;
   backpackEquipped?: boolean;
@@ -120,6 +122,7 @@ export function isSaveData(value: unknown): value is SaveData {
   if (!value.buildings.every(b => isObject(b) && typeof b.kind === 'string'
     && Object.hasOwn(buildingCosts, b.kind) && isPosition(b, coordinateLimit) && isNumber(b.y) && isNumber(b.rotation)
     && (b.charge === undefined || (isNumber(b.charge) && b.charge >= 0 && b.charge <= 20))
+    && (b.paintColor === undefined || (typeof b.paintColor === 'string' && /^#[0-9a-f]{6}$/i.test(b.paintColor)))
     && (b.contents === undefined || (b.kind === 'storage' && isResourceStock(b.contents)))
     && (version >= 8 || b.kind !== 'smelter')
     && (b.kind !== 'torchpost' || (version >= 9 && typeof b.id === 'string' && b.id.length > 0 && b.id.length <= 128 && typeof b.lit === 'boolean'))
@@ -197,6 +200,10 @@ export function isSaveData(value: unknown): value is SaveData {
     if (value.version >= 11 && !isAtlasState(value.atlas)) return false;
   }
   if (value.stones !== undefined && (!isNumber(value.stones) || !Number.isInteger(value.stones) || value.stones < 0 || value.stones > 100000)) return false;
+  if (value.handledStones !== undefined && !isHandledStones(value.handledStones)) return false;
+  if (isHandledStones(value.handledStones)
+    && ((value.handledStones.hand === 'right' && value.selectedWeapon !== undefined && value.selectedWeapon !== 'fists')
+      || (value.handledStones.hand === 'left' && isTorchState(value.torch) && value.torch.equipped))) return false;
   if (value.selectedWeapon !== undefined && !['fists', 'stick', 'axe', 'stones', ...(version >= 13 ? ['saw', 'pickaxe'] : [])].includes(String(value.selectedWeapon))) return false;
   if (value.backpackEquipped !== undefined && typeof value.backpackEquipped !== 'boolean') return false;
   if (value.onboarding !== undefined && !isOnboardingState(value.onboarding)) return false;

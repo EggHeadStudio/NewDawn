@@ -135,6 +135,24 @@ const text: Record<string, string> = {
   Battery: 'Akku', 'Cable post': 'Kaapelipylväs', Smelter: 'Sulatto',
   'Wooden Torch Post': 'Puinen soihtupylväs', 'Dirt road': 'Maantie',
   'Gravel road': 'Soratie', 'Stone road': 'Kivitie',
+  'Pick stone': 'Poimi kivi', 'Swap hand': 'Vaihda kättä', 'Hand / Pack': 'Käsi / Reppu', 'Drop stone': 'Pudota kivi',
+  'Pick up nearby stone': 'Poimi lähellä oleva kivi', 'Switch stone hand': 'Vaihda kiven käsi',
+  'Move stone between hand and pack': 'Siirrä kivi käden ja repun välillä', 'Drop held stone': 'Pudota kädessä oleva kivi',
+  'Stone within reach · F pick up · H take from Pack': 'Kivi ulottuvilla · F poimi · H ota repusta',
+  'No stone within reach · H take from Pack': 'Ei kiveä ulottuvilla · H ota repusta',
+  'Move or put away the stone before equipping a tool': 'Siirrä tai pane kivi pois ennen työkalun varustamista',
+  'Move or put away the stone before crafting a tool': 'Siirrä tai pane kivi pois ennen työkalun valmistamista',
+  'Move or put away the stone before building': 'Siirrä tai pane kivi pois ennen rakentamista',
+  'Move or put away the stone before equipping the torch': 'Siirrä tai pane kivi pois ennen soihdun varustamista',
+  'Move or put away the stone before throwing': 'Siirrä tai pane kivi pois ennen heittämistä',
+  'Put away or drop the held stone first': 'Pane kädessä oleva kivi pois tai pudota se ensin',
+  'Both hands are occupied; put away a tool or torch': 'Molemmat kädet ovat täynnä; pane työkalu tai soihtu pois',
+  'Move closer to a stone': 'Siirry lähemmäs kiveä',
+  'The stone is no longer available': 'Kivi ei ole enää saatavilla', 'Pick up a stone first': 'Poimi ensin kivi',
+  'Left hand holds the torch': 'Vasemmassa kädessä on soihtu', 'Right hand holds a tool': 'Oikeassa kädessä on työkalu',
+  'Stone placed in Pack': 'Kivi pantu reppuun', 'No stone in Pack': 'Repussa ei ole kiveä',
+  'Too many dropped stones; pick some up first': 'Pudotettuja kiviä on liikaa; poimi niitä ensin',
+  'Stone dropped': 'Kivi pudotettu',
 };
 const fragments: Record<string, string> = {
   'Game version:': 'Peliversio:', 'Moon texture:': 'Kuun tekstuuri:', 'Squirrel model:': 'Oravan malli:',
@@ -166,6 +184,14 @@ export function translate(message: string, language: Language): string {
   const needs = /^Fullness (\d+)% · Hydration (\d+)%$/.exec(value);
   if (needs) return message.replace(value, `Kylläisyys ${needs[1]} % · Nesteytys ${needs[2]} %`);
   if (value.includes('E Service station')) return message.replace('E Service station', 'E huoltopiste');
+  const hand = (side: string) => side === 'left' ? 'vasemmassa' : 'oikeassa';
+  const held = /^Stone in (left|right) hand · G swap · H pack · J drop$/.exec(value);
+  if (held) return message.replace(value, `Kivi ${hand(held[1])} kädessä · G vaihda · H reppuun · J pudota`);
+  const moved = /^Stone (picked up in|moved to|taken from Pack into) (left|right) hand$/.exec(value);
+  if (moved) {
+    const action = moved[1] === 'picked up in' ? 'Kivi poimittu' : moved[1] === 'moved to' ? 'Kivi siirretty' : 'Kivi otettu repusta';
+    return message.replace(value, `${action} ${hand(moved[2])} kädessä`);
+  }
   const station = /^(Water point repaired|Repair part carried · bring 4 wood and 2 stone|Find the repair part · bring 4 wood and 2 stone)\. Food (\d+) · Water supply (\d+) · Pump water (\d+)$/.exec(value);
   if (station) {
     const state = station[1] === 'Water point repaired' ? 'Vesipiste korjattu'

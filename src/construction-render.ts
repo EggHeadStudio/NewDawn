@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FLOOR_HEIGHT, type PieceKind, type StructuralPiece } from './construction';
 import { ShelterIndex } from './shelter';
 import { occludingPieces, type OcclusionBatch } from './construction-occlusion';
-import type { SurfacePaint } from './paint';
+import { surfaceColor, type SurfacePaint } from './paint';
 import { CHUNK_SIZE, planetPositionToGeographic, PlanetTangentFrame } from './planet';
 import { geographicDistanceMeters, transportBearing } from './geography';
 
@@ -51,9 +51,7 @@ export function createRemovedPieceVisual(piece: StructuralPiece, paintColor?: st
     for (const [index, part] of parts[piece.kind].entries()) {
       const mesh = visual.children[index] as THREE.Mesh;
       const material = mesh.material as THREE.MeshStandardMaterial;
-      // The current finished roof renderer uses its shared roof material;
-      // other painted pieces use their selected color for each visible part.
-      if (paintColor && piece.kind !== 'roof') material.color.set(paintColor);
+      if (paintColor) material.color.set(paintColor);
       if (part.opacity !== undefined) {
         material.transparent = true;
         material.opacity = part.opacity;
@@ -70,7 +68,7 @@ export function createRemovedPieceVisual(piece: StructuralPiece, paintColor?: st
   }
   const visual = new THREE.Group();
   const mesh = new THREE.Mesh(pitchedGeometry(piece, [true, true, true, true]),
-    new THREE.MeshStandardMaterial({ color: '#704c38', roughness: 0.88 }));
+    new THREE.MeshStandardMaterial({ color: paintColor ?? '#704c38', roughness: 0.88 }));
   mesh.position.y = FLOOR_HEIGHT;
   visual.add(mesh);
   return visual;
@@ -171,8 +169,8 @@ export class ConstructionRenderer {
   private occlusionOpacity = new Map<string, number>();
   private occludedPieces = new Set<string>();
   private occlusionTimer = 0;
-  private readonly roofMaterial = new THREE.MeshStandardMaterial({ color: '#704c38', roughness: 0.88 });
-  private readonly fadedRoofMaterial = new THREE.MeshStandardMaterial({ color: '#704c38', roughness: 0.88, transparent: true, depthWrite: false });
+  private readonly roofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88 });
+  private readonly fadedRoofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, transparent: true, depthWrite: false });
   private readonly materials = new Map<string, THREE.MeshStandardMaterial>();
   private meshes: THREE.InstancedMesh[] = [];
   private doors: Array<{ piece: StructuralPiece; mesh: THREE.InstancedMesh; index: number }> = [];
@@ -287,7 +285,7 @@ export class ConstructionRenderer {
         const paintedGroups = new Map<string, { color: string; x: number; z: number; pieces: StructuralPiece[] }>();
         for (const piece of selected) {
           const paint = paints.find(item => item.pieceId === piece.id);
-          const color = paint?.color ?? part.color;
+          const color = surfaceColor(paint, part.color);
           const x = Math.floor(piece.x / CHUNK_SIZE) * CHUNK_SIZE;
           const z = Math.floor(piece.z / CHUNK_SIZE) * CHUNK_SIZE;
           const key = `${color}:${x}:${z}`;
@@ -334,8 +332,10 @@ export class ConstructionRenderer {
             this.doors.push({ piece, mesh, index });
           }
           this.setMatrix(mesh, index, piece, part, this.angles.get(piece.id) ?? 0);
+          if (kind === 'roof') mesh.setColorAt(index, new THREE.Color(group.color));
         });
         mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         this.group.add(mesh);
         this.meshes.push(mesh);
         this.rayPieces.set(mesh, group.pieces);
@@ -407,8 +407,10 @@ export class ConstructionRenderer {
         this.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.rotationInFrame({ ...piece, rotation: 0 }));
         this.matrix.compose(this.position, this.quaternion, new THREE.Vector3(1, 1, 1));
         mesh.setMatrixAt(index, this.matrix);
+        mesh.setColorAt(index, new THREE.Color(surfaceColor(paints.find(paint => paint.pieceId === piece.id), '#704c38')));
       });
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.receiveShadow = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
@@ -425,6 +427,7 @@ export class ConstructionRenderer {
     faded.scale.copy(mesh.scale);
     faded.instanceMatrix.copy(mesh.instanceMatrix);
     faded.instanceMatrix.needsUpdate = true;
+    faded.instanceColor = mesh.instanceColor;
     faded.receiveShadow = true;
     const opacity = mesh.geometry.getAttribute('instanceOpacity');
     mesh.visible = pieces.some((_, index) => opacity.getX(index) >= opaqueThreshold);

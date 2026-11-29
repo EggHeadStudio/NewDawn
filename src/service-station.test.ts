@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { createServiceStation, findServiceSite, isServiceStation, repairStation, takeStationPart, takeStationSupply } from './service-station';
-import { createServiceStationModel, disposeServiceStationModel, serviceStationWall } from './service-station-render';
+import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
 import { safeSpawn, World } from './world';
 
 describe('service station', () => {
@@ -56,6 +57,44 @@ describe('service station', () => {
     expect(findServiceSite(1847, { x: 0, z: 0 }, () => -1, () => false)).toBeUndefined();
   });
 
+  it('searches farther when the nearer area is occupied without exceeding save bounds', () => {
+    const spawn = { x: 0, z: 0 };
+    const blocked = (x: number, z: number) => Math.hypot(x, z) < 67;
+    expect(findServiceSite(1847, spawn, () => 2, blocked, 66)).toBeUndefined();
+    const site = findServiceSite(1847, spawn, () => 2, blocked, 84);
+    expect(site).toBeDefined();
+    expect(Math.hypot(site!.x, site!.z)).toBeGreaterThanOrEqual(67);
+    expect(isServiceStation(createServiceStation(site!))).toBe(true);
+    expect(findServiceSite(1847, spawn, () => 2, blocked, 84)).toEqual(site);
+  });
+
+  it('rejects dry sites isolated from spawn by water or a cliff', () => {
+    const spawn = { x: 0, z: 0 };
+    const blocked = (x: number, z: number) => Math.hypot(x, z) < 18;
+    for (const barrier of [-1, 10]) {
+      const terrain = (x: number, z: number) => {
+        const radius = Math.hypot(x, z);
+        return radius >= 8 && radius <= 14 ? barrier : 2;
+      };
+      expect(findServiceSite(1847, spawn, terrain, blocked, 44)).toBeUndefined();
+    }
+  });
+
+  it('rejects water between the original footprint sample points', () => {
+    const terrain = (x: number) => {
+      const fraction = Math.abs(x - Math.round(x));
+      return fraction > 0.19 && fraction < 0.21 ? -1 : 2;
+    };
+    expect(findServiceSite(1847, { x: 0, z: 0 }, terrain, () => false, 44)).toBeUndefined();
+  });
+
+  it('rejects terrain routes enclosed by saved obstacles', () => {
+    const blockedSite = (x: number, z: number) => Math.hypot(x, z) < 18;
+    const enclosed = (x: number, z: number) => Math.max(Math.abs(x), Math.abs(z)) >= 8
+      && Math.max(Math.abs(x), Math.abs(z)) <= 10;
+    expect(findServiceSite(1847, { x: 0, z: 0 }, () => 2, blockedSite, 44, enclosed)).toBeUndefined();
+  });
+
   it('conserves a unique part and finite supplies through full-pack attempts and repair', () => {
     const station = createServiceStation({ x: 12, z: 10 });
     const stock = { wood: 4, stone: 2, food: 0, water: 0 };
@@ -92,6 +131,27 @@ describe('service station', () => {
     const model = createServiceStationModel();
     expect(model.children.length).toBeLessThanOrEqual(13);
     expect(model.userData.stationWalls.front).toHaveLength(2);
+    disposeServiceStationModel(model);
+  });
+
+  it('grounds local foliage around the building without obstructing its doorway', () => {
+    const model = createServiceStationModel();
+    const terrain = (x: number, z: number) => 0.1 * x + 0.05 * z;
+    for (const kind of ['fern', 'shrub'] as const) {
+      installStationGrowth(model, kind, {
+        geometry: new THREE.PlaneGeometry(0.5, 0.5),
+        material: new THREE.MeshStandardMaterial(),
+      }, terrain);
+      const mesh = model.getObjectByName(`station-${kind}`) as THREE.InstancedMesh;
+      const matrix = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix);
+        position.setFromMatrixPosition(matrix);
+        expect(position.y).toBeCloseTo(terrain(position.x, position.z));
+        expect(position.z < 1.5 || Math.abs(position.x) > 1.5).toBe(true);
+      }
+    }
     disposeServiceStationModel(model);
   });
 });

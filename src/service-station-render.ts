@@ -31,12 +31,29 @@ export function createServiceStationModel() {
   const frame = new THREE.MeshStandardMaterial({ color: '#494f47', roughness: 0.95 });
   const rust = new THREE.MeshStandardMaterial({ color: '#805f4d', roughness: 0.93, metalness: 0.18 });
   const metal = new THREE.MeshStandardMaterial({ color: '#82928a', roughness: 0.8, metalness: 0.25 });
-  const leaf = new THREE.MeshStandardMaterial({ color: '#536f43', roughness: 1 });
+  const leaf = new THREE.MeshStandardMaterial({ color: '#536f43', roughness: 1, side: THREE.DoubleSide });
   const paper = new THREE.MeshStandardMaterial({ color: '#c9bea0', roughness: 1 });
   const materials = [wall, frame, rust, metal, leaf, paper];
   const frontWall = wall.clone(), frontFrame = frame.clone(), backWall = wall.clone();
   const leftWall = wall.clone(), leftFrame = frame.clone(), rightWall = wall.clone(), rightFrame = frame.clone();
   materials.push(frontWall, frontFrame, backWall, leftWall, leftFrame, rightWall, rightFrame);
+  const wallMaterials = [wall, frontWall, backWall, leftWall, rightWall];
+  const stationTextures: THREE.Texture[] = [plaster];
+  if (typeof document !== 'undefined') {
+    for (const [name, property] of [['color', 'map'], ['normal', 'normalMap']] as const) {
+      const path = `${import.meta.env.BASE_URL}assets/environment/construction/station-concrete-${name}.jpg`;
+      new THREE.TextureLoader().load(path, texture => {
+        if (root.userData.stationDisposed) { texture.dispose(); return; }
+        if (property === 'map') texture.colorSpace = THREE.SRGBColorSpace;
+        stationTextures.push(texture);
+        for (const material of wallMaterials) {
+          material[property] = texture;
+          if (property === 'normalMap') material.normalScale.set(0.55, 0.55);
+          material.needsUpdate = true;
+        }
+      }, undefined, error => console.error(`Failed to load station texture ${path}`, error));
+    }
+  }
   const box = (width: number, height: number, depth: number, x: number, y: number, z: number,
     material: THREE.Material) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
@@ -74,13 +91,19 @@ export function createServiceStationModel() {
   box(0.58, 0.08, 0.08, 1.3, 1.31, -1.95, rust);
   box(0.55, 0.4, 0.45, -1.4, 0.22, 0.1, rust);
   box(0.22, 0.04, 0.46, -1.4, 0.44, 0.1, metal);
+  const leafShape = new THREE.Shape();
+  leafShape.moveTo(0, -0.13);
+  leafShape.quadraticCurveTo(0.09, -0.04, 0, 0.13);
+  leafShape.quadraticCurveTo(-0.09, -0.04, 0, -0.13);
   for (let index = 0; index < 7; index++) {
-    const vine = box(0.045, 1.2 + (index % 3) * 0.25, 0.045, -2.1 + index * 0.6, 1.5, -2.24, leaf);
+    const vine = box(0.025, 1.2 + (index % 3) * 0.25, 0.025, -2.1 + index * 0.6, 1.5, -2.24, leaf);
     vine.rotation.z = (index % 2 ? 1 : -1) * 0.16;
     for (let branch = 0; branch < 3; branch++) {
-      const foliage = box(0.22, 0.1, 0.04, vine.position.x + (branch % 2 ? -0.11 : 0.11),
-        0.9 + branch * 0.4, -2.18, leaf);
-      foliage.rotation.z = branch % 2 ? 0.45 : -0.45;
+      const foliage = new THREE.Mesh(new THREE.ShapeGeometry(leafShape, 4), leaf);
+      foliage.position.set(vine.position.x + (branch % 2 ? -0.09 : 0.09), 0.9 + branch * 0.4, -2.18);
+      foliage.rotation.z = branch % 2 ? 0.65 : -0.65;
+      foliage.castShadow = true;
+      root.add(foliage);
     }
   }
   const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -102,14 +125,43 @@ export function createServiceStationModel() {
     root.add(mesh);
   }
   root.userData.stationMaterials = materials;
-  root.userData.stationTextures = [plaster];
+  root.userData.stationTextures = stationTextures;
   root.userData.stationWalls = {
     front: [frontWall, frontFrame], back: [backWall], left: [leftWall, leftFrame], right: [rightWall, rightFrame],
   };
   return root;
 }
 
+export function installStationGrowth(root: THREE.Group, kind: 'fern' | 'shrub',
+  visual: { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial },
+  ground: (x: number, z: number) => number) {
+  const locations = kind === 'fern'
+    ? [[-2.55, -1.9], [-2.5, -0.7], [-2.5, 0.6], [2.55, -1.9], [2.5, -0.7],
+      [2.5, 0.6], [-1.4, -2.55], [0, -2.55], [1.4, -2.55]]
+    : [[-2.55, -2.3], [2.55, -2.25], [-2.5, 1.65], [2.5, 1.65]];
+  const mesh = new THREE.InstancedMesh(visual.geometry, visual.material, locations.length);
+  mesh.name = `station-${kind}`;
+  const transform = new THREE.Object3D();
+  locations.forEach(([x, z], index) => {
+    transform.position.set(x, ground(x, z), z);
+    transform.rotation.y = index * 2.4;
+    const scale = kind === 'fern' ? 0.8 + (index % 3) * 0.12 : 0.72 + (index % 2) * 0.14;
+    transform.scale.setScalar(scale);
+    transform.updateMatrix();
+    mesh.setMatrixAt(index, transform.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  mesh.castShadow = true;
+  root.add(mesh);
+  (root.userData.stationMaterials as THREE.Material[]).push(visual.material);
+  for (const value of Object.values(visual.material)) {
+    if (value instanceof THREE.Texture) (root.userData.stationTextures as THREE.Texture[]).push(value);
+  }
+}
+
 export function disposeServiceStationModel(root: THREE.Group) {
+  root.userData.stationDisposed = true;
   root.traverse(object => {
     if (object instanceof THREE.Mesh) object.geometry.dispose();
   });
