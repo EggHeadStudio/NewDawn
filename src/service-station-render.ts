@@ -100,8 +100,22 @@ export function createServiceStationModel() {
   box(1.05, 0.8, 0.65, -1.35, 0.4, -1.65, frame);
   box(1.1, 0.08, 0.7, -1.35, 0.84, -1.65, rust);
   box(0.38, 0.06, 0.28, -1.35, 0.91, -1.65, paper);
-  box(0.7, 1.1, 0.5, 1.45, 0.55, -1.65, metal);
-  box(0.55, 0.18, 0.35, 1.45, 1.2, -1.65, rust);
+  box(0.7, 0.92, 0.5, 1.45, 0.46, -1.65, metal);
+  box(0.61, 0.68, 0.025, 1.45, 0.46, -1.39, frame);
+  box(0.57, 0.64, 0.025, 1.45, 0.46, -1.37, metal);
+  box(0.08, 0.04, 0.025, 1.65, 0.7, -1.35, rust);
+  box(0.58, 0.025, 0.37, 1.45, 0.94, -1.65, frame);
+  for (const x of [1.12, 1.78]) box(0.04, 0.09, 0.5, x, 0.97, -1.65, metal);
+  for (const z of [-1.88, -1.42]) box(0.62, 0.09, 0.04, 1.45, 0.97, z, metal);
+  const tap = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(1.45, 0.98, -1.84),
+    new THREE.Vector3(1.45, 1.18, -1.84),
+    new THREE.Vector3(1.45, 1.23, -1.77),
+    new THREE.Vector3(1.45, 1.18, -1.69),
+  ]), 12, 0.025, 6, false), rust);
+  tap.castShadow = true;
+  root.add(tap);
+  box(0.16, 0.035, 0.035, 1.45, 1.09, -1.84, rust);
   box(0.08, 1.2, 0.08, 1.05, 0.75, -1.95, rust);
   box(0.58, 0.08, 0.08, 1.3, 1.31, -1.95, rust);
   box(0.55, 0.4, 0.45, -1.4, 0.22, 0.1, rust);
