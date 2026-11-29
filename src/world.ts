@@ -12,6 +12,7 @@ import { GroundNatureAssets, type GroundAssetKind } from './ground-nature-assets
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import type { StructuralPiece } from './construction';
 import { MAX_ACTIVE_TREES, TREE_WORK_REACH, treeYield, type TreeHarvestRecord, type TreeHarvestState } from './tree-harvest';
+import { timberGroundPose } from './timber-ground';
 import {
   collisionObstacleNearQuery, MAX_COLLISION_OBSTACLES, validCollisionQuery,
   type CollisionObstacle, type CollisionQuery, type CollisionQueryResult,
@@ -233,6 +234,7 @@ export class World {
         for (const object of chunk.objects) {
           if (object.userData.resource === 'wood' && object.userData.vegetationFamily === family) {
             this.installTreeVisual(object);
+            this.applyTreeHarvest(object);
           }
         }
         this.colorChunk(chunk);
@@ -329,6 +331,7 @@ export class World {
     this.lastTreeDetailFocus = { ...this.treeFocus };
     for (const chunk of this.chunks.values()) for (const object of chunk.objects) {
       if (object.userData.natureAuthored) {
+        if (this.treeHarvest.get(object.userData.resourceId as string)?.phase === 'fallen') continue;
         const current: TreeDetail = object.userData.natureDetail === 'mid' ? 'mid' : 'near';
         const detail = treeDetail(planetDistanceMeters(this.resourceLocation(object), this.treeFocus), current, this.vegetationQuality);
         if (detail !== current) this.natureAssets.setDetail(object, detail);
@@ -894,18 +897,19 @@ export class World {
       position: point, radius, bottomY: ground - 0.15, topY: ground + height * size };
     if (!state || state.phase === 'standing') return [{ obstacle: standing, x, z, reach: radius }];
     const fullLength = height * 0.65 * size;
-    const length = state.phase === 'logs'
-      ? fullLength * Math.ceil(state.remaining / 3) / Math.ceil(state.total / 3) : fullLength;
+    const pose = timberGroundPose(point, state.direction, fullLength, size * 0.2, (x, z) => this.heightAt(x, z));
+    const fraction = state.phase === 'logs' ? Math.ceil(state.remaining / 3) / Math.ceil(state.total / 3) : 1;
+    const length = fullLength * fraction;
     const endpoint = new PlanetTangentFrame(point).toPlanet({
-      x: Math.cos(state.direction) * length, z: Math.sin(state.direction) * length,
+      x: Math.cos(state.direction) * pose.horizontal * fraction, z: Math.sin(state.direction) * pose.horizontal * fraction,
     });
     const falling = this.fallingTrees.has(id);
     const fallen: CollisionObstacle = { type: 'segment', id: `tree:${id}${falling ? ':falling-trunk' : ''}`,
       a: point, b: endpoint, radius,
-      bottomY: ground - 0.3 * size,
+      bottomY: Math.min(ground, this.heightAt(endpoint.x, endpoint.z)) - 0.3 * size,
       // During the short felling animation use a conservative swept volume,
       // not a persistent rigid body or a trunk that can be walked through.
-      topY: ground + (falling ? height * size : 0.5 * size) };
+      topY: falling ? ground + height * size : pose.y + Math.max(0, pose.axis.y * length) + radius };
     const result: CachedCollisionObstacle[] = [{ obstacle: fallen, x, z, reach: length + radius }];
     if (falling) result.push({ obstacle: standing, x, z, reach: radius });
     return result;
@@ -1077,7 +1081,7 @@ export class World {
     const dx = Math.cos(state.direction);
     const dz = Math.sin(state.direction);
     const along = THREE.MathUtils.clamp(offset.x * dx + offset.z * dz, 0,
-      this.treeTrunkLength(object) * object.scale.x);
+      this.visibleTrunkLength(object, state));
     return Math.hypot(offset.x - dx * along, offset.z - dz * along);
   }
 
@@ -1090,10 +1094,24 @@ export class World {
     const dx = Math.cos(state.direction);
     const dz = Math.sin(state.direction);
     const along = THREE.MathUtils.clamp(offset.x * dx + offset.z * dz, 0,
-      this.treeTrunkLength(tree) * tree.scale.x);
+      this.visibleTrunkLength(tree, state));
     const point = new PlanetTangentFrame(location).toPlanet({ x: dx * along, z: dz * along });
     const nearby = nearestPlanetPosition(point.x, point.z, actor.x, actor.z);
-    return new THREE.Vector3(nearby.x, tree.position.y + (state.phase === 'logs' ? 0 : tree.scale.x * 0.18), nearby.z);
+    let axis = new THREE.Vector3(0, 1, 0).applyQuaternion(tree.quaternion);
+    let y = state.phase === 'fallen' ? tree.position.y + axis.y * along / Math.hypot(axis.x, axis.z) : tree.position.y;
+    const logs = tree.getObjectByName('cut-logs')?.children[0];
+    if (state.phase === 'logs' && logs instanceof THREE.InstancedMesh) {
+      const spacing = Number(tree.userData.groundTrunkLength) / Math.ceil(state.total / 3);
+      const index = Math.min(logs.count - 1, Math.floor(along / spacing));
+      const matrix = new THREE.Matrix4();
+      logs.getMatrixAt(index, matrix);
+      const center = new THREE.Vector3().setFromMatrixPosition(matrix).multiplyScalar(tree.scale.x);
+      axis = new THREE.Vector3(0, 1, 0).transformDirection(matrix);
+      const reflected = planetCoordinates(location.x, location.z).reflected ? -1 : 1;
+      const centerAlong = center.x * dx + center.z * dz * reflected;
+      y = tree.position.y + center.y + axis.y * (along - centerAlong) / Math.hypot(axis.x, axis.z);
+    }
+    return new THREE.Vector3(nearby.x, y, nearby.z);
   }
 
   treeHarvestSnapshot(): TreeHarvestRecord {
@@ -1103,6 +1121,32 @@ export class World {
   treeHarvestState(tree: THREE.Object3D) {
     const state = this.treeHarvest.get(tree.userData.resourceId as string);
     return state ? { ...state } : null;
+  }
+
+  timberContactSamples(tree: THREE.Object3D) {
+    const state = this.treeHarvest.get(tree.userData.resourceId as string);
+    if (!state || state.phase === 'standing') return [];
+    const origin = this.resourceLocation(tree), frame = new PlanetTangentFrame(origin);
+    const reflected = planetCoordinates(origin.x, origin.z).reflected ? -1 : 1;
+    const radius = tree.scale.x * 0.2;
+    const samples: Array<{ x: number; z: number; bottom: number; ground: number }> = [];
+    const sample = (point: THREE.Vector3) => {
+      point.multiply(tree.scale).applyQuaternion(tree.quaternion);
+      const position = frame.toPlanet({ x: point.x, z: point.z * reflected });
+      samples.push({ ...position, bottom: tree.position.y + point.y - radius, ground: this.heightAt(position.x, position.z) });
+    };
+    const logs = tree.getObjectByName('cut-logs')?.children[0];
+    if (state.phase === 'logs' && logs instanceof THREE.InstancedMesh) {
+      const length = Math.max(0.25, this.treeTrunkLength(tree) / Math.ceil(state.total / 3) - 0.07);
+      const matrix = new THREE.Matrix4();
+      for (let i = 0; i < logs.count; i++) {
+        logs.getMatrixAt(i, matrix);
+        for (const t of [-0.5, 0, 0.5]) sample(new THREE.Vector3(0, length * t, 0).applyMatrix4(matrix));
+      }
+    } else {
+      for (let i = 0; i <= 12; i++) sample(new THREE.Vector3(0, this.treeTrunkLength(tree) * i / 12, 0));
+    }
+    return samples;
   }
 
   isTreeFalling(tree: THREE.Object3D) {
@@ -1401,24 +1445,92 @@ export class World {
     return this.treeHeight(tree) * 0.65;
   }
 
+  private visibleTrunkLength(tree: THREE.Object3D, state: TreeHarvestState) {
+    const full = tree.userData.groundTrunkLength ?? this.treeTrunkLength(tree) * tree.scale.x;
+    return state.phase === 'logs' ? full * Math.ceil(state.remaining / 3) / Math.ceil(state.total / 3) : full;
+  }
+
   private applyTreeHarvest(tree: THREE.Object3D) {
     const id = tree.userData.resourceId as string;
     const state = this.treeHarvest.get(id);
     if (!state || state.phase === 'standing') return;
-    if (state.phase === 'logs') this.installLogs(tree, state);
-    const reflected = planetCoordinates(this.resourceLocation(tree).x, this.resourceLocation(tree).z).reflected;
-    const direction = new THREE.Vector3(Math.cos(state.direction), 0,
-      Math.sin(state.direction) * (reflected ? -1 : 1));
+    if (state.phase === 'logs') { this.installLogs(tree, state); return; }
+    if (tree.userData.natureDetail === 'mid') {
+      this.natureAssets?.setDetail(tree, 'near');
+      tree.userData.natureDetail = 'near';
+    }
+    const pose = timberGroundPose(this.resourceLocation(tree), state.direction,
+      this.treeTrunkLength(tree) * tree.scale.x, tree.scale.x * 0.2, (x, z) => this.heightAt(x, z));
     const progress = this.fallingTrees.get(id);
     const fraction = progress === undefined ? 1 : THREE.MathUtils.smoothstep(progress / 1.6, 0, 1);
-    const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(direction.z, 0, -direction.x), fraction * Math.PI / 2);
+    const tilt = new THREE.Quaternion().slerp(pose.quaternion, fraction);
     const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), tree.userData.treeBaseYaw as number);
     tree.quaternion.copy(tilt.multiply(yaw));
+    tree.position.y = THREE.MathUtils.lerp(this.heightAt(this.resourceLocation(tree).x, this.resourceLocation(tree).z), pose.y, fraction);
+    tree.userData.groundTrunkLength = pose.horizontal;
+    if (fraction === 1) this.flexGroundBranches(tree);
+  }
+
+  private flexGroundBranches(tree: THREE.Object3D) {
+    const origin = this.resourceLocation(tree), frame = new PlanetTangentFrame(origin);
+    const reflected = planetCoordinates(origin.x, origin.z).reflected ? -1 : 1;
+    tree.updateWorldMatrix(true, true);
+    const inverseRoot = tree.matrixWorld.clone().invert();
+    const pose = new THREE.Matrix4().compose(new THREE.Vector3(), tree.quaternion, tree.scale);
+    const heights = new Map<string, number>();
+    let bent = 0;
+    tree.traverse(child => {
+      if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh) return;
+      const positions = child.geometry.getAttribute('position');
+      if (!positions) return;
+      const original: Float32Array | undefined = child.userData.timberOriginalPositions;
+      const matrix = pose.clone().multiply(inverseRoot.clone().multiply(child.matrixWorld));
+      const inverse = matrix.clone().invert();
+      const point = new THREE.Vector3();
+      let changed = false;
+      for (let i = 0; i < positions.count; i++) {
+        if (original) point.fromArray(original, i * 3);
+        else point.fromBufferAttribute(positions, i);
+        point.applyMatrix4(matrix);
+        const key = `${Math.round(point.x * 10)},${Math.round(point.z * 10)}`;
+        let floor = heights.get(key);
+        if (floor === undefined) {
+          const p = frame.toPlanet({ x: point.x, z: point.z * reflected });
+          floor = this.heightAt(p.x, p.z) + 0.025 - tree.position.y;
+          heights.set(key, floor);
+        }
+        if (point.y < floor) {
+          if (!changed && !original) {
+            const originalPositions = new Float32Array(positions.count * 3);
+            for (let vertex = 0; vertex < positions.count; vertex++) {
+              originalPositions[vertex * 3] = positions.getX(vertex);
+              originalPositions[vertex * 3 + 1] = positions.getY(vertex);
+              originalPositions[vertex * 3 + 2] = positions.getZ(vertex);
+            }
+            child.userData.timberOriginalPositions = originalPositions;
+            child.geometry = child.geometry.clone();
+            child.userData.natureSharedGeometry = false;
+          }
+          point.y = floor;
+          changed = true;
+          bent++;
+        }
+        if (changed || original) {
+          point.applyMatrix4(inverse);
+          child.geometry.getAttribute('position').setXYZ(i, point.x, point.y, point.z);
+        }
+      }
+      if (changed || original) {
+        child.geometry.getAttribute('position').needsUpdate = true;
+        child.geometry.computeVertexNormals();
+        child.geometry.computeBoundingSphere();
+      }
+    });
+    tree.userData.groundBentVertices = bent;
   }
 
   private installLogs(tree: THREE.Object3D, state: Extract<TreeHarvestState, { phase: 'logs' }>) {
     const visible = Math.ceil(state.remaining / 3);
-    if (tree.userData.harvestLogs === visible) return;
     if (!tree.userData.harvestLogs) {
       let source: THREE.MeshStandardMaterial | undefined;
       tree.traverse(child => {
@@ -1438,11 +1550,6 @@ export class World {
       geometry.addGroup(side.start, side.count, 0);
       geometry.addGroup(top.start, top.count + bottom.count, 1);
       const logs = new THREE.InstancedMesh(geometry, [bark, end], Math.ceil(state.total / 3));
-      const matrix = new THREE.Matrix4();
-      for (let i = 0; i < Math.ceil(state.total / 3); i++) {
-        matrix.makeTranslation(0, length * (i + 0.5), 0);
-        logs.setMatrixAt(i, matrix);
-      }
       logs.castShadow = true;
       logs.receiveShadow = true;
       logs.computeBoundingSphere();
@@ -1458,7 +1565,32 @@ export class World {
       tree.position.y = this.heightAt(this.resourceLocation(tree).x, this.resourceLocation(tree).z) + tree.scale.x * 0.2;
     }
     const logs = tree.getObjectByName('cut-logs')?.children[0];
-    if (logs instanceof THREE.InstancedMesh) logs.count = visible;
+    if (logs instanceof THREE.InstancedMesh) {
+      tree.quaternion.identity();
+      const origin = this.resourceLocation(tree), frame = new PlanetTangentFrame(origin);
+      const radius = tree.scale.x * 0.2;
+      const full = timberGroundPose(origin, state.direction, this.treeTrunkLength(tree) * tree.scale.x,
+        radius, (x, z) => this.heightAt(x, z));
+      const count = Math.ceil(state.total / 3), length = this.treeTrunkLength(tree) * tree.scale.x / count;
+      const reflected = planetCoordinates(origin.x, origin.z).reflected ? -1 : 1;
+      const dx = Math.cos(state.direction), dz = Math.sin(state.direction);
+      tree.userData.groundTrunkLength = full.horizontal;
+      const matrix = new THREE.Matrix4(), position = new THREE.Vector3();
+      for (let i = 0; i < count; i++) {
+        const along = full.horizontal * i / count;
+        const start = frame.toPlanet({ x: dx * along, z: dz * along });
+        const pose = timberGroundPose(start, state.direction, Math.max(0.25 * tree.scale.x, length - 0.07 * tree.scale.x),
+          radius, (x, z) => this.heightAt(x, z));
+        position.set(dx * (along + pose.horizontal / 2) / tree.scale.x,
+          (pose.y + pose.axis.y * (length - 0.07 * tree.scale.x) / 2 - tree.position.y) / tree.scale.x,
+          dz * reflected * (along + pose.horizontal / 2) / tree.scale.x);
+        matrix.compose(position, pose.quaternion, new THREE.Vector3(1, 1, 1));
+        logs.setMatrixAt(i, matrix);
+      }
+      logs.count = visible;
+      logs.instanceMatrix.needsUpdate = true;
+      logs.computeBoundingSphere();
+    }
     tree.userData.harvestLogs = visible;
   }
 
@@ -1606,6 +1738,7 @@ export class World {
           const position = this.resourceLocation(object);
           object.position.y = this.heightAt(position.x, position.z)
             + (object.userData.resource === 'stone' ? 0.12 : object.userData.harvestLogs ? object.scale.x * 0.2 : 0);
+          if (object.userData.resource === 'wood') this.applyTreeHarvest(object);
         } else if (object instanceof THREE.InstancedMesh && object.userData.groundCover) {
           const coordinates = chunk.coverCoordinates.get(object);
           if (!coordinates) throw new Error('Missing ground-cover ownership coordinates');

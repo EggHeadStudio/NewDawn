@@ -146,7 +146,12 @@ describe('procedural world', () => {
     expect(midway.y).toBeGreaterThan(0.1);
     expect(midway.y).toBeLessThan(0.9);
     world.animate(800, 0, 0.8);
-    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(tree.quaternion).y).toBeCloseTo(0);
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(tree.quaternion);
+    const horizontal = tree.userData.groundTrunkLength as number;
+    const endpoint = new PlanetTangentFrame(location).toPlanet({ x: axis.x / Math.hypot(axis.x, axis.z) * horizontal,
+      z: axis.z / Math.hypot(axis.x, axis.z) * horizontal });
+    expect(axis.y).toBeCloseTo((world.heightAt(endpoint.x, endpoint.z) - world.heightAt(location.x, location.z))
+      / Math.hypot(horizontal, world.heightAt(endpoint.x, endpoint.z) - world.heightAt(location.x, location.z)), 2);
     expect(world.workTree(tree, false, actor)).toEqual({ kind: 'needs-saw' });
     expect(world.workTree(tree, true, actor)).toMatchObject({ kind: 'sawing', progress: 1 });
     const savedFallen = world.treeHarvestSnapshot();
@@ -155,7 +160,8 @@ describe('procedural world', () => {
     const streamed = world.group.children.find(object => object.userData.resourceId === id)!;
     expect(streamed).toBeDefined();
     expect(world.treeHarvestState(streamed)).toEqual(savedFallen[id]);
-    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(streamed.quaternion).y).toBeCloseTo(0);
+    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(streamed.quaternion).y).toBeCloseTo(axis.y);
+    expect(world.timberContactSamples(streamed).every(sample => sample.bottom >= sample.ground - 0.03)).toBe(true);
     expect(world.workTree(streamed, true, actor)).toMatchObject({ kind: 'cut', total: felled.total });
     const first = world.workTree(streamed, false, actor);
     expect(first).toMatchObject({ kind: 'collected', amount: 3, remaining: felled.total - 3 });
@@ -184,6 +190,34 @@ describe('procedural world', () => {
     reloaded.dispose();
   });
 
+  it('deflects interleaved branch positions without reading padding or mutating shared geometry', () => {
+    const world = new World(1847, 1);
+    const tree = world.group.children.find(object => object.userData.resource === 'wood')!;
+    const origin = world.resourceLocation(tree);
+    const data = new THREE.InterleavedBuffer(new Float32Array([
+      -1, 1, -1, NaN, NaN, NaN,
+      1, 1, -1, NaN, NaN, NaN,
+      0, 1, 1, NaN, NaN, NaN,
+    ]), 6);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(data, 3, 0));
+    const branch = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+    branch.userData.natureSharedGeometry = true;
+    tree.add(branch);
+    for (let i = 0; i < 3; i++) world.workTree(tree, true, origin);
+    world.animate(0, 0, 1.6);
+    world.restore(world.snapshot());
+    expect(branch.geometry).not.toBe(geometry);
+    expect(branch.userData.timberOriginalPositions).toHaveLength(9);
+    const positions = branch.geometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      expect([positions.getX(i), positions.getY(i), positions.getZ(i)].every(Number.isFinite)).toBe(true);
+    }
+    expect(geometry.getAttribute('position').getX(0)).toBe(-1);
+    world.dispose();
+    geometry.dispose();
+  });
+
   it('restores worked trees rather than regenerated stones after terrain edits', () => {
     const world = new World(1847, 1);
     world.updateChunks(-999_996, 4_500_000, true);
@@ -201,6 +235,7 @@ describe('procedural world', () => {
       world.editTerrain(position.x, position.z, 3, 'lower');
     }
     expect(world.heightAt(position.x, position.z)).toBeLessThanOrEqual(0.35);
+    expect(world.timberContactSamples(tree).every(sample => sample.bottom >= sample.ground - 0.03)).toBe(true);
 
     const restored = new World(1847, 1);
     restored.restore(world.snapshot());
@@ -212,6 +247,7 @@ describe('procedural world', () => {
     const rebuilt = restored.group.children.find(object => object.userData.resourceId === id)!;
     expect(rebuilt.userData.resource).toBe('wood');
     expect(restored.treeHarvestState(rebuilt)).toEqual(harvest[id]);
+    expect(restored.timberContactSamples(rebuilt).every(sample => sample.bottom >= sample.ground - 0.03)).toBe(true);
     expect(rebuilt.position.x).toBeCloseTo(frame.toLocal(position).x, 4);
     expect(rebuilt.position.z).toBeCloseTo(frame.toLocal(position).z, 4);
     const collected = restored.workTree(rebuilt, false, position);

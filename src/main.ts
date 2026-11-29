@@ -16,6 +16,7 @@ import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppeara
 import { CharacterPreview } from './character-preview';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
 import { animateAnimal, createAnimal, disposeAnimal, updateBirdFlightHeight } from './animal-assets';
+import { installLanguageSelection } from './language';
 import { attachAuthoredAnimal, updateAuthoredAnimal } from './authored-animal';
 import { disposeCharacter } from './characters';
 import { attachAuthoredCharacter, setAuthoredBackpackVisible, updateAuthoredCharacter, visibleCharacterTool } from './authored-character';
@@ -132,7 +133,7 @@ app.innerHTML = `
     <div class="topbar">
       <div class="vitals"><div class="vital"><span>♥</span><div><i id="healthBar"></i></div></div><div class="vital stamina"><span>◆</span><div><i id="staminaBar"></i></div></div></div>
       <div class="time-card"><strong id="timeText">06:00</strong><span id="seasonText">SPRING · DAY 1</span></div>
-      <button id="pauseButton" class="icon-button">Ⅱ</button>
+      <button id="pauseButton" class="icon-button" aria-label="Pause game">Ⅱ</button>
     </div>
     <canvas id="minimap" width="180" height="180" role="button" tabindex="0" aria-label="Open world atlas"></canvas>
     <div id="objective" class="objective"><span id="survivorLabel">FIRST STEPS</span><strong id="objectiveText">Gather wood and stone</strong></div>
@@ -288,6 +289,7 @@ app.innerHTML = `
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 `;
 
+installLanguageSelection(app, message => toast(message));
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
@@ -507,12 +509,27 @@ if (import.meta.env.DEV) {
         geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
         foliageAlphaCoverage },
       terrainReady: world.terrainReady,
+      snakes: wildlife.filter(animal => animal.species === 'snake').map(animal => {
+        const model = animalModels.get(animal.id);
+        const body = model?.getObjectByName('snake-body');
+        if (!model || !(body instanceof THREE.Mesh)) return { id: animal.id, rendered: false };
+        const positions = body.geometry.getAttribute('position');
+        const point = new THREE.Vector3();
+        let minimumClearance = Infinity;
+        for (let i = 0; i < positions.count; i++) {
+          point.fromBufferAttribute(positions, i).applyQuaternion(model.quaternion).add(model.position);
+          minimumClearance = Math.min(minimumClearance, point.y - world.heightAt(point.x, point.z));
+        }
+        return { id: animal.id, rendered: true, minimumClearance, bodyTriangles: (body.geometry.index?.count ?? positions.count) / 3,
+          wave: positions.getX(100), x: animal.x, z: animal.z };
+      }),
       trees: world.group.children.filter(object => object.userData.resource === 'wood').map(object => {
         const point = world.resourceLocation(object);
         return { id: object.userData.resourceId as string, x: point.x, z: point.z,
           family: object.userData.vegetationFamily as string, species: object.userData.treeSpecies as string,
           authored: object.userData.natureAuthored === true, variant: object.userData.natureVariant as string | undefined,
-          harvest: world.treeHarvestState(object), falling: world.isTreeFalling(object) };
+          harvest: world.treeHarvestState(object), falling: world.isTreeFalling(object),
+          contacts: world.timberContactSamples(object), bentVertices: object.userData.groundBentVertices ?? 0 };
       }),
       bushes: world.group.children.filter(object => object.userData.resource === 'food').map(object => {
         const point = world.resourceLocation(object);
@@ -3923,7 +3940,8 @@ function updateAnimalModels(time: number, dt: number) {
       authored = updateAuthoredAnimal(model, dt, speed, flightMotion ? 'fly' : animal.behavior,
         geographicDistanceMeters(playerGeographic, current) < 50);
     }
-    if (!authored) animateAnimal(model, animal.species, animal.species === 'bird' ? flightMotion : animal.behavior !== 'rest', time);
+    if (!authored) animateAnimal(model, animal.species, animal.species === 'bird' ? flightMotion : animal.behavior !== 'rest', time,
+      animal.species === 'snake' ? (x, z) => world.heightAt(x, z) : undefined);
   }
 }
 

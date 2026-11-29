@@ -1,0 +1,19 @@
+import { expect, it } from 'vitest';
+import { translate } from './language';
+
+it('translates live resource counts, costs and ownership labels without changing the numbers', () => {
+  expect(translate('Pack 65/120 units', 'fi')).toBe('Reppu 65/120 yksikköä');
+  expect(translate('Open tools, pickaxe selected', 'fi')).toBe('Avaa työkalut, hakku valittu');
+  expect(translate('Craft pickaxe, 2 wood and 3 stone', 'fi')).toBe('Valmista hakku, 2 puuta ja 3 kiveä');
+  expect(translate('Deposit one Copper ore', 'fi')).toBe('Talleta yksi kuparimalmi');
+  expect(translate('Save exported', 'en')).toBe('Save exported');
+  expect(translate('Pinehaven', 'fi')).toBe('Pinehaven');
+});
+
+it('translates Taru cargo and overflow reasons, not only static menu headings', () => {
+  const message = translate('Assigned: wood. Carrying 3 wood. No Storage has room for my delivery. I will keep it and deliver when space is available.', 'fi');
+  expect(message).toContain('Tehtävä: puun keruu. Kannan 3 puuta.');
+  expect(message).toContain('Tavarani eivät mahdu mihinkään varastoon');
+  expect(translate('Pack full · Need 2 free units. Deposit resources in Storage or equip backpack.', 'fi'))
+    .toBe('Reppu täynnä · Tarvitset 2 vapaata yksikköä. Talleta resursseja varastoon tai pue reppu.');
+});

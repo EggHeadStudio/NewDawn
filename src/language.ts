@@ -1,0 +1,191 @@
+export type Language = 'en' | 'fi';
+const words: Record<string, string> = {
+  wood: 'puu', stone: 'kivi', food: 'ruoka', water: 'vesi', clay: 'savi', sand: 'hiekka',
+  coal: 'hiili', 'copper ore': 'kuparimalmi', 'iron ore': 'rautamalmi', limestone: 'kalkkikivi',
+  'iron ingots': 'rautaharkot', 'copper ingots': 'kupariharkot', glass: 'lasi', 'throwing stones': 'heittokivet',
+  'iron pickaxe': 'rautahakku', fists: 'nyrkit', stick: 'keppi', axe: 'kirves', saw: 'saha', pickaxe: 'hakku',
+  stones: 'kivet', road: 'tie', terrain: 'maasto', paint: 'maali', idle: 'lepo', torch: 'soihtu',
+};
+const text: Record<string, string> = {
+  'Language': 'Kieli', 'BEGIN A WORLD': 'ALOITA MAAILMA', 'World name': 'Maailman nimi',
+  'World seed': 'Maailman siemen', 'Character name': 'Hahmon nimi', Introduction: 'Alkuopastus',
+  'Guided introduction': 'Ohjattu alku', 'Free exploration': 'Vapaa tutkiminen', Outfit: 'Asu',
+  'CUSTOMIZE CHARACTER': 'MUOKKAA HAHMOA', 'NEW WORLD': 'UUSI MAAILMA', CONTINUE: 'JATKA',
+  'EXPORT SAVE': 'VIE TALLENNUS', 'IMPORT SAVE': 'TUO TALLENNUS', 'INSTALL GAME': 'ASENNA PELI',
+  'Choose a save file': 'Valitse tallennustiedosto', PAUSED: 'TAUKO', RESUME: 'JATKA',
+  'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
+  'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
+  Storage: 'Varasto', Interact: 'Toimi',
+  'Could not read language setting': 'Kieliasetuksen lukeminen epäonnistui',
+  'Camera distance': 'Kameran etäisyys', 'Rotation speed': 'Kääntymisnopeus', Smoothing: 'Pehmennys',
+  'Mouse sensitivity': 'Hiiren herkkyys', 'Invert vertical look': 'Käänteinen pystykatselu',
+  'Legacy right-drag': 'Vanha oikean painikkeen kamera', 'Game speed': 'Pelin nopeus',
+  'Terrain distance': 'Maaston etäisyys', 'Fog start': 'Sumun alku', 'Fog end': 'Sumun loppu',
+  Quality: 'Laatu', Low: 'Matala', Medium: 'Keskitaso', High: 'Korkea',
+  'Mobile button size': 'Mobiilipainikkeiden koko', Normal: 'Normaali', Large: 'Suuri',
+  'SHOW PERFORMANCE MONITOR': 'NÄYTÄ SUORITUSKYKY', 'SKIP INTRODUCTION': 'OHITA ALKUOPASTUS',
+  'RESTART INTRODUCTION': 'ALOITA OPASTUS UUDELLEEN', 'EXIT FULLSCREEN': 'POISTU KOKORUUDUSTA',
+  'TOOL HUB': 'TYÖKALUT', 'Tool hub': 'Työkalut', Tools: 'Työkalut', Pack: 'Reppu',
+  'Open pack and crafting': 'Avaa reppu ja valmistus', 'Close tool hub': 'Sulje työkalut',
+  'Close pack': 'Sulje reppu', 'PACK & CRAFTING': 'REPPU JA VALMISTUS', CRAFT: 'VALMISTA',
+  EQUIPMENT: 'VARUSTEET', RESOURCES: 'RESURSSIT', 'MINERALS & MATERIALS': 'MINERAALIT JA MATERIAALIT',
+  Backpack: 'Reppu', 'Wear backpack': 'Pue reppu', Worn: 'Päällä', 'Not worn': 'Ei päällä',
+  Equip: 'Varusta', Unequip: 'Riisu', Ignite: 'Sytytä', Extinguish: 'Sammuta', Torch: 'Soihtu',
+  STORAGE: 'VARASTO', 'Close storage': 'Sulje varasto', 'Pack capacity': 'Kantokapasiteetti',
+  'Storage capacity': 'Varaston kapasiteetti', 'DEPOSIT ALL THAT FITS': 'TALLETA KAIKKI MAHTUVA',
+  'TAKE ALL THAT FITS': 'OTA KAIKKI MAHTUVA', 'Deposit → storage · Take → Pack · one unit per press': 'Talleta → varastoon · Ota → reppuun · yksi yksikkö kerrallaan',
+  'TARU PAMPULA · SURVIVOR': 'TARU PAMPULA · SELVIYTYJÄ', 'Close survivor menu': 'Sulje Tarun valikko',
+  RECRUIT: 'REKRYTOI', 'GATHER WOOD': 'KERÄÄ PUUTA', 'GATHER STONE': 'KERÄÄ KIVEÄ', REST: 'LEPÄÄ',
+  'A friendly survivor.': 'Ystävällinen selviytyjä.',
+  'A friendly survivor. Recruit Taru to assign a gathering task.': 'Ystävällinen selviytyjä. Rekrytoi Taru ja anna keräystehtävä.',
+  'Gather a resource · Space / A': 'Kerää resurssi · Välilyönti / A',
+  'Open Pack · I / Tools → Pack': 'Avaa reppu · I / Työkalut → Reppu',
+  'Gather 2 wood for a floor': 'Kerää 2 puuta lattiaa varten',
+  'Build a modular floor · B / Build': 'Rakenna lattia · B / Rakentaminen',
+  'Meet and recruit Taru · E / B': 'Tapaa ja rekrytoi Taru · E / B',
+  'World saved': 'Maailma tallennettu', 'Save exported': 'Tallennus viety',
+  'Save imported. Select Continue.': 'Tallennus tuotu. Valitse Jatka.',
+  'No saved world found': 'Tallennusta ei löytynyt', 'Save is invalid or from an unsupported version': 'Tallennus on virheellinen tai sen versiota ei tueta',
+  'Save file is too large': 'Tallennustiedosto on liian suuri',
+  'Could not save world. Check browser storage and console.': 'Tallennus epäonnistui. Tarkista selaimen tallennustila ja konsoli.',
+  'Could not export world. Check browser storage.': 'Vienti epäonnistui. Tarkista selaimen tallennustila.',
+  'Could not import world. Check the file and browser storage.': 'Tuonti epäonnistui. Tarkista tiedosto ja selaimen tallennustila.',
+  'Could not load local save': 'Paikallisen tallennuksen lataus epäonnistui',
+  'Character assets could not be loaded; using fallback': 'Hahmon aineisto ei latautunut; käytetään varamallia',
+  'Backpack art could not be loaded': 'Repun malli ei latautunut',
+  'Could not save mobile button size': 'Mobiilipainikkeiden koon tallennus epäonnistui',
+  'Could not open the installation prompt.': 'Asennusikkunan avaaminen epäonnistui.',
+  'No safe spawn found for this seed. Try another.': 'Siemenelle ei löytynyt turvallista aloituspaikkaa. Kokeile toista.',
+  'Introduction skipped': 'Alkuopastus ohitettu', 'Introduction restarted': 'Alkuopastus aloitettu uudelleen',
+  'Gather a nearby resource to begin': 'Aloita keräämällä lähellä oleva resurssi',
+  'Already crafted': 'Jo valmistettu', 'Not enough resources': 'Resursseja ei ole tarpeeksi',
+  'Craft an axe in Pack first': 'Valmista ensin kirves repussa', 'Craft a pickaxe in Pack first': 'Valmista ensin hakku repussa',
+  'Backpack equipped': 'Reppu puettu', 'Backpack unequipped': 'Reppu riisuttu', 'Torch crafted': 'Soihtu valmistettu',
+  'Need 2 wood and 1 coal': 'Tarvitset 2 puuta ja 1 hiilen', 'Craft a torch first': 'Valmista ensin soihtu',
+  'Equip a torch first': 'Varusta ensin soihtu', 'Torch equipped': 'Soihtu varustettu', 'Torch unequipped': 'Soihtu riisuttu',
+  'Torch lit': 'Soihtu sytytetty', 'Torch extinguished': 'Soihtu sammutettu',
+  'Taru joined your settlement': 'Taru liittyi asutukseesi', 'Recruit Taru first': 'Rekrytoi ensin Taru',
+  'Terrain tool active': 'Maastotyökalu käytössä', 'Road tool active': 'Tietyökalu käytössä', 'Paint tool active': 'Maalaustyökalu käytössä',
+  'Craft a pickaxe to mine this deposit': 'Valmista hakku tämän esiintymän kaivamiseen',
+  'Select the pickaxe in Tools to mine this deposit': 'Valitse hakku Työkaluista tämän esiintymän kaivamiseen',
+  'Select the starter saw in Tools to cut trees': 'Valitse aloitussaha Työkaluista puiden kaatoon',
+  'Tree falling · saw the trunk when it lands': 'Puu kaatuu · sahaa runko sen laskeuduttua',
+  'Move closer to Storage': 'Siirry lähemmäs varastoa', 'Pack full or no stored resources': 'Reppu on täynnä tai varastossa ei ole resursseja',
+  'Storage full or nothing to deposit': 'Varasto on täynnä tai talletettavaa ei ole',
+  'Your starter saw is in Tools. Select it to fell trees and saw trunks; gather the cut wood separately. Craft and select a pickaxe in Tools to mine hard deposits.':
+    'Aloitussaha löytyy Työkaluista. Valitse saha puiden kaatoon ja runkojen sahaukseen; kerää pöllit erikseen. Valmista hakku ja valitse se Työkaluista kovien esiintymien kaivamiseen.',
+  'On iPhone or iPad, use Share → Add to Home Screen for the best full-screen experience.': 'iPhonella ja iPadilla valitse Jaa → Lisää Koti-valikkoon kokoruudun käyttöä varten.',
+};
+const fragments: Record<string, string> = {
+  'Game version:': 'Peliversio:', 'Moon texture:': 'Kuun tekstuuri:', 'Squirrel model:': 'Oravan malli:',
+  'Wolf model:': 'Suden malli:', 'Bear model:': 'Karhun malli:', 'Palm model:': 'Palmun malli:',
+  'No Storage has room for my delivery. I will keep it and deliver when space is available.': 'Tavarani eivät mahdu mihinkään varastoon. Säilytän ne ja toimitan, kun tilaa vapautuu.',
+  'Storage has room for my delivery.': 'Varastossa on tilaa toimitukselleni.', 'Build storage for deliveries.': 'Rakenna varasto toimituksia varten.',
+  'Over capacity: deposit resources': 'Ylikapasiteetti: talleta resursseja', 'or equip backpack': 'tai pue reppu',
+  'to collect more': 'voidaksesi kerätä lisää', 'Tools and equipment use no space.': 'Työkalut ja varusteet eivät vie tilaa.',
+  'Deposit resources in Storage.': 'Talleta resursseja varastoon.', 'Deposit resources in Storage or equip backpack.': 'Talleta resursseja varastoon tai pue reppu.',
+  'Carry 40 units or fewer.': 'Kanna enintään 40 yksikköä.', 'Cannot remove backpack': 'Reppua ei voi riisua',
+  'Carrying limit:': 'Kantokapasiteetti:', 'resource units': 'resurssiyksikköä', 'units': 'yksikköä',
+  'Pack full': 'Reppu täynnä', 'free units': 'vapaata yksikköä', 'Need': 'Tarvitset',
+  'Assigned:': 'Tehtävä:', 'Carrying': 'Kannan', 'Backpack:': 'Reppu:', 'Torch:': 'Soihtu:',
+  'not worn': 'ei päällä', 'worn': 'päällä', 'not crafted': 'ei valmistettu', 'unequipped': 'ei varustettu',
+  'equipped and burning': 'varustettu ja palava', 'equipped and extinguished': 'varustettu ja sammutettu',
+  'Deposit one': 'Talleta yksi', 'Take one': 'Ota yksi', 'Deposited': 'Talletettu', 'Taken': 'Otettu',
+  'Pack': 'Reppu', 'Storage': 'Varasto', 'Stored': 'Varastossa', 'Tools:': 'Työkalut:',
+  'selected': 'valittu', 'crafted': 'valmistettu', 'Craft': 'Valmista', 'craft in Pack first': 'valmista ensin repussa',
+  'Sawing tree': 'Sahataan puuta', 'Sawing trunk': 'Sahataan runkoa', 'Trunk cut · collect': 'Runko sahattu · kerää', 'left': 'jäljellä',
+  'Open tools,': 'Avaa työkalut,', 'of': '/', 'and': 'ja',
+};
+const dynamic = /^(Pack |Storage |Tools:|Backpack:|Torch:|Assigned:|Open tools,|Craft |Axe,|Pickaxe,|Stones |Deposit one |Take one |Deposited |Taken |Cannot remove backpack|Sawing |Trunk cut |[+]\d+ wood |(?:axe|pickaxe|fists|stick|saw|stones|Throwing stones) (?:selected|crafted)|(?:Moon texture|Squirrel model|Wolf model|Bear model|Palm model|Game version):)/;
+const replacements = Object.entries({ ...fragments, ...words }).sort((a, b) => b[0].length - a[0].length)
+  .map(([from, to]) => [new RegExp(`(?<![A-Za-z])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`, 'gi'), to] as const);
+
+export function translate(message: string, language: Language): string {
+  if (language === 'en') return message;
+  const value = message.trim();
+  const cost = /^Craft (axe|pickaxe|torch), (\d+) wood and (\d+) (stone|coal)$/.exec(value);
+  if (cost) return message.replace(value, `Valmista ${words[cost[1]]}, ${cost[2]} puuta ja ${cost[3]} ${cost[4] === 'stone' ? 'kiveä' : 'hiiltä'}`);
+  let result = text[value] ?? words[value.toLowerCase()];
+  if (!result && dynamic.test(value)) {
+    result = value.replace(/^Assigned: (wood|stone|idle)\./, (_, job: string) =>
+      `Tehtävä: ${job === 'wood' ? 'puun keruu' : job === 'stone' ? 'kiven keruu' : 'lepo'}.`)
+      .replace(/Carrying (\d+) (wood|stone)\./, (_, amount: string, resource: string) =>
+        `Kannan ${amount} ${resource === 'wood' ? 'puuta' : 'kiveä'}.`);
+    for (const [pattern, to] of replacements) result = result.replace(pattern, to);
+  }
+  return result ? message.replace(value, result) : message;
+}
+
+export function installLanguageSelection(root: HTMLElement, notify: (message: string) => void) {
+  let language: Language = 'en';
+  try { language = localStorage.getItem('new-dawn-language') === 'fi' ? 'fi' : 'en'; }
+  catch (error) {
+    console.error('Could not read language setting', error);
+    queueMicrotask(() => notify('Could not read language setting'));
+  }
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #toolHub, #toolHubButton, #craftPanel, #storagePanel, #npcPanel, #actionB, #objectiveText, #toast, #panelNotification, #packHud';
+  const originals = new WeakMap<Node, { base: string; shown: string }>();
+  const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
+  const selectors: HTMLSelectElement[] = [];
+  for (const host of [root.querySelector('#menu .menu-card'), root.querySelector('#pausePanel')]) {
+    if (!host) throw new Error('Missing language settings host');
+    const label = document.createElement('label');
+    label.className = 'setting';
+    label.append(document.createTextNode('Language '));
+    const select = document.createElement('select');
+    select.dataset.language = '';
+    select.setAttribute('aria-label', 'Language');
+    for (const code of ['en', 'fi']) {
+      const option = document.createElement('option');
+      option.value = code;
+      option.textContent = code.toUpperCase();
+      select.append(option);
+    }
+    label.append(select);
+    host.prepend(label);
+    selectors.push(select);
+  }
+  const inScope = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(scope);
+  const update = (node: Node) => {
+    if (node instanceof Text && inScope(node)) {
+      const current = node.data, previous = originals.get(node);
+      const base = previous?.shown === current ? previous.base : current;
+      const shown = translate(base, language);
+      if (current !== shown) node.data = shown;
+      originals.set(node, { base, shown });
+    }
+    if (node instanceof Element && inScope(node)) {
+      const values = attributes.get(node) ?? new Map();
+      for (const name of ['aria-label', 'title']) {
+        const current = node.getAttribute(name);
+        if (current === null) continue;
+        const previous = values.get(name), base = previous?.shown === current ? previous.base : current;
+        const shown = translate(base, language);
+        if (shown !== current) node.setAttribute(name, shown);
+        values.set(name, { base, shown });
+      }
+      attributes.set(node, values);
+    }
+    for (const child of node.childNodes) update(child);
+  };
+  const observe = () => observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'title'] });
+  const observer = new MutationObserver(records => {
+    observer.disconnect();
+    for (const record of records) update(record.target);
+    observe();
+  });
+  const apply = () => {
+    observer.disconnect();
+    document.documentElement.lang = language;
+    for (const select of selectors) select.value = language;
+    update(root);
+    observe();
+  };
+  for (const select of selectors) select.addEventListener('change', () => {
+    language = select.value === 'fi' ? 'fi' : 'en';
+    try { localStorage.setItem('new-dawn-language', language); }
+    catch (error) { console.error('Could not save language setting', error); notify('Could not save language setting'); }
+    apply();
+  });
+  apply();
+}

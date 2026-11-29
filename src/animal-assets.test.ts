@@ -1,8 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createAnimal, disposeAnimal, updateBirdFlightHeight } from './animal-assets';
+import { animateAnimal, createAnimal, disposeAnimal, updateBirdFlightHeight } from './animal-assets';
 import { authoredAnimalAction } from './authored-animal';
 
+it('keeps the continuous tapered snake above sloping terrain while its wave moves', () => {
+  const snake = createAnimal('snake', 0);
+  const body = snake.getObjectByName('snake-body') as THREE.Mesh;
+  const ground = (x: number, z: number) => 2 + x * 0.2 + z * 0.3;
+  snake.position.set(10, ground(10, 5), 5);
+  snake.rotation.y = 0.7;
+  const before = new Float32Array(body.geometry.getAttribute('position').array);
+  animateAnimal(snake, 'snake', true, 700, ground);
+  const vertices = body.geometry.getAttribute('position'), point = new THREE.Vector3();
+  for (let i = 0; i < vertices.count; i++) {
+    point.fromBufferAttribute(vertices, i).applyAxisAngle(new THREE.Vector3(0, 1, 0), snake.rotation.y).add(snake.position);
+    expect(point.y - ground(point.x, point.z)).toBeGreaterThan(0);
+  }
+  expect(vertices.array).not.toEqual(before);
+  expect(body.geometry.index!.count / 3).toBeLessThan(1000);
+  disposeAnimal(snake);
+});
 describe('authored animal action selection', () => {
   it('uses idle rather than grazing or sniffing when pursuit or flight is blocked', () => {
     expect(authoredAnimalAction('deer', 0, 'flee', 'graze')).toBe('idle');

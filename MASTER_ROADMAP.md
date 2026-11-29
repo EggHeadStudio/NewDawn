@@ -4,6 +4,8 @@ This is the durable vision, not a claim that the features exist. See [IMPLEMENTA
 
 At the start of every development batch, read these four documents, identify the highest-priority unfinished dependencies and continue from the existing code. At the end, update the tracker, completed and partial work, blockers, executed tests and next milestone. Preserve unfinished requirements and save compatibility.
 
+Current authorized delivery is Prompt #5: scoped live FI/EN, grounded fallen timber/logs and a recognizable ground-following snake, building on Phase 1D. Its final 310-unit/build/329-case serial Chrome gate passes after regression correction. Broader localization, A3.2, wildlife ecology and planetary collision remain unfinished; no subsequent major milestone is authorized by this checkpoint.
+
 ## 1. Planet and exploration
 
 Create a massive procedural Earth-like world with streamed chunks, continents, oceans, islands, mountains, forests, deserts, tundra, polar regions, rivers, lakes and caves. Support longitude wrapping, proper polar traversal, climate zones and northern/southern hemispheres, distant terrain LOD, persistent terrain modifications, efficient loading, seamless exploration, map discovery and navigation.

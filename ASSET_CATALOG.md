@@ -2,6 +2,10 @@
 
 Runtime environment geometry combines locally bundled authored nature assets with original procedural fallbacks. Authored character assets and ground textures are listed below.
 
+## Prompt #5 — original procedural snake
+
+`src/animal-assets.ts` generates an original continuous tapered snake body (**33 rings × 10 vertices, 640 body triangles**) with vertex-colored dorsal bands/underside, a head and eyes. Existing animation drives a travelling wave and samples terrain along each ring. There is no downloaded model, texture, paid service or additional offline-shell asset; repository licensing applies to this original code. The rejected vinish garter-snake study below remains excluded. Ordinary-camera visibility and reload are checked on desktop and emulated mobile; dense vegetation can still obscure small animals.
+
 ## Weekend gameplay — regional fan palm
 
 [Fan Palm](https://vinish.dev/free-3d-models/trees) by vinish.dev is distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), including commercial use and adaptation with attribution. The original GLB is **1,001,256 bytes / 20,398 triangles**, SHA-256 `519b2ccb2cdcc823d3531fd7e2a5556315b61a7dc05366794b3d454d15967371`.

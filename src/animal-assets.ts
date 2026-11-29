@@ -42,14 +42,32 @@ export function createAnimal(species: Species, variant: number) {
     return root;
   }
   if (species === 'snake') {
-    const segments = 9;
-    for (let index = 0; index < segments; index++) {
-      const segment = add(new THREE.IcosahedronGeometry(index === segments - 1 ? 0.18 : 0.14, 1), fur,
-        Math.sin(index * 0.9) * 0.18, 0.13 + Math.sin(index * 0.9) * 0.03, index * 0.17 - 0.7);
-      segment.scale.set(1.15, 0.7, 1);
-      segment.name = `snake-${index}`;
+    fur.color.set('#946a3d');
+    const vertices = new Float32Array(33 * 10 * 3);
+    const colors = new Float32Array(vertices.length);
+    const indices: number[] = [];
+    for (let ring = 0; ring < 33; ring++) for (let side = 0; side < 10; side++) {
+      const offset = (ring * 10 + side) * 3;
+      const color = new THREE.Color(side > 5 ? '#d3b57a' : ring % 6 < 2 ? '#39291d' : '#ae804b');
+      color.toArray(colors, offset);
+      if (ring < 32) {
+        const a = ring * 10 + side, b = ring * 10 + (side + 1) % 10;
+        indices.push(a, b, a + 10, b, b + 10, a + 10);
+      }
     }
-    add(new THREE.SphereGeometry(0.055, 6, 4), dark, 0.07, 0.19, 0.92);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setIndex(indices);
+    const body = add(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 0, 0, 0);
+    body.name = 'snake-body';
+    const head = new THREE.Group();
+    head.name = 'snake-head';
+    root.add(head);
+    const skull = add(new THREE.SphereGeometry(0.1, 12, 8), fur, 0, 0, 0, head);
+    skull.scale.set(1, 0.65, 1.5);
+    for (const side of [-1, 1]) add(new THREE.SphereGeometry(0.018, 8, 6), dark, side * 0.078, 0.033, 0.06, head);
+    animateAnimal(root, 'snake', false, 0);
     return root;
   }
   if (species === 'squirrel') {
@@ -107,7 +125,7 @@ export function createAnimal(species: Species, variant: number) {
   return root;
 }
 
-export function animateAnimal(model: THREE.Group, species: Species, moving: boolean, time: number) {
+export function animateAnimal(model: THREE.Group, species: Species, moving: boolean, time: number, ground?: (x: number, z: number) => number) {
   if (species === 'bird') {
     const left = model.getObjectByName('wingL');
     const right = model.getObjectByName('wingR');
@@ -115,10 +133,32 @@ export function animateAnimal(model: THREE.Group, species: Species, moving: bool
     if (left) left.rotation.z = -flap;
     if (right) right.rotation.z = flap;
   } else if (species === 'snake') {
-    for (let index = 0; index < 9; index++) {
-      const segment = model.getObjectByName(`snake-${index}`);
-      if (segment) segment.position.x = Math.sin(time * 0.006 + index * 0.9) * (moving ? 0.18 : 0.03);
+    const body = model.getObjectByName('snake-body');
+    if (!(body instanceof THREE.Mesh)) return;
+    const positions = body.geometry.getAttribute('position');
+    const cos = Math.cos(model.rotation.y), sin = Math.sin(model.rotation.y);
+    for (let ring = 0; ring < 33; ring++) {
+      const t = ring / 32, z = t * 1.9 - 1;
+      const phase = time * (moving ? 0.006 : 0.001) - t * Math.PI * 3;
+      const x = Math.sin(phase) * (moving ? 0.18 : 0.07);
+      const radius = 0.012 + Math.sin(t * Math.PI / 2) * 0.066;
+      const floor = ground ? Math.max(...[-radius, 0, radius].map(across =>
+        ground(model.position.x + (x + across) * cos + z * sin,
+          model.position.z - (x + across) * sin + z * cos))) - model.position.y : 0;
+      const y = floor + radius + 0.025;
+      for (let side = 0; side < 10; side++) {
+        const angle = side / 10 * Math.PI * 2;
+        positions.setXYZ(ring * 10 + side, x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, z);
+      }
+      if (ring === 32) {
+        const head = model.getObjectByName('snake-head')!;
+        head.position.set(x, y, z);
+        head.rotation.y = Math.atan(Math.cos(phase) * (moving ? 0.18 : 0.07) * -Math.PI * 3 / 1.9);
+      }
     }
+    positions.needsUpdate = true;
+    body.geometry.computeVertexNormals();
+    body.geometry.computeBoundingSphere();
   } else if (species === 'squirrel') {
     const tail = model.getObjectByName('bushyTail');
     if (tail) tail.rotation.z = moving ? Math.sin(time * 0.008) * 0.35 : 0.08;
