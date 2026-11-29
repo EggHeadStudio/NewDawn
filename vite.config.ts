@@ -38,6 +38,8 @@ function offlineShell(): Plugin {
         './assets/characters/equipment/hiking-backpack.glb',
         './assets/characters/equipment/denim-color.jpg',
         './assets/characters/equipment/denim-normal.jpg',
+        './assets/characters/equipment/field-fabric-color.jpg',
+        './assets/characters/equipment/field-fabric-normal.jpg',
         './assets/animals/sheep.glb',
         './assets/animals/mountain-hare.glb',
         './assets/animals/dairy-cow.glb',

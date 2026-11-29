@@ -14,6 +14,20 @@ const workColors = { ember: '#ad8d70', sage: '#828b6c', azure: '#71878a' } as co
 
 let clothTexture: THREE.DataTexture | undefined;
 let denimTextures: { color: THREE.Texture; normal: THREE.Texture } | undefined;
+let fieldFabricTextures: { color: THREE.Texture; normal: THREE.Texture } | undefined;
+
+function fieldFabric() {
+  if (fieldFabricTextures || typeof document === 'undefined') return fieldFabricTextures;
+  const loader = new THREE.TextureLoader();
+  const load = (name: string) => {
+    const path = `${import.meta.env.BASE_URL}assets/characters/equipment/field-fabric-${name}.jpg`;
+    return loader.load(path, undefined, undefined, error => console.error(`Failed to load field fabric texture ${path}`, error));
+  };
+  const color = load('color');
+  color.colorSpace = THREE.SRGBColorSpace;
+  fieldFabricTextures = { color, normal: load('normal') };
+  return fieldFabricTextures;
+}
 
 function denim() {
   if (denimTextures || typeof document === 'undefined') return denimTextures;
@@ -73,6 +87,25 @@ function armsGeometry(mesh: THREE.SkinnedMesh, appearance: CharacterAppearance, 
   return geometry;
 }
 
+function lowerLegGeometry(mesh: THREE.SkinnedMesh, owned: OwnedCharacterAssets) {
+  const geometry = mesh.geometry.clone();
+  const position = geometry.getAttribute('position');
+  const original = geometry.index;
+  if (!original) throw new Error('Character boots have no triangle index');
+  const groups: number[][] = [[], []];
+  for (let index = 0; index < original.count; index += 3) {
+    const triangle = [original.getX(index), original.getX(index + 1), original.getX(index + 2)];
+    const y = triangle.reduce((sum, vertex) => sum + position.getY(vertex), 0) / 3;
+    groups[y > 0.19 ? 1 : 0].push(...triangle);
+  }
+  geometry.setIndex([...groups[0], ...groups[1]]);
+  geometry.clearGroups();
+  geometry.addGroup(0, groups[0].length, 0);
+  geometry.addGroup(groups[0].length, groups[1].length, 1);
+  owned.geometries.add(geometry);
+  return geometry;
+}
+
 function tailoredTorso(source: THREE.BufferGeometry, appearance: CharacterAppearance) {
   const positions = source.getAttribute('position');
   const joints = source.getAttribute('skinIndex');
@@ -82,7 +115,8 @@ function tailoredTorso(source: THREE.BufferGeometry, appearance: CharacterAppear
   const jacket = appearance.clothing === 'jacket';
   const width = (feminine ? 0.94 : 1) * (jacket ? 1.07 : 1);
   const rings: Array<[number, number, number]> = [
-    [1.035, 0.158, 0.12], [1.09, 0.16, 0.115], [1.19, 0.15, 0.112],
+    [1.035, jacket ? 0.175 : 0.158, jacket ? 0.13 : 0.12],
+    [1.09, jacket ? 0.17 : 0.16, 0.115], [1.19, 0.15, 0.112],
     [1.30, 0.175, 0.13], [1.39, 0.195, 0.13], [1.45, 0.18, 0.105],
     [1.49, 0.12, 0.09], [feminine ? 1.51 : 1.54, 0.085, 0.075],
   ];
@@ -144,6 +178,15 @@ export function dressModernCharacter(model: THREE.Object3D, appearance: Characte
   const jacket = appearance.clothing === 'jacket';
   const top = surface(owned, jacket ? jacketColors[appearance.outfit] : workColors[appearance.outfit], true);
   const trousers = surface(owned, jacket ? '#435d69' : '#595647', true);
+  const fabric = fieldFabric();
+  if (fabric) {
+    top.map = fabric.color;
+    top.normalMap = fabric.normal;
+    top.normalScale.set(0.45, 0.45);
+    trousers.map = fabric.color;
+    trousers.normalMap = fabric.normal;
+    trousers.normalScale.set(0.35, 0.35);
+  }
   const jeans = jacket ? denim() : undefined;
   if (jeans) {
     trousers.color.set('#c8c8c8');
@@ -165,7 +208,10 @@ export function dressModernCharacter(model: THREE.Object3D, appearance: Characte
       object.geometry = geometry;
       object.material = top;
     } else if (name.includes('legs')) object.material = trousers;
-    else if (name.includes('feet')) object.material = boots;
+    else if (name.includes('feet')) {
+      object.geometry = lowerLegGeometry(object, owned);
+      object.material = [boots, trousers];
+    }
   });
 }
 
@@ -226,13 +272,21 @@ export function attachModernDetails(model: THREE.Object3D, appearance: Character
     addDetail(front, new THREE.BoxGeometry(0.012, 0.35, 0.012), metal, [0, -0.02, 0.018]);
     for (const side of [-1, 1]) {
       addDetail(front, new THREE.BoxGeometry(0.09, 0.105, 0.025), pocket, [side * 0.105, -0.14, 0.012]);
+      addDetail(front, new THREE.BoxGeometry(0.09, 0.018, 0.028), trim, [side * 0.105, -0.09, 0.02]);
+      addDetail(front, new THREE.BoxGeometry(0.07, 0.075, 0.018), pocket, [side * 0.105, 0.045, 0.01]);
+      addDetail(front, new THREE.BoxGeometry(0.07, 0.015, 0.022), trim, [side * 0.105, 0.08, 0.018]);
       addDetail(front, new THREE.BoxGeometry(0.035, 0.11, 0.025), trim, [side * 0.055, 0.15, 0.012], side * 0.35);
     }
+    addDetail(front, new THREE.BoxGeometry(0.32, 0.025, 0.02), trim, [0, -0.22, 0.01]);
   } else {
+    addDetail(front, new THREE.BoxGeometry(0.012, 0.28, 0.016), trim, [0, -0.03, 0.014]);
+    for (let button = 0; button < 4; button++) {
+      addDetail(front, new THREE.BoxGeometry(0.016, 0.012, 0.02), metal, [0, 0.06 - button * 0.065, 0.025]);
+    }
     for (const side of [-1, 1]) {
       addDetail(front, new THREE.BoxGeometry(0.085, 0.09, 0.025), pocket, [side * 0.085, 0.03, 0.012]);
       addDetail(front, new THREE.BoxGeometry(0.085, 0.018, 0.028), trim, [side * 0.085, 0.07, 0.016]);
-      addDetail(front, new THREE.BoxGeometry(0.025, 0.37, 0.012), trim, [side * 0.12, -0.02, 0.006], side * 0.10);
+      addDetail(front, new THREE.BoxGeometry(0.035, 0.09, 0.02), trim, [side * 0.055, 0.15, 0.012], side * 0.35);
     }
     for (const [side, bone] of [[1, 'thigh_l'], [-1, 'thigh_r']] as const) {
       const cargo = anchor(model, bone, new THREE.Vector3(side * 0.12, 0.71, 0.10), 'work-cargo-pocket');

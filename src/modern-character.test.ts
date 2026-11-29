@@ -34,6 +34,30 @@ describe('modern clothing', () => {
     }
   });
 
+  it('keeps shoes distinct from the trouser-covered lower legs without changing shared geometry', () => {
+    const source = new THREE.BufferGeometry();
+    source.setAttribute('position', new THREE.Float32BufferAttribute([
+      0.1, 0.05, 0, 0.12, 0.05, 0, 0.1, 0.06, 0,
+      0.1, 0.3, 0, 0.12, 0.3, 0, 0.1, 0.31, 0,
+    ], 3));
+    source.setIndex([0, 1, 2, 3, 4, 5]);
+    const material = new THREE.MeshStandardMaterial();
+    const feet = new THREE.SkinnedMesh(source, material);
+    feet.name = 'Male_Peasant_Feet';
+    const model = new THREE.Group();
+    model.add(feet);
+    const owned: OwnedCharacterAssets = { geometries: new Set(), materials: new Set() };
+    dressModernCharacter(model, defaultAppearance(), owned);
+    expect(feet.geometry).not.toBe(source);
+    expect(source.groups).toEqual([]);
+    expect(feet.geometry.groups.map(group => group.count)).toEqual([3, 3]);
+    expect(Array.isArray(feet.material) && feet.material[0] !== feet.material[1]).toBe(true);
+    owned.geometries.forEach(geometry => geometry.dispose());
+    owned.materials.forEach(surface => surface.dispose());
+    source.dispose();
+    material.dispose();
+  });
+
   it('creates a weighted tailored torso without changing the shared source mesh', () => {
     const source = new THREE.BufferGeometry();
     source.setAttribute('position', new THREE.Float32BufferAttribute([

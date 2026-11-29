@@ -86,11 +86,14 @@ export function createServiceStationModel() {
     box(0.18, 0.06, 2.0, side * 2.2, 0.98, 0, sideFrame);
     box(0.18, 0.06, 2.0, side * 2.2, 1.81, 0, sideFrame);
     box(0.18, 0.85, 0.06, side * 2.2, 1.39, 0, sideFrame);
+    const shutter = box(0.08, 0.09, 1.45, side * 2.1, 1.34, side * 0.12, sideFrame);
+    shutter.rotation.x = side * 0.28;
     box(1.3, 2.45, 0.14, side * 1.6, 1.13, 2.35, frontWall);
     box(0.14, 2.6, 0.14, side * 2.13, 1.2, 2.28, frontFrame);
     box(0.12, 2.6, 0.12, side * 0.9, 1.2, 2.28, frontFrame);
   }
   box(4.55, 0.16, 0.18, 0, 2.4, 2.3, frontFrame);
+  box(0.9, 0.32, 0.05, 1.55, 2.16, 2.4, frontFrame);
   for (const [x, z, depth] of [[-1.2, -1.05, 2.7], [1.2, -0.45, 1.5]]) {
     const sheet = box(2.4, 0.05, depth, x, 2.48 + (z + 1.05) * 0.08, z, roofMaterial);
     sheet.rotation.x = -0.08;
@@ -130,6 +133,19 @@ export function createServiceStationModel() {
     for (let branch = 0; branch < 3; branch++) {
       const foliage = new THREE.Mesh(new THREE.ShapeGeometry(leafShape, 4), leaf);
       foliage.position.set(vine.position.x + (branch % 2 ? -0.09 : 0.09), 0.9 + branch * 0.4, -2.18);
+      foliage.rotation.z = branch % 2 ? 0.65 : -0.65;
+      foliage.castShadow = true;
+      root.add(foliage);
+    }
+  }
+  for (const side of [-1, 1]) for (let index = 0; index < 3; index++) {
+    const z = -1.85 + index * 1.7;
+    const vine = box(0.025, 1.35 + index * 0.15, 0.025, side * 2.29, 1.3, z, leaf);
+    vine.rotation.x = (index % 2 ? 1 : -1) * 0.14;
+    for (let branch = 0; branch < 3; branch++) {
+      const foliage = new THREE.Mesh(new THREE.ShapeGeometry(leafShape, 4), leaf);
+      foliage.position.set(side * 2.32, 0.8 + branch * 0.4, z + (branch % 2 ? -0.09 : 0.09));
+      foliage.rotation.y = Math.PI / 2;
       foliage.rotation.z = branch % 2 ? 0.65 : -0.65;
       foliage.castShadow = true;
       root.add(foliage);

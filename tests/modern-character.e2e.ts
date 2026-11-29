@@ -47,6 +47,7 @@ async function prepareVisualSave(page: Page) {
 
 for (const layout of [
   { name: 'desktop', width: 1280, height: 720, touch: false, body: 'masculine', clothing: 'jacket' },
+  { name: 'desktop feminine', width: 1280, height: 720, touch: false, body: 'feminine', clothing: 'jacket' },
   { name: 'portrait', width: 390, height: 844, touch: true, body: 'feminine', clothing: 'shirt' },
   { name: 'landscape', width: 844, height: 390, touch: true, body: 'masculine', clothing: 'shirt' },
 ]) {
@@ -57,10 +58,14 @@ for (const layout of [
     const page = await context.newPage();
     const errors: string[] = [];
     const denimResponses: string[] = [];
+    const fabricResponses: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('response', response => {
       if (response.url().includes('/assets/characters/equipment/denim-') && response.ok()) {
         denimResponses.push(new URL(response.url()).pathname.split('/').pop()!);
+      }
+      if (response.url().includes('/assets/characters/equipment/field-fabric-') && response.ok()) {
+        fabricResponses.push(new URL(response.url()).pathname.split('/').pop()!);
       }
     });
     try {
@@ -78,6 +83,7 @@ for (const layout of [
       await page.locator('#appearance-outfit').selectOption('azure');
       await page.locator('#appearance-height').selectOption('tall');
       await page.waitForTimeout(2500);
+      await expect.poll(() => [...new Set(fabricResponses)].sort()).toEqual(['field-fabric-color.jpg', 'field-fabric-normal.jpg']);
       if (layout.clothing === 'jacket') {
         await expect.poll(() => [...new Set(denimResponses)].sort()).toEqual(['denim-color.jpg', 'denim-normal.jpg']);
       }

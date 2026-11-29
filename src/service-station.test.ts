@@ -132,6 +132,11 @@ describe('service station', () => {
     const model = createServiceStationModel();
     expect(model.children.length).toBeLessThanOrEqual(13);
     expect(model.userData.stationWalls.front).toHaveLength(2);
+    const foliage = model.children.find(object => object instanceof THREE.Mesh
+      && object.material instanceof THREE.MeshStandardMaterial
+      && object.material.color.equals(new THREE.Color('#536f43')));
+    if (!(foliage instanceof THREE.Mesh)) throw new Error('Station foliage batch is missing');
+    expect(foliage.geometry.getAttribute('position').count).toBeLessThanOrEqual(800);
     disposeServiceStationModel(model);
   });
 

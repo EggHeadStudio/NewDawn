@@ -167,6 +167,23 @@ test('loads locally bundled house materials after an offline production reload',
     expect(denimDimensions).toEqual([[512, 512], [512, 512]]);
     expect(denimTextures).toHaveLength(2);
     expect(denimTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
+    const fabricTextures: Array<{ status: number; fromWorker: boolean }> = [];
+    production.on('response', response => {
+      if (/\/field-fabric-(color|normal)\.jpg$/.test(new URL(response.url()).pathname)) {
+        fabricTextures.push({ status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+    });
+    const fabricDimensions = await production.evaluate(async () => Promise.all(['color', 'normal'].map(async name => {
+      const response = await fetch(`assets/characters/equipment/field-fabric-${name}.jpg`);
+      if (!response.ok) throw new Error(`Offline field fabric texture failed: ${response.status}`);
+      const image = await createImageBitmap(await response.blob());
+      const size = [image.width, image.height];
+      image.close();
+      return size;
+    })));
+    expect(fabricDimensions).toEqual([[512, 512], [512, 512]]);
+    expect(fabricTextures).toHaveLength(2);
+    expect(fabricTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
     expect((await readSave(production)).structures).toEqual(saved.structures);
     await production.screenshot({ path: testInfo.outputPath('offline-floor.png') });
     expect(errors).toEqual([]);
