@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { CharacterAppearance } from './appearance';
+import { attachAppearanceDetails, attachFurCollar, attachModernDetails, dressModernCharacter } from './modern-character';
 
 type Action = 'chop' | 'mine' | 'build' | 'gather' | 'attack' | 'hurt' | 'saw' | undefined;
 type HeldTool = 'chop' | 'mine' | 'weapon' | 'stick' | 'saw';
@@ -11,6 +12,7 @@ type Avatar = {
   actions: Map<string, THREE.AnimationAction[]>;
   current?: string;
   materials: Set<THREE.Material>;
+  geometries: Set<THREE.BufferGeometry>;
   skeletons: Set<THREE.Skeleton>;
   tools: Map<string, THREE.Object3D>;
   backpackVisible: boolean;
@@ -148,7 +150,7 @@ function loadHead(feminine: boolean) {
 
 export function attachAuthoredCharacter(root: THREE.Group, appearance: CharacterAppearance, onError: (error: unknown) => void,
   options: { backpack?: boolean; highBun?: boolean; onBackpackError?: (error: unknown) => void } = {}) {
-  const avatar: Avatar = { disposed: false, mixers: [], actions: new Map(), materials: new Set(), skeletons: new Set(),
+  const avatar: Avatar = { disposed: false, mixers: [], actions: new Map(), materials: new Set(), geometries: new Set(), skeletons: new Set(),
     tools: new Map(), backpackVisible: true, sawTime: 0 };
   root.userData.authoredAvatar = avatar;
   const fallbackParts = [...root.children];
@@ -156,13 +158,13 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
   const body = feminine ? 'Female' : 'Male';
   const outfit = appearance.clothing === 'fur' || appearance.clothing === 'tunic' ? 'Ranger' : 'Peasant';
   const hair = appearance.hair === 'shaved' ? undefined : appearance.hair === 'long' || appearance.hair === 'braided'
-    ? 'Hair_Long' : appearance.hair === 'curly' ? 'Hair_Buns' : 'Hair_SimpleParted';
+    ? 'Hair_Long' : 'Hair_SimpleParted';
   const requests = [
     loadHead(feminine),
     load(`${body}_${outfit}.gltf`),
     load('UAL1_Standard.glb'),
     ...(hair ? [load(`${hair}.gltf`)] : []),
-    ...(appearance.facialHair !== 'none' ? [load('Hair_Beard.gltf')] : []),
+    ...(appearance.facialHair === 'beard' || appearance.facialHair === 'braided' ? [load('Hair_Beard.gltf')] : []),
   ];
   void Promise.all(requests).then(models => {
     if (avatar.disposed) return;
@@ -175,13 +177,18 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
     const materialCopies = new Map<string, THREE.Material>();
     for (let index = 0; index < meshModels.length; index++) {
       const model = clone(meshModels[index].scene);
+      const modern = index === 1 && (appearance.clothing === 'shirt' || appearance.clothing === 'jacket');
+      if (index === 0 && appearance.face === 'angular') model.scale.x = 0.88;
+      if (modern) dressModernCharacter(model, appearance, avatar);
       model.traverse(object => {
         object.userData.authoredShared = true;
         if (index === 1 && /Head_Hood/.test(object.name)) object.visible = appearance.hat === 'hood';
+        if (index === 1 && appearance.clothing === 'tunic' && /Acc_Pauldron|Arms_Bracer|Body_Belt/.test(object.name)) object.visible = false;
         if (!(object instanceof THREE.SkinnedMesh)) return;
         avatar.skeletons.add(object.skeleton);
         object.castShadow = true;
         object.receiveShadow = true;
+        if (modern) return;
         const surfaces = (Array.isArray(object.material) ? object.material : [object.material]).map(surface => {
           const tint = index >= 2 || (index === 0 && /hair/i.test(surface.name))
             ? ({ dark: '#453a34', brown: '#795b49', blond: '#d8bc84', red: '#a65e42', silver: '#c4c5c0' }[appearance.hairColor])
@@ -204,6 +211,9 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
       if (index === 1) {
         const hand = model.getObjectByName('hand_r');
         if (!hand) throw new Error('Character outfit is missing the right hand bone');
+        attachAppearanceDetails(model, appearance, avatar);
+        if (modern) attachModernDetails(model, appearance, avatar);
+        else if (appearance.clothing === 'fur') attachFurCollar(model, avatar);
         if (options.highBun) {
           const head = model.getObjectByName('Head');
           if (!head) throw new Error('Character outfit is missing the head bone');
@@ -338,4 +348,5 @@ export function disposeAuthoredCharacter(root: THREE.Object3D) {
   avatar.mixers.forEach(mixer => { mixer.stopAllAction(); mixer.uncacheRoot(mixer.getRoot()); });
   avatar.skeletons.forEach(skeleton => skeleton.dispose());
   avatar.materials.forEach(material => material.dispose());
+  avatar.geometries.forEach(geometry => geometry.dispose());
 }

@@ -123,4 +123,29 @@ describe('automatic roof reconciliation', () => {
     expect(pieces.filter(piece => piece.kind === 'roof')).toHaveLength(2);
     expect(stock.wood).toBe(0);
   });
+
+  it('keeps a demolished roof absent while a separate pending room is paid and built', () => {
+    const pieces = [...room(), wall('north2', 2, -1, 0), wall('south2', 2, 1, 0), wall('east2', 3, 0, 1)];
+    const stock = { wood: 2, stone: 0, food: 0, water: 0 };
+    let id = 0;
+    const request = { y: 2, level: 0 };
+    expect(reconcileRoof(pieces, stock, request, true, () => `roof${++id}`))
+      .toMatchObject({ status: 'insufficient', required: 2, spent: 2 });
+    const built = pieces.find(piece => piece.kind === 'roof')!;
+    pieces.splice(pieces.indexOf(built), 1);
+    stock.wood++;
+    const pending = JSON.parse(JSON.stringify({ ...request, excludedCells: [{ x: built.x, z: built.z }] }));
+    expect(reconcileRoof(pieces, stock, pending, true, () => `roof${++id}`))
+      .toMatchObject({ status: 'insufficient', required: 2, spent: 0 });
+    expect(stock.wood).toBe(1);
+    stock.wood++;
+    expect(reconcileRoof(pieces, stock, pending, true, () => `roof${++id}`))
+      .toMatchObject({ status: 'built', spent: 2 });
+    const roofs = pieces.filter(piece => piece.kind === 'roof');
+    expect(roofs).toHaveLength(1);
+    expect(roofs[0]).toMatchObject({ x: 2, z: 0 });
+    expect(stock.wood).toBe(0);
+    expect(reconcileRoof(pieces, stock, pending, true, () => `roof${++id}`).status).toBe('complete');
+    expect(pieces.filter(piece => piece.kind === 'roof')).toEqual(roofs);
+  });
 });

@@ -95,6 +95,11 @@ for (const layout of [
       await page.locator('#pausePanel [data-language]').selectOption('fi');
       await page.locator('#resumeGame').click();
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Avaa työkalut, saha valittu');
+      await press('#toolHubButton');
+      await press('#toolHubRemove');
+      await expect(page.locator('#removeToolbar strong')).toHaveText('PURKUTILA');
+      await expect(page.locator('#controlsHint')).toHaveText('PURKUTILA · Osoita ja klikkaa · Raahaa kameraa oikealla painikkeella · Esc poistuu');
+      await press('#removeExit');
       await saveGame(page, 'fi');
       await reloadGame(page);
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Avaa työkalut, saha valittu');

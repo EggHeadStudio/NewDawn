@@ -133,12 +133,21 @@ export function addPiece(piece: StructuralPiece, pieces: StructuralPiece[], inve
   return true;
 }
 
+export function pieceRemovalProblem(piece: StructuralPiece, pieces: readonly StructuralPiece[]) {
+  if (piece.kind === 'doorframe' && pieces.some(other => other.kind === 'door' && sameSlot(piece, other))) {
+    return 'Remove the door before its frame';
+  }
+  if (piece.kind === 'windowframe' && pieces.some(other => other.kind === 'window' && sameSlot(piece, other))) {
+    return 'Remove the glass before its frame';
+  }
+  return null;
+}
+
 export function removePiece(id: string, pieces: StructuralPiece[], inventory: Inventory) {
   const index = pieces.findIndex(piece => piece.id === id);
   if (index < 0) return false;
   const piece = pieces[index];
-  if (piece.kind === 'doorframe' && pieces.some(other => other.kind === 'door' && sameSlot(piece, other))) return false;
-  if (piece.kind === 'windowframe' && pieces.some(other => other.kind === 'window' && sameSlot(piece, other))) return false;
+  if (pieceRemovalProblem(piece, pieces)) return false;
   pieces.splice(index, 1);
   for (const resource of Object.keys(pieceCosts[piece.kind]) as Array<keyof Inventory>) {
     inventory[resource] += Math.floor((pieceCosts[piece.kind][resource] ?? 0) / 2);

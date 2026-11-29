@@ -2,6 +2,12 @@
 
 Runtime environment geometry combines locally bundled authored nature assets with original procedural fallbacks. Authored character assets and ground textures are listed below.
 
+## Prompt #6 — compatible procedural clothing and station
+
+The work shirt and field jacket reuse the locally bundled Quaternius CC0 humanoid rig, arms, trousers, boots and animations listed below. `src/modern-character.ts` generates a new weighted torso, pockets, trim, hair/headwear details and a shared 64×64 procedural cloth texture; no new downloaded character model or paid asset is used. Individual generated meshes/materials are disposed with their avatar. The outfits remain stylized and do not establish physical-device or final art acceptance.
+
+The service station, its weathered material and vegetation details, the construction/removal stage geometry, and the rover's springs, dampers and mounts are original procedural assets; repository licensing applies. The material-batched station has at most 13 meshes and the suspension uses four instances of one shared assembly. They require no network asset.
+
 ## Prompt #5 — original procedural snake
 
 `src/animal-assets.ts` generates an original continuous tapered snake body (**33 rings × 10 vertices, 640 body triangles**) with vertex-colored dorsal bands/underside, a head and eyes. Existing animation drives a travelling wave and samples terrain along each ring. There is no downloaded model, texture, paid service or additional offline-shell asset; repository licensing applies to this original code. The rejected vinish garter-snake study below remains excluded. Ordinary-camera visibility and reload are checked on desktop and emulated mobile; dense vegetation can still obscure small animals.
@@ -54,7 +60,7 @@ The locally bundled `public/assets/animals/red-fox.glb` is **404,492 bytes / 4,5
 
 ## Rejected modern jacket retarget study
 
-[Dog Walker](https://tevy.dev/models/dog-walker) v1 LOD1 is distributed by tevy.dev under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). It was evaluated only in scratch files and is not included in the game. A weighted bind-pose transfer from its 56-bone A-pose full-body mesh to the existing Quaternius T-pose rig tore the waist and legs and introduced neck/hand clipping. See the [baseline preview](art-review/weekend-character/jacket-retarget-before-preview.png), [rejected preview](art-review/weekend-character/jacket-retarget-rejected-preview.png) and [gameplay trial](art-review/weekend-character/jacket-retarget-rejected-game.png). Modern clothing remains unfinished.
+[Dog Walker](https://tevy.dev/models/dog-walker) v1 LOD1 is distributed by tevy.dev under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). It was evaluated only in scratch files and is not included in the game. A weighted bind-pose transfer from its 56-bone A-pose full-body mesh to the existing Quaternius T-pose rig tore the waist and legs and introduced neck/hand clipping. See the [baseline preview](art-review/weekend-character/jacket-retarget-before-preview.png), [rejected preview](art-review/weekend-character/jacket-retarget-rejected-preview.png) and [gameplay trial](art-review/weekend-character/jacket-retarget-rejected-game.png). The separate procedural approach above does not use this rejected retarget.
 
 ## Weekend gameplay — mature silver birch
 
@@ -104,7 +110,7 @@ The locally bundled `public/assets/animals/sheep.glb` is **533,520 bytes / 6,000
 
 [Hiking Backpack](https://mint.gg/free-3d-models/hiking-backpack) by Mint is explicitly distributed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), including commercial use, adaptation and redistribution. The original static GLB is **2,020,908 bytes / 19,732 triangles**, SHA-256 `3818afef88e666b6ab0bf147b05748dba91fe45bac7c69ac93213beead84c87e`. The credited source describes a 1.09 × 1.9 × 1.3 m file extent and says no attribution is required.
 
-The local `public/assets/characters/equipment/hiking-backpack.glb` is **550,492 bytes / 7,000 triangles**, one mesh/material with three 512² JPEG maps, SHA-256 `4b08475f41942d02338a3c0e4e14fe9d2f2d8a1556499c18702278626a28aae2`. `scripts/optimize-backpack.mjs` verifies the original hash, reduces geometry, downsizes maps and selectively changes the orange cloth to a muted khaki; running it with the original input and destination reproduces the checked hash with the current lockfile. Runtime scales and attaches it to the player's animated torso, and the offline shell includes it. Estimated mipmapped RGBA8 map storage is **4 MiB**, excluding driver overhead; the main pass adds one visible mesh draw and 7,000 triangles, while shadow cost is separate. The player can toggle this starter cosmetic on or off; it does not change capacity, and the fallback character has no backpack. See the test report for gameplay and device limitations.
+The local `public/assets/characters/equipment/hiking-backpack.glb` is **550,492 bytes / 7,000 triangles**, one mesh/material with three 512² JPEG maps, SHA-256 `4b08475f41942d02338a3c0e4e14fe9d2f2d8a1556499c18702278626a28aae2`. `scripts/optimize-backpack.mjs` verifies the original hash, reduces geometry, downsizes maps and selectively changes the orange cloth to a muted khaki; running it with the original input and destination reproduces the checked hash with the current lockfile. Runtime scales and attaches it to the player's animated torso, and the offline shell includes it. Estimated mipmapped RGBA8 map storage is **4 MiB**, excluding driver overhead; the main pass adds one visible mesh draw and 7,000 triangles, while shadow cost is separate. Wearing the starter backpack increases capacity from 40 to 120 resource units; removal above 40 is blocked. The fallback character has no backpack model. See the test report for gameplay and device limitations.
 
 ## Weekend gameplay — wooden construction
 

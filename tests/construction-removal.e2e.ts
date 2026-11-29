@@ -1,0 +1,693 @@
+import { expect, test, type Page } from '@playwright/test';
+import { planetPositionToGeographic } from '../src/planet';
+import type { SaveData } from '../src/save';
+
+type Layout = { name: string; width: number; height: number; touch: boolean };
+type Point = { x: number; y: number };
+type Debug = {
+  player: { x: number; y: number; z: number };
+  cameraAngle: number;
+  grounded: boolean;
+  removal: { active: boolean; target: string | null };
+  constructionStages: Array<{ key: string; direction: string; phase: string }>;
+  serviceStation: NonNullable<SaveData['serviceStation']> | null;
+  trees: Array<{ id: string; x: number; z: number; harvest: unknown }>;
+};
+
+const layouts: Layout[] = [
+  { name: 'desktop', width: 1440, height: 900, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+];
+
+async function state(page: Page): Promise<Debug> {
+  return page.evaluate(() => (window as unknown as { __newDawnState(): Debug }).__newDawnState());
+}
+
+async function readSave(page: Page): Promise<SaveData> {
+  return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const get = db.transaction('saves').objectStore('saves').get('primary');
+      get.onerror = () => { db.close(); reject(get.error); };
+      get.onsuccess = () => { db.close(); resolve(get.result); };
+    };
+  }));
+}
+
+async function writeSave(page: Page, save: SaveData) {
+  const valid = await page.evaluate(async data => {
+    const modulePath = '/NewDawn/src/save.ts';
+    return (await import(modulePath)).isSaveData(data) as boolean;
+  }, save);
+  expect(valid).toBe(true);
+  await page.evaluate(data => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('saves', 'readwrite');
+      tx.objectStore('saves').put(data, 'primary');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }), save);
+}
+
+async function press(page: Page, layout: Layout, selector: string) {
+  if (layout.touch) await page.locator(selector).tap();
+  else await page.locator(selector).click();
+}
+
+async function tapAt(page: Page, layout: Layout, point: Point) {
+  if (layout.touch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+}
+
+async function saveWhilePaused(page: Page, layout: Layout) {
+  await press(page, layout, '#pauseButton');
+  await press(page, layout, '#saveGame');
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  return readSave(page);
+}
+
+async function reloadGame(page: Page, layout: Layout) {
+  await page.reload();
+  await press(page, layout, '#continueGame');
+  await expect(page.locator('#pauseButton')).toBeVisible();
+}
+
+async function startFixture(page: Page, layout: Layout) {
+  await page.goto('./');
+  await press(page, layout, '#newGame');
+  const save = await saveWhilePaused(page, layout);
+  save.resources = { wood: 40, stone: 12, food: 2, water: 2 };
+  save.ingots = { iron: 0, copper: 0, glass: 1 };
+  save.wildlife = [];
+  save.calendar.minute = 720;
+  await writeSave(page, save);
+  await reloadGame(page, layout);
+}
+
+function relocate(save: SaveData, position: { x: number; y: number; z: number }) {
+  save.player = position;
+  save.npc = { x: position.x + 20, z: position.z + 20 };
+  save.vehicle = { ...save.vehicle, x: position.x - 20, z: position.z - 20 };
+  save.planetPositions!.player = planetPositionToGeographic(position.x, position.z, position.y);
+  save.planetPositions!.npc = planetPositionToGeographic(save.npc.x, save.npc.z, position.y);
+  save.planetPositions!.vehicle = planetPositionToGeographic(save.vehicle.x, save.vehicle.z, position.y);
+}
+
+/** Hover is only a read-only probe; the actual place/remove action is a real click or touch. */
+async function findPlacement(page: Page, minDistance: number, maxDistance: number, touch: boolean) {
+  return page.evaluate(({ minDistance, maxDistance, touch }) => {
+    const debug = window as unknown as { __newDawnState(): Debug;
+      __newDawnProject(p: { x: number; y: number; z: number }): { x: number; y: number } };
+    const player = debug.__newDawnState().player;
+    const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+    const offsets: Array<{ x: number; z: number; d: number }> = [];
+    for (let x = -6; x <= 6; x += 0.75) for (let z = -6; z <= 6; z += 0.75) {
+      const d = Math.hypot(x, z);
+      if (d >= minDistance && d <= maxDistance + 1) offsets.push({ x, z, d });
+    }
+    offsets.sort((a, b) => a.d - b.d);
+    const probe = (point: Point) => {
+      if (point.x < 4 || point.x >= innerWidth - 4 || point.y < 4 || point.y >= innerHeight - 4
+        || document.elementFromPoint(point.x, point.y) !== canvas) return null;
+      if (touch && (point.y + 55 >= innerHeight - 4 || document.elementFromPoint(point.x, point.y + 55) !== canvas)) return null;
+      canvas.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, pointerType: 'mouse', clientX: point.x, clientY: point.y,
+      }));
+      if (document.querySelector('#placementStatus')?.textContent !== 'Ready to place') return null;
+      const text = document.querySelector('#placementCoordinates')?.textContent ?? '';
+      const grid = /Grid (-?\d+), (-?\d+)(?: · Level \d+ · Elev (-?\d+(?:\.\d+)?))?/.exec(text);
+      if (!grid) return null;
+      const x = Number(grid[1]), z = Number(grid[2]);
+      const distance = Math.hypot(x - player.x, z - player.z);
+      if (distance < minDistance || distance > maxDistance) return null;
+      return { x: point.x, y: point.y, gridX: x, gridZ: z, elevation: Number(grid[3] ?? player.y) };
+    };
+    for (const offset of offsets) {
+      const point = debug.__newDawnProject({ x: player.x + offset.x, y: player.y, z: player.z + offset.z });
+      const result = probe(point);
+      if (result) return result;
+    }
+    // At narrow aspect ratios a sloping terrain hit can be missed by projections
+    // at the player's height. Scan visible canvas pixels for the same valid site.
+    for (let y = 16; y < innerHeight - (touch ? 59 : 4); y += 16) {
+      for (let x = 16; x < innerWidth - 4; x += 16) {
+        const result = probe({ x, y });
+        if (result) return result;
+      }
+    }
+    return null;
+  }, { minDistance, maxDistance, touch });
+}
+
+async function aimAndPlace(page: Page, layout: Layout, point: Point) {
+  if (layout.touch) {
+    await page.touchscreen.tap(point.x, point.y + 55);
+    await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
+    await press(page, layout, '#actionA');
+  } else {
+    await page.mouse.move(point.x, point.y);
+    await press(page, layout, '#confirmBuild');
+  }
+}
+
+async function aimRemoval(page: Page, label: string, key: string, position: { x: number; y: number; z: number }) {
+  return page.evaluate(({ label, key, position }) => {
+    const debug = window as unknown as { __newDawnState(): Debug;
+      __newDawnProject(p: { x: number; y: number; z: number }): Point };
+    const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+    const center = debug.__newDawnProject(position);
+    for (let radius = 0; radius <= 168; radius += 8) {
+      for (let dy = -radius; dy <= radius; dy += 8) for (let dx = -radius; dx <= radius; dx += 8) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+        const x = center.x + dx, y = center.y + dy;
+        if (x < 2 || x >= innerWidth - 2 || y < 2 || y >= innerHeight - 2
+          || document.elementFromPoint(x, y) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+        if (document.querySelector('#removeTargetName')?.textContent !== label) continue;
+        const target = debug.__newDawnState().removal.target;
+        if (target === key || (key.endsWith(':') && target?.startsWith(key))) return { x, y };
+      }
+    }
+    return null;
+  }, { label, key, position });
+}
+
+async function enterRemoveFromHub(page: Page, layout: Layout) {
+  await press(page, layout, '#toolHubButton');
+  await press(page, layout, '#toolHubRemove');
+  await expect(page.locator('#removeToolbar')).toBeVisible();
+  expect((await state(page)).removal.active).toBe(true);
+}
+
+async function dragCamera(page: Page, layout: Layout, point: Point, button: 'left' | 'right' = 'right', dx = 45, dy = 20) {
+  if (!layout.touch) {
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down({ button });
+    await page.mouse.move(point.x + dx, point.y + dy, { steps: 5 });
+    await page.mouse.up({ button });
+    return;
+  }
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...point, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: point.x + dx, y: point.y + dy, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally { await cdp.detach(); }
+}
+
+async function cancelTouch(page: Page, point: Point) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...point, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  } finally { await cdp.detach(); }
+}
+
+async function concurrentUiTouch(page: Page, point: Point, canvasFirst: boolean) {
+  const box = await page.locator('#jumpButton').boundingBox();
+  if (!box) throw new Error('Jump is not visible');
+  const ui = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const first = canvasFirst ? point : ui;
+  const second = canvasFirst ? ui : point;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...first, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ ...first, id: 1 }, { ...second, id: 2 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ ...ui, id: canvasFirst ? 2 : 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally { await cdp.detach(); }
+}
+
+async function moveToward(page: Page, layout: Layout, target: { x: number; z: number }, milliseconds: number) {
+  const current = await state(page);
+  const dx = target.x - current.player.x, dz = target.z - current.player.z;
+  const x = dx * Math.cos(current.cameraAngle) - dz * Math.sin(current.cameraAngle);
+  const y = dx * Math.sin(current.cameraAngle) + dz * Math.cos(current.cameraAngle);
+  if (layout.touch) {
+    const box = await page.locator('#joystick').boundingBox();
+    if (!box) throw new Error('Joystick is not visible');
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const length = Math.hypot(x, y);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+        touchPoints: [{ x: center.x + x / length * 37, y: center.y + y / length * 37, id: 1 }] });
+      await page.waitForTimeout(milliseconds);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally { await cdp.detach(); }
+    return;
+  }
+  const largest = Math.max(Math.abs(x), Math.abs(y));
+  const keys = [...(Math.abs(x) > largest * 0.4 ? [x > 0 ? 'd' : 'a'] : []),
+    ...(Math.abs(y) > largest * 0.4 ? [y > 0 ? 's' : 'w'] : [])];
+  for (const key of keys) await page.keyboard.down(key);
+  await page.waitForTimeout(milliseconds);
+  for (const key of keys) await page.keyboard.up(key);
+}
+
+async function walkTo(page: Page, layout: Layout, target: { x: number; z: number }) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const player = (await state(page)).player;
+    const distance = Math.hypot(target.x - player.x, target.z - player.z);
+    if (distance < 1.05) return;
+    await moveToward(page, layout, target, Math.min(250, Math.max(75, distance * 190)));
+  }
+  throw new Error(`Could not walk to ${target.x.toFixed(1)},${target.z.toFixed(1)}`);
+}
+
+async function closeBuild(page: Page, layout: Layout) {
+  if (layout.touch) await press(page, layout, '#actionB');
+  else await page.keyboard.press('Escape');
+}
+
+async function interact(page: Page, layout: Layout) {
+  if (layout.touch) await press(page, layout, '#actionB');
+  else await page.keyboard.press('e');
+}
+
+for (const layout of layouts) {
+  test(`persistent removal, stage saves and collision in ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await startFixture(page, layout);
+      await press(page, layout, '[data-tool="build"]');
+      await press(page, layout, '[data-building="wall"]');
+      const location = await findPlacement(page, 2.5, 5.5, layout.touch);
+      expect(location).not.toBeNull();
+      await aimAndPlace(page, layout, location!);
+      const built = await saveWhilePaused(page, layout);
+      const wall = built.structures!.find(piece => piece.kind === 'wall')!;
+      expect(wall).toBeDefined();
+      expect(built.resources.wood).toBe(38);
+      expect((await state(page)).constructionStages).toContainEqual(expect.objectContaining({
+        key: `piece:${wall.id}`, direction: 'build',
+      }));
+      await page.screenshot({ path: testInfo.outputPath('construction-stage.png') });
+      built.resources = { wood: 113, stone: 2, food: 2, water: 2 };
+      built.ingots = { iron: 0, copper: 0, glass: 0 };
+      built.needs = { hunger: 50, thirst: 50 };
+      built.serviceStation!.part = 'carried';
+      built.serviceStation!.discovered = true;
+      relocate(built, { x: wall.x, y: wall.y, z: wall.z + 1.1 });
+      await writeSave(page, built);
+      await reloadGame(page, layout);
+      expect((await state(page)).constructionStages).toEqual([]);
+
+      // Enter without ever choosing a construction type.
+      await press(page, layout, '[data-tool="build"]');
+      await press(page, layout, '#buildRemove');
+      let point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      expect(point).not.toBeNull();
+      await expect(page.locator('#removeStatus')).toHaveText('Free space in Pack for returned materials');
+      await tapAt(page, layout, point!);
+      await expect(page.locator('#removeStatus')).toHaveText('Free space in Pack for returned materials');
+      expect((await readSave(page)).structures!.some(piece => piece.id === wall.id)).toBe(true);
+      if (layout.touch) {
+        await press(page, layout, '#actionA');
+        await press(page, layout, '#weaponButton');
+      }
+      await press(page, layout, '#toolHubButton');
+      await press(page, layout, '#inventoryButton');
+      await expect(page.locator('#packCapacity')).toContainText('120/120');
+      await press(page, layout, '#eatFood');
+      await expect(page.locator('#packCapacity')).toContainText('119/120');
+      await press(page, layout, '#closeCraft');
+      point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      expect(point).not.toBeNull();
+      await dragCamera(page, layout, point!);
+      await page.waitForTimeout(200);
+      expect((await readSave(page)).structures!.some(piece => piece.id === wall.id)).toBe(true);
+      await press(page, layout, '#removeToolbar strong');
+      expect((await readSave(page)).structures!.some(piece => piece.id === wall.id)).toBe(true);
+      point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      expect(point).not.toBeNull();
+      if (layout.touch) await cancelTouch(page, point!);
+      else await dragCamera(page, layout, point!, 'left');
+      await page.waitForTimeout(100);
+      expect((await readSave(page)).structures!.some(piece => piece.id === wall.id)).toBe(true);
+
+      if (layout.touch) {
+        for (const selector of ['#jumpButton', '#actionA', '#actionB', '#weaponButton']) {
+          await expect(page.locator(selector)).toBeVisible();
+        }
+        for (const canvasFirst of [false, true]) {
+          point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+          expect(point).not.toBeNull();
+          await concurrentUiTouch(page, point!, canvasFirst);
+          await page.waitForTimeout(100);
+          expect((await readSave(page)).structures!.some(piece => piece.id === wall.id)).toBe(true);
+          await expect.poll(async () => (await state(page)).grounded, { timeout: 5000 }).toBe(true);
+        }
+        await press(page, layout, '#jumpButton');
+        await expect.poll(async () => (await state(page)).grounded).toBe(false);
+        await expect.poll(async () => (await state(page)).grounded, { timeout: 5000 }).toBe(true);
+        await press(page, layout, '#actionB');
+        await expect(page.locator('#removeToolbar')).toBeHidden();
+        await enterRemoveFromHub(page, layout);
+      }
+
+      await press(page, layout, '#toolHubButton');
+      await press(page, layout, '#toolHubRemove');
+      await expect(page.locator('#removeToolbar')).toBeHidden();
+      await enterRemoveFromHub(page, layout);
+      await moveToward(page, layout, { x: wall.x, z: wall.z - 2 }, 450);
+      expect((await state(page)).player.z).toBeGreaterThan(wall.z + 0.3);
+      const before = await saveWhilePaused(page, layout);
+      await press(page, layout, '#resumeGame');
+      point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      expect(point).not.toBeNull();
+      await tapAt(page, layout, point!);
+      await expect(page.locator('#removeStatus')).toHaveText('Removed; materials returned');
+      expect((await state(page)).removal.active).toBe(true);
+      const removed = await saveWhilePaused(page, layout);
+      expect(removed.structures!.some(piece => piece.id === wall.id)).toBe(false);
+      expect(removed.resources.wood).toBe(before.resources.wood + 1);
+      expect(removed.serviceStation?.part).toBe('carried');
+      expect((await state(page)).constructionStages).toContainEqual(expect.objectContaining({
+        key: `piece:${wall.id}`, direction: 'remove',
+      }));
+      await press(page, layout, '#resumeGame');
+      await expect.poll(async () => (await state(page)).constructionStages.find(stage => stage.key === `piece:${wall.id}`)?.phase,
+        { intervals: [50], timeout: 5000 }).toBe('frame');
+      await page.screenshot({ path: testInfo.outputPath('demolition-stage.png') });
+      await reloadGame(page, layout);
+      expect((await state(page)).constructionStages).toEqual([]);
+      expect((await readSave(page)).resources.wood).toBe(removed.resources.wood);
+      await moveToward(page, layout, { x: wall.x, z: wall.z - 2 }, 800);
+      expect((await state(page)).player.z).toBeLessThan(wall.z - 0.2);
+    } finally { await context.close(); }
+  });
+
+  test(`storage protection, paid road removal and retained grading in ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await startFixture(page, layout);
+      await press(page, layout, '[data-tool="build"]');
+      await press(page, layout, '[data-building="storage"]');
+      const location = await findPlacement(page, 2.35, 3.1, layout.touch)
+        ?? await findPlacement(page, 2.35, 5, layout.touch);
+      expect(location).not.toBeNull();
+      await aimAndPlace(page, layout, location!);
+      await expect.poll(async () => (await readSave(page)).buildings.some(building => building.kind === 'storage')).toBe(true);
+      const storage = (await readSave(page)).buildings.find(building => building.kind === 'storage')!;
+      expect((await readSave(page)).resources.wood).toBe(34);
+      await closeBuild(page, layout);
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const player = (await state(page)).player;
+        if (Math.hypot(player.x - storage.x, player.z - storage.z) < 3) break;
+        await moveToward(page, layout, { x: storage.x, z: storage.z }, 250);
+      }
+      await interact(page, layout);
+      await expect(page.locator('#storagePanel')).toBeVisible();
+      await press(page, layout, '[data-deposit="wood"]');
+      await press(page, layout, '[data-deposit="glass"]');
+      await expect.poll(async () => (await readSave(page)).buildings.find(building => building.kind === 'storage')?.contents)
+        .toMatchObject({ wood: 1, glass: 1 });
+      await press(page, layout, '#closeStorage');
+      await enterRemoveFromHub(page, layout);
+      let point = await aimRemoval(page, 'Storage', 'building:', { x: storage.x, y: storage.y + 0.9, z: storage.z });
+      expect(point).not.toBeNull();
+      await expect(page.locator('#removeStatus')).toHaveText('Empty Storage before removing it');
+      await tapAt(page, layout, point!);
+      await expect(page.locator('#removeStatus')).toHaveText('Empty Storage before removing it');
+      expect((await readSave(page)).buildings.find(building => building.kind === 'storage')?.contents)
+        .toMatchObject({ wood: 1, glass: 1 });
+      await press(page, layout, '#removeExit');
+      await interact(page, layout);
+      await press(page, layout, '[data-take="wood"]');
+      await press(page, layout, '[data-take="glass"]');
+      await press(page, layout, '#closeStorage');
+      await enterRemoveFromHub(page, layout);
+      point = await aimRemoval(page, 'Storage', 'building:', { x: storage.x, y: storage.y + 0.9, z: storage.z });
+      expect(point).not.toBeNull();
+      await tapAt(page, layout, point!);
+      await expect(page.locator('#removeStatus')).toHaveText('Removed; materials returned');
+      const removedStorage = await saveWhilePaused(page, layout);
+      expect(removedStorage.buildings.some(building => building.kind === 'storage')).toBe(false);
+      expect(removedStorage.resources.wood).toBe(37);
+      expect(removedStorage.ingots!.glass).toBe(1);
+      await press(page, layout, '#resumeGame');
+      await expect.poll(async () => (await state(page)).constructionStages.length).toBe(0);
+      await press(page, layout, '#removeExit');
+      await press(page, layout, '#toolHubButton');
+      await press(page, layout, '[data-hub="road"]');
+      await press(page, layout, '[data-road="gravel"]');
+      let placed = false;
+      for (const y of [0.55, 0.65, 0.75, 0.45, 0.8]) {
+        for (const x of [0.45, 0.35, 0.6, 0.25, 0.7]) {
+          const point = { x: Math.round(layout.width * x), y: Math.round(layout.height * y) };
+          const world = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id === 'game', point);
+          if (!world) continue;
+          await tapAt(page, layout, point);
+          if (await page.locator('#roadStatus').innerText() === 'gravel road placed') { placed = true; break; }
+        }
+        if (placed) break;
+      }
+      expect(placed).toBe(true);
+      await expect.poll(async () => (await readSave(page)).roads?.length).toBe(1);
+      const builtRoad = await readSave(page);
+      expect(builtRoad.resources.stone).toBe(10);
+      const road = builtRoad.roads![0];
+      await press(page, layout, '#roadExit');
+      await enterRemoveFromHub(page, layout);
+      point = await aimRemoval(page, 'Gravel road', `road:${road.id}`, { x: road.x, y: road.height + 0.05, z: road.z });
+      expect(point).not.toBeNull();
+      await tapAt(page, layout, point!);
+      await expect(page.locator('#removeStatus')).toHaveText('Road removed; graded ground remains');
+      await tapAt(page, layout, point!);
+      const removedRoad = await saveWhilePaused(page, layout);
+      expect(removedRoad.roads).toEqual([]);
+      expect(removedRoad.resources.stone).toBe(11);
+      expect(removedRoad.terrain).toEqual(builtRoad.terrain);
+      await reloadGame(page, layout);
+      expect((await state(page)).constructionStages).toEqual([]);
+      expect((await readSave(page)).resources.stone).toBe(11);
+    } finally { await context.close(); }
+  });
+
+  test(`door, glass and automatic roof dependencies in ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await startFixture(page, layout);
+      await press(page, layout, '[data-tool="build"]');
+      await press(page, layout, '[data-building="wall"]');
+      const location = await findPlacement(page, 3, 5.5, layout.touch);
+      expect(location).not.toBeNull();
+      const baseline = await saveWhilePaused(page, layout);
+      const { gridX: x, gridZ: z, elevation: y } = location!;
+      for (const kind of ['door', 'window'] as const) {
+        if (kind === 'window') await press(page, layout, '#pauseButton');
+        const save = structuredClone(baseline);
+        const base = { x, z, y, level: 0, rotation: 0 as const, open: false };
+        save.structures = [
+          { ...base, id: 'frame', kind: kind === 'door' ? 'doorframe' : 'windowframe' },
+          { ...base, id: 'insert', kind },
+          { ...base, id: 'north', kind: 'wall', z: z - 2 },
+          { ...base, id: 'west', kind: 'wall', x: x - 1, z: z - 1, rotation: 1 },
+          { ...base, id: 'east', kind: 'wall', x: x + 1, z: z - 1, rotation: 1 },
+          { ...base, id: 'auto-roof', kind: 'roof', z: z - 1, automatic: true },
+        ];
+        save.autoRoof = false;
+        save.pendingRoofs = [];
+        save.ingots = { iron: 0, copper: 0, glass: 0 };
+        relocate(save, { x, y, z: z + 4 });
+        await writeSave(page, save);
+        await reloadGame(page, layout);
+        await enterRemoveFromHub(page, layout);
+        const label = kind === 'door' ? 'Door frame' : 'Window frame';
+        const reason = kind === 'door' ? 'Remove the door before its frame' : 'Remove the glass before its frame';
+        let point = await aimRemoval(page, label, 'piece:frame', { x, y: y + 1.15, z });
+        expect(point).not.toBeNull();
+        await expect(page.locator('#removeStatus')).toHaveText(reason);
+        await tapAt(page, layout, point!);
+        await expect(page.locator('#removeStatus')).toHaveText(reason);
+        expect((await readSave(page)).structures!.map(piece => piece.id)).toEqual(expect.arrayContaining(['frame', 'insert', 'auto-roof']));
+
+        await page.waitForTimeout(1200);
+        point = await aimRemoval(page, kind === 'door' ? 'Wood door' : 'Glass window', 'piece:insert',
+          { x, y: y + (kind === 'door' ? 1 : 1.43), z });
+        if (!point) {
+          for (const dx of [100, -200, 200, -100]) {
+            await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
+            await page.waitForTimeout(1200);
+            point = await aimRemoval(page, kind === 'door' ? 'Wood door' : 'Glass window', 'piece:insert',
+              { x, y: y + (kind === 'door' ? 1 : 1.43), z });
+            if (point) break;
+          }
+        }
+        expect(point, `Could not aim at the ${kind} after orbiting`).not.toBeNull();
+        await tapAt(page, layout, point!);
+        await expect.poll(async () => (await readSave(page)).structures!.some(piece => piece.id === 'insert')).toBe(false);
+        await expect.poll(async () => (await state(page)).constructionStages.length).toBe(0);
+        const afterInsert = await readSave(page);
+        expect(afterInsert.resources.wood).toBe(save.resources.wood + (kind === 'door' ? 1 : 0));
+        expect(afterInsert.ingots!.glass).toBe(kind === 'window' ? 1 : 0);
+        point = await aimRemoval(page, label, 'piece:frame', { x, y: y + 1.15, z });
+        expect(point).not.toBeNull();
+        await tapAt(page, layout, point!);
+        await expect.poll(async () => (await readSave(page)).structures!.some(piece => piece.id === 'frame')).toBe(false);
+        const afterFrame = await readSave(page);
+        expect(afterFrame.structures!.some(piece => piece.id === 'auto-roof')).toBe(false);
+        expect(afterFrame.resources.wood).toBe(afterInsert.resources.wood + 2);
+        expect(afterFrame.ingots!.glass).toBe(afterInsert.ingots!.glass);
+      }
+    } finally { await context.close(); }
+  });
+}
+
+test('removing a roof preserves another room pending roof through reload', async ({ browser }) => {
+  test.setTimeout(180000);
+  const layout = layouts[0];
+  const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height } });
+  const page = await context.newPage();
+  try {
+    await startFixture(page, layout);
+    await press(page, layout, '[data-tool="build"]');
+    await press(page, layout, '[data-building="wall"]');
+    const location = await findPlacement(page, 3, 5.5, false);
+    expect(location).not.toBeNull();
+    const save = await saveWhilePaused(page, layout);
+    const { gridX: x, gridZ: z, elevation: y } = location!;
+    const base = { x, z, y, level: 0, rotation: 0 as const, open: false };
+    save.structures = [
+      { ...base, id: 'south-a', kind: 'wall' },
+      { ...base, id: 'north-a', kind: 'wall', z: z - 2 },
+      { ...base, id: 'west-a', kind: 'wall', x: x - 1, z: z - 1, rotation: 1 },
+      { ...base, id: 'divider', kind: 'wall', x: x + 1, z: z - 1, rotation: 1 },
+      { ...base, id: 'south-b', kind: 'wall', x: x + 2 },
+      { ...base, id: 'north-b', kind: 'wall', x: x + 2, z: z - 2 },
+      { ...base, id: 'east-b', kind: 'wall', x: x + 3, z: z - 1, rotation: 1 },
+      { ...base, id: 'roof-a', kind: 'roof', z: z - 1, automatic: true },
+    ];
+    save.resources.wood = 0;
+    save.autoRoof = true;
+    save.pendingRoofs = [{ y, level: 0, style: 'flat' }];
+    relocate(save, { x, y, z: z + 4 });
+    await writeSave(page, save);
+    await reloadGame(page, layout);
+    await enterRemoveFromHub(page, layout);
+    const point = await aimRemoval(page, 'Wood roof', 'piece:roof-a', { x, y: y + 2.5, z: z - 1 });
+    expect(point).not.toBeNull();
+    await tapAt(page, layout, point!);
+    await expect.poll(async () => (await readSave(page)).structures!.some(piece => piece.id === 'roof-a')).toBe(false);
+    let current = await readSave(page);
+    expect(current.resources.wood).toBe(1);
+    expect(current.pendingRoofs).toEqual([{ y, level: 0, style: 'flat', excludedCells: [{ x, z: z - 1 }] }]);
+
+    await press(page, layout, '#removeExit');
+    await saveWhilePaused(page, layout);
+    await reloadGame(page, layout);
+    current = await saveWhilePaused(page, layout);
+    expect(current.resources.wood).toBe(1);
+    expect(current.pendingRoofs?.[0].excludedCells).toEqual([{ x, z: z - 1 }]);
+    current.resources.wood++;
+    await writeSave(page, current);
+    await reloadGame(page, layout);
+    await expect.poll(async () => (await readSave(page)).structures!.filter(piece => piece.kind === 'roof')
+      .map(piece => [piece.x, piece.z])).toEqual([[x + 2, z - 1]]);
+    current = await readSave(page);
+    expect(current.resources.wood).toBe(0);
+    expect(current.pendingRoofs ?? []).toEqual([]);
+    await reloadGame(page, layout);
+    expect((await readSave(page)).structures!.filter(piece => piece.kind === 'roof')
+      .map(piece => [piece.x, piece.z])).toEqual([[x + 2, z - 1]]);
+  } finally { await context.close(); }
+});
+
+async function protectedPoint(page: Page, kind: 'station' | 'nature', position: { x: number; y: number; z: number }) {
+  return page.evaluate(({ kind, position }) => {
+    const debug = window as unknown as {
+      __newDawnProject(p: { x: number; y: number; z: number }): Point;
+      __newDawnProtectedRay(x: number, y: number): { station: number | null; nature: number | null };
+    };
+    const canvas = document.querySelector('#game')!;
+    const center = debug.__newDawnProject(position);
+    for (let radius = 0; radius <= 112; radius += 16) {
+      for (let dy = -radius; dy <= radius; dy += 16) for (let dx = -radius; dx <= radius; dx += 16) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+        const x = center.x + dx, y = center.y + dy;
+        if (x < 2 || x >= innerWidth - 2 || y < 2 || y >= innerHeight - 2
+          || document.elementFromPoint(x, y) !== canvas) continue;
+        const hits = debug.__newDawnProtectedRay(x, y);
+        const distance = hits[kind], other = hits[kind === 'station' ? 'nature' : 'station'];
+        if (distance !== null && (other === null || distance < other)) return { x, y };
+      }
+    }
+    return null;
+  }, { kind, position });
+}
+
+for (const layout of layouts) {
+  test(`natural objects and the old station cannot be dismantled in ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await startFixture(page, layout);
+      const initial = await saveWhilePaused(page, layout);
+      const station = initial.serviceStation!;
+      expect(station).toBeDefined();
+      relocate(initial, { x: station.x, y: initial.player.y ?? 1, z: station.z + 5.3 });
+      await writeSave(page, initial);
+      await reloadGame(page, layout);
+      await enterRemoveFromHub(page, layout);
+      const playerY = (await state(page)).player.y;
+      const point = await protectedPoint(page, 'station', { x: station.x + 1.6, y: playerY + 1.1, z: station.z + 2.35 });
+      expect(point).not.toBeNull();
+      const before = (await state(page)).serviceStation!;
+      await tapAt(page, layout, point!);
+      await page.waitForTimeout(150);
+      expect((await state(page)).removal.target).toBeNull();
+      expect((await state(page)).serviceStation).toMatchObject({
+        part: before.part, food: before.food, water: before.water, suppliesWater: before.suppliesWater,
+      });
+      await press(page, layout, '#removeExit');
+      await walkTo(page, layout, { x: station.x, z: station.z + 0.9 });
+      await interact(page, layout);
+      await expect(page.locator('#stationPanel')).toBeVisible();
+      await press(page, layout, '#closeStation');
+      await enterRemoveFromHub(page, layout);
+      const current = await state(page);
+      const trees = current.trees.filter(tree => Math.hypot(tree.x - current.player.x, tree.z - current.player.z) < 24)
+        .sort((a, b) => Math.hypot(a.x - current.player.x, a.z - current.player.z)
+          - Math.hypot(b.x - current.player.x, b.z - current.player.z));
+      let natural: Point | null = null;
+      for (const tree of trees.slice(0, 12)) {
+        natural = await protectedPoint(page, 'nature', { x: tree.x, y: current.player.y + 2.5, z: tree.z });
+        if (natural) break;
+      }
+      expect(natural).not.toBeNull();
+      const beforeTrees = (await state(page)).trees.map(tree => ({ id: tree.id, harvest: tree.harvest }));
+      await tapAt(page, layout, natural!);
+      await page.waitForTimeout(150);
+      const afterTrees = (await state(page)).trees.map(tree => ({ id: tree.id, harvest: tree.harvest }));
+      expect(afterTrees).toEqual(beforeTrees);
+      expect((await state(page)).serviceStation).toMatchObject({
+        part: before.part, food: before.food, water: before.water, suppliesWater: before.suppliesWater,
+      });
+    } finally { await context.close(); }
+  });
+}

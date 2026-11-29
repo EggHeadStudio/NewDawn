@@ -17,3 +17,10 @@ it('translates Taru cargo and overflow reasons, not only static menu headings', 
   expect(translate('Pack full · Need 2 free units. Deposit resources in Storage or equip backpack.', 'fi'))
     .toBe('Reppu täynnä · Tarvitset 2 vapaata yksikköä. Talleta resursseja varastoon tai pue reppu.');
 });
+
+it('translates the desktop removal-mode control hint', () => {
+  expect(translate('REMOVE MODE · Point and click · Right-drag camera · Esc exits', 'fi'))
+    .toBe('PURKUTILA · Osoita ja klikkaa · Raahaa kameraa oikealla painikkeella · Esc poistuu');
+  expect(translate('Right-drag camera · WASD move · E Service station · Space gather · B build', 'fi'))
+    .toContain('E huoltopiste');
+});

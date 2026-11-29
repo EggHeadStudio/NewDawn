@@ -1,11 +1,20 @@
+// @ts-ignore -- Node is available to Vitest but this project does not install its types.
+import { readFileSync } from 'node:fs';
+// @ts-ignore
+import { createContext, Script } from 'node:vm';
 import * as THREE from 'three';
+import * as ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { createVehicle } from './assets';
-import { geographicToPlanetPosition } from './planet';
+import { isStructuralPiece, pieceBlocks, type StructuralPiece } from './construction';
+import { geographicDistanceMeters, transportBearing } from './geography';
+import { geographicToPlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from './planet';
+import { PlanetaryRuntimeFrame } from './runtime-frame';
+import { serviceStationWall } from './service-station-render';
 import { World } from './world';
 import {
   canExitRover, commitRoverDrive, createRoverVisual, getRoverVisual, proposeRoverDrive,
-  roverWheelSamplePoints, ROVER_DIMENSIONS,
+  roverHitsExistingObjects, roverPathBlocked, roverWheelSamplePoints, ROVER_DIMENSIONS,
   type RoverDriveState, type RoverFour, type RoverPose, type RoverVisualFrame, type RoverWheel,
 } from './rover';
 
@@ -39,20 +48,79 @@ describe('rover drive proposal', () => {
     expect([0.31, -0.31, Number.NaN, Infinity].some(canExitRover)).toBe(false);
   });
 
-  it('keeps the existing acceleration, speed limits and neutral drag', () => {
+  it('reaches and maintains 14 m/s, retaining reverse speed and neutral drag', () => {
     let state: RoverDriveState = { speedMps: 0, steerYawRad: 0 };
     for (let i = 0; i < 30; i++) state = commitRoverDrive(proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30), false);
     expect(state.speedMps).toBeCloseTo(5);
-    for (let i = 0; i < 30; i++) state = commitRoverDrive(proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30), false);
-    expect(state.speedMps).toBe(6);
+    for (let i = 0; i < 90; i++) state = commitRoverDrive(proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30), false);
+    expect(state.speedMps).toBe(14);
+    let distance = 0;
+    for (let i = 0; i < 30; i++) {
+      const step = proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30);
+      distance += step.signedMeters;
+      state = commitRoverDrive(step, false);
+    }
+    expect(distance).toBeCloseTo(14, 8);
     const coasting = proposeRoverDrive(state, { throttle: 0, steer: 0 }, 1 / 30);
-    expect(coasting.speedMps).toBeCloseTo(6 * Math.exp(-1.5 / 30));
+    expect(coasting.speedMps).toBeCloseTo(14 * Math.exp(-1.5 / 30));
     expect(coasting.signedMeters).toBeCloseTo(coasting.speedMps / 30);
 
     state = { speedMps: 0, steerYawRad: 0 };
     for (let i = 0; i < 30; i++) state = commitRoverDrive(proposeRoverDrive(state, { throttle: -1, steer: 0 }, 1 / 30), false);
     expect(state.speedMps).toBe(-2.5);
     expect(proposeRoverDrive(state, { throttle: -1, steer: 0 }, 1 / 30).signedMeters).toBeLessThan(0);
+  });
+
+  it('brakes promptly from top speed, reaches a stop before reversing, and keeps the exit guard', () => {
+    let state: RoverDriveState = { speedMps: 14, steerYawRad: 0 };
+    let distance = 0;
+    let steps = 0;
+    while (state.speedMps > 0 && steps < 100) {
+      const proposal = proposeRoverDrive(state, { throttle: -1, steer: 0 }, 1 / 30);
+      expect(proposal.speedMps).toBeGreaterThanOrEqual(0);
+      expect(proposal.speedMps).toBeLessThan(state.speedMps);
+      if (proposal.speedMps > 0.3) expect(canExitRover(proposal.speedMps)).toBe(false);
+      distance += proposal.signedMeters;
+      state = commitRoverDrive(proposal, false);
+      steps++;
+    }
+    expect(state.speedMps).toBe(0);
+    expect(canExitRover(state.speedMps)).toBe(true);
+    expect(steps).toBeLessThanOrEqual(48);
+    expect(distance).toBeLessThan(12);
+    for (let i = 0; i < 30; i++) state = commitRoverDrive(proposeRoverDrive(state, { throttle: -1, steer: 0 }, 1 / 30), false);
+    expect(state.speedMps).toBe(-2.5);
+    const reverseBrake = proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30);
+    expect(reverseBrake.speedMps).toBeCloseTo(-2.2);
+    expect(reverseBrake.signedMeters).toBeLessThan(0);
+    expect(proposeRoverDrive({ speedMps: 0.1, steerYawRad: 0 }, { throttle: -1, steer: 0 }, 1 / 30).speedMps).toBe(0);
+    expect(proposeRoverDrive({ speedMps: -0.1, steerYawRad: 0 }, { throttle: 1, steer: 0 }, 1 / 30).speedMps).toBe(0);
+  });
+
+  it('limits high-speed lateral acceleration while preserving low-speed and proportional steering', () => {
+    let fast: RoverDriveState = { speedMps: 14, steerYawRad: 0 };
+    for (let i = 0; i < 60; i++) {
+      const step = proposeRoverDrive(fast, { throttle: 1, steer: 1 }, 1 / 30);
+      expect(step.speedMps ** 2 * Math.abs(Math.tan(step.steerYawRad)) / ROVER_DIMENSIONS.wheelbase)
+        .toBeLessThanOrEqual(5 + 1e-8);
+      expect(step.turnRad).toBeLessThan(0);
+      fast = commitRoverDrive(step, false);
+    }
+    expect(Math.abs(fast.steerYawRad)).toBeLessThan(0.1);
+    const suddenlyFast = proposeRoverDrive({ speedMps: 14, steerYawRad: 0.55 }, { throttle: 1, steer: -1 }, 1 / 30);
+    expect(suddenlyFast.speedMps ** 2 * Math.abs(Math.tan(suddenlyFast.steerYawRad)) / ROVER_DIMENSIONS.wheelbase)
+      .toBeLessThanOrEqual(5 + 1e-8);
+
+    let slow: RoverDriveState = { speedMps: 2, steerYawRad: 0 };
+    for (let i = 0; i < 60; i++) slow = commitRoverDrive(proposeRoverDrive(slow, { throttle: 0.6, steer: 1 }, 1 / 30), false);
+    // At rest and low speed the original steering lock remains available.
+    let parked: RoverDriveState = { speedMps: 0, steerYawRad: 0 };
+    for (let i = 0; i < 60; i++) parked = commitRoverDrive(proposeRoverDrive(parked, { throttle: 0, steer: 1 }, 1 / 30), false);
+    expect(parked.steerYawRad).toBeCloseTo(-0.55, 5);
+    expect(slow.steerYawRad).toBeLessThan(0);
+    const full = proposeRoverDrive({ speedMps: 14, steerYawRad: 0 }, { throttle: 1, steer: 1 }, 1 / 30);
+    const half = proposeRoverDrive({ speedMps: 14, steerYawRad: 0 }, { throttle: 1, steer: 0.5 }, 1 / 30);
+    expect(half.steerYawRad).toBeCloseTo(full.steerYawRad / 2);
   });
 
   it('steers smoothly in the correct direction in forward and reverse', () => {
@@ -87,6 +155,172 @@ describe('rover drive proposal', () => {
       ...state, turnRad: 0, signedMeters: 0,
     });
   });
+
+  it('sweeps existing structures and samples water without trapping an initially overlapping rover', () => {
+    const start = { x: 0, z: 0 }, end = { x: 100, z: 0 };
+    const wall = wallAt(45, 0);
+    const building = { kind: 'storage' as const, x: 65, z: 0 };
+    expect(roverHitsExistingObjects(start, end, 0, [], [wall])).toBe(true);
+    expect(roverHitsExistingObjects(start, end, 0, [building], [])).toBe(true);
+    expect(roverHitsExistingObjects(start, end, 0, [], [{ ...wall, kind: 'door', open: true }])).toBe(false);
+    expect(roverHitsExistingObjects({ x: 45, z: 0 }, end, 0, [], [wall])).toBe(false);
+    expect(roverPathBlocked(start, { x: 6, z: 0 }, x => x >= 2 && x < 3)).toBe(true);
+    expect(roverPathBlocked({ x: 2, z: 0 }, { x: 4, z: 0 }, x => x >= 2 && x < 3)).toBe(false);
+    expect(roverPathBlocked({ x: 2, z: 0 }, { x: 6, z: 0 },
+      x => (x >= 2 && x < 3) || (x >= 4 && x < 5))).toBe(true);
+    let samples = 0;
+    roverPathBlocked(start, { x: 1e7, z: 0 }, () => { samples++; return false; });
+    expect(samples).toBe(65);
+  });
+});
+
+// Exercise the actual existing main.ts driving branch with only rendering/UI
+// stubbed, rather than duplicating its building, structure or water checks.
+function drivingScript() {
+  const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let block: ts.Statement | undefined;
+  const visit = (node: ts.Node) => {
+    if (ts.isIfStatement(node) && node.expression.getText(file) === 'driving'
+      && node.thenStatement.getText(file).includes('proposeRoverDrive(')) block = node.thenStatement;
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  if (!block) throw new Error('Production rover driving branch not found');
+  return new Script(ts.transpileModule(`function step(dt: number) ${block.getText(file)}`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText);
+}
+
+function activeDriveFixture(latitude = 0, longitude = 0) {
+  const point = geographicToPlanetPosition(latitude, longitude);
+  const vehicle = new THREE.Group();
+  vehicle.position.set(point.x, 0, point.z);
+  const context: any = createContext({
+    THREE, vehicle, vehicleGeographic: planetPositionToGeographic(point.x, point.z),
+    runtimeFrame: new PlanetaryRuntimeFrame(point),
+    proposeRoverDrive, commitRoverDrive, roverHitsExistingObjects, roverPathBlocked, transportBearing, pieceBlocks,
+    serviceStation: null, serviceStationWall, nearestPlanetPosition,
+    vehicleSpeed: 14, roverSteeringYaw: 0, roverTravel: 0, roverTurn: 0,
+    inputX: 0, inputZ: 0, brakeTouch: false, accelerateTouch: true,
+    gameplayBlocked: () => false,
+    world: {
+      heightAt: () => 0,
+      collisionObstacles: () => { throw new Error('Disabled natural-resource collision was invoked'); },
+    },
+    roverSurfaceAt: () => 0,
+    buildingRecords: [], structures: [],
+    cameraAngle: 0, movementBasis: 0, cameraSettings: { autoFollow: false },
+    transportCameraAngle: (angle: number) => angle,
+    previousInput: { set() {} },
+    document: { querySelector: () => ({ textContent: '' }) },
+    performance: { now: () => 0 }, manualCameraUntil: 0,
+  });
+  drivingScript().runInContext(context);
+  return { context, point };
+}
+
+function wallAt(x: number, z: number, open = false): StructuralPiece {
+  return { id: 'rover-test', kind: open ? 'door' : 'wall', x, z, y: 0, level: 0, rotation: 1, open };
+}
+
+describe('active legacy rover collision branch at the new speed', () => {
+  it.each([-60, 0, 60])('still stops at buildings, walls and deep water at latitude %s', latitude => {
+    for (const obstacle of ['building', 'wall', 'water'] as const) {
+      const { context: ctx, point } = activeDriveFixture(latitude);
+      const boundary = point.x + 5;
+      if (obstacle === 'building') ctx.buildingRecords.push({ kind: 'storage', x: boundary, z: point.z });
+      if (obstacle === 'wall') ctx.structures.push(wallAt(boundary, point.z));
+      if (obstacle === 'water') ctx.world.heightAt = (x: number) => x >= boundary ? -0.5 : 0;
+      let blocked = false;
+      for (let i = 0; i < 30; i++) {
+        const before = ctx.vehicle.position.x;
+        ctx.step(1 / 30);
+        if (ctx.vehicleSpeed === 0) {
+          expect(ctx.vehicle.position.x).toBe(before);
+          blocked = true;
+          break;
+        }
+        expect(ctx.vehicleSpeed).toBe(14);
+      }
+      expect(blocked, `${obstacle} at ${latitude}°`).toBe(true);
+      expect(ctx.vehicle.position.x).toBeLessThan(boundary);
+    }
+  });
+
+  it.each([-85, 85])('still stops northbound at projected obstacles at latitude %s', latitude => {
+    for (const obstacle of ['building', 'wall', 'water'] as const) {
+      const { context: ctx, point } = activeDriveFixture(latitude);
+      ctx.vehicle.rotation.y = -Math.PI / 2;
+      const boundary = point.z + 5;
+      if (obstacle === 'building') ctx.buildingRecords.push({ kind: 'storage', x: point.x, z: boundary });
+      if (obstacle === 'wall') ctx.structures.push({ ...wallAt(point.x, boundary), rotation: 0 });
+      if (obstacle === 'water') ctx.world.heightAt = (_x: number, z: number) => z >= boundary ? -0.5 : 0;
+      let blocked = false;
+      for (let i = 0; i < 30; i++) {
+        const before = ctx.vehicle.position.z;
+        ctx.step(1 / 30);
+        if (ctx.vehicleSpeed === 0) {
+          expect(ctx.vehicle.position.z).toBe(before);
+          blocked = true;
+          break;
+        }
+      }
+      expect(blocked, `${obstacle} northbound at ${latitude}°`).toBe(true);
+      expect(ctx.vehicle.position.z).toBeLessThan(boundary);
+    }
+  });
+
+  it('passes an open door and still blocks at the longitude seam', () => {
+    const open = activeDriveFixture();
+    open.context.structures.push(wallAt(open.point.x + 5, open.point.z, true));
+    for (let i = 0; i < 20; i++) open.context.step(1 / 30);
+    expect(open.context.vehicle.position.x).toBeGreaterThan(open.point.x + 8);
+    expect(open.context.vehicleSpeed).toBe(14);
+
+    const seam = activeDriveFixture(0, 179.99999);
+    seam.context.structures.push(wallAt(seam.point.x + 5, seam.point.z));
+    for (let i = 0; i < 30 && seam.context.vehicleSpeed !== 0; i++) seam.context.step(1 / 30);
+    expect(seam.context.vehicleSpeed).toBe(0);
+    expect(seam.context.vehicle.position.x).toBeLessThan(seam.point.x + 5);
+  });
+
+  it('does not drive through the service station walls', () => {
+    const { context: ctx, point } = activeDriveFixture();
+    ctx.serviceStation = { x: point.x + 10, z: point.z };
+    for (let i = 0; i < 30 && ctx.vehicleSpeed !== 0; i++) ctx.step(1 / 30);
+    expect(ctx.vehicleSpeed).toBe(0);
+    expect(ctx.vehicle.position.x).toBeLessThan(point.x + 10 - 2.2 - 0.8);
+  });
+
+  it.each([-90, -85, -60, 0, 60, 85, 90])('advances a finite physical step at latitude %s, including seam copies', latitude => {
+    for (const longitude of [-179.999999, 0, 179.999999]) {
+      const { context: ctx } = activeDriveFixture(latitude, longitude);
+      const start = { ...ctx.vehicleGeographic };
+      ctx.step(1 / 30);
+      expect(Number.isFinite(ctx.vehicle.position.x)).toBe(true);
+      expect(Number.isFinite(ctx.vehicle.position.z)).toBe(true);
+      expect(Number.isFinite(ctx.vehicle.rotation.y)).toBe(true);
+      expect(geographicDistanceMeters(start, ctx.vehicleGeographic)).toBeCloseTo(14 / 30, 2);
+    }
+  });
+
+  it.each([
+    { latitude: -85, direction: -1 }, { latitude: -85, direction: 1 },
+    { latitude: 85, direction: -1 }, { latitude: 85, direction: 1 },
+  ])('does not skip a valid wall at $latitude° when traveling in direction $direction', ({ latitude, direction }) => {
+    const { context: ctx, point } = activeDriveFixture(latitude);
+    ctx.vehicle.rotation.y = direction > 0 ? 0 : Math.PI;
+    const wall = wallAt(point.x + direction * 3, Math.round(point.z / 2) * 2);
+    expect(isStructuralPiece(wall)).toBe(true);
+    expect(pieceBlocks(wall, wall.x, 0, point.z, 1)).toBe(true);
+    const previousSpeedEndpoint = ctx.runtimeFrame.move(ctx.vehicle.position, ctx.vehicleGeographic, direction * 90, 6 / 30);
+    expect(pieceBlocks(wall, previousSpeedEndpoint.x, 0, previousSpeedEndpoint.z, 1)).toBe(true);
+    ctx.structures.push(wall);
+    ctx.step(1 / 30);
+    expect(ctx.vehicleSpeed, `projected step ${(ctx.vehicle.position.x - point.x) * direction} m skipped the wall`).toBe(0);
+    expect((ctx.vehicle.position.x - point.x) * direction).toBeLessThan(3 - 1.1);
+  });
 });
 
 describe('rover visual', () => {
@@ -104,11 +338,12 @@ describe('rover visual', () => {
     root.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       meshCount++;
-      triangles += (object.geometry.index?.count ?? object.geometry.getAttribute('position').count) / 3;
+      const instances = object instanceof THREE.InstancedMesh ? object.count : 1;
+      triangles += (object.geometry.index?.count ?? object.geometry.getAttribute('position').count) * instances / 3;
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
     });
-    expect(meshCount).toBeLessThanOrEqual(18);
-    expect(triangles).toBeLessThanOrEqual(6000);
+    expect(meshCount).toBeLessThanOrEqual(16);
+    expect(triangles).toBeLessThanOrEqual(6500);
     expect(materials.size).toBeLessThanOrEqual(7);
     expect([...materials].every(material => !material.transparent)).toBe(true);
     expect(wheel(root, 'frontLeft').geometry).toBe(wheel(root, 'rearRight').geometry);
@@ -136,6 +371,66 @@ describe('rover visual', () => {
     expect(contactAfter.x).toBeCloseTo(contactBefore.x, 5);
     expect(root.userData.wheels.every((part: THREE.Mesh) => Number.isFinite(part.quaternion.w))).toBe(true);
     visual!.dispose();
+  });
+
+  it('keeps four shared spring/damper assemblies attached through steering and uneven terrain', () => {
+    const visual = createRoverVisual();
+    const suspension = named(visual.root, 'rover-suspension') as THREE.InstancedMesh;
+    expect(suspension).toBeInstanceOf(THREE.InstancedMesh);
+    expect(suspension.count).toBe(4);
+    expect(suspension.geometry.groups).toHaveLength(2);
+    const matrix = new THREE.Matrix4();
+    const checkAttachments = () => {
+      visual.root.updateMatrixWorld(true);
+      for (const [index, key] of keys.entries()) {
+        const side = key.endsWith('Left') ? -1 : 1;
+        const x = (key.startsWith('front') ? 1 : -1) * ROVER_DIMENSIONS.wheelbase / 2;
+        const offsetX = key.startsWith('front') ? -0.4 : 0.4;
+        suspension.getMatrixAt(index, matrix);
+        expect(matrix.elements.every(Number.isFinite)).toBe(true);
+        const actualLower = suspension.localToWorld(new THREE.Vector3(0, 0, 0).applyMatrix4(matrix));
+        const actualUpper = suspension.localToWorld(new THREE.Vector3(0, 1, 0).applyMatrix4(matrix));
+        const expectedLower = visual.root.localToWorld(new THREE.Vector3(
+          x + offsetX, pivot(visual.root, key).position.y, side * (ROVER_DIMENSIONS.track / 2 + 0.12)));
+        const expectedUpper = body(visual.root).localToWorld(new THREE.Vector3(x + offsetX, 0.8, side * 0.67));
+        expect(actualLower.distanceTo(expectedLower)).toBeLessThan(1e-6);
+        expect(actualUpper.distanceTo(expectedUpper)).toBeLessThan(1e-6);
+      }
+    };
+    visual.reset({ x: 100, y: 4, z: -30, yaw: 0.9 }, flat(4));
+    checkAttachments();
+    suspension.getMatrixAt(0, matrix);
+    const originalLength = new THREE.Vector3().setFromMatrixScale(matrix).y;
+    visual.update(frame({
+      pose: { x: 100, y: 4, z: -30, yaw: 0.9 },
+      wheelGroundY: { frontLeft: 4.3, frontRight: 3.9, rearLeft: 4.05, rearRight: 4 },
+      steeringYawRad: -0.45, steeringTurnRad: -0.02,
+      signedProjectedTravel: 0.4, speedMps: 14,
+    }));
+    checkAttachments();
+    suspension.getMatrixAt(0, matrix);
+    expect(new THREE.Vector3().setFromMatrixScale(matrix).y).not.toBeCloseTo(originalLength, 3);
+    expect(suspension.boundingSphere?.radius).toBeGreaterThan(0);
+    visual.dispose();
+  });
+
+  it('exposes suspension hardware on both sides instead of hiding it behind the tires', () => {
+    const visual = createRoverVisual();
+    const suspension = named(visual.root, 'rover-suspension');
+    const ray = new THREE.Raycaster();
+    visual.root.updateMatrixWorld(true);
+    for (const [side, instance] of [[-1, 0], [1, 1]] as const) {
+      let visible = 0;
+      for (let y = 0.45; y <= 0.65; y += 0.025) {
+        for (let x = 0.6; x <= 1.4; x += 0.025) {
+          ray.set(new THREE.Vector3(x, y, side * 4), new THREE.Vector3(0, 0, -side));
+          const hit = ray.intersectObject(visual.root, true)[0];
+          if (hit?.object === suspension && hit.instanceId === instance) visible++;
+        }
+      }
+      expect(visible).toBeGreaterThan(10);
+    }
+    visual.dispose();
   });
 
   it('samples the four projected wheel centres in place at any root yaw', () => {
@@ -332,6 +627,7 @@ describe('rover visual', () => {
     });
     const geometrySpies = [...geometries].map(geometry => vi.spyOn(geometry, 'dispose'));
     const materialSpies = [...materials].map(material => vi.spyOn(material, 'dispose'));
+    const suspensionDispose = vi.spyOn(named(first.root, 'rover-suspension') as THREE.InstancedMesh, 'dispose');
     expect(wheel(first.root, 'frontLeft').geometry).not.toBe(wheel(second.root, 'frontLeft').geometry);
     first.dispose();
     first.dispose();
@@ -340,6 +636,7 @@ describe('rover visual', () => {
     expect(getRoverVisual(first.root)).toBeUndefined();
     expect(getRoverVisual(second.root)).toBe(second);
     for (const spy of [...geometrySpies, ...materialSpies]) expect(spy).toHaveBeenCalledTimes(1);
+    expect(suspensionDispose).toHaveBeenCalledTimes(1);
     second.update(frame({ signedProjectedTravel: 0.2 }));
     expect(wheel(second.root, 'frontLeft').rotation.y).not.toBe(0);
     second.dispose();

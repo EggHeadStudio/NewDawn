@@ -32,13 +32,29 @@ export async function timberAction(page: Page, touch = false) {
 
 export async function walkTo(page: Page, point: { x: number; z: number }, touch = false) {
   const cdp: CDPSession | undefined = touch ? await page.context().newCDPSession(page) : undefined;
+  let previous: { x: number; z: number } | undefined;
+  let stationary = 0;
+  let detour = 0;
+  let side = 1;
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    for (let attempt = 0; attempt < 160; attempt++) {
       const current = await timberState(page);
-      const dx = point.x - current.player.x;
-      const dz = point.z - current.player.z;
+      let dx = point.x - current.player.x;
+      let dz = point.z - current.player.z;
       const distance = Math.hypot(dx, dz);
       if (distance < 1.05) return;
+      if (previous && Math.hypot(current.player.x - previous.x, current.player.z - previous.z) < 0.05) stationary++;
+      else stationary = 0;
+      previous = current.player;
+      if (stationary >= 3) {
+        if (detour) side *= -1;
+        detour = 10;
+        stationary = 0;
+      }
+      if (detour) {
+        [dx, dz] = [-dz * side, dx * side];
+        detour--;
+      }
       const x = dx * Math.cos(current.cameraAngle) - dz * Math.sin(current.cameraAngle);
       const y = dx * Math.sin(current.cameraAngle) + dz * Math.cos(current.cameraAngle);
       const duration = Math.min(250, Math.max(75, distance * 190));

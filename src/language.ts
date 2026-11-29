@@ -4,7 +4,7 @@ const words: Record<string, string> = {
   coal: 'hiili', 'copper ore': 'kuparimalmi', 'iron ore': 'rautamalmi', limestone: 'kalkkikivi',
   'iron ingots': 'rautaharkot', 'copper ingots': 'kupariharkot', glass: 'lasi', 'throwing stones': 'heittokivet',
   'iron pickaxe': 'rautahakku', fists: 'nyrkit', stick: 'keppi', axe: 'kirves', saw: 'saha', pickaxe: 'hakku',
-  stones: 'kivet', road: 'tie', terrain: 'maasto', paint: 'maali', idle: 'lepo', torch: 'soihtu',
+  stones: 'kivet', road: 'tie', terrain: 'maasto', paint: 'maali', idle: 'lepo', torch: 'soihtu', 'repair part': 'korjausosa',
 };
 const text: Record<string, string> = {
   'Language': 'Kieli', 'BEGIN A WORLD': 'ALOITA MAAILMA', 'World name': 'Maailman nimi',
@@ -75,6 +75,66 @@ const text: Record<string, string> = {
   'Your starter saw is in Tools. Select it to fell trees and saw trunks; gather the cut wood separately. Craft and select a pickaxe in Tools to mine hard deposits.':
     'Aloitussaha löytyy Työkaluista. Valitse saha puiden kaatoon ja runkojen sahaukseen; kerää pöllit erikseen. Valmista hakku ja valitse se Työkaluista kovien esiintymien kaivamiseen.',
   'On iPhone or iPad, use Share → Add to Home Screen for the best full-screen experience.': 'iPhonella ja iPadilla valitse Jaa → Lisää Koti-valikkoon kokoruudun käyttöä varten.',
+  SURVIVAL: 'SELVIYTYMINEN', Eat: 'Syö', Drink: 'Juo', Distil: 'Tislaa', '1 wood · shore': '1 puu · ranta',
+  'Eat food': 'Syö ruokaa', 'Drink water': 'Juo vettä', 'Hunger and thirst': 'Nälkä ja jano',
+  'Distil water at the shore using one wood': 'Tislaa vettä rannalla yhdellä puulla',
+  'No food in Pack': 'Repussa ei ole ruokaa', 'No water in Pack': 'Repussa ei ole vettä',
+  'Not hungry': 'Ei ole nälkä', 'Not thirsty': 'Ei ole jano', 'Food eaten': 'Ruokaa syöty', 'Water drunk': 'Vettä juotu',
+  'Need 1 wood to distil water': 'Veden tislaamiseen tarvitaan 1 puu',
+  'Move close to water to distil': 'Siirry veden lähelle tislaamaan',
+  'Distilled 1 water using 1 wood': 'Tislattu 1 vesi käyttäen 1 puuta',
+  'There is an old service station near camp. I can gather wood and stone for Storage; take them to the station with its repair part.':
+    'Leirin lähellä on vanha huoltopiste. Voin kerätä puuta ja kiveä varastoon; vie ne ja korjausosa huoltopisteelle.',
+  'You have the repair part. I can gather wood and stone for Storage; take 4 wood and 2 stone to the station.':
+    'Sinulla on korjausosa. Voin kerätä puuta ja kiveä varastoon; vie 4 puuta ja 2 kiveä huoltopisteelle.',
+  'The water point is working. Its supply is limited, so we should also gather food and water.':
+    'Vesipiste toimii. Vettä on rajallisesti, joten meidän kannattaa kerätä myös ruokaa ja vettä.',
+  'OLD SERVICE STATION': 'VANHA HUOLTOPISTE', 'Service station': 'Huoltopiste',
+  'Close service station': 'Sulje huoltopiste', 'TAKE REPAIR PART': 'OTA KORJAUSOSA',
+  'TAKE FOOD': 'OTA RUOKAA', 'TAKE WATER SUPPLY': 'OTA VESIVARASTO',
+  'REPAIR WATER POINT · 4 WOOD + 2 STONE': 'KORJAA VESIPISTE · 4 PUUTA + 2 KIVEÄ',
+  'DRAW WATER': 'OTA VETTÄ', "READ THE CREW'S NOTE": 'LUE HENKILÖKUNNAN MUISTIINPANO',
+  'The last crew closed the water valve before leaving. The forest returned before they did.':
+    'Viimeinen työryhmä sulki vesiventtiilin lähtiessään. Metsä palasi ennen heitä.',
+  'Pack full · The repair part stays here': 'Reppu täynnä · Korjausosa jää tänne',
+  'Repair part already taken': 'Korjausosa on jo otettu', 'Repair part taken': 'Korjausosa otettu',
+  'Pack full · Supplies stay here': 'Reppu täynnä · Tarvikkeet jäävät tänne',
+  'Repair the water point first': 'Korjaa vesipiste ensin', 'No supplies left': 'Tarvikkeet loppuivat',
+  'Food taken': 'Ruokaa otettu', 'Water taken': 'Vettä otettu',
+  'Find the repair part first': 'Etsi ensin korjausosa', 'Need 4 wood and 2 stone': 'Tarvitaan 4 puuta ja 2 kiveä',
+  'Water point already repaired': 'Vesipiste on jo korjattu', 'Water point repaired': 'Vesipiste korjattu',
+  'Old service station discovered': 'Vanha huoltopiste löytyi',
+  'The service station ground is protected': 'Huoltopisteen maasto on suojattu',
+  'Too close to the service station': 'Liian lähellä huoltopistettä',
+  'No safe service station site found in this world': 'Maailmasta ei löytynyt turvallista huoltopisteen paikkaa',
+  'You were rescued and returned to camp': 'Sinut pelastettiin ja palautettiin leiriin',
+  'REMOVE MODE': 'PURKUTILA', 'QUICK REMOVE': 'PIKAPURKU', Remove: 'Pura',
+  'Removal tool': 'Purkutyökalu', 'Toggle removal mode': 'Kytke purkutila',
+  'Exit removal mode': 'Poistu purkutilasta', EXIT: 'POISTU', Exit: 'Poistu',
+  'Aim at your construction': 'Osoita omaa rakennelmaasi',
+  'Click or tap to remove · Drag to orbit': 'Pura klikkaamalla tai napauttamalla · Raahaa kameraa',
+  'Click or tap to remove': 'Pura klikkaamalla tai napauttamalla',
+  'REMOVE MODE · Point and click · Right-drag camera · Esc exits': 'PURKUTILA · Osoita ja klikkaa · Raahaa kameraa oikealla painikkeella · Esc poistuu',
+  'Removal mode active': 'Purkutila käytössä',
+  'Removed; materials returned': 'Purettu; materiaalit palautettu',
+  'Removed; no materials returned': 'Purettu; ei palautettavia materiaaleja',
+  'Road removed; graded ground remains': 'Tie purettu; tasattu maasto jää paikalleen',
+  'Remove the door before its frame': 'Pura ovi ennen sen karmia',
+  'Remove the glass before its frame': 'Pura lasi ennen sen karmia',
+  'Empty Storage before removing it': 'Tyhjennä varasto ennen purkamista',
+  'Wait for smelting to finish before removal': 'Odota sulatuksen valmistumista ennen purkamista',
+  'Drain the battery before removing it': 'Tyhjennä akku ennen purkamista',
+  'Free space in Pack for returned materials': 'Tee reppuun tilaa palautettaville materiaaleille',
+  'Room is too large to check its automatic roofs': 'Huone on liian suuri automaattikattojen tarkistamiseen',
+  'Construction no longer exists': 'Rakennelmaa ei enää ole',
+  'Cannot remove this piece': 'Tätä osaa ei voi purkaa',
+  'Wood floor': 'Puulattia', 'Wood wall': 'Puuseinä', 'Door frame': 'Oven karmi',
+  'Wood door': 'Puuovi', 'Window frame': 'Ikkunan karmi', 'Glass window': 'Lasi-ikkuna',
+  'Wood roof': 'Puukatto', 'Wood stairs': 'Puuportaat', Shelter: 'Suoja',
+  Lamp: 'Lamppu', Generator: 'Generaattori', 'Wind Turbine': 'Tuulivoimala',
+  Battery: 'Akku', 'Cable post': 'Kaapelipylväs', Smelter: 'Sulatto',
+  'Wooden Torch Post': 'Puinen soihtupylväs', 'Dirt road': 'Maantie',
+  'Gravel road': 'Soratie', 'Stone road': 'Kivitie',
 };
 const fragments: Record<string, string> = {
   'Game version:': 'Peliversio:', 'Moon texture:': 'Kuun tekstuuri:', 'Squirrel model:': 'Oravan malli:',
@@ -103,6 +163,16 @@ const replacements = Object.entries({ ...fragments, ...words }).sort((a, b) => b
 export function translate(message: string, language: Language): string {
   if (language === 'en') return message;
   const value = message.trim();
+  const needs = /^Fullness (\d+)% · Hydration (\d+)%$/.exec(value);
+  if (needs) return message.replace(value, `Kylläisyys ${needs[1]} % · Nesteytys ${needs[2]} %`);
+  if (value.includes('E Service station')) return message.replace('E Service station', 'E huoltopiste');
+  const station = /^(Water point repaired|Repair part carried · bring 4 wood and 2 stone|Find the repair part · bring 4 wood and 2 stone)\. Food (\d+) · Water supply (\d+) · Pump water (\d+)$/.exec(value);
+  if (station) {
+    const state = station[1] === 'Water point repaired' ? 'Vesipiste korjattu'
+      : station[1].startsWith('Repair part') ? 'Korjausosa mukana · tuo 4 puuta ja 2 kiveä'
+        : 'Etsi korjausosa · tuo 4 puuta ja 2 kiveä';
+    return message.replace(value, `${state}. Ruokaa ${station[2]} · Vesivarasto ${station[3]} · Pumpun vettä ${station[4]}`);
+  }
   const cost = /^Craft (axe|pickaxe|torch), (\d+) wood and (\d+) (stone|coal)$/.exec(value);
   if (cost) return message.replace(value, `Valmista ${words[cost[1]]}, ${cost[2]} puuta ja ${cost[3]} ${cost[4] === 'stone' ? 'kiveä' : 'hiiltä'}`);
   let result = text[value] ?? words[value.toLowerCase()];
@@ -123,7 +193,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #toolHub, #toolHubButton, #craftPanel, #storagePanel, #npcPanel, #actionB, #objectiveText, #toast, #panelNotification, #packHud';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #toolHub, #toolHubButton, #buildRemove, #removeModePlacement, #removePiece, #removeToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #actionB, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { isEdgePiece, pieceBlocks, type StructuralPiece } from './construction';
+import type { BuildingPosition } from './gameplay';
 
 /**
  * Dimensions are in the current projected gameplay frame. The root is at the
@@ -49,8 +51,17 @@ export interface RoverVisual {
 }
 
 const MAX_STEER = 0.55;
+const MAX_FORWARD_SPEED_MPS = 14;
+const MAX_REVERSE_SPEED_MPS = 2.5;
+const DRIVE_ACCELERATION = 5;
+const BRAKE_DECELERATION = 9;
+const MAX_LATERAL_ACCELERATION = 5;
 const MAX_PITCH = 0.5;
 const MAX_ROLL = 0.42;
+const SUSPENSION_X = 0.4;
+const SUSPENSION_UPPER_Y = 0.80;
+const SUSPENSION_UPPER_Z = 0.67;
+const SUSPENSION_LOWER_Z = 0.12;
 const WHEEL_LAYOUT: ReadonlyArray<{
   key: RoverWheel;
   x: number;
@@ -65,9 +76,9 @@ const WHEEL_LAYOUT: ReadonlyArray<{
 
 /**
  * A proposal only: the caller remains responsible for movement and collision.
- * The existing acceleration, speed limits and no-throttle drag are preserved.
- * Positive steering input is driver-right. Only non-negative finite dt advances
- * the state; gameplay supplies the existing 30 Hz fixed step.
+ * Opposite throttle brakes before becoming reverse/forward drive, as with the
+ * existing keyboard and touch pedals. Steering lock decreases with speed to
+ * bound the bicycle model's lateral acceleration. Gameplay supplies 30 Hz dt.
  */
 export function proposeRoverDrive(
   state: RoverDriveState,
@@ -76,10 +87,23 @@ export function proposeRoverDrive(
 ): RoverDriveProposal {
   if (!Number.isFinite(dt) || dt <= 0) return { ...state, turnRad: 0, signedMeters: 0 };
   const throttle = THREE.MathUtils.clamp(input.throttle, -1, 1);
-  const targetSteer = -THREE.MathUtils.clamp(input.steer, -1, 1) * MAX_STEER;
-  let speedMps = THREE.MathUtils.clamp(state.speedMps + throttle * 5 * dt, -2.5, 6);
+  const braking = state.speedMps * throttle < 0;
+  const acceleration = braking ? BRAKE_DECELERATION : DRIVE_ACCELERATION;
+  let speedMps = THREE.MathUtils.clamp(
+    state.speedMps + throttle * acceleration * dt, -MAX_REVERSE_SPEED_MPS, MAX_FORWARD_SPEED_MPS,
+  );
+  // Do not skip the stopped state when a held pedal changes direction.
+  if (braking && speedMps * state.speedMps < 0) speedMps = 0;
   if (Math.abs(throttle) < 0.08) speedMps *= Math.exp(-1.5 * dt);
-  const steerYawRad = THREE.MathUtils.lerp(state.steerYawRad, targetSteer, 1 - Math.exp(-8 * dt));
+  const speedSquared = speedMps * speedMps;
+  const steerLimit = speedSquared > 0
+    ? Math.min(MAX_STEER, Math.atan(MAX_LATERAL_ACCELERATION * ROVER_DIMENSIONS.wheelbase / speedSquared))
+    : MAX_STEER;
+  const targetSteer = -THREE.MathUtils.clamp(input.steer, -1, 1) * steerLimit;
+  const steerYawRad = THREE.MathUtils.clamp(
+    THREE.MathUtils.lerp(state.steerYawRad, targetSteer, 1 - Math.exp(-8 * dt)),
+    -steerLimit, steerLimit,
+  );
   const turnRad = Math.abs(speedMps) > 0.1
     ? speedMps / ROVER_DIMENSIONS.wheelbase * Math.tan(steerYawRad) * dt
     : 0;
@@ -89,6 +113,67 @@ export function proposeRoverDrive(
 /** A blocking contact stops the vehicle, including after a partially accepted move. */
 export function commitRoverDrive(proposal: RoverDriveProposal, blocked: boolean): RoverDriveState {
   return { speedMps: blocked ? 0 : proposal.speedMps, steerYawRad: proposal.steerYawRad };
+}
+
+export function roverPathBlocked(start: { x: number; z: number }, end: { x: number; z: number },
+  blockedAt: (x: number, z: number) => boolean): boolean {
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  // Projected distances can become enormous at the poles; terrain work must remain bounded.
+  const steps = Math.min(64, Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.5)));
+  let inInitialObstruction = blockedAt(start.x, start.z);
+  for (let step = 1; step <= steps; step++) {
+    const fraction = step / steps;
+    const blocked = blockedAt(start.x + dx * fraction, start.z + dz * fraction);
+    if (!blocked) inInitialObstruction = false;
+    else if (!inInitialObstruction || step === steps) return true;
+  }
+  return false;
+}
+
+export function roverHitsExistingObjects(start: { x: number; z: number }, end: { x: number; z: number }, y: number,
+  buildings: readonly BuildingPosition[], structures: readonly StructuralPiece[]): boolean {
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const lengthSquared = dx * dx + dz * dz;
+  for (const building of buildings) {
+    const radius = building.kind === 'shelter' ? 2.4 : 1.8;
+    const atStart = Math.hypot(start.x - building.x, start.z - building.z) < radius;
+    if (atStart) {
+      if (Math.hypot(end.x - building.x, end.z - building.z) < radius) return true;
+      continue;
+    }
+    const fraction = lengthSquared ? THREE.MathUtils.clamp(
+      ((building.x - start.x) * dx + (building.z - start.z) * dz) / lengthSquared, 0, 1) : 0;
+    if (Math.hypot(start.x + dx * fraction - building.x, start.z + dz * fraction - building.z) < radius) return true;
+  }
+  for (const piece of structures) {
+    if (!isEdgePiece(piece.kind)) continue;
+    if (pieceBlocks(piece, start.x, y, start.z, 1)) {
+      if (pieceBlocks(piece, end.x, y, end.z, 1)) return true;
+      continue;
+    }
+    const halfX = piece.rotation === 0 ? 2 : 1.1;
+    const halfZ = piece.rotation === 0 ? 1.1 : 2;
+    let enter = 0, exit = 1;
+    for (const [position, delta, min, max] of [
+      [start.x, dx, piece.x - halfX, piece.x + halfX],
+      [start.z, dz, piece.z - halfZ, piece.z + halfZ],
+    ]) {
+      if (delta === 0) {
+        if (position <= min || position >= max) { exit = -1; break; }
+      } else {
+        const a = (min - position) / delta, b = (max - position) / delta;
+        enter = Math.max(enter, Math.min(a, b));
+        exit = Math.min(exit, Math.max(a, b));
+      }
+    }
+    if (enter < exit) {
+      const fraction = (enter + exit) / 2;
+      if (pieceBlocks(piece, start.x + dx * fraction, y, start.z + dz * fraction, 1)) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -314,6 +399,38 @@ function rimGeometry(): THREE.BufferGeometry {
   return mergeParts(parts);
 }
 
+/** Four instances share one opaque spring, damper and mounting assembly. */
+function suspensionGeometry(): THREE.BufferGeometry {
+  const metal: THREE.BufferGeometry[] = [];
+  const trim: THREE.BufferGeometry[] = [];
+  class SpringCurve extends THREE.Curve<THREE.Vector3> {
+    constructor() { super(); }
+
+    getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+      const angle = t * Math.PI * 8;
+      return target.set(-0.055 + Math.cos(angle) * 0.06, 0.1 + t * 0.8, 0.08 + Math.sin(angle) * 0.06);
+    }
+  }
+  metal.push(new THREE.TubeGeometry(new SpringCurve(), 32, 0.016, 4, false));
+  const piston = new THREE.CylinderGeometry(0.012, 0.012, 0.7, 6);
+  piston.translate(0.06, 0.57, 0.08);
+  metal.push(piston);
+  const damper = new THREE.CylinderGeometry(0.031, 0.031, 0.38, 8);
+  damper.translate(0.06, 0.4, 0.08);
+  trim.push(damper);
+  // The lower arm overlaps the non-spinning hub; the upper mount meets the body.
+  box(trim, 0.90, 0.05, 0.15, 0, 0.025, 0.04);
+  box(metal, 0.23, 0.045, 0.15, -0.005, 0.975, 0.04);
+
+  const metalGeometry = mergeParts(metal);
+  const trimGeometry = mergeParts(trim);
+  const geometry = mergeGeometries([metalGeometry, trimGeometry], true);
+  metalGeometry.dispose();
+  trimGeometry.dispose();
+  if (!geometry) throw new Error('Unable to build rover suspension');
+  return geometry;
+}
+
 const visualByRoot = new WeakMap<THREE.Group, RoverVisual>();
 
 /**
@@ -360,6 +477,13 @@ export function createRoverVisual(): RoverVisual {
   const rim = rimGeometry();
   geometries.add(tire);
   geometries.add(rim);
+  const suspensionParts = suspensionGeometry();
+  geometries.add(suspensionParts);
+  const suspension = new THREE.InstancedMesh(suspensionParts, [materials.metal, materials.trim], WHEEL_LAYOUT.length);
+  suspension.name = 'rover-suspension';
+  suspension.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  suspension.receiveShadow = true;
+  root.add(suspension);
   const wheels = WHEEL_LAYOUT.map(layout => {
     const pivot = new THREE.Group();
     pivot.name = `rover-${layout.key}-steering`;
@@ -396,6 +520,37 @@ export function createRoverVisual(): RoverVisual {
     }
   };
 
+  // Body and wheels already have independent terrain/steering transforms.
+  // Fit each visual assembly between them without adding a physics simulation.
+  const upper = new THREE.Vector3();
+  const lower = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const rotation = new THREE.Quaternion();
+  const oppositeSide = new THREE.Quaternion().setFromAxisAngle(up, Math.PI);
+  const scale = new THREE.Vector3();
+  const instance = new THREE.Matrix4();
+  const updateSuspension = () => {
+    body.updateMatrix();
+    wheels.forEach((wheel, index) => {
+      const side = Math.sign(wheel.z);
+      const offsetX = wheel.front ? -SUSPENSION_X : SUSPENSION_X;
+      upper.set(wheel.x + offsetX, SUSPENSION_UPPER_Y, side * SUSPENSION_UPPER_Z).applyMatrix4(body.matrix);
+      lower.set(wheel.x + offsetX, wheel.pivot.position.y, wheel.z + side * SUSPENSION_LOWER_Z);
+      axis.subVectors(upper, lower);
+      const length = axis.length();
+      if (length > 1e-6) rotation.setFromUnitVectors(up, axis.multiplyScalar(1 / length));
+      else rotation.identity();
+      // The offset spring and damper face outward on both sides of the rover.
+      if (side < 0) rotation.multiply(oppositeSide);
+      scale.set(1, Math.max(length, 1e-6), 1);
+      instance.compose(lower, rotation, scale);
+      suspension.setMatrixAt(index, instance);
+    });
+    suspension.instanceMatrix.needsUpdate = true;
+    suspension.computeBoundingSphere();
+  };
+
   const slope = { mean: 0, pitch: 0, roll: 0 };
   const sampleSurface = (ground: Readonly<RoverFour<number>>) => {
     const front = (ground.frontLeft + ground.frontRight) / 2;
@@ -420,6 +575,7 @@ export function createRoverVisual(): RoverVisual {
         THREE.MathUtils.clamp(slope.pitch, -MAX_PITCH, MAX_PITCH),
       );
       applyWheelHeights(pose, ground, 0);
+      updateSuspension();
       for (const wheel of wheels) {
         wheel.spin = 0;
         wheel.wheel.rotation.set(-Math.PI / 2, 0, 0);
@@ -442,6 +598,7 @@ export function createRoverVisual(): RoverVisual {
       body.position.y = THREE.MathUtils.lerp(body.position.y, slope.mean - frame.pose.y, blend);
       body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, targetPitch, blend);
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, targetRoll, blend);
+      updateSuspension();
       if (dt) previousSpeed = frame.speedMps;
 
       if (frame.signedProjectedTravel !== 0) {
@@ -459,6 +616,7 @@ export function createRoverVisual(): RoverVisual {
       disposed = true;
       visualByRoot.delete(root);
       root.removeFromParent();
+      suspension.dispose();
       geometries.forEach(geometry => geometry.dispose());
       Object.values(materials).forEach(material => material.dispose());
     },

@@ -33,12 +33,17 @@ import { climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForC
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, FLOOR_HEIGHT, floorSurface, isEdgePiece, pieceBlocks, pieceCosts, removePiece, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
+import { addPiece, FLOOR_HEIGHT, floorSurface, isEdgePiece, pieceBlocks, pieceCosts, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
 import { reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
+import { ConstructionStages, type StageTarget } from './construction-animation';
+import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, startSmelting, type SmeltableOre, type SmeltingJob } from './smelting';
 import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, depositAll, emptyStock, packStock, stockKeys, stockRoom, stockTotal, takeAll, transferStock, type ResourceStock, type StockKey } from './storage';
+import { advanceNeeds, consume, distillWater, initialNeeds } from './survival';
+import { createServiceStation, findServiceSite, repairStation, STATION_RADIUS, takeStationPart, takeStationSupply, type ServiceStation } from './service-station';
+import { createServiceStationModel, disposeServiceStationModel, serviceStationWall } from './service-station-render';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting } from './environment-lighting';
 import { celestialState, Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -46,7 +51,7 @@ import { Footprints, footprintSurface } from './footprints';
 import { FrameSamples, SustainedBenchmark } from './performance-monitor';
 import { renderPixelRatio } from './render-quality';
 import {
-  canExitRover, commitRoverDrive, getRoverVisual, proposeRoverDrive, roverWheelSamplePoints,
+  canExitRover, commitRoverDrive, getRoverVisual, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked, roverWheelSamplePoints,
   type RoverFour, type RoverWheel,
 } from './rover';
 import {
@@ -125,13 +130,13 @@ app.innerHTML = `
           <canvas id="characterPreview" aria-label="3D character preview. Drag to rotate."></canvas>
           <div class="preview-controls"><button id="previewLeft" type="button" aria-label="Rotate character left">←</button><span>DRAG TO ROTATE</span><button id="previewRight" type="button" aria-label="Rotate character right">→</button></div>
         </div>
-        <div class="character-options"><h3>APPEARANCE</h3><p class="appearance-notice">Some choices are approximated; modern clothes, caps and helmets are not yet available.</p><div id="appearanceFields"></div><button id="finishCharacter" class="primary" type="button">DONE</button></div>
+        <div class="character-options"><h3>APPEARANCE</h3><div id="appearanceFields"></div><button id="finishCharacter" class="primary" type="button">DONE</button></div>
       </div>
     </div>
   </div>
   <div id="hud" class="hidden">
     <div class="topbar">
-      <div class="vitals"><div class="vital"><span>♥</span><div><i id="healthBar"></i></div></div><div class="vital stamina"><span>◆</span><div><i id="staminaBar"></i></div></div></div>
+      <div class="vitals"><div class="vital"><span>♥</span><div><i id="healthBar"></i></div></div><div class="vital stamina"><span>◆</span><div><i id="staminaBar"></i></div></div><div id="needsHud" class="needs-hud" aria-label="Hunger and thirst"></div></div>
       <div class="time-card"><strong id="timeText">06:00</strong><span id="seasonText">SPRING · DAY 1</span></div>
       <button id="pauseButton" class="icon-button" aria-label="Pause game">Ⅱ</button>
     </div>
@@ -163,13 +168,18 @@ app.innerHTML = `
       <button id="paintTool" class="hidden" aria-label="Paint surfaces">Paint</button>
     </div>
   </div>
-  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><p>Select a structure to start placing it.</p><div id="buildCatalog"></div></div>
+  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><button id="buildRemove" class="secondary" type="button">REMOVE MODE</button><p>Select a structure to start placing it.</p><div id="buildCatalog"></div></div>
   <div id="placementToolbar" class="placement-toolbar hidden" aria-label="Building placement">
     <strong id="placementName"></strong><span id="placementStatus" role="status"></span><small id="placementCoordinates"></small>
-    <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="removePiece" type="button">REMOVE</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
+    <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="removePiece" type="button">QUICK REMOVE</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
     <details id="roofControls" class="hidden"><summary>ROOF STYLE</summary><div class="roof-controls"><label>Roof <select id="roofStyle" aria-label="Automatic roof style"><option value="flat">Flat</option><option value="gable" selected>Gable</option><option value="single">Single slope</option></select></label><label>Axis <select id="roofAxis" aria-label="Roof slope axis"><option value="auto">Auto</option><option value="x">East–west</option><option value="z">North–south</option></select></label><button id="applyRoof" type="button">APPLY TO AIMED ROOM</button><small>Reshape complete auto roof: 0 wood, no refund.</small></div></details>
-    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="confirmBuild" type="button">PLACE</button><button id="cancelBuild" type="button">CANCEL</button></div>
+    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="removeModePlacement" type="button">REMOVE MODE</button><button id="confirmBuild" type="button">PLACE</button><button id="cancelBuild" type="button">CANCEL</button></div>
     <small class="placement-hint">Point at ground · Click to place · Right-drag to orbit</small>
+  </div>
+  <div id="removeToolbar" class="remove-toolbar hidden" aria-label="Removal tool">
+    <header><strong>REMOVE MODE</strong><button id="removeExit" type="button" aria-label="Exit removal mode">EXIT</button></header>
+    <span id="removeTargetName">Aim at your construction</span>
+    <small id="removeStatus" role="status" aria-live="polite">Click or tap to remove · Drag to orbit</small>
   </div>
   <div id="terrainToolbar" class="tool-toolbar hidden" aria-label="Terrain tools">
     <strong>TERRAIN</strong>
@@ -211,6 +221,7 @@ app.innerHTML = `
       <button data-hub="road">╬<span>Road</span></button>
       <button data-hub="terrain">◇<span>Terrain</span></button>
       <button data-hub="paint">◒<span>Paint</span></button>
+      <button id="toolHubRemove" type="button" aria-label="Toggle removal mode" aria-pressed="false">✕<span>Remove</span></button>
     </div>
   </div>
   <div id="atlasPanel" class="atlas-panel hidden" role="dialog" aria-modal="true" aria-labelledby="atlasTitle">
@@ -228,11 +239,18 @@ app.innerHTML = `
       <canvas id="atlasCanvas" width="920" height="620" aria-label="Interactive world atlas"></canvas>
     </div>
   </div>
-  <div id="npcPanel" class="panel hidden"><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button><h2>TARU PAMPULA · SURVIVOR</h2><p id="npcStatus">A friendly survivor.</p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
+  <div id="npcPanel" class="panel hidden"><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button><h2>TARU PAMPULA · SURVIVOR</h2><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
     <button id="closeCraft" class="close" aria-label="Close pack">×</button>
     <h2 id="packTitle">PACK &amp; CRAFTING</h2>
     <p id="packCapacity"></p><progress id="packFill" max="${PACK_CAPACITY}" value="0" aria-label="Pack capacity"></progress>
+    <h3>SURVIVAL</h3>
+    <p id="needsStatus"></p>
+    <div class="pack-grid">
+      <button id="eatFood" class="pack-action" aria-label="Eat food">${icon('food')}<strong>Eat</strong></button>
+      <button id="drinkWater" class="pack-action" aria-label="Drink water">${icon('water')}<strong>Drink</strong></button>
+      <button id="distillWater" class="pack-action" aria-label="Distil water at the shore using one wood">${icon('water')}<strong>Distil</strong><small>1 wood · shore</small></button>
+    </div>
     <p>Your starter saw is in Tools. Select it to fell trees and saw trunks; gather the cut wood separately. Craft and select a pickaxe in Tools to mine hard deposits.</p>
     <h3>CRAFT</h3>
     <div class="pack-grid">
@@ -261,6 +279,17 @@ app.innerHTML = `
     <button id="takeAll" class="secondary">TAKE ALL THAT FITS</button>
     <p>Deposit → storage · Take → Pack · one unit per press</p>
     <div id="storageItems"></div>
+  </div>
+  <div id="stationPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="stationTitle">
+    <div class="station-header"><h2 id="stationTitle">OLD SERVICE STATION</h2>
+      <button id="closeStation" class="close" aria-label="Close service station">×</button></div>
+    <p id="stationStatus"></p>
+    <button id="stationPart" class="secondary">TAKE REPAIR PART</button>
+    <button id="stationFood" class="secondary">TAKE FOOD</button>
+    <button id="stationSuppliesWater" class="secondary">TAKE WATER SUPPLY</button>
+    <button id="stationRepair" class="secondary">REPAIR WATER POINT · 4 WOOD + 2 STONE</button>
+    <button id="stationWater" class="secondary">DRAW WATER</button>
+    <details><summary>READ THE CREW'S NOTE</summary><p>The last crew closed the water valve before leaving. The forest returned before they did.</p></details>
   </div>
   <div id="smelterPanel" class="panel hidden"><button id="closeSmelter" class="close" aria-label="Close smelter">×</button><h2>SMELTER &amp; FURNACE</h2><p id="smelterStatus"></p><button data-smelt="ironOre" class="secondary">IRON INGOT · 2 IRON ORE + 1 COAL</button><button data-smelt="copperOre" class="secondary">COPPER INGOT · 2 COPPER ORE + 1 COAL</button><button data-smelt="sand" class="secondary">GLASS · 2 SAND + 1 COAL</button><button id="forgePickaxe" class="secondary">IRON PICKAXE · 2 IRON + 2 WOOD</button><p>Close this panel to let production run. The iron pickaxe doubles mineral yield.</p></div>
   <div id="pausePanel" class="panel hidden"><h2>PAUSED</h2>
@@ -360,7 +389,7 @@ function updateTerrainFog() {
 updateTerrainFog();
 
 let outfit: Outfit = 'ember';
-let appearance: CharacterAppearance = { ...defaultAppearance(outfit), clothing: 'tunic' };
+let appearance: CharacterAppearance = defaultAppearance(outfit);
 let characterName = 'Survivor';
 let npcAppearanceSeed = ((seed >>> 0) + 53917) >>> 0;
 let characterLoadErrorShown = false;
@@ -415,6 +444,10 @@ let npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, n
 const runtimeFrame = new PlanetaryRuntimeFrame(player.position);
 
 const resources: Resources = { wood: 0, stone: 0, food: 3, water: 3 };
+const needs = initialNeeds();
+let needsDisplayTimer = 0;
+let serviceStation: ServiceStation | null = null;
+let stationModel: THREE.Group | null = null;
 let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: false };
 const mineralInventory = emptyMinerals();
 const ingots = { iron: 0, copper: 0, glass: 0 };
@@ -430,6 +463,8 @@ const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
 const constructionRenderer = new ConstructionRenderer();
 scene.add(constructionRenderer.group);
+const constructionStages = new ConstructionStages();
+scene.add(constructionStages.group);
 const powerLines = new THREE.Group();
 scene.add(powerLines);
 const enemies: THREE.Group[] = [];
@@ -467,6 +502,11 @@ const placementRay = new THREE.Raycaster();
 let placementFootprint: THREE.Mesh | null = null;
 let ghostMaterial: THREE.MeshBasicMaterial | null = null;
 let targetOnTerrain = true;
+type RemovalTarget =
+  | { category: 'piece'; piece: StructuralPiece }
+  | { category: 'building'; model: THREE.Group; record: BuildingRecord }
+  | { category: 'road'; road: RoadSegment };
+let removalTarget: RemovalTarget | null = null;
 let playerVerticalVelocity = 0;
 let grounded = true;
 let swimming = false;
@@ -504,7 +544,7 @@ if (import.meta.env.DEV) {
       footprints: footprints.activeCount,
       impactEffects: effects.activeCount,
       lastImpactEffect: effects.lastImpact,
-      health,
+      health, needs: { ...needs }, serviceStation: serviceStation ? { ...serviceStation } : null,
       rendering: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
         geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
         foliageAlphaCoverage },
@@ -563,6 +603,8 @@ if (import.meta.env.DEV) {
         flightHeight: animal.species === 'bird' ? animalModels.get(animal.id)?.userData.flightHeight ?? 0 : null })),
       roads: roads.map(road => ({ id: road.id, x: road.x, z: road.z,
         modelX: roadModels.get(road.id)?.position.x, modelZ: roadModels.get(road.id)?.position.z })),
+      removal: { active: toolMode === 'remove', target: removalTarget ? removalTargetKey(removalTarget) : null },
+      constructionStages: constructionStages.snapshot(),
       paintMarkers: paintMarkers.children.map(marker => ({ pieceId: marker.userData.pieceId as string,
         x: marker.position.x, z: marker.position.z })),
       powerLines: powerLines.children.filter((child): child is THREE.Line => child instanceof THREE.Line).map(line => {
@@ -579,6 +621,32 @@ if (import.meta.env.DEV) {
           targetInScene: moon.target.parent === scene },
       },
     }),
+  });
+  Object.defineProperty(window, '__newDawnProject', {
+    value: (position: { x: number; y: number; z: number }) => {
+      const point = runtimeFrame.projectedToRender(position).project(camera);
+      const rect = canvas.getBoundingClientRect();
+      return { x: rect.left + (point.x + 1) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2, depth: point.z };
+    },
+  });
+  Object.defineProperty(window, '__newDawnProtectedRay', {
+    value: (x: number, y: number) => {
+      const rect = canvas.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      scene.updateMatrixWorld(true);
+      camera.updateMatrixWorld();
+      ray.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), camera);
+      const station = stationModel && ray.intersectObject(stationModel, true).find(hit => visibleInScene(hit.object));
+      const nearby = world.group.children.filter(object => {
+        if (!object.userData.resource && !object.userData.depositId) return false;
+        const point = runtimeFrame.projectedToRender(world.resourcePosition(object));
+        const radius = object.userData.resource === 'wood' ? 18 : 4;
+        return ray.ray.distanceSqToPoint(point) <= radius * radius;
+      });
+      const nature = ray.intersectObjects(nearby, true)
+        .find(hit => visibleInScene(hit.object));
+      return { station: station?.distance ?? null, nature: nature?.distance ?? null };
+    },
   });
   Object.defineProperty(window, '__newDawnSpawnEnemy', {
     value: (kind: EnemyKind, x: number, z: number) => spawnEnemy(kind, x, z),
@@ -616,7 +684,7 @@ if (import.meta.env.DEV) {
     },
   });
 }
-type ToolMode = 'normal' | 'terrain' | 'road' | 'paint';
+type ToolMode = 'normal' | 'terrain' | 'road' | 'paint' | 'remove';
 let toolMode: ToolMode = 'normal';
 let terrainOperation: 'lower' | 'raise' | 'flatten' | 'smooth' | 'slope' = 'lower';
 let terrainBrush = 3;
@@ -626,11 +694,39 @@ const terrainHistoryLimit: Array<Array<{ key: string; previous: number; next: nu
 let roadKind: RoadKind = 'dirt';
 const roads: RoadSegment[] = [];
 const roadModels = new Map<string, THREE.Group>();
+let hiddenConstructionPieces = new Set<string>();
+let hiddenConstructionRoads = new Set<string>();
+let constructionRevision = 0;
 const surfacePaint: SurfacePaint[] = [];
 const paintHistory: SurfacePaint[][] = [];
 let paintPreset: PaintPreset = 'natural';
 let paintErase = false;
 let paintBrush = 5;
+
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  return a.size === b.size && [...a].every(id => b.has(id));
+}
+
+function refreshConstruction() {
+  constructionRevision++;
+  hiddenConstructionPieces = constructionStages.hiddenPieceIds();
+  constructionRenderer.setHiddenPieceIds(hiddenConstructionPieces);
+  constructionRenderer.refresh(structures, surfacePaint);
+}
+
+function syncConstructionStages(dt = 0) {
+  constructionStages.update(dt);
+  const hidden = constructionStages.hiddenPieceIds();
+  if (!sameIds(hiddenConstructionPieces, hidden)) refreshConstruction();
+  const hiddenRoads = constructionStages.hiddenRoadIds();
+  if (!sameIds(hiddenConstructionRoads, hiddenRoads)) {
+    for (const id of new Set([...hiddenConstructionRoads, ...hiddenRoads])) {
+      const model = roadModels.get(id);
+      if (model) model.visible = !hiddenRoads.has(id);
+    }
+    hiddenConstructionRoads = hiddenRoads;
+  }
+}
 const atlasState: AtlasState = {
   explored: [],
   markers: [],
@@ -767,6 +863,7 @@ addEventListener('keydown', event => {
     else if (!document.querySelector('#craftPanel')!.classList.contains('hidden')) document.querySelector('#craftPanel')!.classList.add('hidden');
     else if (!document.querySelector('#smelterPanel')!.classList.contains('hidden')) document.querySelector('#smelterPanel')!.classList.add('hidden');
     else if (!document.querySelector('#storagePanel')!.classList.contains('hidden')) closeStorage();
+    else if (!document.querySelector('#stationPanel')!.classList.contains('hidden')) closeStation();
     else if (!document.querySelector('#npcPanel')!.classList.contains('hidden')) document.querySelector('#npcPanel')!.classList.add('hidden');
     else if (toolMode !== 'normal') exitToolModes();
     else if (performance.now() - lastPointerUnlock > 300) togglePause();
@@ -805,7 +902,12 @@ addEventListener('keyup', event => keys.delete(event.code));
 
 const cameraPointers = new Map<number, { x: number; y: number }>();
 const toolPointers = new Set<number>();
+const uiTouchPointers = new Set<number>();
 let placementTouch: { id: number; x: number; y: number } | null = null;
+let removalGesture: { id: number; type: string; x: number; y: number; lastX: number; lastY: number; target: string | null; dragged: boolean } | null = null;
+let removalEpoch = 0;
+let removalMouseAim: { x: number; y: number } | null = null;
+let removalAimTimer = 0;
 let rightDragDistance = 0;
 let leftClickStart: { x: number; y: number } | null = null;
 let gatherHint = 'gather';
@@ -819,6 +921,10 @@ function releasePointerLock() {
 }
 function updateCameraHint(action?: string) {
   const hint = document.querySelector('#controlsHint')!;
+  if (toolMode === 'remove') {
+    hint.textContent = 'REMOVE MODE · Point and click · Right-drag camera · Esc exits';
+    return;
+  }
   const text = document.pointerLockElement === canvas
     ? 'MOUSE LOOK ACTIVE · Esc releases cursor · WASD move · E interact · Space gather · B build'
     : legacyCamera || pointerLockUnavailable
@@ -828,7 +934,7 @@ function updateCameraHint(action?: string) {
   hint.textContent = action ? primary.replace('E interact', `E ${action}`) : primary;
 }
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas && (!gameStarted || gameplayBlocked() || buildMode || legacyCamera)) {
+  if (document.pointerLockElement === canvas && (!gameStarted || gameplayBlocked() || buildMode || toolMode !== 'normal' || legacyCamera)) {
     releasePointerLock();
   } else if (document.pointerLockElement !== canvas) {
     lastPointerUnlock = performance.now();
@@ -850,6 +956,10 @@ document.addEventListener('mousemove', event => {
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 canvas.addEventListener('pointerdown', event => {
   if (!gameStarted || gameplayBlocked() || pointerOverHud(event.clientX, event.clientY)) return;
+  if (toolMode === 'remove') {
+    beginRemovalPointer(event);
+    return;
+  }
   if (toolMode !== 'normal') {
     if (toolMode === 'terrain') {
       applyTerrainAtClient(event.clientX, event.clientY);
@@ -902,6 +1012,7 @@ canvas.addEventListener('pointerdown', event => {
 });
 canvas.addEventListener('pointermove', event => {
   if (gameplayBlocked()) return;
+  if (toolMode === 'remove' && moveRemovalPointer(event)) return;
   const toolPointerActive = event.pointerType === 'mouse' ? Boolean(event.buttons & 1) : toolPointers.has(event.pointerId);
   if (toolMode === 'terrain' && toolPointerActive) applyTerrainAtClient(event.clientX, event.clientY);
   if (toolMode === 'road' && toolPointerActive) placeRoadAtClient(event.clientX, event.clientY);
@@ -939,6 +1050,10 @@ canvas.addEventListener('pointermove', event => {
   manualCamera();
 });
 function endCameraPointer(event: PointerEvent) {
+  if (toolMode === 'remove') {
+    endRemovalPointer(event);
+    return;
+  }
   toolPointers.delete(event.pointerId);
   if (placementTouch?.id === event.pointerId) placementTouch = null;
   const wasCamera = cameraPointers.delete(event.pointerId);
@@ -954,6 +1069,12 @@ function endCameraPointer(event: PointerEvent) {
 canvas.addEventListener('pointerup', endCameraPointer);
 canvas.addEventListener('pointercancel', endCameraPointer);
 canvas.addEventListener('lostpointercapture', endCameraPointer);
+canvas.addEventListener('pointerleave', event => {
+  if (toolMode === 'remove' && event.pointerType === 'mouse' && !removalGesture && !cameraPointers.has(event.pointerId)) {
+    removalMouseAim = null;
+    setRemovalTarget(null);
+  }
+});
 canvas.addEventListener('wheel', event => {
   if (!gameStarted || gameplayBlocked()) return;
   event.preventDefault();
@@ -998,7 +1119,18 @@ const actionA = document.querySelector<HTMLButtonElement>('#actionA')!;
 const actionB = document.querySelector<HTMLButtonElement>('#actionB')!;
 const actionResetters: Array<() => void> = [];
 let suppressTouchClick = false;
-document.addEventListener('pointerdown', () => { suppressTouchClick = false; }, true);
+document.addEventListener('pointerdown', event => {
+  suppressTouchClick = false;
+  if (event.pointerType === 'touch' && event.target !== canvas) uiTouchPointers.add(event.pointerId);
+  if (toolMode === 'remove' && event.target !== canvas && removalGesture) {
+    removalGesture.dragged = true;
+    removalEpoch++;
+    setRemovalTarget(null);
+  }
+}, true);
+for (const name of ['pointerup', 'pointercancel'] as const) {
+  document.addEventListener(name, event => uiTouchPointers.delete(event.pointerId), true);
+}
 document.addEventListener('click', event => {
   if (event.detail > 0 && suppressTouchClick) {
     suppressTouchClick = false;
@@ -1079,7 +1211,7 @@ function setupAction(button: HTMLButtonElement, action: () => void, setDrivingIn
   });
 }
 setupAction(actionA, () => buildMode ? placeBuilding() : gather(false), pressed => { accelerateTouch = pressed; });
-setupAction(actionB, () => buildMode ? cancelBuild() : interact(), pressed => { brakeTouch = pressed; });
+setupAction(actionB, () => buildMode ? cancelBuild() : toolMode === 'remove' ? exitToolModes() : interact(), pressed => { brakeTouch = pressed; });
 setupAction(document.querySelector<HTMLButtonElement>('#jumpButton')!, startJump);
 setupAction(document.querySelector<HTMLButtonElement>('#weaponButton')!, useWeapon);
 function enableMultiTouchClick(button: HTMLButtonElement) {
@@ -1116,9 +1248,9 @@ document.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
     enableMultiTouchClick(button);
   }
 });
-addEventListener('blur', clearMovement);
-addEventListener('orientationchange', clearMovement);
-document.addEventListener('visibilitychange', () => { if (document.hidden) clearMovement(); });
+addEventListener('blur', () => { uiTouchPointers.clear(); clearMovement(); });
+addEventListener('orientationchange', () => { uiTouchPointers.clear(); clearMovement(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { uiTouchPointers.clear(); clearMovement(); } });
 document.querySelector('#exitVehicle')!.addEventListener('click', interact);
 document.querySelector('#minimap')!.addEventListener('click', showMap);
 document.querySelector<HTMLCanvasElement>('#minimap')!.addEventListener('keydown', event => {
@@ -1133,6 +1265,14 @@ document.querySelector('#rotateBuild')!.addEventListener('click', rotateBuild);
 document.querySelector('#floorDown')!.addEventListener('click', () => changeFloor(-1));
 document.querySelector('#floorUp')!.addEventListener('click', () => changeFloor(1));
 document.querySelector('#removePiece')!.addEventListener('click', removeTargetPiece);
+document.querySelector('#buildRemove')!.addEventListener('click', enterRemoveTool);
+document.querySelector('#removeModePlacement')!.addEventListener('click', enterRemoveTool);
+document.querySelector('#removeExit')!.addEventListener('click', exitToolModes);
+document.querySelector('#toolHubRemove')!.addEventListener('click', () => {
+  if (toolMode === 'remove') exitToolModes();
+  else enterRemoveTool();
+  setToolHub(false);
+});
 document.querySelector('#autoOrient')!.addEventListener('click', () => {
   manualBuildOrientation = false;
   updateBuildTarget(buildAim.x, buildAim.y);
@@ -1142,7 +1282,7 @@ document.querySelector<HTMLInputElement>('#autoRoof')!.addEventListener('change'
   autoRoof = (event.target as HTMLInputElement).checked;
   if (autoRoof && buildGhost && isPieceKind(buildKind)) {
     const result = reconcileRoofs(selectedPiece());
-    constructionRenderer.refresh(structures, surfacePaint);
+    refreshConstruction();
     updateResources();
     if (result) toast(result);
   }
@@ -1161,7 +1301,7 @@ document.querySelector('#applyRoof')!.addEventListener('click', () => {
   const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
   const result = reshapeRoof(structures, { y: buildTarget.y, level: buildLevel, style: roofStyle, axis: roofAxis }, cell.x, cell.z);
   if (result.status === 'changed') {
-    constructionRenderer.refresh(structures, surfacePaint);
+    refreshConstruction();
     toast(result.fallback ? 'Irregular room: using a connected single-slope roof · 0 wood' : 'Roof reshaped · 0 wood');
     void saveGame(false);
   } else {
@@ -1260,6 +1400,7 @@ document.querySelector('#newGame')!.addEventListener('click', () => {
   onboarding = { mode: (document.querySelector('#introductionChoice') as HTMLSelectElement).value === 'free' ? 'free' : 'guide',
     gathered: false, openedPack: false };
   resetWorld();
+  initializeServiceStation();
   rebaseWorld();
   startGame();
 });
@@ -1348,6 +1489,7 @@ atlasCanvas.addEventListener('wheel', event => {
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
   if (paused || driving || buildMode || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
+    || !document.querySelector('#stationPanel')!.classList.contains('hidden')
     || !document.querySelector('#smelterPanel')!.classList.contains('hidden')) return;
   closeResourceDetails();
   releasePointerLock();
@@ -1451,7 +1593,7 @@ document.querySelector('#paintUndo')!.addEventListener('click', () => {
   const previous = paintHistory.pop();
   if (!previous) { toast('No paint edit to undo'); return; }
   surfacePaint.splice(0, surfacePaint.length, ...previous);
-  constructionRenderer.refresh(structures, surfacePaint);
+  refreshConstruction();
   refreshPaintMarkers();
   void saveGame(false);
 });
@@ -1484,7 +1626,7 @@ function refreshEquipmentPanel() {
   ignite.setAttribute('aria-pressed', String(torch.lit));
 }
 document.querySelector('#equipBackpack')!.addEventListener('click', () => {
-  if (backpackEquipped && !canRemoveBackpack(currentPack())) {
+  if (backpackEquipped && (!canRemoveBackpack(currentPack()) || packTotal() > POCKET_CAPACITY)) {
     toast(`Cannot remove backpack · Carry ${POCKET_CAPACITY} units or fewer. Deposit resources in Storage.`);
     return;
   }
@@ -1566,6 +1708,10 @@ function refreshNpcPanel() {
     : 'A friendly survivor. Recruit Taru to assign a gathering task.';
   const element = document.querySelector('#npcStatus')!;
   if (element.textContent !== status) element.textContent = status;
+  document.querySelector('#npcStationHint')!.textContent = !serviceStation ? ''
+    : serviceStation.part === 'installed' ? 'The water point is working. Its supply is limited, so we should also gather food and water.'
+      : serviceStation.part === 'carried' ? 'You have the repair part. I can gather wood and stone for Storage; take 4 wood and 2 stone to the station.'
+        : 'There is an old service station near camp. I can gather wood and stone for Storage; take them to the station with its repair part.';
   (document.querySelector('#npcRecruit') as HTMLButtonElement).disabled = npcState.recruited;
 }
 
@@ -1600,6 +1746,8 @@ catalog.forEach(item => {
 function resetWorld() {
   effects.reset();
   footprints.reset();
+  constructionStages.clear();
+  exitToolModes();
   scene.remove(world.group);
   world.dispose();
   world = new World(seed, renderDistance, foliageAlphaCoverage);
@@ -1638,14 +1786,14 @@ function resetWorld() {
   atlasState.centerLongitude = 0;
   atlasState.level = 'world';
   refreshRoads();
-  constructionRenderer.refresh(structures, surfacePaint);
+  refreshConstruction();
   autoRoof = true;
   roofStyle = newGameRoofStyle;
   roofAxis = 'auto';
   (document.querySelector('#autoRoof') as HTMLInputElement).checked = true;
   (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofStyle;
   (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofAxis;
-  constructionRenderer.refresh(structures, surfacePaint);
+  refreshConstruction();
   updatePowerLines();
   enemies.forEach(enemy => { scene.remove(enemy); disposeCharacter(enemy); });
   enemies.length = 0;
@@ -1659,6 +1807,15 @@ function resetWorld() {
   attackCooldown = 0;
   pendingMelee = null;
   Object.assign(resources, { wood: 0, stone: 0, food: 3, water: 3 });
+  Object.assign(needs, initialNeeds());
+  needsDisplayTimer = 0;
+  serviceStation = null;
+  if (stationModel) {
+    scene.remove(stationModel);
+    disposeServiceStationModel(stationModel);
+    stationModel = null;
+  }
+  closeStation();
   Object.assign(mineralInventory, emptyMinerals());
   Object.assign(ingots, { iron: 0, copper: 0, glass: 0 });
   ironPickaxe = false;
@@ -1701,6 +1858,80 @@ function resetWorld() {
   gameMinutes = 360;
 }
 
+function initializeServiceStation(saved?: ServiceStation) {
+  if (saved) {
+    serviceStation = { ...saved };
+  } else {
+    const spawn = safeSpawn(seed)!;
+    world.setRenderDistance(2);
+    world.updateChunks(spawn.x, spawn.z, true);
+    const size = world.size;
+    const cx = Math.floor(spawn.x / size);
+    const cz = Math.floor(spawn.z / size);
+    const margin = STATION_RADIUS + 1;
+    const nearby = [
+      ...buildingRecords.map(record => ({ ...record, radius: buildingRadius(record.kind) })),
+      ...structures.map(piece => ({ x: piece.x, z: piece.z, radius: 1.5 })),
+      ...roads.map(road => ({ x: road.x, z: road.z, radius: 1.5 })),
+      ...[player.position, npc.position, vehicle.position].map(position => ({ x: position.x, z: position.z, radius: 1 })),
+    ].map(item => ({ ...nearestPlanetPosition(item.x, item.z, spawn.x, spawn.z), radius: item.radius }))
+      .filter(item => Math.hypot(item.x - spawn.x, item.z - spawn.z) < 80);
+    const search = (searchRadius: number, maxRadius: number) =>
+      findServiceSite(seed, spawn, (x, z) => world.heightAt(x, z), (x, z) =>
+        x - margin < (cx - searchRadius) * size || x + margin >= (cx + searchRadius + 1) * size
+        || z - margin < (cz - searchRadius) * size || z + margin >= (cz + searchRadius + 1) * size
+        || nearby.some(item => Math.hypot(item.x - x, item.z - z) < margin + item.radius)
+        || Boolean(world.findNearest(x, z, STATION_RADIUS) || world.findNearestDeposit(x, z, STATION_RADIUS)), maxRadius);
+    let site = search(2, 44);
+    if (!site) {
+      world.setRenderDistance(3);
+      world.updateChunks(spawn.x, spawn.z, true);
+      site = search(3, 66);
+    }
+    if (site) serviceStation = createServiceStation(site);
+    else {
+      console.warn('No unobstructed dry service-station site found for this world');
+      toast('No safe service station site found in this world');
+    }
+    world.setRenderDistance(renderDistance);
+    world.updateChunks(player.position.x, player.position.z, true);
+  }
+  if (!serviceStation) return;
+  stationModel = createServiceStationModel();
+  scene.add(stationModel);
+  projectServiceStation();
+}
+
+function projectServiceStation() {
+  if (!serviceStation || !stationModel) return;
+  const point = nearestPlanetPosition(serviceStation.x, serviceStation.z, player.position.x, player.position.z);
+  stationModel.visible = planetDistanceMeters(serviceStation, player.position) < renderDistance * world.size + 18;
+  if (!stationModel.visible) return;
+  stationModel.position.set(point.x, world.heightAt(point.x, point.z), point.z);
+  stationModel.scale.z = planetCoordinates(serviceStation.x, serviceStation.z).reflected
+    === planetCoordinates(point.x, point.z).reflected ? 1 : -1;
+  const inside = Math.abs(player.position.x - point.x) < 2.5 && Math.abs(player.position.z - point.z) < 2.7;
+  const dx = cameraGlobalPosition.x - player.position.x;
+  const dz = (cameraGlobalPosition.z - player.position.z) * stationModel.scale.z;
+  const walls = stationModel.userData.stationWalls as Record<string, THREE.MeshStandardMaterial[]>;
+  for (const [side, surfaces] of Object.entries(walls)) {
+    const fade = inside && (side === 'front' ? dz > Math.abs(dx) * 0.5
+      : side === 'back' ? -dz > Math.abs(dx) * 0.5
+        : side === 'left' ? -dx > Math.abs(dz) * 0.5 : dx > Math.abs(dz) * 0.5);
+    for (const material of surfaces) {
+      if (material.transparent === fade) continue;
+      material.transparent = fade;
+      material.opacity = fade ? 0.22 : 1;
+      material.depthWrite = !fade;
+      material.needsUpdate = true;
+    }
+  }
+}
+
+function stationDistance(position: { x: number; z: number }) {
+  return serviceStation ? planetDistanceMeters(serviceStation, position) : Infinity;
+}
+
 function aimFollowCamera(slope: number) {
   cameraAim.copy(cameraFocus);
   cameraAim.y += Math.hypot(cameraGlobalPosition.x - cameraFocus.x, cameraGlobalPosition.z - cameraFocus.z) * slope;
@@ -1732,7 +1963,8 @@ function startGame() {
   document.querySelector('#pausePanel')!.classList.add('hidden');
   document.querySelector('#survivorLabel')!.textContent = characterName;
   updateCameraHint();
-  if (onboarding.mode === 'guide' && !onboarding.gathered) toast('Gather a nearby resource to begin');
+  if (!serviceStation) toast('No safe service station site found in this world');
+  else if (onboarding.mode === 'guide' && !onboarding.gathered) toast('Gather a nearby resource to begin');
 }
 
 function togglePause() {
@@ -1744,6 +1976,7 @@ function togglePause() {
     document.querySelector('#npcPanel')!.classList.add('hidden');
     document.querySelector('#craftPanel')!.classList.add('hidden');
     document.querySelector('#smelterPanel')!.classList.add('hidden');
+    closeStation();
   }
   clearMovement();
   document.querySelector('#pausePanel')!.classList.toggle('hidden', !paused);
@@ -1759,9 +1992,14 @@ function clearMovement() {
   brakeTouch = false;
   const pointers = new Set([...cameraPointers.keys(), ...toolPointers]);
   if (placementTouch) pointers.add(placementTouch.id);
+  if (removalGesture) pointers.add(removalGesture.id);
   cameraPointers.clear();
   toolPointers.clear();
   placementTouch = null;
+  removalGesture = null;
+  removalMouseAim = null;
+  removalEpoch++;
+  setRemovalTarget(null);
   leftClickStart = null;
   for (const pointer of pointers) if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
   actionResetters.forEach(reset => reset());
@@ -1784,16 +2022,30 @@ function clearToolPointers() {
 
 function exitToolModes() {
   clearToolPointers();
+  const removing = toolMode === 'remove';
+  if (removing) {
+    clearMovement();
+    removalFeedback = null;
+  }
   toolMode = 'normal';
   document.querySelector('#terrainToolbar')!.classList.add('hidden');
   document.querySelector('#roadToolbar')!.classList.add('hidden');
   document.querySelector('#paintToolbar')!.classList.add('hidden');
+  document.querySelector('#removeToolbar')!.classList.add('hidden');
   document.querySelector('#hud')!.classList.remove('building');
+  document.querySelector('#hud')!.classList.remove('removing');
+  document.querySelector('#toolHubRemove')!.setAttribute('aria-pressed', 'false');
+  if (removing) {
+    document.querySelector('#actionB span')!.textContent = 'Interact';
+    actionB.setAttribute('aria-label', 'Interact');
+    gatherHintTimer = 0;
+  }
   updateCameraHint();
 }
 
 function enterTerrainTool() {
   if (!gameStarted || driving) return;
+  exitToolModes();
   clearToolPointers();
   closeResourceDetails();
   releasePointerLock();
@@ -1806,6 +2058,7 @@ function enterTerrainTool() {
 
 function enterRoadTool() {
   if (!gameStarted || driving) return;
+  exitToolModes();
   clearToolPointers();
   closeResourceDetails();
   releasePointerLock();
@@ -1818,6 +2071,7 @@ function enterRoadTool() {
 
 function enterPaintTool() {
   if (!gameStarted || driving) return;
+  exitToolModes();
   clearToolPointers();
   closeResourceDetails();
   releasePointerLock();
@@ -1826,6 +2080,26 @@ function enterPaintTool() {
   document.querySelector('#roadToolbar')!.classList.add('hidden');
   document.querySelector('#paintToolbar')!.classList.remove('hidden');
   toast('Paint tool active');
+}
+
+function enterRemoveTool() {
+  if (!gameStarted || driving || paused || updatePending) return;
+  if (buildMode) cancelBuild();
+  else if (gameplayBlocked()) return;
+  exitToolModes();
+  clearMovement();
+  setToolHub(false);
+  closeResourceDetails();
+  releasePointerLock();
+  toolMode = 'remove';
+  removalFeedback = null;
+  document.querySelector('#hud')!.classList.add('removing');
+  document.querySelector('#removeToolbar')!.classList.remove('hidden');
+  document.querySelector('#toolHubRemove')!.setAttribute('aria-pressed', 'true');
+  document.querySelector('#actionB span')!.textContent = 'Exit';
+  actionB.setAttribute('aria-label', 'Exit removal mode');
+  setRemovalTarget(null);
+  updateCameraHint();
 }
 
 function terrainPoint(clientX: number, clientY: number) {
@@ -1843,7 +2117,8 @@ function applyTerrainAtClient(clientX: number, clientY: number) {
   if (!point) { document.querySelector('#terrainStatus')!.textContent = 'Point at the terrain'; return; }
   if (structures.some(piece => Math.hypot(piece.x - point.x, piece.z - point.z) < 2.2)
     || buildingRecords.some(record => Math.hypot(record.x - point.x, record.z - point.z) < buildingRadius(record.kind) + 1)
-    || roads.some(road => Math.hypot(road.x - point.x, road.z - point.z) < 2)) {
+    || roads.some(road => Math.hypot(road.x - point.x, road.z - point.z) < 2)
+    || stationDistance(point) < STATION_RADIUS + terrainBrush + 1) {
     document.querySelector('#terrainStatus')!.textContent = 'Protected construction or road';
     return;
   }
@@ -1893,6 +2168,7 @@ function refreshRoads() {
   const slots = roadSlots(roads);
   for (const segment of roads) {
     const model = roadMesh(segment, slots);
+    model.visible = !constructionStages.roadHidden(segment.id);
     roadModels.set(segment.id, model);
     roadMeshes.add(model);
   }
@@ -1905,7 +2181,8 @@ function placeRoadAtClient(clientX: number, clientY: number) {
   const z = Math.round(point.z / 2) * 2;
   if (roads.some(segment => segment.x === x && segment.z === z)) { document.querySelector('#roadStatus')!.textContent = 'Road already placed here'; return; }
   if (structures.some(piece => Math.hypot(piece.x - x, piece.z - z) < 2)
-    || buildingRecords.some(record => Math.hypot(record.x - x, record.z - z) < buildingRadius(record.kind) + 0.5)) {
+    || buildingRecords.some(record => Math.hypot(record.x - x, record.z - z) < buildingRadius(record.kind) + 0.5)
+    || stationDistance({ x, z }) < STATION_RADIUS + 2) {
     document.querySelector('#roadStatus')!.textContent = 'Keep roads away from buildings';
     return;
   }
@@ -1915,10 +2192,284 @@ function placeRoadAtClient(clientX: number, clientY: number) {
   world.editTerrain(x, z, 1.4, 'flatten', world.heightAt(x, z));
   const segment: RoadSegment = { id: `road-${x}-${z}-${roads.length}`, kind: roadKind, x, z, height: world.heightAt(x, z), rotation: 0, width: 2 };
   roads.push(segment);
+  constructionStages.startRoad(segment, 'build');
   refreshRoads();
+  syncConstructionStages();
   updateResources();
   document.querySelector('#roadStatus')!.textContent = `${roadKind} road placed`;
   void saveGame(false);
+}
+
+const removalRay = new THREE.Raycaster();
+const removalOutline = new THREE.Group();
+const removalOutlineBox = new THREE.BoxGeometry(1, 1, 1);
+const removalOutlineLines = new THREE.LineSegments(new THREE.EdgesGeometry(removalOutlineBox),
+  new THREE.LineBasicMaterial({ color: '#ffe28a', depthTest: false, depthWrite: false }));
+const removalOutlineFill = new THREE.Mesh(removalOutlineBox,
+  new THREE.MeshBasicMaterial({ color: '#ffd66d', transparent: true, opacity: 0.14, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+removalOutlineLines.renderOrder = 1001;
+removalOutlineFill.renderOrder = 1000;
+removalOutlineLines.frustumCulled = false;
+removalOutlineFill.frustumCulled = false;
+removalOutline.add(removalOutlineFill, removalOutlineLines);
+removalOutline.visible = false;
+scene.add(removalOutline);
+let removalFeedback: { key: string | null; message: string; until: number; invalid: boolean } | null = null;
+let removalPieceCheck: { piece: StructuralPiece; revision: number; room: number; problem: string | null } | null = null;
+
+function removalTargetKey(target: RemovalTarget) {
+  return target.category === 'piece' ? `piece:${target.piece.id}`
+    : target.category === 'building' ? `building:${target.model.uuid}` : `road:${target.road.id}`;
+}
+
+function removalTargetFromStage(target: StageTarget): RemovalTarget | null {
+  if (target.category === 'piece') {
+    const piece = structures.find(candidate => candidate.id === target.id);
+    return piece ? { category: 'piece', piece } : null;
+  }
+  if (target.category === 'road') {
+    const road = roads.find(candidate => candidate.id === target.id);
+    return road ? { category: 'road', road } : null;
+  }
+  const index = buildings.indexOf(target.model);
+  return index < 0 ? null : { category: 'building', model: target.model, record: buildingRecords[index] };
+}
+
+function removalPointIsWorld(x: number, y: number) {
+  return document.querySelector('#toolHub')!.classList.contains('hidden')
+    && !pointerOverHud(x, y) && document.elementFromPoint(x, y) === canvas;
+}
+
+function visibleInScene(object: THREE.Object3D) {
+  for (let current: THREE.Object3D | null = object; current; current = current.parent) {
+    if (!current.visible) return false;
+  }
+  return true;
+}
+
+function pickRemovalTarget(clientX: number, clientY: number): RemovalTarget | null {
+  if (!removalPointIsWorld(clientX, clientY)) return null;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const pointer = new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+  scene.updateMatrixWorld(true);
+  camera.updateMatrixWorld();
+  removalRay.near = 0;
+  removalRay.far = Infinity;
+  removalRay.setFromCamera(pointer, camera);
+  const candidates: Array<{ target: RemovalTarget; distance: number }> = constructionRenderer.raycast(removalRay)
+    .map(hit => ({ target: { category: 'piece', piece: hit.piece }, distance: hit.distance }));
+
+  const roots = new Map<THREE.Object3D, RemovalTarget>();
+  buildings.forEach((model, index) => {
+    if (model.visible) roots.set(model, { category: 'building', model, record: buildingRecords[index] });
+  });
+  for (const road of roads) {
+    const model = roadModels.get(road.id);
+    if (model?.visible) roots.set(model, { category: 'road', road });
+  }
+  for (const hit of removalRay.intersectObjects([...roots.keys()], true)) {
+    if (!visibleInScene(hit.object)) continue;
+    let root: THREE.Object3D | null = hit.object;
+    while (root && !roots.has(root)) root = root.parent;
+    const target = root && roots.get(root);
+    if (target) candidates.push({ target, distance: hit.distance });
+  }
+  for (const { frame, target: stageTarget } of constructionStages.buildFrames()) {
+    const target = removalTargetFromStage(stageTarget);
+    if (!target) continue;
+    const hit = removalRay.intersectObject(frame, true).find(intersection => visibleInScene(intersection.object));
+    if (hit) candidates.push({ target, distance: hit.distance });
+  }
+  candidates.sort((a, b) => a.distance - b.distance);
+  const closest = candidates[0];
+  if (!closest) return null;
+
+  // Only actual player construction is a target. Terrain, nature and the old
+  // service station also occlude it, rather than allowing a click through them.
+  removalRay.far = Math.max(0, closest.distance - 0.035);
+  if (world.intersectTerrain(removalRay)) return null;
+  if (stationModel && removalRay.intersectObject(stationModel, true).some(hit => visibleInScene(hit.object))) return null;
+  if (removalRay.intersectObjects(constructionStages.removalVisuals(), true).some(hit => visibleInScene(hit.object))) return null;
+  const nearRay = world.group.children.filter(object => {
+    if (!object.userData.resource && !object.userData.depositId) return false;
+    const point = runtimeFrame.projectedToRender(world.resourcePosition(object));
+    const radius = object.userData.resource === 'wood' ? 18 : 4;
+    const along = point.clone().sub(removalRay.ray.origin).dot(removalRay.ray.direction);
+    return along >= -radius && along <= closest.distance + radius
+      && removalRay.ray.distanceSqToPoint(point) <= radius * radius;
+  });
+  if (removalRay.intersectObjects(nearRay, true).some(hit => visibleInScene(hit.object))) return null;
+  return closest.target;
+}
+
+function removalTargetProblem(target: RemovalTarget) {
+  if (target.category === 'piece') {
+    const room = packRoom();
+    if (removalPieceCheck?.piece === target.piece && removalPieceCheck.revision === constructionRevision
+      && removalPieceCheck.room === room) return removalPieceCheck.problem;
+    const plan = planPieceRemoval(target.piece.id, structures, room);
+    const problem = plan.ok ? null : plan.reason;
+    removalPieceCheck = { piece: target.piece, revision: constructionRevision, room, problem };
+    return problem;
+  }
+  const plan = target.category === 'building' ? planBuildingRemoval(target.record, packRoom()) : planRoadRemoval(target.road, packRoom());
+  return plan.ok ? null : plan.reason;
+}
+
+function showRemovalOutline(target: RemovalTarget) {
+  removalOutline.rotation.set(0, 0, 0);
+  if (target.category === 'building') {
+    const box = new THREE.Box3().setFromObject(target.model);
+    if (box.isEmpty()) {
+      const radius = buildingRadius(target.record.kind);
+      removalOutline.position.set(target.record.x, target.record.y + 1, target.record.z);
+      removalOutline.scale.set(radius * 2, 2, radius * 2);
+    } else {
+      box.getCenter(removalOutline.position).add(renderOrigin);
+      box.getSize(removalOutline.scale).addScalar(0.08);
+    }
+  } else if (target.category === 'road') {
+    removalOutline.position.set(target.road.x, target.road.height + 0.07, target.road.z);
+    removalOutline.rotation.y = target.road.rotation;
+    removalOutline.scale.set(2.05, 0.12, 2.05);
+  } else {
+    const piece = target.piece;
+    const roofHeight = piece.roofShape ? Math.max(...piece.roofShape.heights) : 0;
+    const horizontal = piece.kind === 'floor' || piece.kind === 'roof';
+    const width = piece.kind === 'door' ? 1.55 : piece.kind === 'window' ? 1.35 : 2.02;
+    const height = piece.kind === 'floor' ? 0.23 : piece.kind === 'roof' ? 0.22 + roofHeight
+      : piece.kind === 'stairs' ? FLOOR_HEIGHT : piece.kind === 'window' ? 1.12 : 2.35;
+    const centerY = piece.kind === 'floor' ? piece.y + 0.1 : piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT + roofHeight / 2
+      : piece.kind === 'window' ? piece.y + 1.43 : piece.y + height / 2;
+    removalOutline.position.set(piece.x, centerY, piece.z);
+    removalOutline.rotation.y = piece.rotation * Math.PI / 2;
+    removalOutline.scale.set(width, height, horizontal || piece.kind === 'stairs' ? 2.02 : 0.26);
+    if (piece.kind === 'door' && piece.open) {
+      const offset = new THREE.Vector3(-0.725, 0, -0.725).applyAxisAngle(new THREE.Vector3(0, 1, 0), removalOutline.rotation.y);
+      removalOutline.position.add(offset);
+      removalOutline.rotation.y += Math.PI / 2;
+    }
+  }
+  removalOutline.visible = true;
+}
+
+function setRemovalTarget(target: RemovalTarget | null) {
+  const key = target ? removalTargetKey(target) : null;
+  if (removalFeedback && (removalFeedback.key !== key || performance.now() >= removalFeedback.until)) removalFeedback = null;
+  removalTarget = target;
+  const name = target ? target.category === 'road' ? `${target.road.kind[0].toUpperCase()}${target.road.kind.slice(1)} road`
+    : catalog.find(item => item.kind === (target.category === 'piece' ? target.piece.kind : target.record.kind))?.name ?? 'Construction'
+    : 'Aim at your construction';
+  const problem = target ? removalTargetProblem(target) : null;
+  const message = removalFeedback?.message ?? (problem || (target ? 'Click or tap to remove' : 'Click or tap to remove · Drag to orbit'));
+  const nameElement = document.querySelector('#removeTargetName')!;
+  const status = document.querySelector<HTMLElement>('#removeStatus')!;
+  if (nameElement.textContent !== name) nameElement.textContent = name;
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle('invalid', removalFeedback?.invalid ?? Boolean(problem));
+  if (!target) { removalOutline.visible = false; return; }
+  showRemovalOutline(target);
+  const color = problem ? '#ff8b76' : '#ffe28a';
+  (removalOutlineLines.material as THREE.LineBasicMaterial).color.set(color);
+  (removalOutlineFill.material as THREE.MeshBasicMaterial).color.set(color);
+}
+
+function showRemovalFeedback(target: RemovalTarget | null, message: string, invalid: boolean) {
+  removalFeedback = { key: target ? removalTargetKey(target) : null, message, invalid, until: performance.now() + 4000 };
+  setRemovalTarget(target);
+}
+
+function aimRemoval(clientX: number, clientY: number) {
+  const target = pickRemovalTarget(clientX, clientY);
+  setRemovalTarget(target);
+  return target;
+}
+
+function beginRemovalPointer(event: PointerEvent) {
+  if (event.pointerType === 'mouse' && event.button === 2) {
+    removalEpoch++;
+    removalGesture = null;
+    setRemovalTarget(null);
+    rightDragDistance = 0;
+    cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    canvas.setPointerCapture(event.pointerId);
+    manualCamera();
+    return;
+  }
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (cameraPointers.size || removalGesture || (event.pointerType !== 'mouse' && uiTouchPointers.size)) {
+    if (event.pointerType === 'mouse') return;
+    if (removalGesture) {
+      cameraPointers.set(removalGesture.id, { x: removalGesture.lastX, y: removalGesture.lastY });
+      removalGesture = null;
+    }
+    removalEpoch++;
+    setRemovalTarget(null);
+    cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    canvas.setPointerCapture(event.pointerId);
+    manualCamera();
+    return;
+  }
+  removalEpoch++;
+  if (event.pointerType === 'mouse') removalMouseAim = { x: event.clientX, y: event.clientY };
+  const target = aimRemoval(event.clientX, event.clientY);
+  removalGesture = { id: event.pointerId, type: event.pointerType, x: event.clientX, y: event.clientY,
+    lastX: event.clientX, lastY: event.clientY, target: target ? removalTargetKey(target) : null, dragged: false };
+  canvas.setPointerCapture(event.pointerId);
+}
+
+/** Returns false when the existing camera-drag handler should process the move. */
+function moveRemovalPointer(event: PointerEvent) {
+  if (removalGesture?.id === event.pointerId) {
+    removalGesture.lastX = event.clientX;
+    removalGesture.lastY = event.clientY;
+    const distance = Math.hypot(event.clientX - removalGesture.x, event.clientY - removalGesture.y);
+    if (distance > (event.pointerType === 'mouse' ? 5 : 10)) {
+      if (event.pointerType !== 'mouse') {
+        cameraPointers.set(event.pointerId, { x: removalGesture.x, y: removalGesture.y });
+        removalGesture = null;
+        removalEpoch++;
+        setRemovalTarget(null);
+        manualCamera();
+        return false;
+      }
+      removalGesture.dragged = true;
+      setRemovalTarget(null);
+    }
+    return true;
+  }
+  if (cameraPointers.has(event.pointerId)) return false;
+  if (event.pointerType === 'mouse' && !event.buttons) {
+    removalMouseAim = { x: event.clientX, y: event.clientY };
+    aimRemoval(event.clientX, event.clientY);
+  }
+  return true;
+}
+
+function endRemovalPointer(event: PointerEvent) {
+  const gesture = removalGesture?.id === event.pointerId ? removalGesture : null;
+  if (gesture) removalGesture = null;
+  cameraPointers.delete(event.pointerId);
+  if (!gesture) return;
+  const movement = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+  if (event.type !== 'pointerup' || gameplayBlocked() || gesture.dragged
+    || movement > (gesture.type === 'mouse' ? 5 : 10) || !gesture.target
+    || !removalPointIsWorld(event.clientX, event.clientY)) {
+    removalEpoch++;
+    setRemovalTarget(null);
+    return;
+  }
+  const target = aimRemoval(event.clientX, event.clientY);
+  if (!target || removalTargetKey(target) !== gesture.target) return;
+  const epoch = ++removalEpoch;
+  const x = event.clientX, y = event.clientY, key = gesture.target;
+  // A touch displays the highlight for a rendered frame before its one-tap action.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (epoch !== removalEpoch || toolMode !== 'remove' || gameplayBlocked() || !removalPointIsWorld(x, y)) return;
+    const current = pickRemovalTarget(x, y);
+    if (current && removalTargetKey(current) === key) dismantleTarget(current);
+  }));
 }
 
 const paintMarkers = new THREE.Group();
@@ -1970,7 +2521,7 @@ function paintAtClient(clientX: number, clientY: number) {
   if (paint.strokes.length > 500) paint.strokes.shift();
   paintHistory.push(surfacePaint.map(item => ({ ...item, strokes: item.strokes.map(stroke => ({ ...stroke })) })));
   if (paintHistory.length > 20) paintHistory.shift();
-  constructionRenderer.refresh(structures, surfacePaint);
+  refreshConstruction();
   refreshPaintMarkers();
   document.querySelector('#paintStatus')!.textContent = paintErase ? 'Paint erased' : `Painted ${paintColors[paintPreset].label}`;
   void saveGame(false);
@@ -1981,6 +2532,7 @@ function gameplayBlocked() {
     || !document.querySelector('#craftPanel')!.classList.contains('hidden')
     || !document.querySelector('#smelterPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
+    || !document.querySelector('#stationPanel')!.classList.contains('hidden')
     || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#updatePanel')!.classList.contains('hidden')
     || !document.querySelector('#atlasPanel')!.classList.contains('hidden');
@@ -1989,6 +2541,7 @@ function gameplayBlocked() {
 function toggleBuild() {
   if (!gameStarted || driving || gameplayBlocked()) return;
   if (buildMode) { cancelBuild(); return; }
+  if (toolMode !== 'normal') exitToolModes();
   setToolHub(false);
   closeResourceDetails();
   releasePointerLock();
@@ -2095,21 +2648,89 @@ function removeTargetPiece() {
   const piece = structures.find(other => other.x === target.x && other.z === target.z
     && Math.abs(other.y - target.y) < 0.05 && other.kind === target.kind && other.rotation === target.rotation);
   if (!piece) { toast('Select the same piece and aim at it to remove'); return; }
-  if (!removePiece(piece.id, structures, resources)) {
-    toast(piece.kind === 'windowframe' ? 'Remove the glass before its frame' : 'Remove the door before its frame');
-    return;
+  dismantlePiece(piece, true);
+}
+
+function dismantlePiece(piece: StructuralPiece, legacy = false) {
+  const plan = planPieceRemoval(piece.id, structures, packRoom());
+  if (!plan.ok) {
+    if (legacy) toast(plan.reason);
+    else showRemovalFeedback({ category: 'piece', piece }, plan.reason, true);
+    return false;
+  }
+  structures.splice(0, structures.length, ...plan.remaining);
+  applyRemovalRefund(plan.refund, resources, ingots);
+  for (const removed of plan.removed) {
+    constructionStages.startPiece(removed, 'remove', surfacePaint.find(paint => paint.pieceId === removed.id)?.color);
+  }
+  if (piece.kind === 'roof') {
+    const key = roofKey(piece);
+    const pending = pendingRoofs.get(key);
+    if (pending && !pending.excludedCells?.some(cell => cell.x === piece.x && cell.z === piece.z)) {
+      pendingRoofs.set(key, { ...pending, excludedCells: [...(pending.excludedCells ?? []), { x: piece.x, z: piece.z }] });
+    }
   }
   structureCollisionDirty = true;
-  const removedId = piece.id;
-  surfacePaint.splice(0, surfacePaint.length, ...surfacePaint.filter(paint => paint.pieceId !== removedId));
+  const removedIds = new Set(plan.removed.map(removed => removed.id));
+  surfacePaint.splice(0, surfacePaint.length, ...surfacePaint.filter(paint => !removedIds.has(paint.pieceId)));
+  for (let index = 0; index < paintHistory.length; index++) {
+    paintHistory[index] = paintHistory[index].filter(paint => !removedIds.has(paint.pieceId));
+  }
   refreshPaintMarkers();
-  const roofMessage = piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe' ? reconcileRoofs(piece) : null;
-  constructionRenderer.refresh(structures, surfacePaint);
-  if (piece.kind === 'floor') world.setFloorCover(structures);
-  updateResources();
+  refreshConstruction();
+  if (plan.removed.some(removed => removed.kind === 'floor')) world.setFloorCover(structures);
+  updateResources(false);
   updateObjective();
   updatePlacement();
-  toast(roofMessage ?? 'Piece removed; half its materials returned');
+  if (legacy) toast('Piece removed; half its materials returned');
+  else showRemovalFeedback(null, Object.values(plan.refund).some(amount => amount > 0)
+    ? 'Removed; materials returned' : 'Removed; no materials returned', false);
+  void saveGame(false);
+  return true;
+}
+
+function dismantleTarget(target: RemovalTarget) {
+  if (target.category === 'piece') {
+    if (structures.includes(target.piece)) dismantlePiece(target.piece);
+    return;
+  }
+  if (target.category === 'road') {
+    const index = roads.indexOf(target.road);
+    if (index < 0) return;
+    const plan = planRoadRemoval(target.road, packRoom());
+    if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
+    const visual = roadMesh({ ...target.road }, roadSlots(roads));
+    roads.splice(index, 1);
+    applyRemovalRefund(plan.refund, resources, ingots);
+    constructionStages.startRoad(target.road, 'remove', visual);
+    refreshRoads();
+    syncConstructionStages();
+    updateResources(false);
+    showRemovalFeedback(null, 'Road removed; graded ground remains', false);
+    void saveGame(false);
+    return;
+  }
+  const index = buildings.indexOf(target.model);
+  if (index < 0 || buildingRecords[index] !== target.record) return;
+  const plan = planBuildingRemoval(target.record, packRoom());
+  if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
+  if (activeStorage === target.record) closeStorage();
+  if (activeSmelter === target.record) activeSmelter = null;
+  buildings.splice(index, 1);
+  buildingRecords.splice(index, 1);
+  visiblePostLights = visiblePostLights.filter(post => post !== target.record);
+  postLightTimer = 0;
+  target.model.traverse(object => { if (object instanceof THREE.Light) object.visible = false; });
+  const fire = target.model.getObjectByName('post-flame');
+  if (fire) fire.visible = false;
+  constructionStages.startBuilding(target.record.kind, target.model, 'remove');
+  structureCollisionDirty = true;
+  applyRemovalRefund(plan.refund, resources, ingots);
+  updatePowerLines();
+  updateResources(false);
+  updateObjective();
+  showRemovalFeedback(null, Object.values(plan.refund).some(amount => amount > 0)
+    ? 'Removed; materials returned' : 'Removed; no materials returned', false);
   void saveGame(false);
 }
 
@@ -2120,7 +2741,12 @@ function roofKey(request: RoofRequest) {
 function reconcileRoofs(changed: RoofRequest) {
   const key = roofKey(changed);
   const request = pendingRoofs.get(key) ?? { y: changed.y, level: changed.level, style: roofStyle, axis: roofAxis };
+  const before = structures.slice();
   const result = reconcileRoof(structures, resources, request, autoRoof, newPieceId);
+  const previous = new Set(before);
+  const current = new Set(structures);
+  for (const piece of before) if (!current.has(piece)) constructionStages.startPiece(piece, 'remove');
+  for (const piece of structures) if (!previous.has(piece)) constructionStages.startPiece(piece, 'build');
   if (result.status === 'insufficient' || result.status === 'limit') pendingRoofs.set(key, request);
   else if (result.status !== 'disabled') pendingRoofs.delete(key);
   if (result.status === 'too-large') return 'Room too large for automatic roofing';
@@ -2144,7 +2770,7 @@ function retryPendingRoofs() {
     }
   }
   if (changed) {
-    constructionRenderer.refresh(structures, surfacePaint);
+    refreshConstruction();
     updatePlacement();
   }
   if (changed || pendingRoofs.size !== pendingCount) {
@@ -2227,7 +2853,7 @@ function aimBuilding(clientX: number, clientY: number) {
 }
 
 function pointerOverHud(x: number, y: number) {
-  return [...document.querySelectorAll<HTMLElement>('#minimap, #objective, #resources, .vitals, .time-card, #placementToolbar')]
+  return [...document.querySelectorAll<HTMLElement>('#minimap, #objective, #resources, .vitals, .time-card, #placementToolbar, #removeToolbar, .quickbar, .mobile-actions, #joystick, .tool-hub, .panel, .tool-toolbar')]
     .some(element => {
       if (!element.getClientRects().length) return false;
       const rect = element.getBoundingClientRect();
@@ -2239,6 +2865,7 @@ function placementIssue() {
   if (!targetOnTerrain) return 'Point at the terrain';
   if (isPieceKind(buildKind)) {
     const piece = selectedPiece();
+    if (stationDistance(piece) < STATION_RADIUS + 1.5) return 'Too close to the service station';
     if (structures.length >= 10000 && !replacementTarget(piece, structures)) return 'Structural piece limit reached';
     const ground = world.heightAt(piece.x, piece.z);
     if (ground <= 0.15) return 'Choose dry ground';
@@ -2254,6 +2881,7 @@ function placementIssue() {
   const problem = placementProblem(buildTarget, buildKind, buildTarget.y, buildingRecords, player.position);
   if (problem) return problem;
   const footprint = buildingRadius(buildKind);
+  if (stationDistance(buildTarget) < STATION_RADIUS + footprint) return 'Too close to the service station';
   if (structures.some(piece => Math.hypot(piece.x - buildTarget.x, piece.z - buildTarget.z) < footprint + 1)) return 'Too close to another building';
   if (Math.hypot(buildTarget.x - npc.position.x, buildTarget.z - npc.position.z) < footprint + 0.6) return 'Move away from Taru';
   if (Math.hypot(buildTarget.x - vehicle.position.x, buildTarget.z - vehicle.position.z) < footprint + 1.2) return 'Move away from the rover';
@@ -2300,12 +2928,15 @@ function placeBuilding() {
   if (problem) { toast(problem); return; }
   if (isPieceKind(buildKind)) {
     const piece = { ...selectedPiece(), id: newPieceId() };
-    const replacing = Boolean(replacementTarget(piece, structures));
+    const replaced = replacementTarget(piece, structures);
+    const replacing = Boolean(replaced);
     if (!(replacing ? replacePiece(piece, structures, resources) : addPiece(piece, structures, resources))) { toast('Cannot place this piece'); return; }
+    const placed = replacing ? structures.find(candidate => candidate.id === replaced!.id)! : piece;
+    constructionStages.startPiece(placed, 'build');
     structureCollisionDirty = true;
     if (piece.kind === 'window') ingots.glass--;
     const roofMessage = piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe' ? reconcileRoofs(piece) : null;
-    constructionRenderer.refresh(structures, surfacePaint);
+    refreshConstruction();
     if (piece.kind === 'floor') world.setFloorCover(structures);
     animationAction = 'build';
     animationActionTime = 0.6;
@@ -2327,6 +2958,8 @@ function placeBuilding() {
   buildings.push(building);
   buildingRecords.push({ kind: buildKind, x: building.position.x, z: building.position.z, y: building.position.y, rotation: buildRotation, charge: 0, powered: false,
     ...(buildKind === 'torchpost' ? { id: newPieceId(), lit: false } : {}) });
+  constructionStages.startBuilding(buildKind, building, 'build');
+  syncConstructionStages();
   structureCollisionDirty = true;
   postLightTimer = 0;
   effects.burst(building.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 'build');
@@ -2663,6 +3296,17 @@ function interact() {
     .map(record => ({ record, distance: planetDistanceMeters(record, player.position) }))
     .filter(candidate => candidate.distance < 3.2).sort((a, b) => a.distance - b.distance)[0];
   const post = nearestPost();
+  const stationRange = stationDistance(player.position);
+  if (stationRange < 2.5 && stationRange <= Math.min(worldDistance(vehicle.position, player.position),
+    worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity,
+    storage?.distance ?? Infinity, door?.distance ?? Infinity)) {
+    releasePointerLock();
+    clearMovement();
+    refreshStation();
+    document.querySelector('#stationPanel')!.classList.remove('hidden');
+    document.querySelector<HTMLButtonElement>('#closeStation')!.focus();
+    return;
+  }
   if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity, storage?.distance ?? Infinity)) {
     if (door.piece.open && pieceBlocks({ ...door.piece, open: false }, player.position.x, player.position.y, player.position.z)) {
       toast('Step out of the doorway first');
@@ -2716,6 +3360,7 @@ function interact() {
     clearMovement();
     document.querySelector('#npcPanel')!.classList.remove('hidden');
   } else {
+    if (stationRange < STATION_RADIUS + 1) { toast('The service station ground is protected'); return; }
     world.dig(player.position.x, player.position.z);
     animationAction = 'mine';
     animationActionTime = 0.6;
@@ -2724,13 +3369,13 @@ function interact() {
   }
 }
 
-function updateResources() {
-  retryPendingRoofs();
+function updateResources(retryRoof = true) {
+  if (retryRoof) retryPendingRoofs();
   updateWeaponControl();
   document.querySelector('#resourceCounts')!.innerHTML =
     `<div><b>🌲</b><span>${resources.wood}</span></div><div><b>◆</b><span>${resources.stone}</span></div><div><b>◒</b><span>${resources.food}</span></div><div><b>💧</b><span>${resources.water}</span></div>`;
   document.querySelector('#resourceSummary')!.textContent = `🌲 ${resources.wood} · ◆ ${resources.stone}`;
-  const total = stockTotal(currentPack());
+  const total = packTotal();
   const capacity = carryingCapacity(backpackEquipped);
   document.querySelector('#packCapacity')!.textContent = `Pack ${total}/${capacity} units${total > capacity ? ` · Over capacity: deposit resources${backpackEquipped ? '' : ' or equip backpack'} to collect more` : ''}`;
   const fill = document.querySelector<HTMLProgressElement>('#packFill')!;
@@ -2743,7 +3388,8 @@ function updateResources() {
     `<div class="pack-item">${icon(image)}<span>${name} <b>${count}</b></span></div>`;
   document.querySelector('#basicInventory')!.innerHTML =
     item('wood', resources.wood, 'wood') + item('stone', resources.stone, 'stone')
-    + item('food', resources.food, 'food') + item('water', resources.water, 'water') + item('throwing stones', stones, 'stones');
+    + item('food', resources.food, 'food') + item('water', resources.water, 'water') + item('throwing stones', stones, 'stones')
+    + (serviceStation?.part === 'carried' ? item('repair part', 1, 'mineral') : '');
   document.querySelector('#mineralInventory')!.innerHTML =
     item('clay', mineralInventory.clay, 'mineral') + item('sand', mineralInventory.sand, 'mineral')
     + item('coal', mineralInventory.coal, 'mineral') + item('copper ore', mineralInventory.copperOre, 'mineral')
@@ -2755,6 +3401,7 @@ function updateResources() {
     button.disabled = tools.includes(button.dataset.craft as Tool);
   });
   refreshEquipmentPanel();
+  updateNeedsUi();
   if (activeStorage) refreshStorage();
 }
 
@@ -2762,8 +3409,20 @@ function currentPack(): ResourceStock {
   return packStock(resources, mineralInventory, ingots, stones);
 }
 
+function stationPartLoad(): number {
+  return serviceStation?.part === 'carried' ? 1 : 0;
+}
+
+function packTotal(): number {
+  return stockTotal(currentPack()) + stationPartLoad();
+}
+
+function packRoom(): number {
+  return stockRoom(currentPack(), carryingCapacity(backpackEquipped) - stationPartLoad());
+}
+
 function packCanCollect(amount: number): boolean {
-  if (stockRoom(currentPack(), carryingCapacity(backpackEquipped)) >= amount) return true;
+  if (packRoom() >= amount) return true;
   toast(`Pack full · Need ${amount} free units. Deposit resources in Storage${backpackEquipped ? '.' : ' or equip backpack.'}`);
   return false;
 }
@@ -2794,7 +3453,7 @@ function refreshStorage() {
   document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;
   document.querySelector<HTMLProgressElement>('#storageFill')!.value = stored;
   const capacity = carryingCapacity(backpackEquipped);
-  document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack)}/${capacity} units`;
+  document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack) + stationPartLoad()}/${capacity} units`;
   const grid = document.querySelector('#storageItems')!;
   if (!grid.children.length) {
     grid.innerHTML = stockKeys.map(key => {
@@ -2809,10 +3468,10 @@ function refreshStorage() {
     const row = grid.querySelector(`[data-stock="${key}"]`)!;
     row.querySelector('[data-count]')!.textContent = `Pack ${pack[key]} · Stored ${contents[key]}`;
     row.querySelector<HTMLButtonElement>('[data-deposit]')!.disabled = pack[key] <= 0 || stockRoom(contents, STORAGE_CAPACITY) < Math.min(1, pack[key]);
-    row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, capacity) < Math.min(1, contents[key]);
+    row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, capacity - stationPartLoad()) < Math.min(1, contents[key]);
   }
   document.querySelector<HTMLButtonElement>('#depositAll')!.disabled = stockTotal(pack) === 0 || stockRoom(contents, STORAGE_CAPACITY) === 0;
-  document.querySelector<HTMLButtonElement>('#takeAll')!.disabled = stockTotal(contents) === 0 || stockRoom(pack, capacity) === 0;
+  document.querySelector<HTMLButtonElement>('#takeAll')!.disabled = stockTotal(contents) === 0 || stockRoom(pack, capacity - stationPartLoad()) === 0;
 }
 
 function transferStorage(key?: StockKey, take = false) {
@@ -2824,7 +3483,7 @@ function transferStorage(key?: StockKey, take = false) {
   }
   const contents = activeStorage.contents ??= emptyStock();
   const pack = currentPack();
-  const capacity = carryingCapacity(backpackEquipped);
+  const capacity = carryingCapacity(backpackEquipped) - stationPartLoad();
   const amount = key === undefined ? take ? takeAll(contents, pack, capacity) : depositAll(pack, contents)
     : take ? transferStock(contents, pack, key, 1, capacity)
     : transferStock(pack, contents, key, 1, STORAGE_CAPACITY);
@@ -2842,6 +3501,95 @@ document.querySelector('#storageItems')!.addEventListener('click', event => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
   const key = button?.dataset.deposit ?? button?.dataset.take;
   if (key && stockKeys.some(candidate => candidate === key)) transferStorage(key as StockKey, button?.dataset.take !== undefined);
+});
+
+function updateNeedsUi() {
+  const hunger = Math.ceil(needs.hunger);
+  const thirst = Math.ceil(needs.thirst);
+  const status = `Fullness ${hunger}% · Hydration ${thirst}%`;
+  document.querySelector('#needsHud')!.textContent = `◒ ${hunger}% · 💧 ${thirst}%`;
+  document.querySelector('#needsHud')!.setAttribute('aria-label', status);
+  document.querySelector('#needsStatus')!.textContent = status;
+}
+
+for (const [selector, kind] of [['#eatFood', 'food'], ['#drinkWater', 'water']] as const) {
+  document.querySelector(selector)!.addEventListener('click', () => {
+    if (!consume(needs, resources, kind)) {
+      toast(resources[kind] <= 0 ? (kind === 'food' ? 'No food in Pack' : 'No water in Pack')
+        : (kind === 'food' ? 'Not hungry' : 'Not thirsty'));
+      return;
+    }
+    updateResources();
+    toast(kind === 'food' ? 'Food eaten' : 'Water drunk');
+    void saveGame(false);
+  });
+}
+document.querySelector('#distillWater')!.addEventListener('click', () => {
+  const { x, z } = player.position;
+  const nearWater = [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
+    .some(([dx, dz]) => world.heightAt(x + dx, z + dz) <= 0);
+  if (!distillWater(resources, nearWater)) {
+    toast(nearWater ? 'Need 1 wood to distil water' : 'Move close to water to distil');
+    return;
+  }
+  updateResources();
+  toast('Distilled 1 water using 1 wood');
+  void saveGame(false);
+});
+
+function closeStation() {
+  document.querySelector('#stationPanel')!.classList.add('hidden');
+}
+
+function refreshStation() {
+  if (!serviceStation) return;
+  const station = serviceStation;
+  const repair = station.part === 'installed' ? 'Water point repaired' : station.part === 'carried'
+    ? 'Repair part carried · bring 4 wood and 2 stone' : 'Find the repair part · bring 4 wood and 2 stone';
+  document.querySelector('#stationStatus')!.textContent =
+    `${repair}. Food ${station.food} · Water supply ${station.suppliesWater} · Pump water ${station.water}`;
+  document.querySelector<HTMLButtonElement>('#stationPart')!.disabled = station.part !== 'available';
+  document.querySelector<HTMLButtonElement>('#stationFood')!.disabled = station.food === 0;
+  document.querySelector<HTMLButtonElement>('#stationSuppliesWater')!.disabled = station.suppliesWater === 0;
+  document.querySelector<HTMLButtonElement>('#stationRepair')!.disabled = station.part === 'installed';
+  document.querySelector<HTMLButtonElement>('#stationWater')!.disabled = station.part !== 'installed' || station.water === 0;
+}
+
+document.querySelector('#closeStation')!.addEventListener('click', closeStation);
+document.querySelector('#stationPart')!.addEventListener('click', () => {
+  if (!serviceStation) return;
+  const result = takeStationPart(serviceStation, packRoom());
+  if (result !== 'taken') { toast(result === 'full' ? 'Pack full · The repair part stays here' : 'Repair part already taken'); return; }
+  updateResources();
+  refreshStation();
+  toast('Repair part taken');
+  void saveGame(false);
+});
+for (const [selector, kind] of [['#stationFood', 'food'], ['#stationSuppliesWater', 'suppliesWater'], ['#stationWater', 'water']] as const) {
+  document.querySelector(selector)!.addEventListener('click', () => {
+    if (!serviceStation) return;
+    const result = takeStationSupply(serviceStation, resources, kind, packRoom());
+    if (result !== 'taken') {
+      toast(result === 'full' ? 'Pack full · Supplies stay here' : result === 'broken' ? 'Repair the water point first' : 'No supplies left');
+      return;
+    }
+    updateResources();
+    refreshStation();
+    toast(kind === 'food' ? 'Food taken' : 'Water taken');
+    void saveGame(false);
+  });
+}
+document.querySelector('#stationRepair')!.addEventListener('click', () => {
+  if (!serviceStation) return;
+  const result = repairStation(serviceStation, resources);
+  if (result !== 'repaired') {
+    toast(result === 'part' ? 'Find the repair part first' : result === 'materials' ? 'Need 4 wood and 2 stone' : 'Water point already repaired');
+    return;
+  }
+  updateResources();
+  refreshStation();
+  toast('Water point repaired');
+  void saveGame(false);
 });
 
 function closeResourceDetails() {
@@ -3018,7 +3766,7 @@ function drawAtlas() {
 
   ctx.fillStyle = '#263b36';
   ctx.font = '700 11px Georgia';
-  for (const marker of atlasState.markers) {
+  for (const marker of visibleAtlasMarkers()) {
     const point = project(marker.latitude, marker.longitude);
     if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) continue;
     ctx.beginPath();
@@ -3044,7 +3792,7 @@ function drawAtlas() {
 function refreshAtlasMarkers() {
   const list = document.querySelector('#atlasMarkerList')!;
   list.replaceChildren();
-  for (const marker of atlasState.markers) {
+  for (const marker of visibleAtlasMarkers()) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = `${marker.name} · ${marker.latitude.toFixed(2)}, ${marker.longitude.toFixed(2)}`;
@@ -3055,6 +3803,13 @@ function refreshAtlasMarkers() {
     });
     list.append(button);
   }
+}
+
+function visibleAtlasMarkers(): MapMarker[] {
+  if (!serviceStation?.discovered) return atlasState.markers;
+  const position = planetPositionToGeographic(serviceStation.x, serviceStation.z);
+  const name = document.documentElement.lang === 'fi' ? 'Vanha huoltopiste' : 'Old service station';
+  return [...atlasState.markers, { id: 'service-station', name, ...position, kind: 'landmark' }];
 }
 
 function closeAtlas() {
@@ -3134,7 +3889,7 @@ function animate(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (preview && !document.querySelector('#characterPanel')!.classList.contains('hidden')) preview.render(now);
-  if (!gameStarted || gameplayBlocked()) {
+  if (!gameStarted || gameplayBlocked() || document.hidden) {
     accumulator = 0;
     frameSamples.reset();
     cancelBenchmark('gameplay interrupted');
@@ -3188,6 +3943,33 @@ function animate(now: number) {
 }
 requestAnimationFrame(animate);
 
+function rescuePlayer() {
+  if (driving) {
+    driving = false;
+    vehicleSpeed = 0;
+    scene.add(player);
+    document.querySelector('#hud')!.classList.remove('driving');
+    document.querySelector('#vehicleIndicator')!.classList.add('hidden');
+    document.querySelector('#exitVehicle')!.classList.add('hidden');
+    document.querySelector('#actionA span')!.textContent = 'Gather';
+    actionA.setAttribute('aria-label', 'Primary action');
+    document.querySelector('#actionB span')!.textContent = 'Interact';
+    actionB.setAttribute('aria-label', 'Interact');
+    clearMovement();
+  }
+  const spawn = safeSpawn(seed);
+  if (spawn) {
+    player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
+    playerGeographic = planetPositionToGeographic(spawn.x, spawn.z, player.position.y);
+  }
+  health = 100;
+  needs.hunger = Math.max(needs.hunger, 25);
+  needs.thirst = Math.max(needs.thirst, 25);
+  toast('You were rescued and returned to camp');
+  updateResources();
+  void saveGame(false);
+}
+
 function damagePlayer(damage: number, message: string) {
   if (enemyHitCooldown > 0) return;
   enemyHitCooldown = 1.5;
@@ -3195,13 +3977,7 @@ function damagePlayer(damage: number, message: string) {
   animationAction = 'hurt';
   animationActionTime = 0.45;
   if (health === 0) {
-    const spawn = safeSpawn(seed);
-    if (spawn) {
-      player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
-      playerGeographic = planetPositionToGeographic(spawn.x, spawn.z, player.position.y);
-    }
-    health = 100;
-    toast('You were rescued and returned to camp');
+    rescuePlayer();
   } else toast(message);
   updateResources();
 }
@@ -3315,6 +4091,7 @@ function updateEnemyProjectiles(dt: number) {
 }
 
 function projectWorldEntities() {
+  projectServiceStation();
   const project = (object: THREE.Object3D) => {
     const point = nearestPlanetPosition(object.position.x, object.position.z, player.position.x, player.position.z);
     const changed = point.x !== object.position.x || point.z !== object.position.z;
@@ -3358,7 +4135,7 @@ function projectWorldEntities() {
     }
   }
   if (structuresChanged) {
-    constructionRenderer.refresh(structures, surfacePaint);
+    refreshConstruction();
     refreshPaintMarkers();
   }
   if (powerLinesChanged || structuresChanged) structureCollisionDirty = true;
@@ -3443,6 +4220,14 @@ function rebaseWorld() {
 
 function updateGame(dt: number) {
   updateRuntimeFrame();
+  const deprivation = advanceNeeds(needs, dt);
+  if (deprivation > 0) {
+    health = Math.max(0, health - deprivation);
+    if (health === 0) rescuePlayer();
+    else (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
+  }
+  needsDisplayTimer -= dt;
+  if (needsDisplayTimer <= 0) { updateNeedsUi(); needsDisplayTimer = 1; }
   const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameMinutes / 1440 * Math.PI * 2));
   effects.update(dt, player.position, wind, graphicsQuality);
   waterEffects.update(dt);
@@ -3575,9 +4360,10 @@ function updateGame(dt: number) {
     const nextZ = nextPosition.z;
     const nextY = roverSurfaceAt(nextX, nextZ, vehicle.position.y);
     transportedHeading = transportBearing(oldVehicleGeographic, nextGeographic, headingBearing);
-    const blocked = world.heightAt(nextX, nextZ) <= -0.5
-      || buildingRecords.some(b => Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2.4 : 1.8))
-      || structures.some(piece => pieceBlocks(piece, nextX, vehicle.position.y, nextZ, 1));
+    const stationCenter = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, vehicle.position.x, vehicle.position.z);
+    const blocked = roverPathBlocked(vehicle.position, nextPosition, (x, z) => world.heightAt(x, z) <= -0.5
+      || Boolean(stationCenter && serviceStationWall(x, z, stationCenter, 1)))
+      || roverHitsExistingObjects(vehicle.position, nextPosition, vehicle.position.y, buildingRecords, structures);
     if (!blocked) {
       roverTravel = Math.hypot(nextX - vehicle.position.x, nextZ - vehicle.position.z) * Math.sign(proposal.signedMeters);
       roverTurn = proposal.turnRad;
@@ -3613,8 +4399,10 @@ function updateGame(dt: number) {
     const nextPosition = runtimeFrame.move(target.position, playerGeographic, moveBearing, speed * Math.min(1, length) * dt);
     const nextX = nextPosition.x;
     const nextZ = nextPosition.z;
+    const stationCenter = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, nextX, nextZ);
     const collides = buildingRecords.some(b => Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2 : b.kind === 'storage' ? 1.6 : 1))
-      || structures.some(piece => pieceBlocks(piece, nextX, target.position.y, nextZ));
+      || structures.some(piece => pieceBlocks(piece, nextX, target.position.y, nextZ))
+      || Boolean(stationCenter && serviceStationWall(nextX, nextZ, stationCenter));
     if (!collides && world.heightAt(nextX, nextZ) > -0.5) {
       const nextY = grounded
         ? floorSurface(structures, nextX, nextZ, target.position.y, world.heightAt(nextX, nextZ))
@@ -3701,6 +4489,11 @@ function updateGame(dt: number) {
   rebaseWorld();
   world.updateChunks(player.position.x, player.position.z);
   projectWorldEntities();
+  if (serviceStation && !serviceStation.discovered && stationDistance(player.position) < 9) {
+    serviceStation.discovered = true;
+    toast('Old service station discovered');
+    void saveGame(false);
+  }
   updateRoverVisual(dt, roverTravel, roverTurn);
   constructionRenderer.update(dt, player.position, cameraGlobalPosition, renderOrigin);
 
@@ -3871,7 +4664,15 @@ function updateGame(dt: number) {
     sparks.push(light.position);
   });
   fireSparks.update(sparks, fireTime, wind);
-  if (!driving && !buildMode) {
+  syncConstructionStages(dt);
+  if (toolMode === 'remove' && removalMouseAim && !removalGesture && cameraPointers.size === 0) {
+    removalAimTimer -= dt;
+    if (removalAimTimer <= 0) {
+      aimRemoval(removalMouseAim.x, removalMouseAim.y);
+      removalAimTimer = 0.2;
+    }
+  }
+  if (!driving && !buildMode && toolMode !== 'remove') {
     updateGatherHint(dt);
     const post = nearestPost();
     const closestDoor = structures.filter(piece => piece.kind === 'door' && Math.abs(piece.y - player.position.y) < 2)
@@ -3880,12 +4681,15 @@ function updateGame(dt: number) {
       .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, player.position)), Infinity);
     const closestStorage = buildingRecords.filter(record => record.kind === 'storage')
       .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, player.position)), Infinity);
-    const otherDistance = Math.min(closestDoor, closestSmelter, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
+    const closestStation = stationDistance(player.position);
+    const otherDistance = Math.min(closestDoor, closestSmelter, closestStation, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
     const nearby = post && post.distance < Math.min(otherDistance, closestStorage);
     const storageNearby = closestStorage < 3.2 && closestStorage < Math.min(otherDistance, post?.distance ?? Infinity);
-    const hint = nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage' : 'Interact';
+    const stationNearby = closestStation < 2.5 && closestStation < Math.min(closestDoor, closestSmelter, closestStorage,
+      post?.distance ?? Infinity, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
+    const hint = nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage' : stationNearby ? 'Service station' : 'Interact';
     document.querySelector('#actionB span')!.textContent = hint;
-    updateCameraHint(nearby || storageNearby ? hint : undefined);
+    updateCameraHint(nearby || storageNearby || stationNearby ? hint : undefined);
   }
   drawMinimap();
   autoSaveTimer += dt;
@@ -4306,6 +5110,8 @@ async function saveGame(notify: boolean) {
       ironPickaxe,
       npcState: { ...npcState },
       health,
+      needs: { ...needs },
+      ...(serviceStation ? { serviceStation: { ...serviceStation } } : {}),
       tools: [...tools],
       ...(torch.crafted ? { torch: { ...torch } } : {}),
       calendar: { minute: gameMinutes, day, speed: gameSpeed },
@@ -4484,6 +5290,7 @@ async function loadGame() {
         npcState.carryingAmount = npcState.carrying === 'wood' ? 3 : 2;
       }
       health = save.health ?? 100;
+      Object.assign(needs, save.needs ?? initialNeeds());
       tools.push(...toolsFromSave(save));
       Object.assign(torch, save.torch ?? { crafted: false, equipped: false, lit: false });
       stones = save.stones ?? 0;
@@ -4547,10 +5354,11 @@ async function loadGame() {
       (document.querySelector('#autoRoof') as HTMLInputElement).checked = autoRoof;
       (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofStyle;
       (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofAxis;
-      constructionRenderer.refresh(structures, surfacePaint);
+      refreshConstruction();
       if (save.player.y !== undefined) {
         player.position.y = floorSurface(structures, player.position.x, player.position.z, save.player.y, world.heightAt(player.position.x, player.position.z));
       }
+      initializeServiceStation(save.serviceStation);
       vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
       vehicleGeographic.altitude = vehicle.position.y;
       roverSteeringYaw = 0;

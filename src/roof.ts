@@ -2,7 +2,10 @@ import { enclosedCells, FLOOR_HEIGHT, pieceCosts, removePiece, type RoofShape, t
 import { spend, type Inventory } from './gameplay';
 
 export type RoofAxis = 'auto' | 'x' | 'z';
-export type RoofRequest = { y: number; level: number; style?: RoofStyle; axis?: RoofAxis };
+export type RoofRequest = {
+  y: number; level: number; style?: RoofStyle; axis?: RoofAxis;
+  excludedCells?: Array<{ x: number; z: number }>;
+};
 export type RoofResult = {
   status: 'complete' | 'built' | 'insufficient' | 'limit' | 'too-large' | 'disabled';
   required: number;
@@ -101,6 +104,7 @@ export function reconcileRoof(
   const cells = enclosedCells(pieces, request.y);
   if (!cells) return { status: 'too-large', required: 0, spent: 0, removed: 0 };
   const enclosed = new Set(cells.map(cell => `${cell.x},${cell.z}`));
+  const excluded = new Set((request.excludedCells ?? []).map(cell => `${cell.x},${cell.z}`));
   let removed = 0;
   for (const roof of [...pieces]) {
     if (roof.kind === 'roof' && roof.automatic && Math.abs(roof.y - request.y) < 0.05 && !enclosed.has(`${roof.x},${roof.z}`)) {
@@ -113,7 +117,7 @@ export function reconcileRoof(
   let fallback = false;
   let flatFallback = false;
   for (const group of roomGroups(cells, pieces, request.y)) {
-    const missing = group.filter(cell => !pieces.some(piece =>
+    const missing = group.filter(cell => !excluded.has(`${cell.x},${cell.z}`) && !pieces.some(piece =>
       piece.x === cell.x && piece.z === cell.z
       && ((piece.kind === 'roof' && Math.abs(piece.y - request.y) < 0.05)
         || (piece.kind === 'floor' && Math.abs(piece.y - request.y - FLOOR_HEIGHT) < 0.05))));

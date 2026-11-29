@@ -16,6 +16,8 @@ import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { isOnboardingState, type OnboardingState } from './onboarding';
 import { isTreeHarvestRecord, type TreeHarvestRecord } from './tree-harvest';
 import { isResourceStock, type ResourceStock } from './storage';
+import { isNeeds, type Needs } from './survival';
+import { isServiceStation, type ServiceStation } from './service-station';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -52,6 +54,8 @@ export interface SaveData {
   ironPickaxe?: boolean;
   npcState?: NpcState;
   health?: number;
+  needs?: Needs;
+  serviceStation?: ServiceStation;
   tools?: Tool[];
   calendar: { minute: number; day: number; speed?: number };
   vehicle: { x: number; z: number; yaw?: number };
@@ -163,7 +167,10 @@ export function isSaveData(value: unknown): value is SaveData {
       || !value.pendingRoofs.every(request => isObject(request) && isNumber(request.y) && Math.abs(request.y) <= 10000
         && isNumber(request.level) && Number.isInteger(request.level) && request.level >= 0 && request.level <= 3
         && (request.style === undefined || ['flat', 'gable', 'single'].includes(String(request.style)))
-        && (request.axis === undefined || ['auto', 'x', 'z'].includes(String(request.axis))))) return false;
+        && (request.axis === undefined || ['auto', 'x', 'z'].includes(String(request.axis)))
+        && (request.excludedCells === undefined || (Array.isArray(request.excludedCells)
+          && request.excludedCells.length <= 10000 && request.excludedCells.every(cell => isPosition(cell, PLANET_WIDTH * 2)
+            && Number.isInteger(cell.x) && cell.x % 2 === 0 && Number.isInteger(cell.z) && cell.z % 2 === 0))))) return false;
     const keys = value.pendingRoofs.map(request => `${request.level}:${request.y.toFixed(4)}`);
     if (new Set(keys).size !== keys.length) return false;
   }
@@ -210,6 +217,8 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.playerName !== undefined && (typeof value.playerName !== 'string' || value.playerName.trim().length === 0 || value.playerName.length > 24)) return false;
   if (value.npcAppearanceSeed !== undefined && (!isNumber(value.npcAppearanceSeed) || !Number.isInteger(value.npcAppearanceSeed) || value.npcAppearanceSeed < 0 || value.npcAppearanceSeed > 0xffffffff)) return false;
   if (value.health !== undefined && (!isNumber(value.health) || value.health < 0 || value.health > 100)) return false;
+  if (value.needs !== undefined && !isNeeds(value.needs)) return false;
+  if (value.serviceStation !== undefined && !isServiceStation(value.serviceStation)) return false;
   if (value.tools !== undefined && (!Array.isArray(value.tools) || !value.tools.every(tool => tool === 'axe' || tool === 'pickaxe'))) return false;
   if (value.axeRequiresCrafting !== undefined && value.axeRequiresCrafting !== true) return false;
   if (value.axeRequiresCrafting === true && value.selectedWeapon === 'axe'

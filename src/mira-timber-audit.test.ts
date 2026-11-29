@@ -21,13 +21,14 @@ import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
-import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom } from './storage';
+import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
+import { initialNeeds } from './survival';
 
 // Exercise the actual, non-exported runtime functions without importing main.ts,
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'nearestGatherTarget', 'currentPack', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -141,15 +142,15 @@ function fixture(requiredRemainder?: 1 | 2) {
     autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
     npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined },
-    health: 100, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
+    health: 100, needs: initialNeeds(), serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     onboarding: { mode: 'free', gathered: false, openedPack: false },
     gameStarted: true, driving: false, buildMode: false, attackCooldown: 0,
-    structureCollisionDirty: false, roverSteeringYaw: 0,
+    structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: Promise.resolve(), openDatabase,
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
-    PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom,
+    PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
     gameplayBlocked: () => false,
@@ -159,7 +160,9 @@ function fixture(requiredRemainder?: 1 | 2) {
     },
     animateCharacter() {}, disposeCharacter() {}, updateResources() {}, updateObjective() {},
     refreshRoads() {}, refreshPaintMarkers() {}, updatePowerLines() {}, rebaseWorld() {}, updateRoverVisual() {},
-    constructionRenderer: { refresh() {} },
+    initializeServiceStation(saved: unknown) { ctx.serviceStation = saved ? structuredClone(saved) : null; },
+    constructionStages: { hiddenPieceIds: () => new Set() },
+    constructionRenderer: { setHiddenPieceIds() {}, refresh() {} },
     scene: { add() {} },
     document: { querySelector: () => ({ value: '', checked: false }) },
     toast: (message: string) => toastMessages.push(message),
@@ -185,6 +188,8 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.pendingRoofs.clear();
     ctx.tools.length = 0;
     ctx.backpackEquipped = true;
+    Object.assign(ctx.needs, initialNeeds());
+    ctx.serviceStation = null;
     Object.assign(ctx.resources, { wood: 0, stone: 0, food: 3, water: 3 });
     Object.assign(ctx.npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined });
     ctx.gameStarted = false;

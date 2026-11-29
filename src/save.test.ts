@@ -108,6 +108,10 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, pendingRoofs: [{ y: NaN, level: 0 }] })).toBe(false);
     expect(isSaveData({ ...save, pendingRoofs: [{ y: 2, level: 4 }] })).toBe(false);
     expect(isSaveData({ ...save, pendingRoofs: [{ y: 2, level: 0 }, { y: 2, level: 0 }] })).toBe(false);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save,
+      pendingRoofs: [{ y: 2, level: 0, excludedCells: [{ x: 0, z: -2 }] }] })))).toBe(true);
+    expect(isSaveData({ ...save, pendingRoofs: [{ y: 2, level: 0, excludedCells: [{ x: 1, z: 0 }] }] })).toBe(false);
+    expect(isSaveData({ ...save, pendingRoofs: [{ y: 2, level: 0, excludedCells: [{ x: 0, z: NaN }] }] })).toBe(false);
     const roof = { id: 'roof', kind: 'roof', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false, automatic: true,
       roofShape: { style: 'gable', axis: 0, heights: [0, 0.9, 0] } };
     const withRoof = { ...save, structures: [frame, window, roof], roofStyle: 'gable', roofAxis: 'x',

@@ -44,6 +44,38 @@ export function createPieceGhost(kind: PieceKind) {
   return group;
 }
 
+/** A short-lived finished image used only while a removed piece is dismantled. */
+export function createRemovedPieceVisual(piece: StructuralPiece, paintColor?: string) {
+  if (!piece.roofShape) {
+    const visual = createPieceGhost(piece.kind);
+    for (const [index, part] of parts[piece.kind].entries()) {
+      const mesh = visual.children[index] as THREE.Mesh;
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      // The current finished roof renderer uses its shared roof material;
+      // other painted pieces use their selected color for each visible part.
+      if (paintColor && piece.kind !== 'roof') material.color.set(paintColor);
+      if (part.opacity !== undefined) {
+        material.transparent = true;
+        material.opacity = part.opacity;
+        material.depthWrite = false;
+      }
+    }
+    if (piece.kind === 'door' && piece.open) {
+      const door = visual.children[0];
+      door.position.x = -0.725;
+      door.position.z = -0.725;
+      door.rotation.y = Math.PI / 2;
+    }
+    return visual;
+  }
+  const visual = new THREE.Group();
+  const mesh = new THREE.Mesh(pitchedGeometry(piece, [true, true, true, true]),
+    new THREE.MeshStandardMaterial({ color: '#704c38', roughness: 0.88 }));
+  mesh.position.y = FLOOR_HEIGHT;
+  visual.add(mesh);
+  return visual;
+}
+
 function pitchedGeometry(piece: StructuralPiece, sides: boolean[]) {
   const { axis, heights } = piece.roofShape!;
   const positions: number[] = [];
@@ -155,6 +187,8 @@ export class ConstructionRenderer {
   private tangentFrame: PlanetTangentFrame | null = null;
   private pieces: readonly StructuralPiece[] = [];
   private paints: readonly SurfacePaint[] = [];
+  private hiddenPieces = new Set<string>();
+  private readonly rayPieces = new Map<THREE.InstancedMesh, readonly StructuralPiece[]>();
 
   constructor() {
     this.addOpacityShader(this.roofMaterial, 'opaque');
@@ -164,6 +198,21 @@ export class ConstructionRenderer {
   setTangentFrame(frame: PlanetTangentFrame | null) {
     this.tangentFrame = frame;
     this.refresh(this.pieces, this.paints);
+  }
+
+  /** Hidden only from rendering; shelter and authoritative collision keep all pieces. */
+  setHiddenPieceIds(ids: ReadonlySet<string>) {
+    this.hiddenPieces = new Set(ids);
+  }
+
+  raycast(ray: THREE.Raycaster) {
+    this.group.updateWorldMatrix(true, true);
+    const meshes = this.meshes.filter(mesh => mesh.visible && this.rayPieces.has(mesh));
+    return ray.intersectObjects(meshes, false).flatMap(hit => {
+      if (!(hit.object instanceof THREE.InstancedMesh) || hit.instanceId === undefined) return [];
+      const piece = this.rayPieces.get(hit.object)?.[hit.instanceId];
+      return piece ? [{ piece, distance: hit.distance, point: hit.point }] : [];
+    });
   }
 
   private positionInFrame(x: number, z: number) {
@@ -197,9 +246,8 @@ export class ConstructionRenderer {
     this.pieces = pieces;
     this.paints = paints;
     this.shelter.refresh(pieces);
-    const visiblePieces = this.tangentFrame
-      ? pieces.filter(piece => geographicDistanceMeters(this.tangentFrame!.origin, planetPositionToGeographic(piece.x, piece.z)) < 1000)
-      : pieces;
+    const visiblePieces = pieces.filter(piece => !this.hiddenPieces.has(piece.id) && (!this.tangentFrame
+      || geographicDistanceMeters(this.tangentFrame.origin, planetPositionToGeographic(piece.x, piece.z)) < 1000));
     if (!this.woodTextures && typeof document !== 'undefined'
         && visiblePieces.some(piece => ['floor', 'wall', 'door', 'roof'].includes(piece.kind))) {
       this.woodTextures = {
@@ -224,6 +272,7 @@ export class ConstructionRenderer {
     this.occlusionTimer = 0;
     this.meshes = [];
     this.doors = [];
+    this.rayPieces.clear();
     const activeDoors = new Set(pieces.filter(piece => piece.kind === 'door').map(piece => piece.id));
     for (const id of this.angles.keys()) if (!activeDoors.has(id)) this.angles.delete(id);
     const activeRoofs = new Set(pieces.filter(piece => piece.kind === 'roof').map(piece => piece.id));
@@ -289,6 +338,7 @@ export class ConstructionRenderer {
         mesh.instanceMatrix.needsUpdate = true;
         this.group.add(mesh);
         this.meshes.push(mesh);
+        this.rayPieces.set(mesh, group.pieces);
         if (kind === 'roof') this.addRoofBatch(mesh, group.pieces);
         if (occluder) this.occlusionBatches.push({ mesh, pieces: group.pieces });
         if (kind === 'floor') {
@@ -309,6 +359,7 @@ export class ConstructionRenderer {
           faded.visible = group.pieces.some(piece => (this.occlusionOpacity.get(piece.id) ?? 1) < 0.999);
           this.group.add(faded);
           this.meshes.push(faded);
+          this.rayPieces.set(faded, group.pieces);
           this.fadedFloorBatches.push({ mesh: faded, pieces: group.pieces });
         }
         }
@@ -361,6 +412,7 @@ export class ConstructionRenderer {
       mesh.receiveShadow = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
+      this.rayPieces.set(mesh, batch.pieces);
       this.roofGeometries.push(geometry);
       this.addRoofBatch(mesh, batch.pieces);
     }
@@ -379,6 +431,7 @@ export class ConstructionRenderer {
     faded.visible = pieces.some((_, index) => opacity.getX(index) < opaqueThreshold);
     this.group.add(faded);
     this.meshes.push(faded);
+    this.rayPieces.set(faded, pieces);
     this.roofBatches.push({ geometry: mesh.geometry, pieces, opaque: mesh, faded });
   }
 

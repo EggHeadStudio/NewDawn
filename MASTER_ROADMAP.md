@@ -4,7 +4,7 @@ This is the durable vision, not a claim that the features exist. See [IMPLEMENTA
 
 At the start of every development batch, read these four documents, identify the highest-priority unfinished dependencies and continue from the existing code. At the end, update the tracker, completed and partial work, blockers, executed tests and next milestone. Preserve unfinished requirements and save compatibility.
 
-Current authorized delivery is Prompt #5: scoped live FI/EN, grounded fallen timber/logs and a recognizable ground-following snake, building on Phase 1D. Its final 310-unit/build/329-case serial Chrome gate passes after regression correction. Broader localization, A3.2, wildlife ecology and planetary collision remain unfinished; no subsequent major milestone is authorized by this checkpoint.
+Prompt #5's scoped FI/EN, grounded timber and snake passed its final 310-unit/build/329-case serial Chrome gate. The creator subsequently authorized Prompt #6: the optional living-area survival loop, modern character customization, construction/removal stages and a faster rover. Its final gate passes 431 units, the production build and 356 serial Chrome cases; bounded station placement, physical-device review and broader art/planetary acceptance remain open. Broader localization, A3.2, wildlife ecology and planetary collision remain unfinished; choose the next milestone only with authorization.
 
 ## 1. Planet and exploration
 
