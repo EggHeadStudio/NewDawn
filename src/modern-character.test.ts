@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { defaultAppearance } from './appearance';
 import { dressModernCharacter, type OwnedCharacterAssets } from './modern-character';
+import { createCharacter, disposeCharacter } from './characters';
 
 function dressedArm(clothing: 'shirt' | 'jacket') {
   const geometry = new THREE.BufferGeometry();
@@ -21,6 +22,15 @@ function dressedArm(clothing: 'shirt' | 'jacket') {
 }
 
 describe('modern clothing', () => {
+  it('keeps fallback helmet straps beside the face on both body shapes', () => {
+    for (const body of ['feminine', 'masculine'] as const) {
+      const character = createCharacter({ ...defaultAppearance(), body, hat: 'helmet' });
+      expect(character.getObjectByName('helmet-strap-left')?.position.x).toBeLessThan(-0.1);
+      expect(character.getObjectByName('helmet-strap-right')?.position.x).toBeGreaterThan(0.1);
+      disposeCharacter(character);
+    }
+  });
+
   it('covers the forearms with the jacket but leaves work-shirt sleeves short', () => {
     const shirt = dressedArm('shirt');
     const jacket = dressedArm('jacket');

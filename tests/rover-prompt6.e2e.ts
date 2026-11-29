@@ -154,11 +154,35 @@ test('desktop brakes at speed, stops at a wall, exits and reloads a legacy save'
   expect(restored.yaw).toBeCloseTo(saved.vehicle.yaw, 3);
 });
 
+test('shows the inboard suspension while steering in gameplay', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await prepareRunway(page, false);
+  await page.keyboard.press('e');
+  await expect(page.locator('#vehicleIndicator')).toBeVisible();
+  await page.locator('#legacyCamera').evaluate((element: HTMLInputElement) => {
+    element.checked = true;
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.mouse.move(640, 360);
+  await page.mouse.wheel(0, -600);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(800, 280, { steps: 10 });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.down('w');
+  await expect.poll(async () => (await snapshot(page)).vehicle.speed).toBeGreaterThan(5);
+  const yaw = (await snapshot(page)).vehicle.yaw;
+  await page.keyboard.down('d');
+  await expect.poll(async () => Math.abs((await snapshot(page)).vehicle.yaw - yaw)).toBeGreaterThan(0.04);
+  await page.screenshot({ path: testInfo.outputPath('suspension-steering.png') });
+  await page.keyboard.up('d');
+  await page.keyboard.up('w');
+});
+
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
   test.describe(`${viewport.width}x${viewport.height} rover touch`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
 
-    test('steers and brakes simultaneously with gas, and refuses a moving exit', async ({ page }) => {
+    test('steers and brakes simultaneously with gas, and refuses a moving exit', async ({ page }, testInfo) => {
       test.setTimeout(120000);
       await prepareRunway(page, false);
       await page.locator('#actionB').tap();
@@ -182,6 +206,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         const yaw = (await snapshot(page)).vehicle.yaw;
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [gas, steer] });
         await expect.poll(async () => Math.abs((await snapshot(page)).vehicle.yaw - yaw)).toBeGreaterThan(0.03);
+        await page.screenshot({ path: testInfo.outputPath('rover-steering.png') });
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [gas, steer, exit] });
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [exit] });
         await expect(page.locator('#toast')).toContainText('Stop the rover');

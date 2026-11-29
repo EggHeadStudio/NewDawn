@@ -21,6 +21,7 @@ import { attachAuthoredAnimal, updateAuthoredAnimal } from './authored-animal';
 import { disposeCharacter } from './characters';
 import { attachAuthoredCharacter, setAuthoredBackpackVisible, updateAuthoredCharacter, visibleCharacterTool } from './authored-character';
 import { chooseEnemyKind, enemyIntent, enemyProfiles, stepEnemyProjectile, type EnemyKind } from './enemies';
+import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange, newEnemyAwareness, type EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates,
@@ -417,7 +418,15 @@ function useAuthoredCharacter(character: THREE.Group, look: CharacterAppearance,
     }
   } });
 }
-let player = createCharacter(appearance);
+function createPlayer(look: CharacterAppearance) {
+  const character = createCharacter(look);
+  const fallback = new THREE.Group();
+  fallback.name = 'player-fallback-visual';
+  fallback.add(...character.children);
+  character.add(fallback);
+  return character;
+}
+let player = createPlayer(appearance);
 useAuthoredCharacter(player, appearance, true);
 let handTorch = createHandTorch();
 attachHandTorch(player, handTorch.group);
@@ -542,6 +551,12 @@ let removalTarget: RemovalTarget | null = null;
 let playerVerticalVelocity = 0;
 let grounded = true;
 let swimming = false;
+let playerRunning = false;
+let prone = false;
+let pronePending = false;
+let proneBlend = 0;
+let proneSlope = 0;
+let lastJumpPress = -Infinity;
 let waterContact = false;
 let rippleTimer = 0;
 let selectedWeapon: SelectedWeapon = 'fists';
@@ -555,7 +570,7 @@ if (import.meta.env.DEV) {
       vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
         yaw: vehicle.rotation.y, speed: vehicleSpeed, driving },
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
-      cameraAngle, grounded, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
+      cameraAngle, grounded, prone, pronePending, proneBlend, proneSlope, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
       stoneHandling: {
         hand: handledStones.hand,
         dropped: handledStones.dropped.map(stone => ({ ...stone })),
@@ -566,6 +581,9 @@ if (import.meta.env.DEV) {
       },
       characterVisual: {
         authored: Boolean(player.getObjectByName('authored-character')),
+        animation: (player.userData.authoredAvatar as { current?: string } | undefined)?.current ?? null,
+        hat: player.getObjectByName('authored-character')?.getObjectByName('appearance-details')?.userData.hat ?? 'none',
+        running: playerRunning,
         backpackBone: player.getObjectByName('survivor-backpack')?.parent?.name ?? null,
         backpackVisible: player.getObjectByName('survivor-backpack')?.visible ?? false,
         backpackEquipped,
@@ -637,7 +655,8 @@ if (import.meta.env.DEV) {
       },
       projectiles: thrownStones.map(({ mesh, motion }) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, velocityY: motion.velocity.y })),
       enemyProjectiles: enemyProjectiles.map(({ mesh, remaining }) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, remaining })),
-      enemies: enemies.map(enemy => ({ id: enemy.id, x: enemy.position.x, y: enemy.position.y, z: enemy.position.z, health: enemy.userData.health as number })),
+      enemies: enemies.map(enemy => ({ id: enemy.id, x: enemy.position.x, y: enemy.position.y, z: enemy.position.z,
+        health: enemy.userData.health as number, awareness: { ...(enemy.userData.awareness as EnemyAwareness) } })),
       wildlife: wildlife.map(animal => ({ id: animal.id, species: animal.species, x: animal.x, z: animal.z, health: animal.health,
         heading: animal.heading, visualHeading: animalModels.get(animal.id)?.rotation.y ?? null,
         behavior: animal.behavior, authored: Boolean(animalModels.get(animal.id)?.getObjectByName('authored-animal')),
@@ -1941,7 +1960,13 @@ function resetWorld() {
   vehicle.position.set(spawn.x + 8, world.heightAt(spawn.x + 8, spawn.z - 1), spawn.z - 1);
   vehicle.rotation.y = 0;
   vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
-  player = createCharacter(appearance);
+  prone = false;
+  pronePending = false;
+  proneBlend = 0;
+  proneSlope = 0;
+  lastJumpPress = -Infinity;
+  setJumpLabel();
+  player = createPlayer(appearance);
   useAuthoredCharacter(player, appearance, true);
   handTorch = createHandTorch();
   attachHandTorch(player, handTorch.group);
@@ -2126,11 +2151,72 @@ function clearMovement() {
 
 function startJump() {
   if (driving || !gameStarted || gameplayBlocked() || swimming) return;
+  if (prone) {
+    prone = false;
+    pronePending = false;
+    lastJumpPress = -Infinity;
+    setJumpLabel();
+    return;
+  }
+  const now = performance.now();
+  if (now - lastJumpPress <= 400) {
+    lastJumpPress = -Infinity;
+    if (grounded) enterProne();
+    else pronePending = true;
+    return;
+  }
+  lastJumpPress = now;
   if (!grounded) return;
   playerVerticalVelocity = 7.2;
   grounded = false;
   animationAction = 'attack';
   animationActionTime = 0.45;
+}
+
+function setJumpLabel() {
+  const button = document.querySelector<HTMLButtonElement>('#jumpButton')!;
+  const label = prone ? 'Stand up' : 'Jump';
+  button.setAttribute('aria-label', label);
+  button.querySelector('span')!.textContent = label;
+}
+
+function enterProne() {
+  pronePending = false;
+  if (driving || swimming || buildMode || toolMode !== 'normal' || gameplayBlocked()) {
+    toast('Exit the current tool first');
+    return;
+  }
+  const bearing = THREE.MathUtils.radToDeg(player.rotation.y);
+  const end = movePlanetPosition(player.position, bearing, 2.1, playerGeographic);
+  const endGround = world.heightAt(end.x, end.z);
+  const endFloor = floorSurface(structures, end.x, end.z, player.position.y, endGround);
+  const slope = (endFloor - player.position.y) / 2.1;
+  if (Math.abs(slope) > 0.45) {
+    toast('Not enough level space to lie down');
+    return;
+  }
+  for (let distance = 0.3; distance <= 2.1; distance += 0.3) {
+    const along = movePlanetPosition(player.position, bearing, distance, playerGeographic);
+    for (const side of [-0.3, 0, 0.3]) {
+      const point = side === 0 ? along : movePlanetPosition(along, bearing + (side < 0 ? -90 : 90), Math.abs(side));
+      const ground = world.heightAt(point.x, point.z);
+      const expected = player.position.y + slope * distance;
+      const floor = floorSurface(structures, point.x, point.z, expected, ground);
+      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
+      if (Math.abs(floor - expected) > 0.15
+        || resolvePlanetActorMove(player.position.x, player.position.z, point.x, point.z,
+          floor, structures, buildingRecords, 0.2).blocked
+        || station && serviceStationWall(point.x, point.z, station, 0.2)) {
+        toast('Not enough level space to lie down');
+        return;
+      }
+    }
+  }
+  proneSlope = Math.atan(slope);
+  prone = true;
+  previousInput.set(0, 0);
+  setJumpLabel();
+  toast('Prone · press Jump or V to stand');
 }
 
 function clearToolPointers() {
@@ -2169,6 +2255,7 @@ function exitToolModes() {
 
 function enterTerrainTool() {
   if (!gameStarted || driving) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
   closeResourceDetails();
@@ -2182,6 +2269,7 @@ function enterTerrainTool() {
 
 function enterRoadTool() {
   if (!gameStarted || driving) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
   closeResourceDetails();
@@ -2195,6 +2283,7 @@ function enterRoadTool() {
 
 function enterPaintTool() {
   if (!gameStarted || driving) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
   closeResourceDetails();
@@ -2226,6 +2315,7 @@ function setPaintPalette(expanded: boolean) {
 
 function enterRemoveTool() {
   if (!gameStarted || driving || paused || updatePending) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) cancelBuild();
   else if (gameplayBlocked()) return;
   exitToolModes();
@@ -2658,6 +2748,7 @@ function gameplayBlocked() {
 
 function toggleBuild() {
   if (!gameStarted || driving || gameplayBlocked()) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) { cancelBuild(); return; }
   if (handledStones.hand === 'right') { toast('Move or put away the stone before building'); return; }
   if (toolMode !== 'normal') exitToolModes();
@@ -3120,6 +3211,7 @@ function updateWeaponControl() {
 
 function throwStone() {
   if (!gameStarted || gameplayBlocked() || driving || buildMode || attackCooldown > 0) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (handledStones.hand === 'right') { toast('Move or put away the stone before throwing'); return; }
   if (stones < 1) { toast('No stones remaining'); return; }
   updateRuntimeFrame();
@@ -3172,6 +3264,7 @@ function useWeapon() {
 
 function meleeAttack() {
   if (!gameStarted || gameplayBlocked() || driving || buildMode) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (attackCooldown > 0) return;
   const enemy = enemies.find(item => worldDistance(item.position, player.position) < 2.8);
   if (enemy) {
@@ -3279,6 +3372,7 @@ function updateGatherHint(dt: number) {
 
 function gather(includeCombat = true) {
   if (!gameStarted || gameplayBlocked() || driving || buildMode) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (includeCombat && (enemies.some(item => worldDistance(item.position, player.position) < 2.8)
     || wildlife.some(item => geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), playerGeographic) < 2))) {
     meleeAttack();
@@ -3569,6 +3663,7 @@ function nearestPost() {
 
 function interact() {
   if (!gameStarted || gameplayBlocked() || buildMode) return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (driving) {
     if (!canExitRover(vehicleSpeed)) {
       toast('⛔ Stop the rover before exiting');
@@ -3648,6 +3743,8 @@ function interact() {
     clearMovement();
     document.querySelector('#smelterPanel')!.classList.remove('hidden');
   } else if (worldDistance(vehicle.position, player.position) < 3.2) {
+    pronePending = false;
+    lastJumpPress = -Infinity;
     playerGeographic = { ...vehicleGeographic };
     scene.remove(player);
     driving = true;
@@ -4252,6 +4349,10 @@ function animate(now: number) {
 requestAnimationFrame(animate);
 
 function rescuePlayer() {
+  prone = false;
+  pronePending = false;
+  lastJumpPress = -Infinity;
+  setJumpLabel();
   if (driving) {
     driving = false;
     vehicleSpeed = 0;
@@ -4296,8 +4397,9 @@ function spawnEnemyProjectile(enemy: THREE.Group, damage: number) {
   const mesh = new THREE.Mesh(projectileGeometry, projectileMaterial);
   mesh.position.copy(enemy.position).add(new THREE.Vector3(0, 1.3, 0));
   const origin = runtimeFrame.tangent.toLocal(enemy.position);
-  const target = runtimeFrame.tangent.toLocal(player.position);
-  const velocity = new THREE.Vector3(target.x - origin.x, player.position.y + 1 - mesh.position.y, target.z - origin.z)
+  const point = playerDetectionPoint();
+  const target = runtimeFrame.tangent.toLocal(point);
+  const velocity = new THREE.Vector3(target.x - origin.x, point.y - mesh.position.y, target.z - origin.z)
     .normalize().multiplyScalar(5);
   enemyProjectiles.push({ mesh, motion: new PlanetaryProjectile(mesh.position, velocity, runtimeFrame.tangent, 0), remaining: 3, damage });
   scene.add(mesh);
@@ -4311,6 +4413,9 @@ function spawnEnemy(kind: EnemyKind, x: number, z: number) {
   enemy.userData.attackTimer = 0;
   enemy.userData.attackAnimation = 0;
   enemy.userData.hurtAnimation = 0;
+  enemy.userData.awareness = newEnemyAwareness();
+  enemy.userData.senseTimer = 0;
+  enemy.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position));
   enemies.push(enemy);
   scene.add(enemy);
 }
@@ -4375,14 +4480,21 @@ function updateThrownStones(dt: number) {
 }
 
 function updateEnemyProjectiles(dt: number) {
+  if (!enemyProjectiles.length) return;
+  const playerTarget = playerDetectionPoint();
   for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
     const projectile = enemyProjectiles[i];
     const point = projectile.mesh.position;
     const previous = point.clone();
     let impact: 'soil' | 'wood' | null = null;
     const result = stepEnemyProjectile(point, projectile.motion, projectile.remaining, dt,
-      player.position.clone().add(new THREE.Vector3(0, 1, 0)), position => {
+      new THREE.Vector3(playerTarget.x, playerTarget.y, playerTarget.z), position => {
         if (position.y < world.heightAt(position.x, position.z)) { impact = 'soil'; return true; }
+        const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, position.x, position.z);
+        if (station && planetDistanceMeters(station, position) < 5
+          && position.y >= world.heightAt(station.x, station.z)
+          && position.y <= world.heightAt(station.x, station.z) + 2.6
+          && serviceStationWall(position.x, position.z, station, 0.06)) { impact = 'wood'; return true; }
         if (rayIsObstructed(previous.x, previous.y, previous.z,
           position.x, position.y, position.z, structures, buildingRecords)) { impact = 'wood'; return true; }
         return false;
@@ -4497,6 +4609,11 @@ function projectGeographicPosition(position: GeographicPosition, reference: THRE
 
 function worldDistance(a: THREE.Vector3, b: THREE.Vector3) {
   return Math.hypot(planetDistanceMeters(a, b), a.y - b.y);
+}
+
+function playerDetectionPoint() {
+  const center = prone ? movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 1, playerGeographic) : player.position;
+  return { x: center.x, y: player.position.y + (prone ? 0.3 + Math.tan(proneSlope) : 1.2), z: center.z };
 }
 
 function transportCameraAngle(angle: number, start: GeographicPosition, destination: GeographicPosition) {
@@ -4649,7 +4766,9 @@ function updateGame(dt: number) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) inputZ += 1;
   }
   const length = Math.hypot(inputX, inputZ);
-  const speed = keys.has('ShiftLeft') ? 6.5 : 4;
+  playerRunning = !gameplayBlocked() && (keys.has('ShiftLeft') || keys.has('ShiftRight')
+    || stickPointer !== null && move.length() >= 0.85);
+  const speed = playerRunning ? 6.5 : 4;
   if (driving) {
     const throttle = !gameplayBlocked() && brakeTouch ? -1 : !gameplayBlocked() && accelerateTouch ? 1 : -inputZ;
     const proposal = proposeRoverDrive({ speedMps: vehicleSpeed, steerYawRad: roverSteeringYaw },
@@ -4690,7 +4809,7 @@ function updateGame(dt: number) {
       cameraAngle = dampAngle(cameraAngle, THREE.MathUtils.degToRad(transportedHeading) + Math.PI, 2.2, dt);
     }
     previousInput.set(0, 0);
-  } else if (length > 0.08) {
+  } else if (!prone && proneBlend < 0.05 && length > 0.08) {
     inputX /= Math.max(1, length);
     inputZ /= Math.max(1, length);
     const inputDirection = new THREE.Vector2(inputX, inputZ).normalize();
@@ -4748,6 +4867,8 @@ function updateGame(dt: number) {
     const waterDepth = 0.08 - ground;
     swimming = ground < 0.1 && waterDepth > 0.12;
     if (swimming) {
+      pronePending = false;
+      lastJumpPress = -Infinity;
       player.position.y = THREE.MathUtils.lerp(player.position.y, Math.max(0.55, ground + 0.55), 1 - Math.exp(-6 * dt));
       playerVerticalVelocity = 0;
       grounded = false;
@@ -4759,6 +4880,7 @@ function updateGame(dt: number) {
         player.position.y = walkedGround;
         playerVerticalVelocity = 0;
         grounded = true;
+        if (pronePending) enterProne();
       } else {
         player.position.y = nextY;
         grounded = false;
@@ -4853,40 +4975,69 @@ function updateGame(dt: number) {
     }
     spawnCooldown = 20;
   }
+  const playerLit = torch.equipped && torch.lit || buildingRecords.some(building =>
+    (building.kind === 'torchpost' && building.lit || building.kind === 'lamp' && building.powered)
+    && planetDistanceMeters(building, player.position) < 6);
+  const working = animationActionTime > 0 && ['chop', 'mine', 'saw', 'build', 'attack'].includes(animationAction);
+  const playerNoiseRange = hearingRange(actualMovement, playerRunning, working);
+  const hasEnemySight = (enemy: THREE.Group) => {
+    const from = { x: enemy.position.x, y: enemy.position.y + 1.45, z: enemy.position.z };
+    const to = playerDetectionPoint();
+    const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, enemy.position.x, enemy.position.z);
+    const stationY = station ? world.heightAt(station.x, station.z) : 0;
+    return !enemySightBlocked(from, to, structures, buildingRecords, (x, z) => world.heightAt(x, z),
+      (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
+  };
   enemies.forEach(enemy => {
     const kind = enemy.userData.enemyKind as EnemyKind;
     const profile = enemyProfiles[kind];
     enemy.userData.attackTimer = Math.max(0, (enemy.userData.attackTimer as number) - dt);
     enemy.userData.attackAnimation = Math.max(0, (enemy.userData.attackAnimation as number) - dt);
     enemy.userData.hurtAnimation = Math.max(0, (enemy.userData.hurtAnimation as number) - dt);
-    const offset = planetOffset(enemy.position, player.position);
-    const horizontalDistance = Math.hypot(offset.x, offset.z);
     const enemyDistance = worldDistance(enemy.position, player.position);
-    const intent = enemyIntent(kind, enemyDistance, enemy.userData.attackTimer === 0);
-    const bearing = planetBearingDegrees(enemy.position, player.position);
+    const awareness = enemy.userData.awareness as EnemyAwareness;
+    let observation: { seen: boolean; heard: boolean; position: { x: number; z: number } } | null = null;
+    enemy.userData.senseTimer = (enemy.userData.senseTimer as number) - dt;
+    if (enemy.userData.senseTimer <= 0) {
+      enemy.userData.senseTimer = 0.2;
+      const bearing = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position));
+      const seen = canDetectPlayer(enemyDistance, bearing - enemy.rotation.y, lighting.daylight, playerLit, prone)
+        && hasEnemySight(enemy);
+      observation = { seen, heard: enemyDistance <= playerNoiseRange, position: player.position };
+    }
+    const distanceToTarget = awareness.target ? planetDistanceMeters(enemy.position, awareness.target) : Infinity;
+    advanceEnemyAwareness(awareness, dt, observation, distanceToTarget);
+    const visible = awareness.mode === 'chasing';
+    const destination = awareness.mode === 'searching' && awareness.target
+      ? movePlanetPosition(awareness.target, Math.floor((8 - awareness.remaining) / 2) * 90, 2)
+      : awareness.target;
+    const bearing = destination ? planetBearingDegrees(enemy.position, destination) : 0;
+    const distance = destination ? planetDistanceMeters(enemy.position, destination) : Infinity;
+    const intent = visible ? (distance >= 18 ? { movement: 1, attack: false } : enemyIntent(kind, distance, enemy.userData.attackTimer === 0))
+      : { movement: awareness.mode === 'investigating' || awareness.mode === 'searching' ? (distance > 0.75 ? 1 : 0) : 0, attack: false };
     let walking = 0;
-    const enemyCanSee = !rayIsObstructed(enemy.position.x, enemy.position.y + 1, enemy.position.z,
-      player.position.x, player.position.y + 1, player.position.z, structures, buildingRecords);
-    if (horizontalDistance > 0 && enemyDistance < 18 && enemyCanSee) {
+    if (destination) {
       const travelBearing = bearing + (intent.movement < 0 ? 180 : 0);
       const next = runtimeFrame.move(enemy.position, planetPositionToGeographic(enemy.position.x, enemy.position.z, enemy.position.y),
         travelBearing, dt * profile.speed * Math.abs(intent.movement));
       const resolved = resolvePlanetActorMove(enemy.position.x, enemy.position.z, next.x, next.z,
         enemy.position.y, structures, buildingRecords, 0.35);
-      if (!resolved.blocked && world.heightAt(next.x, next.z) > -0.5) {
+      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, next.x, next.z);
+      if (!resolved.blocked && world.heightAt(next.x, next.z) > -0.5
+        && !(station && serviceStationWall(next.x, next.z, station, 0.35))) {
         enemy.position.x = resolved.x;
         enemy.position.z = resolved.z;
         walking = Math.abs(intent.movement);
       }
       enemy.position.y = world.heightAt(enemy.position.x, enemy.position.z);
       enemy.rotation.y = dampAngle(enemy.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
-      if (intent.attack) {
+      if (intent.attack && enemyDistance <= profile.reach && canDetectPlayer(enemyDistance,
+        THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position)) - enemy.rotation.y,
+        lighting.daylight, playerLit, prone) && hasEnemySight(enemy)) {
         enemy.userData.attackTimer = profile.cooldown;
         enemy.userData.attackAnimation = 0.6;
-        if (enemyCanSee) {
-          if (profile.ranged) spawnEnemyProjectile(enemy, profile.damage);
-          else damagePlayer(profile.damage, `${kind} hit you!`);
-        }
+        if (profile.ranged) spawnEnemyProjectile(enemy, profile.damage);
+        else damagePlayer(profile.damage, `${kind} hit you!`);
       }
     }
     const hurt = enemy.userData.hurtAnimation as number;
@@ -4908,7 +5059,7 @@ function updateGame(dt: number) {
   }
 
   const focus = driving ? vehicle.position : player.position;
-  const look = new THREE.Vector3(focus.x, focus.y + (driving ? 1.9 : 1.8), focus.z);
+  const look = new THREE.Vector3(focus.x, focus.y + (driving ? 1.9 : prone ? 0.7 : 1.8), focus.z);
   if (!cameraReady) { cameraFocus.copy(look); cameraReady = true; }
   cameraFocus.lerp(look, 1 - Math.exp(-cameraSettings.smoothing * dt));
   const inRoom = !driving && Boolean(constructionRenderer.shelter.roomAt(player.position.x, player.position.y, player.position.z));
@@ -4947,7 +5098,15 @@ function updateGame(dt: number) {
   }
   world.updateTreeOcclusion(cameraGlobalPosition, focus, dt);
 
-  animateCharacter(player, dt, actualMovement, keys.has('ShiftLeft'), animationActionTime > 0 ? animationAction : undefined);
+  animateCharacter(player, dt, actualMovement, playerRunning, animationActionTime > 0 ? animationAction : undefined);
+  proneBlend = THREE.MathUtils.damp(proneBlend, prone ? 1 : 0, 10, dt);
+  for (const name of ['player-fallback-visual', 'authored-character']) {
+    const visual = player.getObjectByName(name);
+    if (visual) {
+      visual.rotation.x = proneBlend * (Math.PI / 2 - proneSlope);
+      visual.position.y = Math.sin(proneBlend * Math.PI / 2) * 0.16;
+    }
+  }
   attachHandTorch(player, handTorch.group);
   updateHeldStoneVisual();
   handTorch.group.visible = torch.equipped && !driving;
@@ -5201,7 +5360,8 @@ function animateCharacter(character: THREE.Group, dt: number, movement: number, 
     : selectedWeapon === 'saw' ? 'saw' : selectedWeapon === 'pickaxe' ? 'mine' : null : character.userData.enemy ? 'weapon' : null;
   const sawTarget: unknown = character.userData.sawTarget;
   if (updateAuthoredCharacter(character, dt, movement, running, action, carrying, attackTool,
-    sawTarget instanceof THREE.Vector3 ? sawTarget : undefined)) return;
+    sawTarget instanceof THREE.Vector3 ? sawTarget : undefined, character === player && prone,
+    character === player ? proneBlend : 0)) return;
   const time = performance.now() * (running ? 0.011 : 0.007);
   const legL = character.getObjectByName('legL');
   const legR = character.getObjectByName('legR');

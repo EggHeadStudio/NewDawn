@@ -145,7 +145,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     health: 100, needs: initialNeeds(), serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
-    gameStarted: true, driving: false, buildMode: false, attackCooldown: 0,
+    gameStarted: true, driving: false, buildMode: false, prone: false, proneBlend: 0, attackCooldown: 0,
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: Promise.resolve(), openDatabase,

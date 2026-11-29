@@ -31,3 +31,9 @@ it('translates physical stone controls and hand-specific feedback', () => {
     .toBe('Kivi vasemmassa kädessä · G vaihda · H reppuun · J pudota');
   expect(translate('Left hand holds the torch', 'fi')).toBe('Vasemmassa kädessä on soihtu');
 });
+
+it('translates prone controls and safety feedback', () => {
+  expect(translate('Stand up', 'fi')).toBe('Nouse');
+  expect(translate('Prone · press Jump or V to stand', 'fi')).toBe('Makuulla · nouse painamalla hyppyä tai V');
+  expect(translate('Exit the current tool first', 'fi')).toBe('Sulje nykyinen työkalu ensin');
+});

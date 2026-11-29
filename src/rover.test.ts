@@ -391,8 +391,8 @@ describe('rover visual', () => {
         const actualLower = suspension.localToWorld(new THREE.Vector3(0, 0, 0).applyMatrix4(matrix));
         const actualUpper = suspension.localToWorld(new THREE.Vector3(0, 1, 0).applyMatrix4(matrix));
         const expectedLower = visual.root.localToWorld(new THREE.Vector3(
-          x + offsetX, pivot(visual.root, key).position.y, side * (ROVER_DIMENSIONS.track / 2 + 0.12)));
-        const expectedUpper = body(visual.root).localToWorld(new THREE.Vector3(x + offsetX, 0.8, side * 0.67));
+          x + offsetX, pivot(visual.root, key).position.y, side * (ROVER_DIMENSIONS.track / 2 - 0.18)));
+        const expectedUpper = body(visual.root).localToWorld(new THREE.Vector3(x + offsetX, 0.8, side * 0.58));
         expect(actualLower.distanceTo(expectedLower)).toBeLessThan(1e-6);
         expect(actualUpper.distanceTo(expectedUpper)).toBeLessThan(1e-6);
       }
@@ -414,21 +414,18 @@ describe('rover visual', () => {
     visual.dispose();
   });
 
-  it('exposes suspension hardware on both sides instead of hiding it behind the tires', () => {
+  it('keeps the suspension assemblies inside the tire inner faces', () => {
     const visual = createRoverVisual();
-    const suspension = named(visual.root, 'rover-suspension');
-    const ray = new THREE.Raycaster();
-    visual.root.updateMatrixWorld(true);
-    for (const [side, instance] of [[-1, 0], [1, 1]] as const) {
-      let visible = 0;
-      for (let y = 0.45; y <= 0.65; y += 0.025) {
-        for (let x = 0.6; x <= 1.4; x += 0.025) {
-          ray.set(new THREE.Vector3(x, y, side * 4), new THREE.Vector3(0, 0, -side));
-          const hit = ray.intersectObject(visual.root, true)[0];
-          if (hit?.object === suspension && hit.instanceId === instance) visible++;
-        }
+    const suspension = named(visual.root, 'rover-suspension') as THREE.InstancedMesh;
+    const positions = suspension.geometry.getAttribute('position');
+    const matrix = new THREE.Matrix4();
+    for (const [index, key] of keys.entries()) {
+      const side = key.endsWith('Left') ? -1 : 1;
+      suspension.getMatrixAt(index, matrix);
+      for (let vertex = 0; vertex < positions.count; vertex++) {
+        const point = new THREE.Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(matrix);
+        expect(point.z * side).toBeLessThanOrEqual(ROVER_DIMENSIONS.track / 2 - ROVER_DIMENSIONS.wheelWidth / 2 + 0.02);
       }
-      expect(visible).toBeGreaterThan(10);
     }
     visual.dispose();
   });

@@ -8,6 +8,8 @@ Prompt #5's scoped FI/EN, grounded timber and snake passed its final 310-unit/bu
 
 Prompt #7 has a partially implemented checkpoint: wider station search, whole-object paint and an initial conserved hand/Pack/world stone loop. CC0 foliage, a damaged roof, utility cabinet, denim and fabric, plus an original sink, tap and outfit details, improve the station and clothing, but the station geometry and realistic characters remain incomplete. The next work within this authorized milestone is an animation-compatible, commercially usable realistic character solution and more believable station art, without discarding existing customization, equipment or saves. See the tracker and test report before continuing; do not treat the wider phases as complete.
 
+Prompt #8 adds bounded enemy sight, hearing and last-known-position search, graded touch sprint and a stationary prone hiding prototype, plus headwear and rover suspension fitting changes. Navigation around obstacles, complete headwear/art acceptance and physical-device validation remain open. The optional alien ambush, faction combat and deterministic variation of night threat are not implemented. Prompt #7's realistic characters and station art remain unfinished; do not treat either prompt or the wider vision as complete. See the tracker and test report for the current gate.
+
 ## 1. Planet and exploration
 
 Create a massive procedural Earth-like world with streamed chunks, continents, oceans, islands, mountains, forests, deserts, tundra, polar regions, rivers, lakes and caves. Support longitude wrapping, proper polar traversal, climate zones and northern/southern hemispheres, distant terrain LOD, persistent terrain modifications, efficient loading, seamless exploration, map discovery and navigation.

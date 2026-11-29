@@ -316,9 +316,11 @@ export function attachAppearanceDetails(model: THREE.Object3D, appearance: Chara
   const head = anchor(model, 'Head', new THREE.Vector3(0, headY, 0), 'appearance-details');
   if (appearance.hair === 'curly') {
     for (let index = 0; index < 12; index++) {
-      const angle = index * Math.PI * 2 / 12;
-      addDetail(head, new THREE.IcosahedronGeometry(0.035, 1), hair,
-        [Math.sin(angle) * 0.075, 0.12 + (index % 2) * 0.025, Math.cos(angle) * 0.07 - 0.025]);
+      const covered = appearance.hat !== 'none';
+      const angle = covered ? Math.PI / 2 + index * Math.PI / 11 : index * Math.PI * 2 / 12;
+      addDetail(head, new THREE.IcosahedronGeometry(covered ? 0.026 : 0.035, 1), hair,
+        covered ? [Math.sin(angle) * 0.10, 0.035, Math.cos(angle) * 0.095 - 0.015]
+          : [Math.sin(angle) * 0.075, 0.12 + (index % 2) * 0.025, Math.cos(angle) * 0.07 - 0.025]);
     }
     head.userData.curlyHair = true;
   } else if (appearance.hair === 'braided') {
@@ -343,24 +345,39 @@ export function attachAppearanceDetails(model: THREE.Object3D, appearance: Chara
   }
   if (appearance.hat !== 'none') {
     const hat = surface(owned, appearance.hat === 'helmet' ? '#747a74'
-      : appearance.clothing === 'jacket' ? jacketColors[appearance.outfit] : workColors[appearance.outfit], true);
+      : appearance.clothing === 'jacket' ? jacketColors[appearance.outfit] : workColors[appearance.outfit],
+    appearance.hat !== 'helmet');
+    if (appearance.hat === 'helmet') { hat.roughness = 0.72; hat.metalness = 0.3; }
     if (appearance.hat !== 'hood') {
       const dome = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
-      dome.scale(0.12, 0.12, 0.12);
-      addDetail(head, dome, hat, [0, 0.10, -0.015]);
+      dome.scale(0.11, appearance.hat === 'cap' ? 0.078 : 0.09, 0.115);
+      addDetail(head, dome, hat, [0, 0.075, -0.015]);
       if (appearance.hat === 'cap') {
-        addDetail(head, new THREE.BoxGeometry(0.18, 0.018, 0.10), hat, [0, 0.10, 0.10]);
+        const brim = new THREE.SphereGeometry(1, 16, 8);
+        brim.scale(0.095, 0.008, 0.065);
+        addDetail(head, brim, hat, [0, 0.075, 0.105]);
       } else if (appearance.hat === 'beanie') {
-        const rim = new THREE.TorusGeometry(0.118, 0.014, 6, 18);
+        const rim = new THREE.TorusGeometry(0.108, 0.012, 6, 18);
         rim.rotateX(Math.PI / 2);
-        addDetail(head, rim, hat, [0, 0.10, -0.015]);
+        addDetail(head, rim, hat, [0, 0.075, -0.015]);
       } else {
-        addDetail(head, new THREE.BoxGeometry(0.022, 0.12, 0.018), hat, [0, 0.045, 0.105]);
+        const strap = surface(owned, '#393932');
+        for (const side of [-1, 1]) {
+          addDetail(head, new THREE.BoxGeometry(0.012, 0.09, 0.015), strap, [side * 0.098, 0.03, 0.02]);
+        }
       }
     } else if (appearance.clothing === 'shirt' || appearance.clothing === 'jacket') {
-      const hood = new THREE.SphereGeometry(1, 16, 10);
-      hood.scale(0.14, 0.17, 0.075);
-      addDetail(head, hood, hat, [0, 0.045, -0.095]);
+      hat.side = THREE.DoubleSide;
+      const hood = new THREE.SphereGeometry(1, 16, 10, Math.PI, Math.PI, 0, Math.PI * 0.95);
+      hood.scale(0.135, 0.14, 0.14);
+      addDetail(head, hood, hat, [0, 0.02, -0.03]);
+      const opening = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.115, -0.08, 0.015), new THREE.Vector3(-0.13, 0, 0.03),
+        new THREE.Vector3(-0.115, 0.09, 0.04), new THREE.Vector3(0, 0.145, 0.045),
+        new THREE.Vector3(0.115, 0.09, 0.04), new THREE.Vector3(0.13, 0, 0.03),
+        new THREE.Vector3(0.115, -0.08, 0.015),
+      ]);
+      addDetail(head, new THREE.TubeGeometry(opening, 24, 0.012, 6), hat, [0, 0, 0]);
     }
     head.userData.hat = appearance.hat;
   }

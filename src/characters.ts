@@ -242,8 +242,10 @@ export function createCharacter(input: Outfit | CharacterAppearance = 'ember', o
       }
     } else if (appearance.hair === 'curly') {
       for (let i = 0; i < 7; i++) {
-        const angle = i * Math.PI * 2 / 7;
-        const curl = part(head, new THREE.IcosahedronGeometry(0.038, 1), hair, [Math.sin(angle) * 0.10, 0.145, Math.cos(angle) * 0.085]);
+        const covered = appearance.hat !== 'none';
+        const angle = covered ? Math.PI / 2 + i * Math.PI / 6 : i * Math.PI * 2 / 7;
+        const curl = part(head, new THREE.IcosahedronGeometry(covered ? 0.028 : 0.038, 1), hair,
+          covered ? [Math.sin(angle) * 0.13, 0.03, Math.cos(angle) * 0.12] : [Math.sin(angle) * 0.10, 0.145, Math.cos(angle) * 0.085]);
         curl.scale.y = 0.8;
       }
     }
@@ -274,7 +276,10 @@ export function createCharacter(input: Outfit | CharacterAppearance = 'ember', o
   } else if (appearance.hat === 'helmet') {
     const helmet = part(head, new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), metal, [0, 0.075, -0.01]);
     helmet.scale.set(0.155, 0.14, 0.145);
-    part(head, new THREE.BoxGeometry(0.025, 0.13, 0.015), metal, [0, 0.01, 0.13]);
+    for (const side of [-1, 1]) {
+      part(head, new THREE.BoxGeometry(0.018, 0.11, 0.015), darkLeather,
+        [side * 0.13, 0.015, 0.025], side < 0 ? 'helmet-strap-left' : 'helmet-strap-right');
+    }
   }
 
   for (const side of [-1, 1]) {

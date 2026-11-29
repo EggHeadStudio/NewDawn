@@ -1,5 +1,12 @@
 # Development status
 
+## Prompt #8 — partial stealth and visual checkpoint
+
+- Existing enemies sense direction, distance, daylight, nearby light and posture, with terrain, constructed walls/floors/roofs and station walls blocking sight. Footsteps and work generate different hearing ranges. Awareness changes through calm, suspicious, investigating, chasing and searching, retaining a last observed position instead of tracking a hidden player. Enemies approach directly and can stop at obstacles; robust navigation and broader planetary obstruction acceptance remain open.
+- Mobile joystick deflection controls walking versus actual sprinting; existing Shift sprint remains. Double Jump queues a stationary prone pose after landing, with terrain/obstruction checks and an easy stand action. The pose is approximate, does not crawl and can be refused on uneven ground; prone is reset safely on reload rather than saved.
+- Caps, beanies, hoods, helmets and curly hair were fitted on the existing compatible characters; rover springs and dampers moved inboard without changing driving behavior. The result remains stylized, and complete animation/combination art acceptance and physical-device testing are open. Existing Prompt #7 realistic-character and station requirements remain unfinished.
+- No alien, ambush, faction combat or deterministic variation of night threat was added; these remain future requirements. The checkpoint passed **455/455** units, build and **388/388** serial installed-Chrome cases. Pages deployment is checked separately against the pushed commit. This is not completion of the wider milestone.
+
 ## Prompt #7 — partial gameplay and visual checkpoint
 
 - The existing compatible jacket and work-shirt outfits now use an offline CC0 fabric material, new pockets, collars, fasteners and a looser jacket hem; their lower legs use trouser fabric above shorter boots instead of full-height boot coloring. Both body shapes and the existing customization, animations, equipment and Taru's bun are retained. The station has broken window boards and additional side growth without changing its entrance or save state. The corrected source passed 448 units, build and 367 serial Chrome cases. A full realistic humanoid replacement remains unfinished: the studied alternative rig's naive retarget tears and the native-clip candidate has not established compatible customization, attachments, sawing or mobile performance.

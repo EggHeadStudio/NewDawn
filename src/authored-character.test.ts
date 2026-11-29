@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { authoredAnimation, poseSawArm, visibleCharacterTool } from './authored-character';
+import { authoredAnimation, poseProneArm, poseSawArm, visibleCharacterTool } from './authored-character';
 
 describe('authored character animation selection', () => {
   it('selects locomotion and action clips without changing movement rules', () => {
@@ -21,6 +21,23 @@ describe('authored character animation selection', () => {
     expect(visibleCharacterTool('build', 'saw')).toBe('chop');
     expect(visibleCharacterTool('mine', 'stick')).toBe('mine');
     expect(visibleCharacterTool('saw', null)).toBe('saw');
+  });
+
+  it('raises prone arms towards the head in either model orientation', () => {
+    for (const side of [-1, 1]) {
+      const model = new THREE.Group();
+      model.rotation.set(0.7, 0.5, 0);
+      const upper = new THREE.Bone();
+      const lower = new THREE.Bone();
+      lower.position.x = side * 0.3;
+      model.add(upper);
+      upper.add(lower);
+      poseProneArm(model, upper, lower, side, 1);
+      const direction = lower.getWorldPosition(new THREE.Vector3())
+        .sub(upper.getWorldPosition(new THREE.Vector3())).normalize();
+      const expected = new THREE.Vector3(side * 0.35, 0.94, 0).transformDirection(model.matrixWorld);
+      expect(direction.dot(expected)).toBeGreaterThan(0.999);
+    }
   });
 
   it('keeps the saw attached and aims its blade at the cut for reachable and distant targets', () => {

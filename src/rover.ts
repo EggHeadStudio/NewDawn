@@ -60,8 +60,8 @@ const MAX_PITCH = 0.5;
 const MAX_ROLL = 0.42;
 const SUSPENSION_X = 0.4;
 const SUSPENSION_UPPER_Y = 0.80;
-const SUSPENSION_UPPER_Z = 0.67;
-const SUSPENSION_LOWER_Z = 0.12;
+const SUSPENSION_UPPER_Z = 0.58;
+const SUSPENSION_LOWER_INSET = 0.18;
 const WHEEL_LAYOUT: ReadonlyArray<{
   key: RoverWheel;
   x: number;
@@ -536,13 +536,13 @@ export function createRoverVisual(): RoverVisual {
       const side = Math.sign(wheel.z);
       const offsetX = wheel.front ? -SUSPENSION_X : SUSPENSION_X;
       upper.set(wheel.x + offsetX, SUSPENSION_UPPER_Y, side * SUSPENSION_UPPER_Z).applyMatrix4(body.matrix);
-      lower.set(wheel.x + offsetX, wheel.pivot.position.y, wheel.z + side * SUSPENSION_LOWER_Z);
+      lower.set(wheel.x + offsetX, wheel.pivot.position.y, wheel.z - side * SUSPENSION_LOWER_INSET);
       axis.subVectors(upper, lower);
       const length = axis.length();
       if (length > 1e-6) rotation.setFromUnitVectors(up, axis.multiplyScalar(1 / length));
       else rotation.identity();
-      // The offset spring and damper face outward on both sides of the rover.
-      if (side < 0) rotation.multiply(oppositeSide);
+      // Keep the offset spring and damper on the inside of each tire.
+      if (side > 0) rotation.multiply(oppositeSide);
       scale.set(1, Math.max(length, 1e-6), 1);
       instance.compose(lower, rotation, scale);
       suspension.setMatrixAt(index, instance);

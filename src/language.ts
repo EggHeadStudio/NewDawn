@@ -15,7 +15,10 @@ const text: Record<string, string> = {
   'Choose a save file': 'Valitse tallennustiedosto', PAUSED: 'TAUKO', RESUME: 'JATKA',
   'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
-  Storage: 'Varasto', Interact: 'Toimi',
+  Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
+  'Not enough level space to lie down': 'Ei tarpeeksi tasaista tilaa makuulle',
+  'Exit the current tool first': 'Sulje nykyinen työkalu ensin',
+  'Prone · press Jump or V to stand': 'Makuulla · nouse painamalla hyppyä tai V',
   'Could not read language setting': 'Kieliasetuksen lukeminen epäonnistui',
   'Camera distance': 'Kameran etäisyys', 'Rotation speed': 'Kääntymisnopeus', Smoothing: 'Pehmennys',
   'Mouse sensitivity': 'Hiiren herkkyys', 'Invert vertical look': 'Käänteinen pystykatselu',
@@ -219,7 +222,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #toolHub, #toolHubButton, #buildRemove, #removeModePlacement, #removePiece, #removeToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #actionB, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #toolHub, #toolHubButton, #buildRemove, #removeModePlacement, #removePiece, #removeToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];

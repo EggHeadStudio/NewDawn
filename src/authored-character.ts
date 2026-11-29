@@ -18,6 +18,7 @@ type Avatar = {
   backpackVisible: boolean;
   backpack?: THREE.Object3D;
   sawRig?: { upper: THREE.Object3D; lower: THREE.Object3D; hand: THREE.Object3D; rest: THREE.Quaternion };
+  proneArms?: { model: THREE.Object3D; upper: THREE.Object3D; lower: THREE.Object3D; side: number }[];
   sawTime: number;
 };
 
@@ -111,6 +112,20 @@ export function poseSawArm(upper: THREE.Object3D, lower: THREE.Object3D, hand: T
   saw.quaternion.copy(hand.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(bladeRotation));
 }
 
+export function poseProneArm(model: THREE.Object3D, upper: THREE.Object3D, lower: THREE.Object3D, side: number, blend: number) {
+  model.updateWorldMatrix(true, true);
+  const shoulder = upper.getWorldPosition(new THREE.Vector3());
+  const elbow = lower.getWorldPosition(new THREE.Vector3());
+  const direction = elbow.sub(shoulder);
+  if (direction.lengthSq() < 1e-8) return;
+  const desired = new THREE.Vector3(side * 0.35, 0.94, 0).transformDirection(model.matrixWorld);
+  const turn = new THREE.Quaternion().setFromUnitVectors(direction.normalize(), desired);
+  const world = upper.getWorldQuaternion(new THREE.Quaternion());
+  const parent = upper.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion();
+  upper.quaternion.slerp(parent.invert().multiply(turn).multiply(world), blend);
+  upper.updateWorldMatrix(false, true);
+}
+
 function headOnly(model: GLTF, feminine: boolean) {
   model.scene.traverse(object => {
     if (!(object instanceof THREE.SkinnedMesh) || !object.name.toLowerCase().includes('superhero')) return;
@@ -169,7 +184,7 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
   void Promise.all(requests).then(models => {
     if (avatar.disposed) return;
     const clips = models[2].animations;
-    const needed = ['Idle_Loop', 'Walk_Loop', 'Sprint_Loop', 'Sword_Attack', 'Hit_Chest', 'PickUp_Table', 'Fixing_Kneeling'];
+    const needed = ['Idle_Loop', 'Walk_Loop', 'Sprint_Loop', 'Sword_Attack', 'Hit_Chest', 'PickUp_Table', 'Fixing_Kneeling', 'A_TPose'];
     for (const name of needed) if (!clips.some(clip => clip.name === name)) throw new Error(`Missing animation: ${name}`);
     const group = new THREE.Group();
     group.name = 'authored-character';
@@ -265,6 +280,12 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
         const lower = model.getObjectByName('lowerarm_r');
         const saw = avatar.tools.get('saw');
         if (upper && lower && saw) avatar.sawRig = { upper, lower, hand, rest: saw.quaternion.clone() };
+        const leftUpper = model.getObjectByName('upperarm_l');
+        const leftLower = model.getObjectByName('lowerarm_l');
+        if (upper && lower && leftUpper && leftLower) {
+          avatar.proneArms = [{ model, upper: leftUpper, lower: leftLower, side: -1 },
+            { model, upper, lower, side: 1 }];
+        }
       }
       group.add(model);
       const mixer = new THREE.AnimationMixer(model);
@@ -313,10 +334,10 @@ export function setAuthoredBackpackVisible(root: THREE.Group, visible: boolean) 
   if (avatar.backpack) avatar.backpack.visible = visible;
 }
 
-export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3) {
+export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0) {
   const avatar = root.userData.authoredAvatar as Avatar | undefined;
   if (!avatar || avatar.disposed || !avatar.mixers.length) return false;
-  const name = authoredAnimation(movement, running, action, carrying);
+  const name = prone ? 'A_TPose' : authoredAnimation(movement, running, action, carrying);
   for (const [kind, tool] of avatar.tools) {
     tool.visible = root.userData.enemy ? kind === 'weapon'
       : kind === visibleCharacterTool(action, attackTool);
@@ -328,6 +349,9 @@ export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement:
     avatar.current = name;
   }
   avatar.mixers.forEach(mixer => mixer.update(dt));
+  if (proneBlend > 0) for (const arm of avatar.proneArms ?? []) {
+    poseProneArm(arm.model, arm.upper, arm.lower, arm.side, proneBlend);
+  }
   const saw = avatar.tools.get('saw');
   if (action === 'saw' && sawTarget && saw && avatar.sawRig) {
     avatar.sawTime += dt;
