@@ -133,6 +133,23 @@ test('loads locally bundled house materials after an offline production reload',
     expect(stationDimensions).toEqual([[512, 512], [512, 512]]);
     expect(stationTextures).toHaveLength(2);
     expect(stationTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
+    const stationAssets: Array<{ name: string; status: number; fromWorker: boolean }> = [];
+    production.on('response', response => {
+      const name = new URL(response.url()).pathname.split('/').pop() ?? '';
+      if (/^station-rusted-roof-(color|normal)\.jpg$/.test(name) || name === 'station-utility-box.glb') {
+        stationAssets.push({ name, status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+    });
+    const stationAssetSizes = await production.evaluate(async () => Promise.all([
+      'station-rusted-roof-color.jpg', 'station-rusted-roof-normal.jpg', 'station-utility-box.glb',
+    ].map(async name => {
+      const response = await fetch(`assets/environment/construction/${name}`);
+      if (!response.ok) throw new Error(`Offline station asset failed: ${response.status}`);
+      return (await response.arrayBuffer()).byteLength;
+    })));
+    expect(stationAssetSizes.every(size => size > 1000)).toBe(true);
+    expect(stationAssets).toHaveLength(3);
+    expect(stationAssets.every(asset => asset.status === 200 && asset.fromWorker)).toBe(true);
     const denimTextures: Array<{ status: number; fromWorker: boolean }> = [];
     production.on('response', response => {
       if (/\/denim-(color|normal)\.jpg$/.test(new URL(response.url()).pathname)) {

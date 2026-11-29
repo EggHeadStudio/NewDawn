@@ -26,7 +26,8 @@ function offlineShell(): Plugin {
         .filter(name => name.endsWith('.glb'))
         .map(name => `./assets/environment/ground/${name}`);
       const construction = readdirSync(resolve('public/assets/environment/construction'))
-        .filter(name => /^(weathered-wood|station-concrete)-(color|normal)\.jpg$/.test(name))
+        .filter(name => /^(weathered-wood|station-concrete|station-rusted-roof)-(color|normal)\.jpg$/.test(name)
+          || name === 'station-utility-box.glb')
         .map(name => `./assets/environment/construction/${name}`);
       const core = [
         './', './manifest.webmanifest', './icon-192.png', './icon-512.png',

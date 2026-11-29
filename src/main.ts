@@ -586,6 +586,7 @@ if (import.meta.env.DEV) {
       lastImpactEffect: effects.lastImpact,
       health, needs: { ...needs }, serviceStation: serviceStation ? { ...serviceStation } : null,
       stationGrowth: ['fern', 'shrub'].filter(kind => stationModel?.getObjectByName(`station-${kind}`)),
+      stationUtilityLoaded: Boolean(stationModel?.getObjectByName('station-utility-box')),
       rendering: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
         geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
         foliageAlphaCoverage },

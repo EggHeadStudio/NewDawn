@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createServiceStation, findServiceSite, isServiceStation, repairStation, takeStationPart, takeStationSupply } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
 import { safeSpawn, World } from './world';
@@ -132,6 +133,38 @@ describe('service station', () => {
     expect(model.children.length).toBeLessThanOrEqual(13);
     expect(model.userData.stationWalls.front).toHaveLength(2);
     disposeServiceStationModel(model);
+  });
+
+  it.each([false, true])('disposes the loaded cabinet even when the station is disposed first: %s', disposedFirst => {
+    const callbacks: Array<(gltf: GLTF) => void> = [];
+    vi.stubGlobal('document', {});
+    const textureLoader = vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation(() => new THREE.Texture());
+    const modelLoader = vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+      if (onLoad) callbacks.push(onLoad);
+    });
+    try {
+      const model = createServiceStationModel();
+      expect(callbacks).toHaveLength(1);
+      const texture = new THREE.Texture();
+      const material = new THREE.MeshStandardMaterial({ map: texture });
+      const geometry = new THREE.BoxGeometry();
+      const disposeTexture = vi.spyOn(texture, 'dispose');
+      const disposeMaterial = vi.spyOn(material, 'dispose');
+      const disposeGeometry = vi.spyOn(geometry, 'dispose');
+      const scene = new THREE.Group();
+      scene.add(new THREE.Mesh(geometry, material));
+      if (disposedFirst) disposeServiceStationModel(model);
+      callbacks[0]({ scene } as GLTF);
+      expect(Boolean(model.getObjectByName('station-utility-box'))).toBe(!disposedFirst);
+      if (!disposedFirst) disposeServiceStationModel(model);
+      expect(disposeTexture).toHaveBeenCalledOnce();
+      expect(disposeMaterial).toHaveBeenCalledOnce();
+      expect(disposeGeometry).toHaveBeenCalledOnce();
+    } finally {
+      textureLoader.mockRestore();
+      modelLoader.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('grounds local foliage around the building without obstructing its doorway', () => {

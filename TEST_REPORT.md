@@ -1,5 +1,12 @@
 # Test report
 
+## Prompt #7 — station roof and cabinet checkpoint
+
+- The station's rust-textured partial roof and CC0 cabinet were inspected at ordinary gameplay distance in [desktop](art-review/prompt-7/station-utility-desktop.png), [portrait](art-review/prompt-7/station-utility-portrait.png) and [landscape](art-review/prompt-7/station-utility-landscape.png) Chrome emulation. The remaining building still uses simplified geometry and props, so final art acceptance is open. The cabinet is decorative and does not change collision, resources or saved station state.
+- **447/447** unit tests and the production build passed; unit cases include cabinet disposal both before and after the asynchronous model arrives. Nine focused Chrome station and offline-asset cases passed, including finite supplies, repair, Taru delivery, old saves, streaming and the three cached new assets. Three subsequent gameplay-layout cases also passed with stationary five-second samples of approximately **60 FPS, 16.7–16.8 ms p95 and zero frames over 50 ms**. These short refresh-limited observations do not establish GPU cost, sustained performance or physical-device performance.
+- The default bundled Playwright browser was absent, so the first focused attempt could not launch any cases; installed Chrome was used successfully instead. The full isolated single-worker Chrome regression subsequently passed **366/366** in approximately **1.1 hours**. All **1,075** pre-run source, test, public, script and artwork file hashes matched afterward, with no added files in those directories. No physical devices, Safari or assistive technology were tested; Pages deployment is checked separately against the pushed commit.
+- [Ara 3D Gen](https://github.com/gustavtk/3d-gen-TU) documents a MakeHuman-based, CC0 character-data export path and is a possible future source. No export, individual asset provenance, rig retarget, customization, animation, visual quality or performance has been verified for NewDawn; it is not an implemented solution.
+
 ## Prompt #7 — station search checkpoint
 
 - `npm test` passed **435/435** across 51 files; `npm run build` passed with the existing chunk-size warning. The focused station/save/NPC runtime unit run passed **57/57**. New deterministic cases exercise expanded fallback, save bounds, an isolated site across water/cliffs, a saved-obstacle enclosure and a wet footprint between the old samples; procedural site checks cover 26 seeds.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import type { SaveData } from '../src/save';
 import { planetPositionToGeographic } from '../src/planet';
 import { emptyStock } from '../src/storage';
@@ -7,6 +8,7 @@ import { walkTo } from './timber-helpers';
 type State = { player: { x: number; z: number }; needs: { hunger: number; thirst: number };
   npcVisual: { x: number; z: number };
   stationGrowth: string[];
+  stationUtilityLoaded: boolean;
   serviceStation: NonNullable<SaveData['serviceStation']> | null };
 
 async function state(page: Page): Promise<State> {
@@ -77,9 +79,25 @@ for (const layout of [
     await expect(page.locator('#pauseButton')).toBeVisible();
     await walkTo(page, { x: initial.x, z: initial.z + 0.9 }, layout.touch);
     await expect.poll(async () => (await state(page)).stationGrowth, { timeout: 30000 }).toEqual(['fern', 'shrub']);
+    await expect.poll(async () => (await state(page)).stationUtilityLoaded, { timeout: 30000 }).toBe(true);
     await expect.poll(async () => (await state(page)).serviceStation?.discovered).toBe(true);
     expect((await state(page)).player.z - initial.z).toBeLessThan(2.35);
     await page.screenshot({ path: testInfo.outputPath('station-gameplay.png') });
+    const metrics = await page.evaluate(() => new Promise<{ fps: number; p95: number; slow: number }>(resolve => {
+      const samples: number[] = [];
+      let start = 0, previous = 0;
+      const frame = (time: number) => {
+        if (!start) start = time;
+        if (previous) samples.push(time - previous);
+        previous = time;
+        if (time - start < 5000) return requestAnimationFrame(frame);
+        const sorted = [...samples].sort((a, b) => a - b);
+        resolve({ fps: samples.length * 1000 / (time - start),
+          p95: sorted[Math.floor(sorted.length * 0.95)], slow: samples.filter(value => value > 50).length });
+      };
+      requestAnimationFrame(frame);
+    }));
+    await writeFile(testInfo.outputPath('station-frame-metrics.json'), JSON.stringify(metrics));
     await interact();
     await expect(page.locator('#stationPanel')).toBeVisible();
     await press('#stationPart');

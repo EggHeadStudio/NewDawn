@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export function serviceStationWall(x: number, z: number, center: { x: number; z: number }, radius = 0): boolean {
@@ -30,10 +31,11 @@ export function createServiceStationModel() {
   const wall = new THREE.MeshStandardMaterial({ map: plaster, roughness: 0.95 });
   const frame = new THREE.MeshStandardMaterial({ color: '#494f47', roughness: 0.95 });
   const rust = new THREE.MeshStandardMaterial({ color: '#805f4d', roughness: 0.93, metalness: 0.18 });
+  const roofMaterial = new THREE.MeshStandardMaterial({ color: '#a99380', roughness: 0.93, metalness: 0.15 });
   const metal = new THREE.MeshStandardMaterial({ color: '#82928a', roughness: 0.8, metalness: 0.25 });
   const leaf = new THREE.MeshStandardMaterial({ color: '#536f43', roughness: 1, side: THREE.DoubleSide });
   const paper = new THREE.MeshStandardMaterial({ color: '#c9bea0', roughness: 1 });
-  const materials = [wall, frame, rust, metal, leaf, paper];
+  const materials: THREE.Material[] = [wall, frame, rust, roofMaterial, metal, leaf, paper];
   const frontWall = wall.clone(), frontFrame = frame.clone(), backWall = wall.clone();
   const leftWall = wall.clone(), leftFrame = frame.clone(), rightWall = wall.clone(), rightFrame = frame.clone();
   materials.push(frontWall, frontFrame, backWall, leftWall, leftFrame, rightWall, rightFrame);
@@ -51,6 +53,17 @@ export function createServiceStationModel() {
           if (property === 'normalMap') material.normalScale.set(0.55, 0.55);
           material.needsUpdate = true;
         }
+      }, undefined, error => console.error(`Failed to load station texture ${path}`, error));
+    }
+    for (const [name, property] of [['color', 'map'], ['normal', 'normalMap']] as const) {
+      const path = `${import.meta.env.BASE_URL}assets/environment/construction/station-rusted-roof-${name}.jpg`;
+      new THREE.TextureLoader().load(path, texture => {
+        if (root.userData.stationDisposed) { texture.dispose(); return; }
+        if (property === 'map') texture.colorSpace = THREE.SRGBColorSpace;
+        stationTextures.push(texture);
+        roofMaterial[property] = texture;
+        if (property === 'normalMap') roofMaterial.normalScale.set(0.65, 0.65);
+        roofMaterial.needsUpdate = true;
       }, undefined, error => console.error(`Failed to load station texture ${path}`, error));
     }
   }
@@ -78,9 +91,11 @@ export function createServiceStationModel() {
     box(0.12, 2.6, 0.12, side * 0.9, 1.2, 2.28, frontFrame);
   }
   box(4.55, 0.16, 0.18, 0, 2.4, 2.3, frontFrame);
-  const roof = box(4.8, 0.12, 2.7, 0, 2.48, -1.05, rust);
-  roof.rotation.x = -0.08;
-  for (let x = -2; x <= 2; x += 0.5) box(0.035, 0.04, 2.65, x, 2.57, -1.05, frame);
+  for (const [x, z, depth] of [[-1.2, -1.05, 2.7], [1.2, -0.45, 1.5]]) {
+    const sheet = box(2.4, 0.05, depth, x, 2.48 + (z + 1.05) * 0.08, z, roofMaterial);
+    sheet.rotation.x = -0.08;
+  }
+  for (const z of [-2.15, -1.05, 0.05]) box(4.5, 0.09, 0.09, 0, 2.4 + (z + 1.05) * 0.08, z, frame);
 
   box(1.05, 0.8, 0.65, -1.35, 0.4, -1.65, frame);
   box(1.1, 0.08, 0.7, -1.35, 0.84, -1.65, rust);
@@ -129,6 +144,33 @@ export function createServiceStationModel() {
   root.userData.stationWalls = {
     front: [frontWall, frontFrame], back: [backWall], left: [leftWall, leftFrame], right: [rightWall, rightFrame],
   };
+  if (typeof document !== 'undefined') {
+    const path = `${import.meta.env.BASE_URL}assets/environment/construction/station-utility-box.glb`;
+    new GLTFLoader().load(path, ({ scene }) => {
+      const ownedMaterials = new Set<THREE.Material>();
+      const ownedTextures = new Set<THREE.Texture>();
+      scene.traverse(object => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.castShadow = true;
+        object.receiveShadow = true;
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          ownedMaterials.add(material);
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) ownedTextures.add(value);
+        }
+      });
+      if (root.userData.stationDisposed) {
+        scene.traverse(object => { if (object instanceof THREE.Mesh) object.geometry.dispose(); });
+        ownedMaterials.forEach(material => material.dispose());
+        ownedTextures.forEach(texture => texture.dispose());
+        return;
+      }
+      scene.name = 'station-utility-box';
+      scene.position.set(0, 0, -2.05);
+      root.add(scene);
+      materials.push(...ownedMaterials);
+      stationTextures.push(...ownedTextures);
+    }, undefined, error => console.error(`Failed to load station model ${path}`, error));
+  }
   return root;
 }
 
