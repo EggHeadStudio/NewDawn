@@ -51,6 +51,7 @@ function offlineShell(): Plugin {
         './assets/animals/moose.glb',
         './assets/animals/grizzly-bear.glb', './assets/animals/grizzly-bear-LICENSE.txt',
         './assets/animals/reindeer.glb',
+        './assets/aliens/prompt10-alien-refined-v3.glb',
         './assets/environment/trees/vinish-trees-LICENSE.txt',
         ...assets.map(name => `./${name}`), ...characters, ...terrain, ...trees, ...ground, ...construction,
       ];

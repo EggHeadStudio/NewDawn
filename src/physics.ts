@@ -1,17 +1,20 @@
-import type { StructuralPiece } from './construction';
+import { edgeHeight, isEdgePiece, isFloorPiece, type StructuralPiece } from './construction';
 import { PlanetTangentFrame, planetDistanceMeters } from './planet';
 
 export type SolidBuilding = { kind: string; x: number; z: number; y: number; radius?: number };
 
+function obstructionHeight(piece: StructuralPiece) {
+  return edgeHeight(piece.kind) + (piece.kind === 'halfWall' || piece.kind === 'porchRailing' ? 0 : 0.05);
+}
+
 export function structuralPieceBlocks(piece: StructuralPiece, x: number, y: number, z: number, radius = 0.35) {
   if (piece.kind === 'door' && piece.open) return false;
-  if (!['wall', 'doorframe', 'door', 'windowframe', 'window', 'roof', 'floor', 'stairs'].includes(piece.kind)) return false;
-  if (piece.kind === 'floor' || piece.kind === 'roof') {
-    if (piece.kind === 'floor') return false;
+  if (isFloorPiece(piece.kind) || piece.kind === 'roof') {
+    if (isFloorPiece(piece.kind)) return false;
     if (piece.kind === 'roof' && y > piece.y - 0.1 && y < piece.y + 0.35) return true;
   }
-  if (!['wall', 'doorframe', 'door', 'windowframe', 'window'].includes(piece.kind)) return false;
-  if (y + 1.45 <= piece.y || y >= piece.y + 2.35) return false;
+  if (!isEdgePiece(piece.kind)) return false;
+  if (y + 1.45 <= piece.y || y >= piece.y + obstructionHeight(piece)) return false;
   const along = piece.rotation === 0 ? x - piece.x : z - piece.z;
   const across = piece.rotation === 0 ? z - piece.z : x - piece.x;
   if (Math.abs(across) > 0.18 + radius || Math.abs(along) > 1 + radius) return false;
@@ -93,9 +96,9 @@ export function rayIsObstructed(
 ) {
   for (const piece of pieces) {
     if (piece.kind === 'door' && piece.open) continue;
-    if (!['wall', 'doorframe', 'door', 'windowframe', 'window', 'roof'].includes(piece.kind)) continue;
+    if (!isEdgePiece(piece.kind) && piece.kind !== 'roof') continue;
     if (piece.kind === 'roof' && Math.min(fromY, toY) >= piece.y + 0.25) continue;
-    if (Math.max(fromY, toY) < piece.y - 0.1 || Math.min(fromY, toY) > piece.y + 2.35) continue;
+    if (Math.max(fromY, toY) < piece.y - 0.1 || Math.min(fromY, toY) > piece.y + obstructionHeight(piece)) continue;
     const along = piece.rotation === 0 ? piece.x : piece.z;
     const across = piece.rotation === 0 ? piece.z : piece.x;
     const spans = piece.kind === 'doorframe'

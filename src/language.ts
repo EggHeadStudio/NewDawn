@@ -164,6 +164,7 @@ const text: Record<string, string> = {
   'Construction no longer exists': 'Rakennelmaa ei enää ole',
   'Cannot remove this piece': 'Tätä osaa ei voi purkaa',
   'Wood floor': 'Puulattia', 'Wood wall': 'Puuseinä', 'Door frame': 'Oven karmi',
+  'Stone floor': 'Kivilattia', 'Stone wall': 'Kiviseinä', 'Wood half wall': 'Puinen puoliseinä', 'Porch railing': 'Kuistikaide',
   'Wood door': 'Puuovi', 'Window frame': 'Ikkunan karmi', 'Glass window': 'Lasi-ikkuna',
   'Wood roof': 'Puukatto', 'Wood stairs': 'Puuportaat', Shelter: 'Suoja',
   Lamp: 'Lamppu', Generator: 'Generaattori', 'Wind Turbine': 'Tuulivoimala',

@@ -23,6 +23,17 @@ function road(kind: RoadKind): RoadSegment {
 }
 
 describe('conserving demolition plans', () => {
+  it('includes the orphaned roof when demolishing a stone wall and refunds both materials', () => {
+    const walls = room().map(wall => ({ ...wall, kind: 'stoneWall' as const }));
+    const roof = { ...piece('auto', 'roof', 0, 0), automatic: true };
+    const plan = planPieceRemoval('north', [...walls, roof], 3);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.removed.map(item => item.id)).toEqual(['north', 'auto']);
+    expect(plan.refund).toMatchObject({ wood: 1, stone: 2 });
+    expect(planPieceRemoval('north', [...walls, roof], 2)).toEqual({ ok: false, reason: 'Free space in Pack for returned materials' });
+  });
+
   it('preflights door and window dependencies without mutating either array or inventory', () => {
     const doorFrame = piece('door-frame', 'doorframe');
     const door = piece('door', 'door');

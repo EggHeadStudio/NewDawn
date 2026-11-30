@@ -1,6 +1,6 @@
 import { PlanetTangentFrame, planetDistanceMeters } from './planet';
 import { rayIsObstructed, type SolidBuilding } from './physics';
-import { FLOOR_HEIGHT, type StructuralPiece } from './construction';
+import { FLOOR_HEIGHT, isFloorPiece, type StructuralPiece } from './construction';
 
 type Point = { x: number; z: number };
 type SightPoint = Point & { y: number };
@@ -83,9 +83,9 @@ function surfaceBlocks(end: Point, fromY: number, toY: number, piece: Structural
       if (ridge > start && ridge < finish) points.splice(1, 0, ridge);
     }
   }
-  const thickness = piece.kind === 'floor' ? 0.18 : piece.roofShape ? 0.12 : 0.16;
+  const thickness = isFloorPiece(piece.kind) ? 0.18 : piece.roofShape ? 0.12 : 0.16;
   const distanceFromTop = (t: number) => {
-    let top = piece.kind === 'floor' ? piece.y + 0.18 : piece.y + FLOOR_HEIGHT + (piece.roofShape ? 0 : 0.08);
+    let top = isFloorPiece(piece.kind) ? piece.y + 0.18 : piece.y + FLOOR_HEIGHT + (piece.roofShape ? 0 : 0.08);
     if (piece.roofShape) {
       const { axis, heights } = piece.roofShape;
       const offset = axis === 0 ? end.x * t - piece.x : end.z * t - piece.z;
@@ -114,7 +114,7 @@ export function enemySightBlocked(from: SightPoint, to: SightPoint,
     .map(building => ({ ...building, ...frame.toLocal(building) }));
   if (rayIsObstructed(0, from.y, 0, end.x, to.y, end.z,
     localPieces.filter(piece => piece.kind !== 'roof'), localBuildings)) return true;
-  if (localPieces.some(piece => (piece.kind === 'floor' || piece.kind === 'roof')
+  if (localPieces.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'roof')
     && surfaceBlocks(end, from.y, to.y, piece))) return true;
   const steps = Math.max(1, Math.ceil(length / 0.4));
   for (let i = 1; i < steps; i++) {

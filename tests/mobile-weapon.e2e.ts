@@ -377,10 +377,28 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await page.locator('#cameraFollow').uncheck();
       await page.locator('#resumeGame').click();
       await expect.poll(async () => (await state(page)).enemies.length, { timeout: 50000, intervals: [500] }).toBeGreaterThan(0);
-      await expect.poll(async () => {
-        const current = await state(page);
-        return Math.hypot(current.enemies[0].x - current.player.x, current.enemies[0].z - current.player.z);
-      }, { timeout: 20000, intervals: [250] }).toBeLessThan(6);
+      const approachJoystick = (await page.locator('#joystick').boundingBox())!;
+      const approachTouch = await page.context().newCDPSession(page);
+      const center = { x: approachJoystick.x + approachJoystick.width / 2, y: approachJoystick.y + approachJoystick.height / 2 };
+      await approachTouch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 20, ...center }] });
+      try {
+        await expect.poll(async () => {
+          const current = await state(page);
+          const dx = current.enemies[0].x - current.player.x;
+          const dz = current.enemies[0].z - current.player.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance < 6) return distance;
+          const inputX = (dx * Math.cos(current.cameraAngle) - dz * Math.sin(current.cameraAngle)) / distance;
+          const inputY = (dx * Math.sin(current.cameraAngle) + dz * Math.cos(current.cameraAngle)) / distance;
+          await approachTouch.send('Input.dispatchTouchEvent', {
+            type: 'touchMove', touchPoints: [{ id: 20, x: center.x + inputX * 28, y: center.y + inputY * 28 }],
+          });
+          return distance;
+        }, { timeout: 20000, intervals: [250] }).toBeLessThan(6);
+      } finally {
+        await approachTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await approachTouch.detach();
+      }
 
       const current = await state(page);
       const enemy = current.enemies[0];
@@ -398,7 +416,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       const movedCamera = point(6, camera.x + 25, camera.y);
       const session = await page.context().newCDPSession(page);
       await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick] });
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(200);
       const before = await state(page);
       await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick, camera] });
       await page.evaluate(() => {

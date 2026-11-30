@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { defaultAppearance, type CharacterAppearance } from './appearance';
 import { createCharacter, shapedGeometry } from './characters';
 import type { PlanetaryProjectile } from './planetary-projectile';
+import { createSmallAlien } from './alien';
 
-export type EnemyKind = 'raider' | 'undead' | 'necromancer' | 'armored' | 'nightcreature' | 'champion';
+export type EnemyKind = 'raider' | 'undead' | 'necromancer' | 'armored' | 'nightcreature' | 'champion' | 'alien';
 
 export const enemyProfiles: Record<EnemyKind, { health: number; speed: number; damage: number; reach: number; cooldown: number; ranged: boolean }> = {
   raider: { health: 3, speed: 1.45, damage: 10, reach: 1.5, cooldown: 1.8, ranged: false },
@@ -12,6 +13,7 @@ export const enemyProfiles: Record<EnemyKind, { health: number; speed: number; d
   armored: { health: 6, speed: 0.9, damage: 14, reach: 1.6, cooldown: 2.4, ranged: false },
   nightcreature: { health: 3, speed: 1.8, damage: 8, reach: 1.4, cooldown: 1.4, ranged: false },
   champion: { health: 9, speed: 1.1, damage: 18, reach: 1.8, cooldown: 2.5, ranged: false },
+  alien: { health: 3, speed: 2.7, damage: 10, reach: 1.4, cooldown: 1.5, ranged: false },
 };
 
 export function enemyIntent(kind: EnemyKind, distance: number, ready: boolean) {
@@ -106,6 +108,7 @@ function hoodGeometry() {
 }
 
 export function createEnemy(kind: EnemyKind = 'raider') {
+  if (kind === 'alien') return createSmallAlien();
   const base: CharacterAppearance = {
     ...defaultAppearance('ember'), face: 'angular', hair: 'braided', facialHair: 'beard',
     clothing: 'fur', hat: 'none',

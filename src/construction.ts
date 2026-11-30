@@ -1,7 +1,8 @@
 import { canAfford, spend, type Cost, type Inventory } from './gameplay';
 import { PLANET_WIDTH } from './planet';
 
-export type PieceKind = 'floor' | 'wall' | 'doorframe' | 'door' | 'windowframe' | 'window' | 'roof' | 'stairs';
+export type PieceKind = 'floor' | 'stoneFloor' | 'wall' | 'stoneWall' | 'halfWall' | 'porchRailing'
+  | 'doorframe' | 'door' | 'windowframe' | 'window' | 'roof' | 'stairs';
 export type PieceRotation = 0 | 1 | 2 | 3;
 export type RoofStyle = 'flat' | 'gable' | 'single';
 export type RoofShape = { style: 'gable' | 'single'; axis: 0 | 1; heights: [number, number, number] };
@@ -21,7 +22,11 @@ export interface StructuralPiece {
 export const FLOOR_HEIGHT = 2.4;
 export const pieceCosts: Record<PieceKind, Cost> = {
   floor: { wood: 2 },
+  stoneFloor: { stone: 4 },
   wall: { wood: 2 },
+  stoneWall: { stone: 4 },
+  halfWall: { wood: 2 },
+  porchRailing: { wood: 2 },
   doorframe: { wood: 2 },
   door: { wood: 2 },
   windowframe: { wood: 2 },
@@ -31,7 +36,20 @@ export const pieceCosts: Record<PieceKind, Cost> = {
 };
 
 export function isEdgePiece(kind: PieceKind) {
-  return kind === 'wall' || kind === 'doorframe' || kind === 'door' || kind === 'windowframe' || kind === 'window';
+  return kind === 'wall' || kind === 'stoneWall' || kind === 'halfWall' || kind === 'porchRailing'
+    || kind === 'doorframe' || kind === 'door' || kind === 'windowframe' || kind === 'window';
+}
+
+export function isFloorPiece(kind: PieceKind) {
+  return kind === 'floor' || kind === 'stoneFloor';
+}
+
+export function isRoomWall(kind: PieceKind) {
+  return kind === 'wall' || kind === 'stoneWall' || kind === 'doorframe' || kind === 'windowframe';
+}
+
+export function edgeHeight(kind: PieceKind) {
+  return kind === 'halfWall' || kind === 'porchRailing' ? 1.15 : 2.3;
 }
 
 export function snapPiece(kind: PieceKind, x: number, z: number, rotation: PieceRotation) {
@@ -47,7 +65,7 @@ function sameSlot(a: StructuralPiece, b: StructuralPiece) {
 }
 
 export function suggestFloorEdge(x: number, z: number, level: number, pieces: readonly StructuralPiece[]) {
-  const floors = pieces.filter(piece => piece.kind === 'floor' && piece.level === level);
+  const floors = pieces.filter(piece => isFloorPiece(piece.kind) && piece.level === level);
   const candidates: Array<{ x: number; z: number; y: number; rotation: PieceRotation; distance: number; occupied: boolean }> = [];
   for (const floor of floors) {
     for (const edge of [
@@ -60,7 +78,7 @@ export function suggestFloorEdge(x: number, z: number, level: number, pieces: re
         && Math.abs(other.y - floor.y) < 0.05)) continue;
       const distance = Math.hypot(x - edge.x, z - edge.z);
       if (distance > 1.35) continue;
-      const occupied = pieces.some(piece => (piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe')
+      const occupied = pieces.some(piece => isEdgePiece(piece.kind)
         && piece.x === edge.x && piece.z === edge.z && piece.rotation === edge.rotation && Math.abs(piece.y - floor.y) < 0.05);
       candidates.push({ x: edge.x, z: edge.z, y: floor.y, rotation: edge.rotation, distance, occupied });
     }
@@ -112,10 +130,11 @@ export function pieceProblem(piece: StructuralPiece, pieces: readonly Structural
     && piece.y < other.y + FLOOR_HEIGHT + 1.2 && Math.abs(piece.x - other.x) <= 1 && Math.abs(piece.z - other.z) <= 1)) {
     return 'Remove the pitched roof before building above it';
   }
-  if ((piece.kind === 'roof' || piece.kind === 'floor') && pieces.some(other =>
+  if ((piece.kind === 'roof' || isFloorPiece(piece.kind)) && pieces.some(other =>
     other.x === piece.x && other.z === piece.z
-    && ((piece.kind === 'roof' && other.kind === 'floor' && Math.abs(piece.y + FLOOR_HEIGHT - other.y) < 0.05)
-      || (piece.kind === 'floor' && other.kind === 'roof' && Math.abs(other.y + FLOOR_HEIGHT - piece.y) < 0.05)))) return 'A floor or roof already occupies this height';
+    && ((isFloorPiece(piece.kind) && isFloorPiece(other.kind) && Math.abs(piece.y - other.y) < 0.05)
+      || (piece.kind === 'roof' && isFloorPiece(other.kind) && Math.abs(piece.y + FLOOR_HEIGHT - other.y) < 0.05)
+      || (isFloorPiece(piece.kind) && other.kind === 'roof' && Math.abs(other.y + FLOOR_HEIGHT - piece.y) < 0.05)))) return 'A floor or roof already occupies this height';
   if (piece.kind === 'door' && !slot.some(other => other.kind === 'doorframe')) return 'Build a door frame first';
   if (piece.kind === 'window' && !slot.some(other => other.kind === 'windowframe')) return 'Build a window frame first';
   if (slot.some(other => {
@@ -156,7 +175,7 @@ export function removePiece(id: string, pieces: StructuralPiece[], inventory: In
 }
 
 export function pieceBlocks(piece: StructuralPiece, x: number, y: number, z: number, radius = 0.3) {
-  if (!isEdgePiece(piece.kind) || (piece.kind === 'door' && piece.open) || y + 1.5 <= piece.y || y >= piece.y + 2.3) return false;
+  if (!isEdgePiece(piece.kind) || (piece.kind === 'door' && piece.open) || y + 1.5 <= piece.y || y >= piece.y + edgeHeight(piece.kind)) return false;
   const along = piece.rotation === 0 ? x - piece.x : z - piece.z;
   const across = piece.rotation === 0 ? z - piece.z : x - piece.x;
   if (Math.abs(across) >= 0.1 + radius || Math.abs(along) >= 1 + radius) return false;
@@ -167,7 +186,7 @@ export function pieceBlocks(piece: StructuralPiece, x: number, y: number, z: num
 export function floorSurface(pieces: readonly StructuralPiece[], x: number, z: number, y: number, ground: number) {
   let surface = ground;
   for (const piece of pieces) {
-    if ((piece.kind !== 'floor' && piece.kind !== 'stairs') || Math.abs(x - piece.x) > 1 || Math.abs(z - piece.z) > 1) continue;
+    if ((!isFloorPiece(piece.kind) && piece.kind !== 'stairs') || Math.abs(x - piece.x) > 1 || Math.abs(z - piece.z) > 1) continue;
     const along = piece.rotation === 0 ? z - piece.z : piece.rotation === 1 ? x - piece.x
       : piece.rotation === 2 ? piece.z - z : piece.x - x;
     const rise = piece.kind === 'stairs' ? Math.max(0, Math.min(1, (along + 1) / 2)) * FLOOR_HEIGHT : 0;
@@ -204,7 +223,7 @@ export function isStructuralPiece(value: unknown): value is StructuralPiece {
 }
 
 export function enclosedCells(pieces: readonly StructuralPiece[], y: number) {
-  const walls = pieces.filter(piece => (piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe') && Math.abs(piece.y - y) < 0.05);
+  const walls = pieces.filter(piece => isRoomWall(piece.kind) && Math.abs(piece.y - y) < 0.05);
   if (!walls.length) return [];
   const edges = new Set(walls.map(piece => `${piece.x},${piece.z},${piece.rotation}`));
   const minX = Math.floor(Math.min(...walls.map(piece => piece.x)) / 2) * 2 - 4;

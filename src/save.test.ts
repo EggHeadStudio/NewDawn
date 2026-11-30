@@ -101,6 +101,18 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, structures: [{ ...frame, x: 23 }] })).toBe(false);
     expect(isSaveData({ ...save, structures: [{ ...frame, y: NaN }] })).toBe(false);
   });
+  it('persists new structural kinds without permitting overlapping floor or edge variants', () => {
+    const base = { ...oldSave(), version: 7, appearance: defaultAppearance(), playerName: 'Survivor',
+      npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 2, z: 0 } };
+    const floor = { id: 'floor', kind: 'stoneFloor', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false };
+    const wall = { ...floor, id: 'wall', kind: 'stoneWall', z: 1 };
+    const half = { ...wall, id: 'half', kind: 'halfWall', x: 2 };
+    const railing = { ...wall, id: 'railing', kind: 'porchRailing', x: 4 };
+    const save = { ...base, structures: [floor, wall, half, railing] };
+    expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
+    expect(isSaveData({ ...save, structures: [...save.structures, { ...floor, id: 'wood', kind: 'floor' }] })).toBe(false);
+    expect(isSaveData({ ...save, structures: [...save.structures, { ...half, id: 'clash', kind: 'wall' }] })).toBe(false);
+  });
   it('validates version 8 mining state without changing legacy saves', () => {
     const save = { ...oldSave(), version: 8, appearance: defaultAppearance(), playerName: 'Survivor',
       npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 1, z: 5 }, structures: [],

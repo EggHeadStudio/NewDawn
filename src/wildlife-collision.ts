@@ -3,7 +3,7 @@ import {
   type GeographicPosition,
 } from './geography';
 import { geographicToPlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from './planet';
-import type { StructuralPiece } from './construction';
+import { edgeHeight, isEdgePiece, type StructuralPiece } from './construction';
 import type { SolidBuilding } from './physics';
 import type { AnimalState, Species } from './wildlife';
 
@@ -207,14 +207,14 @@ export function combineCollisionQueries(query: CollisionQuery, ...results: Colli
 
 function structureObstacles(piece: StructuralPiece): CollisionObstacle[] {
   if (piece.kind === 'door' && piece.open) return [];
-  if (!['wall', 'door', 'doorframe', 'window', 'windowframe'].includes(piece.kind)) return [];
+  if (!isEdgePiece(piece.kind)) return [];
   const intervals = piece.kind === 'doorframe' ? [[-1, -0.65], [0.65, 1]] : [[-1, 1]];
   return intervals.map(([start, end], index) => {
     const point = (along: number) => piece.rotation === 0
       ? { x: piece.x + along, z: piece.z }
       : { x: piece.x, z: piece.z + along };
     return { type: 'segment', id: `structure:${piece.id}:${index}`, a: point(start), b: point(end),
-      radius: 0.1, bottomY: piece.y, topY: piece.y + 2.3 };
+      radius: 0.1, bottomY: piece.y, topY: piece.y + edgeHeight(piece.kind) };
   });
 }
 

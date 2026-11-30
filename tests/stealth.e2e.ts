@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { movePlanetPosition, planetDistanceMeters } from '../src/planet';
+import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters } from '../src/planet';
 
 type State = {
   player: { x: number; y: number; z: number; yaw: number };
@@ -12,7 +12,9 @@ type State = {
   health: number;
   stones: number;
   characterVisual: { authored: boolean; animation: string | null; running: boolean };
-  enemies: Array<{ x: number; z: number; awareness: { mode: string; target: { x: number; z: number } | null } }>;
+  enemies: Array<{ kind: string; health: number; x: number; z: number; authoredAnimation: string | null;
+    ambush: { phase: string; cover: { x: number; z: number } } | null;
+    awareness: { mode: string; target: { x: number; z: number } | null } }>;
 };
 type Fixture = {
   seed: number;
@@ -34,7 +36,7 @@ async function state(page: Page) {
   return page.evaluate(() => (window as Window & { __newDawnState: () => State }).__newDawnState());
 }
 
-async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'prone' | 'slope' | 'ranged' | 'lit' | null = null) {
+async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover' | 'prone' | 'slope' | 'ranged' | 'lit' | 'night' | null = null) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -57,12 +59,26 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'prone'
     for (let x = -36; x <= 36 && !location; x += 2) for (let z = -36; z <= 36 && !location; z += 2) {
       const y = world.heightAt(x, z);
       if (y < 0.5) continue;
+      if (withWall === 'night' && [-50, -25, 0, 25, 50].some(offset => {
+        const point = movePlanetPosition({ x, z }, yaw * 180 / Math.PI + 180 + offset, 16);
+        return world.heightAt(point.x, point.z) <= 0.3;
+      })) continue;
       if (withWall === 'sight' && [1, 2, 3, 4].some(dz => Math.abs(world.heightAt(x, z + dz) - y) > 0.2)) continue;
+      if (withWall === 'cover' && [0, 2, 4, 6].some(dx => [0, 2, 4].some(dz =>
+        Math.abs(world.heightAt(x + dx, z + dz) - y) > 0.3))) continue;
+      if (withWall === 'cover') {
+        const collision = world.collisionObstacles({ from: { x, z }, to: { x: x + 3, z: z - 3 }, radius: 0.6, limit: 64 });
+        if (!collision.complete || collision.obstacles.length) continue;
+      }
       if (withWall === 'corner' && [1, 2, 3, 4, 5].some(step =>
         Math.abs(world.heightAt(x + step, z + step * 0.8) - y) > 0.3)) continue;
       if (withWall === 'ranged' || withWall === 'lit') {
         const range = withWall === 'lit' ? 20 : 4;
         const end = movePlanetPosition({ x, z }, yaw * 180 / Math.PI, range);
+        if (withWall === 'ranged') {
+          const collision = world.collisionObstacles({ from: { x, z }, to: end, radius: 0.6, limit: 64 });
+          if (!collision.complete || collision.obstacles.length) continue;
+        }
         const endHeight = world.heightAt(end.x, end.z);
         if (endHeight < 0.5 || Array.from({ length: range - 1 }, (_, index) => {
           const distance = index + 1;
@@ -91,7 +107,7 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'prone'
     record.npc = { x: location.x + 30, z: location.z + 30 };
     record.vehicle = { x: location.x + 35, z: location.z + 35 };
     record.wildlife = [];
-    record.structures = withWall === 'sight' || withWall === 'corner'
+    record.structures = withWall === 'sight' || withWall === 'corner' || withWall === 'cover'
       ? [{ id: 'stealth-wall', kind: 'wall', x: location.x, z: location.z + 1, y: location.y, level: 0, rotation: 0, open: false }]
       : withWall === 'prone'
         ? [{ id: 'prone-wall', kind: 'wall', x: location.x - 1, z: location.z - 2, y: location.y, level: 0, rotation: 1, open: false }]
@@ -99,7 +115,7 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'prone'
     record.stones = 2;
     record.selectedWeapon = 'stones';
     if (withWall === 'lit') record.torch = { crafted: true, equipped: true, lit: true };
-    record.calendar.minute = 720;
+    record.calendar.minute = withWall === 'night' ? 1320 : 720;
     record.depleted = world.group.children.filter(object => object.userData.resourceId).map(object => object.userData.resourceId);
     world.dispose();
     await new Promise<void>((resolve, reject) => {
@@ -171,6 +187,183 @@ test('a nearby ranged enemy can still detect and hit a prone player', async ({ p
       .__newDawnSpawnEnemy('necromancer', x, z);
   }, position);
   await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
+});
+
+test('a small alien can attack and its movement is visible in gameplay', async ({ page }, testInfo) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'ranged');
+  const { player, health } = await state(page);
+  const point = movePlanetPosition(player, player.yaw * 180 / Math.PI, 4);
+  await page.evaluate(({ x, z }) => {
+    (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
+      .__newDawnSpawnEnemy('alien', x, z);
+  }, point);
+  await expect.poll(async () => (await state(page)).enemies[0]?.kind).toBe('alien');
+  await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation, { timeout: 5000 }).toBe('run');
+  const angle = (await state(page)).cameraAngle;
+  await page.mouse.click(1000, 500);
+  await page.mouse.move(1180, 500, { steps: 4 });
+  await expect.poll(async () => Math.abs((await state(page)).cameraAngle - angle)).toBeGreaterThan(0.3);
+  await page.screenshot({ path: testInfo.outputPath('alien-before-attack.png') });
+  const initial = (await state(page)).enemies[0];
+  await expect.poll(async () => planetDistanceMeters(initial, (await state(page)).enemies[0]), { timeout: 5000 }).toBeGreaterThan(0.5);
+  await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
+  await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toBe('attack');
+  await page.screenshot({ path: testInfo.outputPath('alien-attack.png') });
+});
+
+test('a small alien begins its attack animation before dealing damage', async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'ranged');
+  const { player } = await state(page);
+  const point = movePlanetPosition(player, player.yaw * 180 / Math.PI, 4);
+  const timing = await page.evaluate(({ x, z }) => new Promise<{ attackBeforeDamage: boolean; delay: number }>((resolve, reject) => {
+    const game = window as Window & {
+      __newDawnState: () => State;
+      __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void;
+    };
+    const initialHealth = game.__newDawnState().health;
+    let attackStarted = 0;
+    const timeout = setTimeout(() => reject(new Error('Alien did not attack')), 10000);
+    game.__newDawnSpawnEnemy('alien', x, z);
+    const observe = (now: number) => {
+      const current = game.__newDawnState();
+      if (!attackStarted && current.enemies[0]?.authoredAnimation === 'attack') attackStarted = now;
+      if (current.health < initialHealth) {
+        clearTimeout(timeout);
+        resolve({ attackBeforeDamage: attackStarted > 0, delay: now - attackStarted });
+      } else requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  }), point);
+  expect(timing.attackBeforeDamage).toBe(true);
+  expect(timing.delay).toBeGreaterThan(30);
+});
+
+test('a small alien appears through normal night spawning in an older save', async ({ page }, testInfo) => {
+  test.setTimeout(80000);
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'night');
+  await expect.poll(async () => (await state(page)).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 50000 }).toBe(true);
+  await expect.poll(async () => (await state(page)).enemies.find(enemy => enemy.kind === 'alien')?.authoredAnimation).toMatch(/idle|run|attack/);
+  const { player, enemies, health } = await state(page);
+  const alien = enemies.find(enemy => enemy.kind === 'alien')!;
+  expect(planetDistanceMeters(player, alien)).toBeGreaterThan(10);
+  const bearing = planetBearingDegrees(player, alien);
+  const behind = player.yaw * 180 / Math.PI + 180;
+  expect(Math.abs(((bearing - behind + 540) % 360) - 180)).toBeLessThan(60);
+  await page.screenshot({ path: testInfo.outputPath('normal-night-spawn.png') });
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('s');
+  await page.waitForTimeout(1200);
+  await page.keyboard.up('s');
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await state(page)).health, { timeout: 20000 }).toBeLessThan(health);
+  await page.screenshot({ path: testInfo.outputPath('normal-night-encounter.png') });
+});
+
+test('a small alien waits in cover and investigates sound without attacking through a wall', async ({ page }, testInfo) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'sight');
+  const { player, health, cameraAngle } = await state(page);
+  await page.evaluate(({ x, z }) => {
+    (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
+      .__newDawnSpawnEnemy('alien', x, z + 4);
+  }, player);
+  await expect.poll(async () => (await state(page)).enemies[0]?.ambush?.phase).toBe('waiting');
+  await page.screenshot({ path: testInfo.outputPath('alien-cover.png') });
+  await page.waitForTimeout(1000);
+  expect((await state(page)).health).toBe(health);
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await state(page)).enemies[0].awareness.mode).toMatch(/suspicious|investigating/);
+  const heard = await state(page);
+  expect(heard.enemies[0].ambush).toBeNull();
+  expect(heard.enemies[0].awareness.target).not.toBeNull();
+  await page.waitForTimeout(3000);
+  expect((await state(page)).health).toBe(health);
+  expect((await state(page)).enemies[0].z).toBeGreaterThan(player.z + 1);
+  const direction = Math.cos(cameraAngle) >= 0 ? 'd' : 'a';
+  await page.keyboard.down(direction);
+  await expect.poll(async () => Math.abs((await state(page)).player.x - player.x), { timeout: 5000 }).toBeGreaterThan(2);
+  await page.keyboard.up(direction);
+  await expect.poll(async () => (await state(page)).enemies[0].awareness.mode, { timeout: 8000 }).toBe('chasing');
+  await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
+});
+
+test('a small alien moves into concealment before waiting', async ({ page }, testInfo) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'cover');
+  const { player } = await state(page);
+  await page.evaluate(({ x, z }) => {
+    (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
+      .__newDawnSpawnEnemy('alien', x + 5, z + 4);
+  }, player);
+  const initial = (await state(page)).enemies[0];
+  expect(initial.ambush?.phase).toBe('seeking');
+  await expect.poll(async () => (await state(page)).enemies[0]?.ambush?.phase, { timeout: 8000 }).toBe('waiting');
+  const hidden = (await state(page)).enemies[0];
+  expect(planetDistanceMeters(initial, hidden)).toBeGreaterThan(0.5);
+  await page.screenshot({ path: testInfo.outputPath('alien-seek-cover.png') });
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+  test(`touch combat with a small alien at ${viewport.width}x${viewport.height}`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').tap();
+      await prepareLevelGround(page, 'ranged');
+      const { player } = await state(page);
+      const point = movePlanetPosition(player, player.yaw * 180 / Math.PI, 4);
+      await page.evaluate(({ x, z }) => {
+        (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
+          .__newDawnSpawnEnemy('alien', x, z);
+      }, point);
+      await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toMatch(/idle|run|attack/);
+      await page.screenshot({ path: testInfo.outputPath('alien-touch.png') });
+      await page.locator('#weaponButton').tap();
+      await expect.poll(async () => (await state(page)).stones).toBe(1);
+      await expect.poll(async () => (await state(page)).enemies[0]?.health, { timeout: 5000 }).toBeLessThan(3);
+    } finally { await context.close(); }
+  });
+}
+
+test('samples gameplay frame timing with two small aliens', async ({ page }, testInfo) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'ranged');
+  const { player } = await state(page);
+  const positions = [movePlanetPosition(player, 0, 10), movePlanetPosition(player, 90, 12)];
+  await page.evaluate(points => {
+    const spawn = (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void }).__newDawnSpawnEnemy;
+    for (const point of points) spawn('alien', point.x, point.z);
+  }, positions);
+  await expect.poll(async () => (await state(page)).enemies.filter(enemy => enemy.authoredAnimation !== null).length).toBe(2);
+  await page.waitForTimeout(2000);
+  const timings = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
+    const frames: number[] = [];
+    let start = 0, previous = 0;
+    const sample = (now: number) => {
+      if (!start) start = previous = now;
+      else { frames.push(now - previous); previous = now; }
+      if (now - start < 5000) requestAnimationFrame(sample);
+      else {
+        const sorted = [...frames].sort((a, b) => a - b);
+        resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+          over50: frames.filter(frame => frame > 50).length });
+      }
+    };
+    requestAnimationFrame(sample);
+  }));
+  console.log('Two-alien frame sample:', JSON.stringify(timings));
+  await page.screenshot({ path: testInfo.outputPath('two-aliens.png') });
 });
 
 test('samples gameplay frame timing with two active enemies', async ({ page }, testInfo) => {

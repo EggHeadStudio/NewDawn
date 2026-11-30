@@ -12,6 +12,8 @@ Prompt #8 adds bounded enemy sight, hearing and last-known-position search, grad
 
 Prompt #9 authorizes a partial independent-NPC, swimming/diving, controls, shadow and demolition slice alongside unfinished phases 1–3. Its partial checkpoint passed 463 units, build and 400 serial Chrome cases, but is not a finished milestone: cloud shadows tied to the visible clouds and the reported tree-shadow drift remain unresolved, as do comprehensive collision, device and visual acceptance. See the tracker and test report for the actual verification and release state.
 
+Prompt #10's partial gameplay checkpoint adds stone floor and wall, wooden half wall and porch railing, and a naturally spawning small-alien ambush prototype with real sensing and attacks. An original skinned Blender creature replaces the crude procedural visual when loaded; its foot contact and attack animation remain approximate and it is not claimed as final grounded-realism art. The frozen-source unit, build and serial browser gates pass. Release and Pages deployment are checked separately; final creature art, the larger aliens, caves, construction expansion, living people, grudges, persistent death and shelter healing remain open. Prompt #9's open requirements remain open.
+
 ## 1. Planet and exploration
 
 Create a massive procedural Earth-like world with streamed chunks, continents, oceans, islands, mountains, forests, deserts, tundra, polar regions, rivers, lakes and caves. Support longitude wrapping, proper polar traversal, climate zones and northern/southern hemispheres, distant terrain LOD, persistent terrain modifications, efficient loading, seamless exploration, map discovery and navigation.

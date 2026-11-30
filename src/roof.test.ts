@@ -12,6 +12,17 @@ function room() {
 }
 
 describe('automatic roof reconciliation', () => {
+  it('covers an enclosed stone-walled room and retains it until a stone wall is removed', () => {
+    const pieces: StructuralPiece[] = room().map(piece => ({ ...piece, kind: 'stoneWall' }));
+    const stock = { wood: 2, stone: 0, food: 0, water: 0 };
+    const request = { y: 2, level: 0 };
+    expect(reconcileRoof(pieces, stock, request, true, () => 'roof').status).toBe('built');
+    pieces.shift();
+    expect(reconcileRoof(pieces, stock, request, true, () => 'unused')).toMatchObject({ removed: 1 });
+    expect(stock.wood).toBe(1);
+    expect(pieces.some(piece => piece.kind === 'roof')).toBe(false);
+  });
+
   it('waits without charging until affordable, then builds exactly once', () => {
     const pieces = room();
     const stock = { wood: 1, stone: 0, food: 0, water: 0 };

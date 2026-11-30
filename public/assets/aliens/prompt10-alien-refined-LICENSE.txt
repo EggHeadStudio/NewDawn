@@ -1,0 +1,11 @@
+Prompt #10 alien gameplay prototype
+
+Original procedural modeling, materials, rig and animation created for
+NewDawn. The editable source and generation script are in this repository at
+art-source/prompt10-alien-refined-v3.blend and
+tools/blender/prompt10_alien_refined.py. No third-party model, image, motion
+capture, texture or paid asset was used.
+
+The work is provided under the project's own terms. No third-party license or
+public-domain dedication is asserted. The model is a playable prototype, not
+accepted final realistic art.

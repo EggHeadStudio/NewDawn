@@ -1,5 +1,11 @@
 # Development status
 
+## Prompt #10 — partial gameplay checkpoint
+
+- Four additional player-built pieces exist locally: stone floor and wall cost four stone, wooden half wall and porch railing cost two wood. They use the existing placement, save, collision, demolition/refund and paint paths. Stone walls enclose rooms; half walls and railings do not. Further materials, elevation changes, ladders, hatches and other requested construction remain open.
+- A distinct small alien can naturally spawn at night, including from old saves; it can seek bounded terrain/construction cover, wait, investigate sound, pursue and damage the player. Natural foliage is not cover and obstacle navigation is limited. Its original Blender-generated skinned visual now plays idle, run and attack clips in-game, with the old procedural visual as an error/loading fallback. Damage occurs after the attack starts and checks range and occlusion at impact. Foot contact and attack timing remain approximate, and the model has not been accepted as final realistic art.
+- Focused checks, offline delivery, **473/473** units, the production build and **411/411** serial Chrome cases pass; results and limitations are in the test report. This is a partial playable checkpoint, not acceptance of the creature's final art or completion of Prompt #10. Release and Pages deployment are checked separately. Larger aliens, caves, inter-faction combat, varying night threats, expanded living NPCs, grudges, permanent death and healing remain open, as do #9's water and shadow gaps.
+
 ## Prompt #9 — partial checkpoint
 
 - Tools has one entry for persistent targeted demolition, with the existing exit and safety rules. Aino is a second persistent survivor who can independently collect actual stone, deliver it to Storage, consume stored food, rest or wait; the active simulation is limited to 60 m. Obstructed routes may cause waiting instead of navigation around obstacles.

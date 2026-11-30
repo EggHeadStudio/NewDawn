@@ -10,7 +10,7 @@ import { createTerrainMaterial, TerrainTextures } from './terrain-material';
 import { NatureAssets, type NatureTreeVariant } from './nature-assets';
 import { GroundNatureAssets, type GroundAssetKind } from './ground-nature-assets';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
-import type { StructuralPiece } from './construction';
+import { isFloorPiece, type StructuralPiece } from './construction';
 import { MAX_ACTIVE_TREES, TREE_WORK_REACH, treeYield, type TreeHarvestRecord, type TreeHarvestState } from './tree-harvest';
 import { timberGroundPose } from './timber-ground';
 import {
@@ -800,7 +800,7 @@ export class World {
       return `${wrap(Math.floor(x / CHUNK_SIZE), PLANET_WIDTH / CHUNK_SIZE)},${wrap(Math.floor(z / CHUNK_SIZE), PLANET_HEIGHT * 2 / CHUNK_SIZE)}`;
     };
     for (const piece of pieces) {
-      if (piece.kind !== 'floor') continue;
+      if (!isFloorPiece(piece.kind)) continue;
       const canonical = planetCoordinates(piece.x, piece.z);
       for (const point of [canonical, { x: canonical.x - PLANET_WIDTH / 2, z: PLANET_HEIGHT - canonical.z }]) {
         const key = bucket(point.x, point.z);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FLOOR_HEIGHT, type StructuralPiece } from './construction';
+import { edgeHeight, FLOOR_HEIGHT, isFloorPiece, type StructuralPiece } from './construction';
 import { createRemovedPieceVisual } from './construction-render';
 import type { BuildingKind } from './gameplay';
 import type { RoadSegment } from './roads';
@@ -79,7 +79,7 @@ export class ConstructionStages {
 
   private pieceFrame(piece: StructuralPiece) {
     const group = new THREE.Group();
-    if (piece.kind === 'floor') {
+    if (isFloorPiece(piece.kind)) {
       this.floorFrame(group, 0.1);
     } else if (piece.kind === 'roof') {
       if (!piece.roofShape) this.floorFrame(group, FLOOR_HEIGHT);
@@ -105,7 +105,7 @@ export class ConstructionStages {
     } else {
       const width = piece.kind === 'door' ? 1.45 : piece.kind === 'window' ? 1.24 : 1.9;
       const bottom = piece.kind === 'window' ? 0.92 : 0.08;
-      const top = piece.kind === 'window' ? 1.94 : piece.kind === 'door' ? 2.04 : 2.25;
+      const top = piece.kind === 'window' ? 1.94 : piece.kind === 'door' ? 2.04 : edgeHeight(piece.kind) - 0.05;
       for (const x of [-width / 2, width / 2]) this.beam(group, x, (top + bottom) / 2, 0, 0.12, top - bottom, 0.16);
       for (const y of [bottom, top]) this.beam(group, 0, y, 0, width, 0.12, 0.16);
       if (piece.kind === 'wall') {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FLOOR_HEIGHT, type PieceKind, type StructuralPiece } from './construction';
+import { FLOOR_HEIGHT, isEdgePiece, isFloorPiece, type PieceKind, type StructuralPiece } from './construction';
 import { ShelterIndex } from './shelter';
 import { occludingPieces, type OcclusionBatch } from './construction-occlusion';
 import { surfaceColor, type SurfacePaint } from './paint';
@@ -12,7 +12,22 @@ type Part = { offset: [number, number, number]; size: [number, number, number]; 
 const opaqueThreshold = Math.fround(0.999);
 const parts: Record<PieceKind, Part[]> = {
   floor: [{ offset: [0, 0.09, 0], size: [1.96, 0.18, 1.96], color: '#91663e' }],
+  stoneFloor: [-0.49, 0.49].flatMap(x => [-0.49, 0.49].map(z => ({
+    offset: [x, 0.09, z] as [number, number, number], size: [0.96, 0.18, 0.96] as [number, number, number], color: '#aaa59a',
+  }))),
   wall: [{ offset: [0, 1.15, 0], size: [1.96, 2.3, 0.16], color: '#a6784d' }],
+  stoneWall: Array.from({ length: 4 }, (_, row) => ({
+    offset: [0, 0.285 + row * 0.575, 0] as [number, number, number],
+    size: [1.96, 0.56, 0.2] as [number, number, number], color: '#aaa59a',
+  })),
+  halfWall: [{ offset: [0, 0.575, 0], size: [1.96, 1.15, 0.16], color: '#a6784d' }],
+  porchRailing: [
+    { offset: [0, 1.05, 0], size: [1.96, 0.15, 0.18], color: '#91663e' },
+    { offset: [0, 0.18, 0], size: [1.96, 0.12, 0.14], color: '#91663e' },
+    ...[-0.88, -0.44, 0, 0.44, 0.88].map(x => ({
+      offset: [x, 0.59, 0] as [number, number, number], size: [0.1, 0.9, 0.1] as [number, number, number], color: '#91663e',
+    })),
+  ],
   doorframe: [
     { offset: [-0.88, 1.15, 0], size: [0.24, 2.3, 0.2], color: '#725039' },
     { offset: [0.88, 1.15, 0], size: [0.24, 2.3, 0.2], color: '#725039' },
@@ -133,7 +148,7 @@ function framedWallGeometry() {
   return merged;
 }
 
-function constructionTexture(name: string, fallback: string, color = false) {
+function constructionTexture(name: string, fallback: string, color = false, surface = 'weathered-wood') {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1;
   const context = canvas.getContext('2d');
@@ -142,7 +157,7 @@ function constructionTexture(name: string, fallback: string, color = false) {
   context.fillRect(0, 0, 1, 1);
   const texture = new THREE.CanvasTexture(canvas);
   if (color) texture.colorSpace = THREE.SRGBColorSpace;
-  const path = `${import.meta.env.BASE_URL}assets/environment/construction/weathered-wood-${name}.jpg`;
+  const path = `${import.meta.env.BASE_URL}assets/environment/construction/${surface}-${name}.jpg`;
   const pending = new THREE.TextureLoader().load(path, loaded => {
     texture.dispose();
     texture.image = loaded.image;
@@ -161,6 +176,7 @@ export class ConstructionRenderer {
   private readonly geometry = new THREE.BoxGeometry(1, 1, 1);
   private readonly wallGeometry = framedWallGeometry();
   private woodTextures: { color: THREE.Texture; normal: THREE.Texture } | null = null;
+  private stoneTextures: { color: THREE.Texture; normal: THREE.Texture } | null = null;
   private roofGeometries: THREE.BufferGeometry[] = [];
   private roofBatches: Array<{ geometry: THREE.BufferGeometry; pieces: StructuralPiece[]; opaque: THREE.InstancedMesh; faded: THREE.InstancedMesh }> = [];
   private occlusionBatches: OcclusionBatch[] = [];
@@ -247,7 +263,7 @@ export class ConstructionRenderer {
     const visiblePieces = pieces.filter(piece => !this.hiddenPieces.has(piece.id) && (!this.tangentFrame
       || geographicDistanceMeters(this.tangentFrame.origin, planetPositionToGeographic(piece.x, piece.z)) < 1000));
     if (!this.woodTextures && typeof document !== 'undefined'
-        && visiblePieces.some(piece => ['floor', 'wall', 'door', 'roof'].includes(piece.kind))) {
+        && visiblePieces.some(piece => ['floor', 'wall', 'halfWall', 'porchRailing', 'door', 'roof'].includes(piece.kind))) {
       this.woodTextures = {
         color: constructionTexture('color', '#ffffff', true),
         normal: constructionTexture('normal', '#8080ff'),
@@ -258,6 +274,13 @@ export class ConstructionRenderer {
         material.normalScale.set(0.55, 0.55);
         material.needsUpdate = true;
       }
+    }
+    if (!this.stoneTextures && typeof document !== 'undefined'
+        && visiblePieces.some(piece => piece.kind === 'stoneFloor' || piece.kind === 'stoneWall')) {
+      this.stoneTextures = {
+        color: constructionTexture('color', '#ffffff', true, 'station-concrete'),
+        normal: constructionTexture('normal', '#8080ff', false, 'station-concrete'),
+      };
     }
     for (const mesh of this.meshes) { this.group.remove(mesh); mesh.dispose(); }
     this.roofGeometries.forEach(geometry => geometry.dispose());
@@ -275,13 +298,13 @@ export class ConstructionRenderer {
     for (const id of this.angles.keys()) if (!activeDoors.has(id)) this.angles.delete(id);
     const activeRoofs = new Set(pieces.filter(piece => piece.kind === 'roof').map(piece => piece.id));
     for (const id of this.roofOpacity.keys()) if (!activeRoofs.has(id)) this.roofOpacity.delete(id);
-    const activeOccluders = new Set(pieces.filter(piece => ['floor', 'wall', 'doorframe', 'door', 'windowframe', 'window'].includes(piece.kind)).map(piece => piece.id));
+    const activeOccluders = new Set(pieces.filter(piece => isFloorPiece(piece.kind) || isEdgePiece(piece.kind)).map(piece => piece.id));
     for (const id of this.occlusionOpacity.keys()) if (!activeOccluders.has(id)) this.occlusionOpacity.delete(id);
     for (const kind of Object.keys(parts) as PieceKind[]) {
       const selected = visiblePieces.filter(piece => piece.kind === kind && (kind !== 'roof' || !piece.roofShape));
       if (!selected.length) continue;
       for (const part of parts[kind]) {
-        const occluder = kind === 'floor' || kind === 'wall' || kind === 'doorframe' || kind === 'door' || kind === 'windowframe' || kind === 'window';
+        const occluder = isFloorPiece(kind) || isEdgePiece(kind);
         const paintedGroups = new Map<string, { color: string; x: number; z: number; pieces: StructuralPiece[] }>();
         for (const piece of selected) {
           const paint = paints.find(item => item.pieceId === piece.id);
@@ -294,14 +317,16 @@ export class ConstructionRenderer {
           paintedGroups.set(key, group);
         }
         for (const group of paintedGroups.values()) {
-        const textured = kind === 'floor' || kind === 'wall' || kind === 'door';
-        const framed = kind === 'wall';
-        const materialKey = `${group.color}:${part.opacity ?? 1}:${occluder}:${kind === 'floor'}:${textured}:${framed}`;
+        const stone = kind === 'stoneFloor' || kind === 'stoneWall';
+        const textured = isFloorPiece(kind) || ['wall', 'stoneWall', 'halfWall', 'porchRailing', 'door'].includes(kind);
+        const framed = kind === 'wall' || kind === 'halfWall';
+        const texture = stone ? this.stoneTextures : this.woodTextures;
+        const materialKey = `${group.color}:${part.opacity ?? 1}:${occluder}:${isFloorPiece(kind)}:${textured}:${framed}:${stone}`;
         let material = this.materials.get(materialKey);
         if (!material) {
-          const floor = kind === 'floor';
+          const floor = isFloorPiece(kind);
           material = new THREE.MeshStandardMaterial({ color: group.color, roughness: part.opacity ? 0.2 : 0.88,
-            map: textured ? this.woodTextures?.color ?? null : null, normalMap: textured ? this.woodTextures?.normal ?? null : null,
+            map: textured ? texture?.color ?? null : null, normalMap: textured ? texture?.normal ?? null : null,
             normalScale: new THREE.Vector2(0.55, 0.55), vertexColors: framed,
             transparent: (occluder && !floor) || part.opacity !== undefined, opacity: part.opacity ?? 1,
             depthWrite: floor || (!occluder && part.opacity === undefined) });
@@ -341,12 +366,12 @@ export class ConstructionRenderer {
         this.rayPieces.set(mesh, group.pieces);
         if (kind === 'roof') this.addRoofBatch(mesh, group.pieces);
         if (occluder) this.occlusionBatches.push({ mesh, pieces: group.pieces });
-        if (kind === 'floor') {
-          const fadeKey = `${group.color}:floor-faded`;
+        if (isFloorPiece(kind)) {
+          const fadeKey = `${group.color}:floor-faded:${stone}`;
           let fadedMaterial = this.materials.get(fadeKey);
           if (!fadedMaterial) {
             fadedMaterial = new THREE.MeshStandardMaterial({ color: group.color, roughness: 0.88,
-              map: this.woodTextures?.color ?? null, normalMap: this.woodTextures?.normal ?? null, normalScale: new THREE.Vector2(0.55, 0.55),
+              map: texture?.color ?? null, normalMap: texture?.normal ?? null, normalScale: new THREE.Vector2(0.55, 0.55),
               transparent: true, depthWrite: false });
             this.addOpacityShader(fadedMaterial, 'faded');
             this.materials.set(fadeKey, fadedMaterial);

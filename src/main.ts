@@ -23,6 +23,9 @@ import { attachAuthoredAnimal, updateAuthoredAnimal } from './authored-animal';
 import { disposeCharacter } from './characters';
 import { attachAuthoredCharacter, setAuthoredBackpackVisible, updateAuthoredCharacter, visibleCharacterTool } from './authored-character';
 import { chooseEnemyKind, enemyIntent, enemyProfiles, stepEnemyProjectile, type EnemyKind } from './enemies';
+import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, type AlienAmbush } from './alien';
+import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
+import { ShelterIndex } from './shelter';
 import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange, newEnemyAwareness, type EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
@@ -38,7 +41,7 @@ import { climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForC
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, FLOOR_HEIGHT, floorSurface, isEdgePiece, pieceBlocks, pieceCosts, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
+import { addPiece, edgeHeight, FLOOR_HEIGHT, floorSurface, isEdgePiece, isFloorPiece, isRoomWall, pieceBlocks, pieceCosts, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
 import { reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages, type StageTarget } from './construction-animation';
@@ -695,8 +698,11 @@ if (import.meta.env.DEV) {
       },
       projectiles: thrownStones.map(({ mesh, motion }) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, velocityY: motion.velocity.y })),
       enemyProjectiles: enemyProjectiles.map(({ mesh, remaining }) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, remaining })),
-      enemies: enemies.map(enemy => ({ id: enemy.id, x: enemy.position.x, y: enemy.position.y, z: enemy.position.z,
-        health: enemy.userData.health as number, awareness: { ...(enemy.userData.awareness as EnemyAwareness) } })),
+      enemies: enemies.map(enemy => ({ id: enemy.id, kind: enemy.userData.enemyKind as EnemyKind,
+        x: enemy.position.x, y: enemy.position.y, z: enemy.position.z,
+        health: enemy.userData.health as number, awareness: { ...(enemy.userData.awareness as EnemyAwareness) },
+        ambush: enemy.userData.ambush as AlienAmbush | null,
+        authoredAnimation: enemy.getObjectByName('authored-alien')?.userData.animation ?? null })),
       wildlife: wildlife.map(animal => ({ id: animal.id, species: animal.species, x: animal.x, z: animal.z, health: animal.health,
         heading: animal.heading, visualHeading: animalModels.get(animal.id)?.rotation.y ?? null,
         behavior: animal.behavior, authored: Boolean(animalModels.get(animal.id)?.getObjectByName('authored-animal')),
@@ -1896,7 +1902,11 @@ function refreshNpcPanel() {
 
 const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Resources>; icon: string }> = [
   { kind: 'floor', name: 'Wood floor', cost: pieceCosts.floor, icon: '▦' },
+  { kind: 'stoneFloor', name: 'Stone floor', cost: pieceCosts.stoneFloor, icon: '▦' },
   { kind: 'wall', name: 'Wood wall', cost: pieceCosts.wall, icon: '▤' },
+  { kind: 'stoneWall', name: 'Stone wall', cost: pieceCosts.stoneWall, icon: '▤' },
+  { kind: 'halfWall', name: 'Wood half wall', cost: pieceCosts.halfWall, icon: '▤' },
+  { kind: 'porchRailing', name: 'Porch railing', cost: pieceCosts.porchRailing, icon: '⊓' },
   { kind: 'doorframe', name: 'Door frame', cost: pieceCosts.doorframe, icon: '⊓' },
   { kind: 'door', name: 'Wood door', cost: pieceCosts.door, icon: '▯' },
   { kind: 'windowframe', name: 'Window frame', cost: pieceCosts.windowframe, icon: '⊞' },
@@ -2669,11 +2679,11 @@ function showRemovalOutline(target: RemovalTarget) {
   } else {
     const piece = target.piece;
     const roofHeight = piece.roofShape ? Math.max(...piece.roofShape.heights) : 0;
-    const horizontal = piece.kind === 'floor' || piece.kind === 'roof';
+    const horizontal = isFloorPiece(piece.kind) || piece.kind === 'roof';
     const width = piece.kind === 'door' ? 1.55 : piece.kind === 'window' ? 1.35 : 2.02;
-    const height = piece.kind === 'floor' ? 0.23 : piece.kind === 'roof' ? 0.22 + roofHeight
-      : piece.kind === 'stairs' ? FLOOR_HEIGHT : piece.kind === 'window' ? 1.12 : 2.35;
-    const centerY = piece.kind === 'floor' ? piece.y + 0.1 : piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT + roofHeight / 2
+    const height = isFloorPiece(piece.kind) ? 0.23 : piece.kind === 'roof' ? 0.22 + roofHeight
+      : piece.kind === 'stairs' ? FLOOR_HEIGHT : piece.kind === 'window' ? 1.12 : edgeHeight(piece.kind) + 0.05;
+    const centerY = isFloorPiece(piece.kind) ? piece.y + 0.1 : piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT + roofHeight / 2
       : piece.kind === 'window' ? piece.y + 1.43 : piece.y + height / 2;
     removalOutline.position.set(piece.x, centerY, piece.z);
     removalOutline.rotation.y = piece.rotation * Math.PI / 2;
@@ -2819,7 +2829,7 @@ function paintTarget(target: RemovalTarget) {
     const piece = target.piece;
     let paint = surfacePaint.find(item => item.pieceId === piece.id);
     if (!paint) {
-      paint = { pieceId: piece.id, surface: piece.kind === 'floor' || piece.kind === 'roof' ? 'floor' : 'front',
+      paint = { pieceId: piece.id, surface: isFloorPiece(piece.kind) || piece.kind === 'roof' ? 'floor' : 'front',
         color: paintColors[paintPreset].color, strokes: [] };
       surfacePaint.push(paint);
     }
@@ -2977,7 +2987,7 @@ function dismantlePiece(piece: StructuralPiece) {
     paintHistory[index].paints = paintHistory[index].paints.filter(paint => !removedIds.has(paint.pieceId));
   }
   refreshConstruction();
-  if (plan.removed.some(removed => removed.kind === 'floor')) world.setFloorCover(structures);
+  if (plan.removed.some(removed => isFloorPiece(removed.kind))) world.setFloorCover(structures);
   updateResources(false);
   updateObjective();
   updatePlacement();
@@ -3235,9 +3245,9 @@ function placeBuilding() {
     constructionStages.startPiece(placed, 'build');
     structureCollisionDirty = true;
     if (piece.kind === 'window') ingots.glass--;
-    const roofMessage = piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe' ? reconcileRoofs(piece) : null;
+    const roofMessage = isRoomWall(piece.kind) ? reconcileRoofs(piece) : null;
     refreshConstruction();
-    if (piece.kind === 'floor') world.setFloorCover(structures);
+    if (isFloorPiece(piece.kind)) world.setFloorCover(structures);
     animationAction = 'build';
     animationActionTime = 0.6;
     effects.burst(buildTarget.clone().add(new THREE.Vector3(0, 0.3, 0)), 'build');
@@ -3738,7 +3748,7 @@ document.querySelector('#stoneDrop')!.addEventListener('click', dropHeldStone);
 
 function updateObjective() {
   const objective = onboardingObjective(onboarding, resources.wood,
-    structures.some(piece => piece.kind === 'floor'), npcState.recruited);
+    structures.some(piece => isFloorPiece(piece.kind)), npcState.recruited);
   if (onboarding.mode === 'guide' && objective === null) onboarding.mode = 'complete';
   document.querySelector('#objective')!.classList.toggle('hidden', objective === null);
   if (objective !== null) document.querySelector('#objectiveText')!.textContent = objective;
@@ -4531,9 +4541,19 @@ function spawnEnemyProjectile(enemy: THREE.Group, damage: number) {
   scene.add(mesh);
 }
 
+function alienNaturalSiteClear(point: { x: number; z: number }) {
+  const result = world.collisionObstacles({ from: point, to: point, radius: 0.35, limit: 64 });
+  if (!result.complete) {
+    reportCollisionUnavailable(result.reason);
+    return false;
+  }
+  return result.obstacles.length === 0;
+}
+
 function spawnEnemy(kind: EnemyKind, x: number, z: number) {
   const enemy = createEnemy(kind);
   if (kind === 'raider') useAuthoredCharacter(enemy, { ...defaultAppearance('sage'), hair: 'shaved', clothing: 'fur', hat: 'hood' });
+  if (kind === 'alien') attachAuthoredAlien(enemy);
   enemy.position.set(x, world.heightAt(x, z), z);
   enemy.userData.health = enemyProfiles[kind].health;
   enemy.userData.attackTimer = 0;
@@ -4541,6 +4561,28 @@ function spawnEnemy(kind: EnemyKind, x: number, z: number) {
   enemy.userData.hurtAnimation = 0;
   enemy.userData.awareness = newEnemyAwareness();
   enemy.userData.senseTimer = 0;
+  enemy.userData.ambush = null;
+  if (kind === 'alien') {
+    const shelter = new ShelterIndex();
+    shelter.refresh(structures);
+    const point = playerDetectionPoint();
+    const origin = { x, y: enemy.position.y + 0.75, z };
+    const cover = selectAlienCover(origin, player.position, candidate => {
+      const y = world.heightAt(candidate.x, candidate.z);
+      if (y <= 0.2 || Math.abs(y - enemy.position.y) > 1 || shelter.roomAt(candidate.x, y, candidate.z)
+        || shelter.coverAt(candidate.x, y + 0.5, candidate.z)) return false;
+      if (buildingRecords.some(building => planetDistanceMeters(candidate, building) < 3)) return false;
+      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, candidate.x, candidate.z);
+      if (station && planetDistanceMeters(candidate, station) < 8) return false;
+      if (!alienNaturalSiteClear(candidate)) return false;
+      if (resolvePlanetActorMove(candidate.x, candidate.z, candidate.x, candidate.z, y, structures, buildingRecords).blocked) return false;
+      return !enemySightBlocked(origin, { ...candidate, y: y + 0.75 }, structures, buildingRecords, (px, pz) => world.heightAt(px, pz));
+    }, candidate => enemySightBlocked({ ...candidate, y: world.heightAt(candidate.x, candidate.z) + 0.75 },
+      point, structures, buildingRecords, (px, pz) => world.heightAt(px, pz)));
+    if (cover) enemy.userData.ambush = {
+      phase: 'seeking', cover, watch: { x: player.position.x, z: player.position.z }, remaining: 8,
+    } satisfies AlienAmbush;
+  }
   enemy.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position));
   enemies.push(enemy);
   scene.add(enemy);
@@ -4962,7 +5004,7 @@ function updateGame(dt: number) {
     const stationCenter = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, nextX, nextZ);
     const collides = buildingRecords.some(b => Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2 : b.kind === 'storage' ? 1.6 : 1))
       || structures.some(piece => pieceBlocks(piece, nextX, target.position.y, nextZ))
-      || (swimming && structures.some(piece => (piece.kind === 'floor' || piece.kind === 'stairs')
+      || (swimming && structures.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'stairs')
         && Math.abs(nextX - piece.x) < 1.3 && Math.abs(nextZ - piece.z) < 1.3
         && target.position.y + 0.3 > piece.y && target.position.y - 0.3 < piece.y + 0.18))
       || Boolean(stationCenter && serviceStationWall(nextX, nextZ, stationCenter));
@@ -5009,7 +5051,7 @@ function updateGame(dt: number) {
     if (swimming) {
       pronePending = false;
       prone = false;
-      const barriers = structures.filter(piece => (piece.kind === 'floor' || piece.kind === 'roof')
+      const barriers = structures.filter(piece => (isFloorPiece(piece.kind) || piece.kind === 'roof')
         && Math.abs(piece.x - player.position.x) < 1.3 && Math.abs(piece.z - player.position.z) < 1.3)
         .map(piece => {
           const height = piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y;
@@ -5130,13 +5172,31 @@ function updateGame(dt: number) {
     }
   });
 
+  for (let index = enemies.length - 1; index >= 0; index--) {
+    const enemy = enemies[index];
+    if (enemy.userData.enemyKind !== 'alien' || planetDistanceMeters(enemy.position, player.position) <= 80) continue;
+    scene.remove(enemy);
+    disposeCharacter(enemy);
+    enemies.splice(index, 1);
+  }
   if (isNight(gameMinutes) && enemies.length < 2 && spawnCooldown === 0) {
-    const angle = seededNoise(day, elapsed * 0.001, seed) * Math.PI * 2;
-    const spawn = movePlanetPosition(player.position, THREE.MathUtils.radToDeg(angle), 12, playerGeographic);
+    const roll = seededNoise(day, elapsed * 0.001, seed);
+    const isAlien = !enemies.some(enemy => enemy.userData.enemyKind === 'alien');
+    const angle = isAlien ? THREE.MathUtils.radToDeg(player.rotation.y) + 180 + (roll - 0.5) * 100
+      : roll * 360;
+    const spawn = movePlanetPosition(player.position, angle, isAlien ? 16 : 12, playerGeographic);
     const x = spawn.x;
     const z = spawn.z;
-    if (world.heightAt(x, z) > 0.2 && buildingRecords.every(b => planetDistanceMeters(spawn, b) > 4)) {
-      const kind = chooseEnemyKind(day, seededNoise(x, z, seed + day));
+    const spawnY = world.heightAt(x, z);
+    const shelter = new ShelterIndex();
+    if (isAlien) shelter.refresh(structures);
+    const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, x, z);
+    if (spawnY > 0.2 && buildingRecords.every(b => planetDistanceMeters(spawn, b) > 4)
+      && (!isAlien || (!shelter.roomAt(x, spawnY, z) && !shelter.coverAt(x, spawnY + 0.5, z)
+        && !resolvePlanetActorMove(x, z, x, z, spawnY, structures, buildingRecords).blocked
+        && alienNaturalSiteClear(spawn)
+        && !(station && planetDistanceMeters(spawn, station) < 8)))) {
+      const kind = isAlien ? 'alien' : chooseEnemyKind(day, seededNoise(x, z, seed + day));
       spawnEnemy(kind, x, z);
     }
     spawnCooldown = 20;
@@ -5147,7 +5207,7 @@ function updateGame(dt: number) {
   const working = animationActionTime > 0 && ['chop', 'mine', 'saw', 'build', 'attack'].includes(animationAction);
   const playerNoiseRange = hearingRange(actualMovement, playerRunning, working);
   const hasEnemySight = (enemy: THREE.Group) => {
-    const from = { x: enemy.position.x, y: enemy.position.y + 1.45, z: enemy.position.z };
+    const from = { x: enemy.position.x, y: enemy.position.y + (enemy.userData.enemyKind === 'alien' ? 0.75 : 1.45), z: enemy.position.z };
     const to = playerDetectionPoint();
     const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, enemy.position.x, enemy.position.z);
     const stationY = station ? world.heightAt(station.x, station.z) : 0;
@@ -5158,9 +5218,15 @@ function updateGame(dt: number) {
     const kind = enemy.userData.enemyKind as EnemyKind;
     const profile = enemyProfiles[kind];
     enemy.userData.attackTimer = Math.max(0, (enemy.userData.attackTimer as number) - dt);
-    enemy.userData.attackAnimation = Math.max(0, (enemy.userData.attackAnimation as number) - dt);
+    const previousAttackAnimation = enemy.userData.attackAnimation as number;
+    enemy.userData.attackAnimation = Math.max(0, previousAttackAnimation - dt);
     enemy.userData.hurtAnimation = Math.max(0, (enemy.userData.hurtAnimation as number) - dt);
     const enemyDistance = worldDistance(enemy.position, player.position);
+    if (kind === 'alien' && previousAttackAnimation > ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY
+      && enemy.userData.attackAnimation <= ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY
+      && enemyDistance <= profile.reach && hasEnemySight(enemy)) {
+      damagePlayer(profile.damage, `${kind} hit you!`);
+    }
     const awareness = enemy.userData.awareness as EnemyAwareness;
     let observation: { seen: boolean; heard: boolean; position: { x: number; z: number } } | null = null;
     enemy.userData.senseTimer = (enemy.userData.senseTimer as number) - dt;
@@ -5169,46 +5235,75 @@ function updateGame(dt: number) {
       const bearing = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position));
       const seen = canDetectPlayer(enemyDistance, bearing - enemy.rotation.y, lighting.daylight, playerLit, prone)
         && hasEnemySight(enemy);
-      observation = { seen, heard: enemyDistance <= playerNoiseRange, position: player.position };
+      const ambush = enemy.userData.ambush as AlienAmbush | null;
+      observation = { seen: seen && (!ambush || enemyDistance < 5), heard: enemyDistance <= playerNoiseRange, position: player.position };
+    }
+    let ambush = enemy.userData.ambush as AlienAmbush | null;
+    if (ambush && !advanceAlienAmbush(ambush, dt, planetDistanceMeters(enemy.position, ambush.cover),
+      Boolean(observation?.seen || observation?.heard))) {
+      enemy.userData.ambush = ambush = null;
     }
     const distanceToTarget = awareness.target ? planetDistanceMeters(enemy.position, awareness.target) : Infinity;
     advanceEnemyAwareness(awareness, dt, observation, distanceToTarget);
     const visible = awareness.mode === 'chasing';
-    const destination = awareness.mode === 'searching' && awareness.target
+    const destination = ambush ? ambush.cover : awareness.mode === 'searching' && awareness.target
       ? movePlanetPosition(awareness.target, Math.floor((8 - awareness.remaining) / 2) * 90, 2)
       : awareness.target;
     const bearing = destination ? planetBearingDegrees(enemy.position, destination) : 0;
     const distance = destination ? planetDistanceMeters(enemy.position, destination) : Infinity;
-    const intent = visible ? (distance >= 18 ? { movement: 1, attack: false } : enemyIntent(kind, distance, enemy.userData.attackTimer === 0))
+    const intent = ambush ? { movement: ambush.phase === 'seeking' && distance > 0.55 ? 1 : 0, attack: false }
+      : visible ? (distance >= 18 ? { movement: 1, attack: false } : enemyIntent(kind, distance, enemy.userData.attackTimer === 0))
       : { movement: awareness.mode === 'investigating' || awareness.mode === 'searching' ? (distance > 0.75 ? 1 : 0) : 0, attack: false };
     let walking = 0;
     if (destination) {
       const travelBearing = bearing + (intent.movement < 0 ? 180 : 0);
       const next = runtimeFrame.move(enemy.position, planetPositionToGeographic(enemy.position.x, enemy.position.z, enemy.position.y),
         travelBearing, dt * profile.speed * Math.abs(intent.movement));
-      const resolved = resolvePlanetActorMove(enemy.position.x, enemy.position.z, next.x, next.z,
-        enemy.position.y, structures, buildingRecords, 0.35);
       const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, next.x, next.z);
-      if (!resolved.blocked && world.heightAt(next.x, next.z) > -0.5
-        && !(station && serviceStationWall(next.x, next.z, station, 0.35))) {
-        enemy.position.x = resolved.x;
-        enemy.position.z = resolved.z;
-        walking = Math.abs(intent.movement);
+      const nextGround = world.heightAt(next.x, next.z);
+      if (kind === 'alien' && intent.movement !== 0) {
+        const body = { id: `enemy:${enemy.id}`, pose: { position: { x: enemy.position.x, z: enemy.position.z },
+          bottomY: enemy.position.y }, radius: 0.35, height: 1.0 };
+        const result = wildlifeCollision.moveBody({ body, to: { position: next, bottomY: nextGround }, dt, detour: true,
+          canOccupy: point => {
+            const ground = world.heightAt(point.x, point.z);
+            const stationAtPoint = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
+            return ground > -0.5 && Math.abs(ground - enemy.position.y) < 0.2
+              && !(stationAtPoint && serviceStationWall(point.x, point.z, stationAtPoint, 0.35));
+          } });
+        if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
+        if (result.travelledM > 0.001) {
+          enemy.position.x = result.pose.position.x;
+          enemy.position.z = result.pose.position.z;
+          walking = Math.abs(intent.movement);
+        }
+      } else if (kind !== 'alien') {
+        const resolved = resolvePlanetActorMove(enemy.position.x, enemy.position.z, next.x, next.z,
+          enemy.position.y, structures, buildingRecords, 0.35);
+        if (!resolved.blocked && nextGround > -0.5 && !(station && serviceStationWall(next.x, next.z, station, 0.35))) {
+          enemy.position.x = resolved.x;
+          enemy.position.z = resolved.z;
+          walking = Math.abs(intent.movement);
+        }
       }
       enemy.position.y = world.heightAt(enemy.position.x, enemy.position.z);
-      enemy.rotation.y = dampAngle(enemy.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
+      const facing = ambush?.phase === 'waiting' ? planetBearingDegrees(enemy.position, ambush.watch) : bearing;
+      enemy.rotation.y = dampAngle(enemy.rotation.y, THREE.MathUtils.degToRad(facing), 8, dt);
       if (intent.attack && enemyDistance <= profile.reach && canDetectPlayer(enemyDistance,
         THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position)) - enemy.rotation.y,
         lighting.daylight, playerLit, prone) && hasEnemySight(enemy)) {
         enemy.userData.attackTimer = profile.cooldown;
-        enemy.userData.attackAnimation = 0.6;
+        enemy.userData.attackAnimation = ALIEN_ATTACK_DURATION;
         if (profile.ranged) spawnEnemyProjectile(enemy, profile.damage);
-        else damagePlayer(profile.damage, `${kind} hit you!`);
+        else if (kind !== 'alien') damagePlayer(profile.damage, `${kind} hit you!`);
       }
     }
     const hurt = enemy.userData.hurtAnimation as number;
     const attack = enemy.userData.attackAnimation as number;
-    animateCharacter(enemy, dt, walking, kind === 'nightcreature', hurt > 0 ? 'hurt' : attack > 0 ? 'attack' : undefined, false, hurt || attack);
+    if (kind === 'alien') {
+      if (!updateAuthoredAlien(enemy, dt, walking > 0, attack > 0)) animateSmallAlien(enemy, elapsed * 0.001, walking, attack > 0);
+    }
+    else animateCharacter(enemy, dt, walking, kind === 'nightcreature', hurt > 0 ? 'hurt' : attack > 0 ? 'attack' : undefined, false, hurt || attack);
   });
   updateThrownStones(dt);
   updateEnemyProjectiles(dt);
@@ -5645,7 +5740,7 @@ function updateAutonomousNpc(dt: number) {
         const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
         return ground > 0.1 && Math.abs(ground - actor.position.y) < 0.5
           && planetDistanceMeters(point, vehicle.position) > 2
-          && !structures.some(piece => (piece.kind === 'floor' || piece.kind === 'stairs')
+          && !structures.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'stairs')
             && Math.abs(piece.x - point.x) < 1.35 && Math.abs(piece.z - point.z) < 1.35
             && piece.y < ground + 1.8 && piece.y + FLOOR_HEIGHT > ground)
           && !(station && serviceStationWall(point.x, point.z, station, 0.35));

@@ -1,4 +1,4 @@
-import { enclosedCells, pieceRemovalProblem, removePiece, type StructuralPiece } from './construction';
+import { enclosedCells, isRoomWall, pieceRemovalProblem, removePiece, type StructuralPiece } from './construction';
 import { buildingCosts, type BuildingKind, type Cost, type Inventory } from './gameplay';
 import { roadCosts, type RoadSegment } from './roads';
 import { stockTotal, type ResourceStock } from './storage';
@@ -42,7 +42,7 @@ export function planPieceRemoval(
   if (!removePiece(id, remaining, refund)) return { ok: false, reason: 'Cannot remove this piece' };
   // A window additionally consumed one whole glass pane. Preserve that pane.
   if (piece.kind === 'window') refund.glass = 1;
-  if (piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe') {
+  if (isRoomWall(piece.kind)) {
     const automatic = pieces.filter(other => other.kind === 'roof' && other.automatic
       && Math.abs(other.y - piece.y) < 0.05);
     if (automatic.length) {

@@ -302,6 +302,64 @@ async function interact(page: Page, layout: Layout) {
 }
 
 for (const layout of layouts) {
+  test(`new structural materials build, reload and demolish in ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(180000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    const stoneTextures = new Set<string>();
+    page.on('response', response => {
+      if (response.ok() && response.url().includes('station-concrete-')) stoneTextures.add(response.url().split('/').pop()!);
+    });
+    try {
+      await startFixture(page, layout);
+      for (const item of [
+        { kind: 'stoneFloor', name: 'Stone floor', resource: 'stone' as const, cost: 4, refund: 2, height: 0.1 },
+        { kind: 'stoneWall', name: 'Stone wall', resource: 'stone' as const, cost: 4, refund: 2, height: 1 },
+        { kind: 'halfWall', name: 'Wood half wall', resource: 'wood' as const, cost: 2, refund: 1, height: 0.55 },
+        { kind: 'porchRailing', name: 'Porch railing', resource: 'wood' as const, cost: 2, refund: 1, height: 0.8 },
+      ]) {
+        const before = await readSave(page);
+        await press(page, layout, '[data-tool="build"]');
+        await press(page, layout, `[data-building="${item.kind}"]`);
+        const location = await findPlacement(page, 2.5, 5.5, layout.touch);
+        expect(location).not.toBeNull();
+        await aimAndPlace(page, layout, location!);
+        await expect.poll(async () => (await readSave(page)).structures?.some(piece => piece.kind === item.kind)).toBe(true);
+        const built = await saveWhilePaused(page, layout);
+        const piece = built.structures!.find(piece => piece.kind === item.kind)!;
+        expect(built.resources[item.resource]).toBe(before.resources[item.resource] - item.cost);
+        if (item.kind === 'stoneFloor') {
+          await expect.poll(() => stoneTextures.has('station-concrete-color.jpg') && stoneTextures.has('station-concrete-normal.jpg')).toBe(true);
+        }
+        await reloadGame(page, layout);
+        expect((await readSave(page)).structures).toContainEqual(piece);
+        await page.screenshot({ path: testInfo.outputPath(`${item.kind}.png`) });
+        await press(page, layout, '#toolHubButton');
+        await press(page, layout, '[data-hub="paint"]');
+        await press(page, layout, '[data-paint="blue"]');
+        const paintPoint = await aimPaint(page, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z });
+        expect(paintPoint).not.toBeNull();
+        await tapAt(page, layout, paintPoint!);
+        await expect.poll(async () => (await readSave(page)).paint?.find(value => value.pieceId === piece.id)?.wholeColor).toBe('#557d91');
+        await press(page, layout, '#paintExit');
+        await enterRemoveFromHub(page, layout);
+        let point = await aimRemoval(page, item.name, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z });
+        for (const dx of [100, -200, 200, -100]) {
+          if (point) break;
+          await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
+          await page.waitForTimeout(500);
+          point = await aimRemoval(page, item.name, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z });
+        }
+        expect(point).not.toBeNull();
+        await tapAt(page, layout, point!);
+        await expect.poll(async () => (await readSave(page)).structures?.some(value => value.id === piece.id)).toBe(false);
+        expect((await readSave(page)).resources[item.resource]).toBe(before.resources[item.resource] - item.cost + item.refund);
+        await press(page, layout, '#removeExit');
+      }
+    } finally { await context.close(); }
+  });
+
   test(`whole-object paint, undo and legacy data in ${layout.name}`, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },

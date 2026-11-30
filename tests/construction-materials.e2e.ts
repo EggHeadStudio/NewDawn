@@ -60,6 +60,11 @@ test('loads locally bundled house materials after an offline production reload',
   await expect.poll(async () => (await readSave(page)).structures.length).toBe(1);
   const saved = await readSave(page);
   expect(saved.resources.wood).toBe(8);
+  const stoneFloor = { ...saved.structures[0] };
+  stoneFloor.kind = 'stoneFloor';
+  stoneFloor.x += 2;
+  Object.assign(stoneFloor, { id: 'offline-stone-floor' });
+  saved.structures.push(stoneFloor);
 
   const portServer = createServer();
   await new Promise<void>(done => portServer.listen(0, '127.0.0.1', done));
@@ -94,16 +99,22 @@ test('loads locally bundled house materials after an offline production reload',
     await context.setOffline(true);
     await production.reload();
     const textures: Array<{ name: string; status: number; fromWorker: boolean }> = [];
+    const stoneTextures: Array<{ name: string; status: number; fromWorker: boolean }> = [];
     production.on('response', response => {
       const name = new URL(response.url()).pathname.split('/').pop() ?? '';
       if (/^weathered-wood-(color|normal)\.jpg$/.test(name)) {
         textures.push({ name, status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+      if (/^station-concrete-(color|normal)\.jpg$/.test(name)) {
+        stoneTextures.push({ name, status: response.status(), fromWorker: response.fromServiceWorker() });
       }
     });
     await production.locator('#continueGame').click();
     await expect(production.locator('#menu')).not.toHaveClass(/active/);
     await expect.poll(() => textures.length, { timeout: 30000 }).toBe(2);
     expect(textures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
+    await expect.poll(() => new Set(stoneTextures.map(texture => texture.name)).size, { timeout: 30000 }).toBe(2);
+    expect(stoneTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
     const dimensions = await production.evaluate(async () => {
       const images = await Promise.all(['color', 'normal'].map(async name => {
         const response = await fetch(`assets/environment/construction/weathered-wood-${name}.jpg`);
@@ -150,6 +161,19 @@ test('loads locally bundled house materials after an offline production reload',
     expect(stationAssetSizes.every(size => size > 1000)).toBe(true);
     expect(stationAssets).toHaveLength(3);
     expect(stationAssets.every(asset => asset.status === 200 && asset.fromWorker)).toBe(true);
+    const alienResponses: Array<{ status: number; fromWorker: boolean }> = [];
+    production.on('response', response => {
+      if (new URL(response.url()).pathname.endsWith('/prompt10-alien-refined-v3.glb')) {
+        alienResponses.push({ status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+    });
+    const alienSize = await production.evaluate(async () => {
+      const response = await fetch('assets/aliens/prompt10-alien-refined-v3.glb');
+      if (!response.ok) throw new Error(`Offline alien asset failed: ${response.status}`);
+      return (await response.arrayBuffer()).byteLength;
+    });
+    expect(alienSize).toBeGreaterThan(1000);
+    expect(alienResponses).toEqual([{ status: 200, fromWorker: true }]);
     const denimTextures: Array<{ status: number; fromWorker: boolean }> = [];
     production.on('response', response => {
       if (/\/denim-(color|normal)\.jpg$/.test(new URL(response.url()).pathname)) {

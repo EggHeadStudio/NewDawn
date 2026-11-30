@@ -134,6 +134,36 @@ describe('modular construction', () => {
     expect(floorSurface([floor], 3, 0, 2, 1.8)).toBe(1.8);
   });
 
+  it('charges and refunds the new pieces, blocks shared slots and respects their actual height', () => {
+    const stock: Inventory = { wood: 8, stone: 8, food: 0, water: 0 };
+    const floor = piece('stoneFloor', 0, 0);
+    const wall = piece('stoneWall', 0, 1);
+    const half = piece('halfWall', 2, 1);
+    const railing = piece('porchRailing', 4, 1);
+    const pieces: StructuralPiece[] = [];
+    for (const target of [floor, wall, half, railing]) expect(addPiece(target, pieces, stock)).toBe(true);
+    expect(stock).toMatchObject({ wood: 4, stone: 0 });
+    expect(addPiece(piece('floor', 0, 0), pieces, stock)).toBe(false);
+    expect(addPiece(piece('wall', 2, 1), pieces, stock)).toBe(false);
+    expect(floorSurface(pieces, 0, 0, 2, 1)).toBeCloseTo(2.18);
+    expect(pieceBlocks(wall, 0, 2, 1)).toBe(true);
+    expect(pieceBlocks(half, 2, 2, 1)).toBe(true);
+    expect(pieceBlocks(half, 2, 3.2, 1)).toBe(false);
+    expect(pieceBlocks(railing, 4, 2, 1)).toBe(true);
+    expect(pieceBlocks(railing, 4, 3.2, 1)).toBe(false);
+    for (const target of [floor, wall, half, railing]) expect(removePiece(target.id, pieces, stock)).toBe(true);
+    expect(stock).toMatchObject({ wood: 6, stone: 4 });
+    expect(pieces).toEqual([]);
+  });
+
+  it('uses stone walls for room enclosure but not half walls or railings', () => {
+    const walls = [piece('stoneWall', 0, -1), piece('stoneWall', 0, 1),
+      { ...piece('stoneWall', -1, 0), rotation: 1 as const },
+      { ...piece('stoneWall', 1, 0), rotation: 1 as const }];
+    expect(enclosedCells(walls, 2)).toEqual([{ x: 0, z: 0 }]);
+    expect(enclosedCells([{ ...walls[0], kind: 'halfWall' }, ...walls.slice(1)], 2)).toEqual([]);
+  });
+
   it('raises a walker along rotated stairs and reaches an upper floor', () => {
     const stairs = piece('stairs', 0, 0, 2);
     const upper = piece('floor', 0, 2, 4.4, 1);

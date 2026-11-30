@@ -1,4 +1,4 @@
-import { enclosedCells, FLOOR_HEIGHT, pieceCosts, removePiece, type RoofShape, type RoofStyle, type StructuralPiece } from './construction';
+import { enclosedCells, FLOOR_HEIGHT, isFloorPiece, isRoomWall, pieceCosts, removePiece, type RoofShape, type RoofStyle, type StructuralPiece } from './construction';
 import { spend, type Inventory } from './gameplay';
 
 export type RoofAxis = 'auto' | 'x' | 'z';
@@ -17,7 +17,7 @@ export type RoofResult = {
 
 export function roomGroups(cells: Array<{ x: number; z: number }>, pieces: readonly StructuralPiece[], y: number) {
   const edges = new Set(pieces.filter(piece =>
-    (piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe') && Math.abs(piece.y - y) < 0.05)
+    isRoomWall(piece.kind) && Math.abs(piece.y - y) < 0.05)
     .map(piece => `${piece.x},${piece.z},${piece.rotation}`));
   const remaining = new Set(cells.map(cell => `${cell.x},${cell.z}`));
   const groups: Array<Array<{ x: number; z: number }>> = [];
@@ -120,7 +120,7 @@ export function reconcileRoof(
     const missing = group.filter(cell => !excluded.has(`${cell.x},${cell.z}`) && !pieces.some(piece =>
       piece.x === cell.x && piece.z === cell.z
       && ((piece.kind === 'roof' && Math.abs(piece.y - request.y) < 0.05)
-        || (piece.kind === 'floor' && Math.abs(piece.y - request.y - FLOOR_HEIGHT) < 0.05))));
+        || (isFloorPiece(piece.kind) && Math.abs(piece.y - request.y - FLOOR_HEIGHT) < 0.05))));
     const cost = missing.length * (pieceCosts.roof.wood ?? 0);
     if (!missing.length) continue;
     if (!enabled || pieces.length + missing.length > 10000 || !spend(inventory, { wood: cost })) {

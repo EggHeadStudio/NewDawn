@@ -1,4 +1,4 @@
-import { enclosedCells, FLOOR_HEIGHT, type StructuralPiece } from './construction';
+import { enclosedCells, FLOOR_HEIGHT, isFloorPiece, isRoomWall, type StructuralPiece } from './construction';
 import { roomGroups } from './roof';
 
 type Room = { y: number; cells: Set<string> };
@@ -12,13 +12,13 @@ export class ShelterIndex {
     this.rooms.clear();
     const elevations = new Set<number>();
     for (const piece of pieces) {
-      if (piece.kind === 'roof' || piece.kind === 'floor') {
+      if (piece.kind === 'roof' || isFloorPiece(piece.kind)) {
         const key = `${piece.x},${piece.z}`;
         const entries = this.surfaces.get(key) ?? [];
         entries.push(piece);
         this.surfaces.set(key, entries);
       }
-      if (piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe') elevations.add(piece.y);
+      if (isRoomWall(piece.kind)) elevations.add(piece.y);
     }
     for (const y of elevations) {
       const cells = enclosedCells(pieces, y);

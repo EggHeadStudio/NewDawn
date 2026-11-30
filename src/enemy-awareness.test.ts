@@ -51,6 +51,15 @@ describe('enemy senses and search', () => {
       [{ kind: 'storage', ...middle, y: 0 }], flat)).toBe(true);
   });
 
+  it('blocks vision through the new stone wall and below a half wall, but not above it', () => {
+    const wall: StructuralPiece = { id: 'stone', kind: 'stoneWall', x: 0, z: 2, y: 0, level: 0, rotation: 0, open: false };
+    const flat = () => -1;
+    expect(enemySightBlocked({ x: 0, y: 1.4, z: 0 }, { x: 0, y: 1.4, z: 4 }, [wall], [], flat)).toBe(true);
+    const half: StructuralPiece = { ...wall, kind: 'halfWall' };
+    expect(enemySightBlocked({ x: 0, y: 0.6, z: 0 }, { x: 0, y: 0.6, z: 4 }, [half], [], flat)).toBe(true);
+    expect(enemySightBlocked({ x: 0, y: 1.6, z: 0 }, { x: 0, y: 1.6, z: 4 }, [half], [], flat)).toBe(false);
+  });
+
   it('blocks crossings of flat and pitched roofs without treating them as vertical walls', () => {
     const flat = () => -10;
     const roof = { id: 'roof', kind: 'roof', x: 0, z: 0, y: 0, level: 0, rotation: 0, open: false } as StructuralPiece;

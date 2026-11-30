@@ -4,7 +4,7 @@ import type { NpcState } from './npc';
 import { safeSpawn } from './world';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
-import { FLOOR_HEIGHT, isStructuralPiece, type RoofStyle, type StructuralPiece } from './construction';
+import { FLOOR_HEIGHT, isEdgePiece, isFloorPiece, isStructuralPiece, type RoofStyle, type StructuralPiece } from './construction';
 import { isMineralInventory, type MineralInventory } from './economy';
 import { isIngots, isSmeltingJob, type SavedIngots, type SmeltingJob } from './smelting';
 import type { RoofAxis, RoofRequest } from './roof';
@@ -152,7 +152,8 @@ export function isSaveData(value: unknown): value is SaveData {
       if (ids.has(piece.id)) return false;
       ids.add(piece.id);
       const location = `${piece.x},${piece.z},${piece.y.toFixed(4)},${piece.rotation}`;
-      const category = piece.kind === 'wall' || piece.kind === 'doorframe' || piece.kind === 'windowframe' ? 'edge' : piece.kind;
+      const category = isEdgePiece(piece.kind) && piece.kind !== 'door' && piece.kind !== 'window' ? 'edge'
+        : isFloorPiece(piece.kind) ? 'floor' : piece.kind;
       const slot = `${piece.x},${piece.z},${piece.y.toFixed(4)},${category},${category === 'edge' || category === 'door' || category === 'window' ? piece.rotation : 0}`;
       if (slots.has(slot)) return false;
       slots.add(slot);
@@ -160,7 +161,7 @@ export function isSaveData(value: unknown): value is SaveData {
       if (piece.kind === 'windowframe') windowFrames.add(location);
       if (piece.kind === 'door') doors.push(location);
       if (piece.kind === 'window') windows.push(location);
-      if (piece.kind === 'floor' || piece.kind === 'roof') {
+      if (isFloorPiece(piece.kind) || piece.kind === 'roof') {
         const height = piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y;
         const surface = `${piece.x},${piece.z},${height.toFixed(4)}`;
         if (horizontalSurfaces.has(surface)) return false;

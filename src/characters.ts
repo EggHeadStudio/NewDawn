@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { defaultAppearance, type CharacterAppearance, type Outfit } from './appearance';
 import { createHighBun, disposeAuthoredCharacter } from './authored-character';
+import { disposeAuthoredAlien } from './authored-alien';
 
 type Surface = THREE.MeshStandardMaterial;
 type Ring = readonly [y: number, width: number, depth: number, offsetZ?: number];
@@ -323,6 +324,7 @@ export function createCharacter(input: Outfit | CharacterAppearance = 'ember', o
 
 export function disposeCharacter(model: THREE.Object3D) {
   disposeAuthoredCharacter(model);
+  disposeAuthoredAlien(model);
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   model.traverse(object => {
