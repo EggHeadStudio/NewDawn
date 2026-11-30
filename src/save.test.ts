@@ -17,6 +17,38 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('round-trips bounded lower and higher structure levels and pending roofs', () => {
+    const base = { ...oldSave(), version: 13, appearance: defaultAppearance(), playerName: 'Survivor',
+      npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 1, z: 5 }, treeHarvest: {}, depleted: [],
+      minerals: emptyMinerals(), mining: {}, ingots: { iron: 0, copper: 0, glass: 0 }, ironPickaxe: false,
+      planetPositions: { player: planetPositionToGeographic(0, 5), vehicle: planetPositionToGeographic(8, 4) } };
+    const floor = { id: 'floor', kind: 'floor', x: 0, z: 0, y: 1, level: -3, rotation: 0, open: false };
+    const roof = { y: 1, level: 8 };
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...base, structures: [floor], pendingRoofs: [roof] })))).toBe(true);
+    expect(isSaveData({ ...base, structures: [{ ...floor, level: -4 }] })).toBe(false);
+    expect(isSaveData({ ...base, structures: [{ ...floor, level: 9 }] })).toBe(false);
+    expect(isSaveData({ ...base, pendingRoofs: [{ ...roof, level: -4 }] })).toBe(false);
+    expect(isSaveData({ ...base, pendingRoofs: [{ ...roof, level: 9 }] })).toBe(false);
+  });
+
+  it('accepts all four hatch and ladder orientations while preserving legacy rotation zero', () => {
+    const base = { ...oldSave(), version: 7, appearance: defaultAppearance(), playerName: 'Survivor',
+      npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 1, z: 0 } };
+    for (const rotation of [0, 1, 2, 3]) {
+      const piece = { id: 'ladder', kind: 'woodLadder', x: 0, z: 0, y: 1, level: 0, rotation, open: false };
+      const hatch = { ...piece, id: 'hatch', kind: 'hatch', y: 3.4, level: 1, open: true };
+      expect(isSaveData(JSON.parse(JSON.stringify({ ...base, structures: [piece, hatch] })))).toBe(true);
+      expect(isSaveData({ ...base, structures: [piece, { ...piece, id: 'other', kind: 'metalLadder', rotation: (rotation + 1) % 4 }] })).toBe(false);
+    }
+  });
+  it('preserves paid healing credit and rejects invalid credit without breaking old saves', () => {
+    const save = oldSave();
+    expect(isSaveData(save)).toBe(true);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save, healingCredit: 12.5 })))).toBe(true);
+    expect(isSaveData({ ...save, healingCredit: -1 })).toBe(false);
+    expect(isSaveData({ ...save, healingCredit: 21 })).toBe(false);
+    expect(isSaveData({ ...save, healingCredit: NaN })).toBe(false);
+  });
   it('accepts absent legacy survivor state and rejects corrupt independent survivor cargo', () => {
     const save = oldSave();
     const npc = newAutonomousNpc(save.seed, 3, 5);
@@ -108,7 +140,9 @@ describe('saved worlds', () => {
     const wall = { ...floor, id: 'wall', kind: 'stoneWall', z: 1 };
     const half = { ...wall, id: 'half', kind: 'halfWall', x: 2 };
     const railing = { ...wall, id: 'railing', kind: 'porchRailing', x: 4 };
-    const save = { ...base, structures: [floor, wall, half, railing] };
+    const fences = ['woodFenceLow', 'woodFence', 'metalFenceLow', 'metalFence', 'stoneBarrierLow', 'stoneBarrier']
+      .map((kind, index) => ({ ...wall, id: kind, kind, x: 6 + index * 2 }));
+    const save = { ...base, structures: [floor, wall, half, railing, ...fences] };
     expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
     expect(isSaveData({ ...save, structures: [...save.structures, { ...floor, id: 'wood', kind: 'floor' }] })).toBe(false);
     expect(isSaveData({ ...save, structures: [...save.structures, { ...half, id: 'clash', kind: 'wall' }] })).toBe(false);
@@ -155,6 +189,9 @@ describe('saved worlds', () => {
     const withRoof = { ...save, structures: [frame, window, roof], roofStyle: 'gable', roofAxis: 'x',
       pendingRoofs: [{ y: 4.4, level: 1, style: 'single', axis: 'z' }] };
     expect(isSaveData(JSON.parse(JSON.stringify(withRoof)))).toBe(true);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...withRoof, structures: [frame, window, { ...roof, roofCover: 'clay' }] })))).toBe(true);
+    expect(isSaveData({ ...withRoof, structures: [frame, window, { ...roof, roofCover: 'plastic' }] })).toBe(false);
+    expect(isSaveData({ ...withRoof, structures: [{ ...frame, roofCover: 'clay' }] })).toBe(false);
     expect(isSaveData({ ...withRoof, roofStyle: 'hip' })).toBe(false);
     expect(isSaveData({ ...withRoof, pendingRoofs: [{ y: 4.4, level: 1, style: 'hip' }] })).toBe(false);
     expect(isSaveData({ ...withRoof, structures: [frame, window, { ...roof, automatic: false }] })).toBe(false);
@@ -172,6 +209,7 @@ describe('saved worlds', () => {
         strokes: [{ x: 0.5, y: 0.5, color: '#a94f43', size: 0.1 }] }],
       atlas: { explored: ['4/8/8'], markers: [], zoom: 4, centerLatitude: 0, centerLongitude: 0, level: 'world' } };
     expect(isSaveData(save)).toBe(true);
+    expect(isSaveData({ ...save, roads: [{ ...save.roads[0], kind: 'paving' }] })).toBe(true);
     expect(isSaveData({ ...save, atlas: { ...save.atlas, zoom: 99 } })).toBe(false);
     expect(isSaveData({ ...save, roads: [{ ...save.roads[0], kind: 'unknown' }] })).toBe(false);
     expect(isSaveData({ ...save, stones: 12, selectedWeapon: 'stones' })).toBe(true);

@@ -6,6 +6,21 @@ import { geographicToPlanetPosition, PlanetTangentFrame } from './planet';
 import { resolvePlanetActorMove } from './physics';
 
 describe('construction visibility', () => {
+  it.each([undefined, { style: 'gable' as const, axis: 0 as const, heights: [0, 0.9, 0] as [number, number, number] }])(
+    'renders clay roof waves above the original surface for flat and pitched roofs', roofShape => {
+      const roof: StructuralPiece = { id: 'roof', kind: 'roof', x: 0, z: 0, y: 0, level: 0, rotation: 0,
+        open: false, roofCover: 'clay', ...(roofShape ? { roofShape } : {}) };
+      const renderer = new ConstructionRenderer();
+      renderer.refresh([roof]);
+      renderer.group.updateMatrixWorld(true);
+      const mesh = renderer.group.children.find(child => child instanceof THREE.InstancedMesh
+        && child.userData.constructionKind === 'roof') as THREE.InstancedMesh;
+      const rayAt = (z: number) => new THREE.Raycaster(new THREE.Vector3(-0.4, 5, z), new THREE.Vector3(0, -1, 0), 0, 5)
+        .intersectObject(mesh)[0].point.y;
+      expect(rayAt(0)).toBeGreaterThan(rayAt(0.125) + 0.04);
+      expect(mesh.geometry.getAttribute('position').count).toBeLessThan(1000);
+    },
+  );
   it.each([false, true])('colors adjoining %s pitched roofs independently, including faded surfaces', pitched => {
     const shape = { style: 'gable' as const, axis: 0 as const, heights: [0, 0.9, 0] as [number, number, number] };
     const roofs: StructuralPiece[] = [0, 2].map((x, i) => ({

@@ -34,6 +34,16 @@ describe('cached shelter', () => {
     expect(index.status(0, 2.2, 0)).toBe('under cover');
   });
 
+  it('treats a closed hatch as cover and an open hatch as a hole', () => {
+    const pieces = house().slice(0, 4);
+    const hatch: StructuralPiece = { id: 'hatch', kind: 'hatch', x: 0, z: 0, y: 4.4, level: 1, rotation: 0, open: false };
+    const index = new ShelterIndex();
+    index.refresh([...pieces, hatch]);
+    expect(index.status(0, 2.2, 0)).toBe('sheltered');
+    hatch.open = true;
+    index.refresh([...pieces, hatch]);
+    expect(index.status(0, 2.2, 0)).toBe('open room');
+  });
   it('fades only the occupied room when the camera is above, and restores opacity', () => {
     const renderer = new ConstructionRenderer();
     renderer.refresh(house());

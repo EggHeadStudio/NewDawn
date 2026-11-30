@@ -33,6 +33,48 @@ export function consume(needs: Needs, inventory: Inventory, kind: 'food' | 'wate
   return true;
 }
 
+export const REST_HEALING_PER_MEAL = 20;
+const REST_DELAY = 5;
+const REST_HEALING_PER_SECOND = 0.5;
+
+export interface RestState {
+  stillSeconds: number;
+  healingCredit: number;
+}
+
+export function isHealingCredit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+    && value >= 0 && value <= REST_HEALING_PER_MEAL;
+}
+
+export function advanceRest(
+  state: RestState, needs: Needs, inventory: Inventory, health: number, seconds: number, eligible: boolean,
+): { health: number; status: 'none' | 'settling' | 'supplies' | 'nourishment' | 'healing'; consumed: boolean } {
+  if (!eligible || health >= 100 || health <= 0) {
+    state.stillSeconds = 0;
+    return { health, status: 'none', consumed: false };
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) return { health, status: 'settling', consumed: false };
+  const before = state.stillSeconds;
+  state.stillSeconds = Math.min(REST_DELAY, before + seconds);
+  if (state.stillSeconds < REST_DELAY) return { health, status: 'settling', consumed: false };
+  let consumed = false;
+  if (state.healingCredit <= 0) {
+    if (inventory.food < 1 || inventory.water < 1) return { health, status: 'supplies', consumed };
+    inventory.food -= 1;
+    inventory.water -= 1;
+    needs.hunger = Math.min(100, needs.hunger + 30);
+    needs.thirst = Math.min(100, needs.thirst + 30);
+    state.healingCredit = REST_HEALING_PER_MEAL;
+    consumed = true;
+  }
+  if (needs.hunger <= 0 || needs.thirst <= 0) return { health, status: 'nourishment', consumed };
+  const activeSeconds = Math.max(0, seconds - Math.max(0, REST_DELAY - before));
+  const healed = Math.min(100 - health, state.healingCredit, REST_HEALING_PER_SECOND * activeSeconds);
+  state.healingCredit = Math.max(0, state.healingCredit - healed);
+  return { health: health + healed, status: 'healing', consumed };
+}
+
 export function distillWater(inventory: Inventory, nearWater: boolean): boolean {
   if (!nearWater || inventory.wood < 1) return false;
   inventory.wood -= 1;

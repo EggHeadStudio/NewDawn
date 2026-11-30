@@ -46,6 +46,7 @@ export class ShelterIndex {
   coverAt(x: number, y: number, z: number) {
     const pieces = this.surfaces.get(this.key(x, z)) ?? [];
     return pieces.some(piece => {
+      if (piece.kind === 'hatch' && piece.open) return false;
       let height = piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y;
       if (piece.roofShape) {
         const { axis, heights } = piece.roofShape;

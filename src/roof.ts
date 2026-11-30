@@ -15,6 +15,16 @@ export type RoofResult = {
   flatFallback?: boolean;
 };
 
+export function coverRoofWithClay(piece: StructuralPiece | undefined, minerals: { clay: number; coal: number }) {
+  if (!piece || piece.kind !== 'roof') return 'no-roof' as const;
+  if (piece.roofCover === 'clay') return 'already-covered' as const;
+  if (minerals.clay < 2 || minerals.coal < 1) return 'insufficient' as const;
+  minerals.clay -= 2;
+  minerals.coal--;
+  piece.roofCover = 'clay';
+  return 'covered' as const;
+}
+
 export function roomGroups(cells: Array<{ x: number; z: number }>, pieces: readonly StructuralPiece[], y: number) {
   const edges = new Set(pieces.filter(piece =>
     isRoomWall(piece.kind) && Math.abs(piece.y - y) < 0.05)
@@ -100,6 +110,7 @@ export function reshapeRoof(pieces: StructuralPiece[], request: RoofRequest, x: 
 
 export function reconcileRoof(
   pieces: StructuralPiece[], inventory: Inventory, request: RoofRequest, enabled: boolean, newId: () => string,
+  minerals?: { clay: number },
 ): RoofResult {
   const cells = enclosedCells(pieces, request.y);
   if (!cells) return { status: 'too-large', required: 0, spent: 0, removed: 0 };
@@ -108,7 +119,8 @@ export function reconcileRoof(
   let removed = 0;
   for (const roof of [...pieces]) {
     if (roof.kind === 'roof' && roof.automatic && Math.abs(roof.y - request.y) < 0.05 && !enclosed.has(`${roof.x},${roof.z}`)) {
-      if (removePiece(roof.id, pieces, inventory)) removed++;
+      if (!removePiece(roof.id, pieces, inventory, undefined, minerals)) throw new Error('Unable to refund an unsupported roof');
+      removed++;
     }
   }
   let required = 0;

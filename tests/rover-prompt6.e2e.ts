@@ -8,13 +8,13 @@ const snapshot = (page: Page) => page.evaluate(() =>
 
 // Each Playwright test gets its own browser context. This changes only that
 // context's saved fixture, not a developer's existing browser/IndexedDB data.
-async function prepareRunway(page: Page, wall: boolean) {
+async function prepareRunway(page: Page, wall: boolean, paving = false) {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  const runway = await page.evaluate(async (withWall) => {
+  const runway = await page.evaluate(async ({ withWall, withPaving }) => {
     const worldUrl = '/NewDawn/src/world.ts';
     const saveUrl = '/NewDawn/src/save.ts';
     const { terrainHeight } = await import(worldUrl) as typeof import('../src/world');
@@ -65,6 +65,16 @@ async function prepareRunway(page: Page, wall: boolean) {
       y: terrainHeight(x - 20, z + 20, saved.seed), rotation: 0, charge: 0 }];
     saved.roads = [{ id: 'rover-saved-road', kind: 'dirt', x, z: z + 20,
       height: terrainHeight(x, z + 20, saved.seed), rotation: 0, width: 2 }];
+    if (withPaving) {
+      const height = terrainHeight(x + 24, z, saved.seed);
+      for (let dx = 19; dx <= 33; dx++) for (let dz = -1; dz <= 1; dz++) {
+        saved.terrain[`${x + dx},${z + dz}`] = height - terrainHeight(x + dx, z + dz, saved.seed);
+      }
+      for (let dx = 20; dx <= 32; dx += 2) {
+        saved.roads.push({ id: `paving-${dx}`, kind: 'paving', x: x + dx, z,
+          height, rotation: 0, width: 2 });
+      }
+    }
     saved.paint = [];
     saved.structures = withWall ? [{ id: 'rover-wall', kind: 'wall', x: wallX, z,
       y: terrainHeight(wallX, z, saved.seed), level: 0, rotation: 1, open: false }] : [];
@@ -77,13 +87,28 @@ async function prepareRunway(page: Page, wall: boolean) {
     });
     db.close();
     return { x, z, wallX };
-  }, wall);
+  }, { withWall: wall, withPaving: paving });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   expect((await snapshot(page)).vehicle.yaw).toBeCloseTo(0, 5);
   return runway;
 }
+
+test('drives across saved paving without losing motion', async ({ page }, testInfo) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const runway = await prepareRunway(page, false, true);
+  await page.keyboard.press('e');
+  await expect(page.locator('#vehicleIndicator')).toBeVisible();
+  await page.keyboard.down('w');
+  await expect.poll(async () => (await snapshot(page)).vehicle.x, { timeout: 30000 }).toBeGreaterThan(runway.x + 23);
+  expect((await snapshot(page)).vehicle.speed).toBeGreaterThan(1);
+  await page.screenshot({ path: testInfo.outputPath('driving-paving.png') });
+  await expect.poll(async () => (await snapshot(page)).vehicle.x, { timeout: 30000 }).toBeGreaterThan(runway.x + 35);
+  expect((await snapshot(page)).vehicle.speed).toBeGreaterThan(1);
+  await page.keyboard.up('w');
+});
 
 async function readPrimary(page: Page) {
   return page.evaluate(() => new Promise<any>((resolve, reject) => {

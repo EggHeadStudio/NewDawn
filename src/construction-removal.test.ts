@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
-import { pieceBlocks, pieceCosts, type PieceKind, type StructuralPiece } from './construction';
+import { addPiece, boundaryGroundIsSupported, edgeHeight, enclosedCells, pieceBlocks, pieceCosts, pieceIronCost, type PieceKind, type StructuralPiece } from './construction';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals } from './economy';
 import { buildingCosts, type BuildingKind, type Inventory } from './gameplay';
@@ -23,6 +23,53 @@ function road(kind: RoadKind): RoadSegment {
 }
 
 describe('conserving demolition plans', () => {
+  it('includes tiled roof clay in capacity checks and the returned resources', () => {
+    const roof = { ...piece('auto', 'roof', 0, 0), automatic: true, roofCover: 'clay' as const };
+    expect(planPieceRemoval('north', [...room(), roof], 2)).toEqual({ ok: false, reason: 'Free space in Pack for returned materials' });
+    const plan = planPieceRemoval('north', [...room(), roof], 3);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.refund).toMatchObject({ wood: 2, clay: 1 });
+    const inventory = { wood: 0, stone: 0, food: 0, water: 0 };
+    const minerals = { clay: 0 };
+    expect(() => applyRemovalRefund(plan.refund, inventory, { glass: 0, iron: 0 })).toThrow();
+    expect(inventory.wood).toBe(0);
+    applyRemovalRefund(plan.refund, inventory, { glass: 0, iron: 0 }, minerals);
+    expect(minerals.clay).toBe(1);
+    expect(inventory.wood).toBe(2);
+  });
+  it.each([
+    ['woodFenceLow', 'wood', 2, 1.15], ['woodFence', 'wood', 4, 2.3],
+    ['metalFenceLow', 'iron', 2, 1.15], ['metalFence', 'iron', 4, 2.3],
+    ['stoneBarrierLow', 'stone', 2, 1.15], ['stoneBarrier', 'stone', 4, 2.3],
+  ] as const)('builds and refunds the %s from real %s stock without enclosing a roof', (kind, material, cost, height) => {
+    const inventory: Inventory = { wood: 10, stone: 10, food: 0, water: 0 };
+    const ingots = { iron: 10, glass: 0 };
+    const pieces: StructuralPiece[] = [];
+    const target = piece('fence', kind);
+    if (material === 'iron') {
+      expect(pieceIronCost(kind)).toBe(cost);
+      expect(addPiece(target, pieces, inventory)).toBe(false);
+      expect(addPiece(target, pieces, inventory, { iron: cost - 1 })).toBe(false);
+    }
+    expect(addPiece(target, pieces, inventory, ingots)).toBe(true);
+    expect(material === 'iron' ? ingots.iron : inventory[material]).toBe(10 - cost);
+    expect(edgeHeight(kind)).toBe(height);
+    expect(boundaryGroundIsSupported(target, [1.8, 2, 2.2])).toBe(true);
+    expect(boundaryGroundIsSupported(target, [1.7, 2, 2.1])).toBe(false);
+    expect(pieceBlocks(target, target.x, target.y, target.z)).toBe(true);
+    expect(pieceBlocks(target, target.x, target.y + height + 0.01, target.z)).toBe(false);
+    const boundary = room().map(wall => ({ ...wall, kind }));
+    expect(enclosedCells(boundary, 2)).toEqual([]);
+    expect(planPieceRemoval(target.id, pieces, cost / 2 - 1).ok).toBe(false);
+    const plan = planPieceRemoval(target.id, pieces, cost / 2);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.refund[material]).toBe(cost / 2);
+    applyRemovalRefund(plan.refund, inventory, ingots);
+    expect(material === 'iron' ? ingots.iron : inventory[material]).toBe(10 - cost / 2);
+  });
+
   it('includes the orphaned roof when demolishing a stone wall and refunds both materials', () => {
     const walls = room().map(wall => ({ ...wall, kind: 'stoneWall' as const }));
     const roof = { ...piece('auto', 'roof', 0, 0), automatic: true };
@@ -55,7 +102,7 @@ describe('conserving demolition plans', () => {
     const glass = piece('pane', 'window');
     const pieces = [frame, glass];
     const inventory: Inventory = { wood: 3, stone: 0, food: 0, water: 0 };
-    const ingots = { glass: 0 };
+    const ingots = { glass: 0, iron: 0 };
     expect(planPieceRemoval(glass.id, pieces, 0))
       .toEqual({ ok: false, reason: 'Free space in Pack for returned materials' });
     const pane = planPieceRemoval(glass.id, pieces, 1);
@@ -180,7 +227,7 @@ describe('conserving demolition plans', () => {
     expect(planBuildingRemoval({ kind }, Math.max(0, wood + stone - 1)).ok).toBe(wood + stone === 0);
   });
 
-  it.each(['dirt', 'gravel', 'stone'] as RoadKind[])('refunds the paid %s road surface without changing its record', kind => {
+  it.each(['dirt', 'gravel', 'stone', 'paving'] as RoadKind[])('refunds the paid %s road surface without changing its record', kind => {
     const segment = road(kind);
     const before = structuredClone(segment);
     const stone = Math.floor(roadCosts[kind].stone / 2);

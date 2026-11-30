@@ -25,7 +25,7 @@ type Fixture = {
   vehicle: { x: number; z: number };
   wildlife: unknown[];
   structures: unknown[];
-  calendar: { minute: number };
+  calendar: { minute: number; day: number };
   depleted: string[];
   stones: number;
   selectedWeapon: string;
@@ -36,11 +36,11 @@ async function state(page: Page) {
   return page.evaluate(() => (window as Window & { __newDawnState: () => State }).__newDawnState());
 }
 
-async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover' | 'prone' | 'slope' | 'ranged' | 'lit' | 'night' | null = null) {
+async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover' | 'prone' | 'slope' | 'ranged' | 'lit' | 'night' | null = null, nightDay?: number) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.evaluate(async withWall => {
+  await page.evaluate(async ({ withWall, nightDay }) => {
     const { World } = await import('/NewDawn/src/world.ts');
     const { movePlanetPosition } = await import('/NewDawn/src/planet.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -116,6 +116,7 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover'
     record.selectedWeapon = 'stones';
     if (withWall === 'lit') record.torch = { crafted: true, equipped: true, lit: true };
     record.calendar.minute = withWall === 'night' ? 1320 : 720;
+    if (nightDay !== undefined) record.calendar.day = nightDay;
     record.depleted = world.group.children.filter(object => object.userData.resourceId).map(object => object.userData.resourceId);
     world.dispose();
     await new Promise<void>((resolve, reject) => {
@@ -125,7 +126,7 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover'
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-  }, wall);
+  }, { withWall: wall, nightDay });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#menu')).toBeHidden();
@@ -264,6 +265,32 @@ test('a small alien appears through normal night spawning in an older save', asy
   await page.keyboard.press('c');
   await expect.poll(async () => (await state(page)).health, { timeout: 20000 }).toBeLessThan(health);
   await page.screenshot({ path: testInfo.outputPath('normal-night-encounter.png') });
+});
+
+test('a busier seeded night adds a bounded non-wizard threat alongside the alien', async ({ page }) => {
+  test.setTimeout(110000);
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'night', 2);
+  await expect.poll(async () => (await state(page)).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 50000 }).toBe(true);
+  await expect.poll(async () => (await state(page)).enemies.length, { timeout: 65000 }).toBe(2);
+  const kinds = (await state(page)).enemies.map(enemy => enemy.kind);
+  expect(kinds).toContain('alien');
+  expect(kinds).toContain('undead');
+  expect(kinds).not.toContain('raider');
+  expect(kinds).not.toContain('necromancer');
+});
+
+test('a quieter seeded night remains bounded to one ambient threat', async ({ page }) => {
+  test.setTimeout(80000);
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, 'night', 1);
+  await expect.poll(async () => (await state(page)).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 30000 }).toBe(true);
+  await page.waitForTimeout(33000);
+  const enemies = (await state(page)).enemies;
+  expect(enemies).toHaveLength(1);
+  expect(enemies[0].kind).toBe('alien');
 });
 
 test('a small alien waits in cover and investigates sound without attacking through a wall', async ({ page }, testInfo) => {

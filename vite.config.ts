@@ -17,7 +17,8 @@ function offlineShell(): Plugin {
         .filter(name => /\.(gltf|glb|bin|png)$/.test(name))
         .map(name => `./assets/characters/quaternius/${name}`);
       const terrain = readdirSync(resolve('public/assets/environment/terrain'))
-        .filter(name => /^terrain_(color|surface)_atlas\.jpg$/.test(name))
+        .filter(name => /^terrain_(color|surface)_atlas\.jpg$/.test(name)
+          || name === 'park_dirt_diff_1k.jpg' || name === 'rocky_terrain_diff_1k.jpg')
         .map(name => `./assets/environment/terrain/${name}`);
       const trees = readdirSync(resolve('public/assets/environment/trees'))
         .filter(name => name.endsWith('.glb') && name !== 'mature-fir.glb')

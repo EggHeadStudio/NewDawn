@@ -16,3 +16,9 @@ export function weatherForDay(day: number, seed: number): Weather {
   if (seasonForDay(day) === 'Winter') return 'Snow';
   return roll < 0.9 ? 'Rain' : 'Storm';
 }
+
+export function nightThreatFor(day: number, minute: number, seed: number) {
+  const night = Math.max(1, minute < 360 ? day - 1 : day);
+  const intense = seededNoise(night, 71, seed) >= 0.5;
+  return { night, maxActive: intense ? 2 : 1, interval: intense ? 20 : 30 };
+}

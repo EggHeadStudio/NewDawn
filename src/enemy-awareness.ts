@@ -114,7 +114,7 @@ export function enemySightBlocked(from: SightPoint, to: SightPoint,
     .map(building => ({ ...building, ...frame.toLocal(building) }));
   if (rayIsObstructed(0, from.y, 0, end.x, to.y, end.z,
     localPieces.filter(piece => piece.kind !== 'roof'), localBuildings)) return true;
-  if (localPieces.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'roof')
+  if (localPieces.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'roof') && !(piece.kind === 'hatch' && piece.open)
     && surfaceBlocks(end, from.y, to.y, piece))) return true;
   const steps = Math.max(1, Math.ceil(length / 0.4));
   for (let i = 1; i < steps; i++) {

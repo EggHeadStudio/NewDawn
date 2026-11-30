@@ -44,6 +44,10 @@ export function chooseEnemyKind(day: number, roll: number): EnemyKind {
   return kinds[Math.min(kinds.length - 1, Math.floor(Math.max(0, roll) * kinds.length))];
 }
 
+export function chooseAmbientEnemyKind(day: number, roll: number): EnemyKind {
+  return day >= 7 && roll >= 0.5 ? 'nightcreature' : 'undead';
+}
+
 function mesh(parent: THREE.Object3D, geometry: THREE.BufferGeometry, surface: THREE.Material,
   position: [number, number, number], name?: string) {
   const object = new THREE.Mesh(geometry, surface);

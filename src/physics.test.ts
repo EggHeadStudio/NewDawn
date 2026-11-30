@@ -19,6 +19,27 @@ describe('unified collision', () => {
     expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [], [{ kind: 'storage', x: 0, z: 2, y: 0 }])).toBe(true);
   });
 
+  it('blocks sight and projectiles through a closed hatch, not through its open hole', () => {
+    const hatch: StructuralPiece = { ...wall, kind: 'hatch', y: 2, x: 0, z: 0, level: 1 };
+    expect(rayIsObstructed(0, 1, 0, 0, 3, 0, [hatch], [])).toBe(true);
+    expect(rayIsObstructed(0, 1, 0, 0, 3, 0, [{ ...hatch, open: true }], [])).toBe(false);
+    expect(rayIsObstructed(2, 1, 0, 2, 3, 0, [hatch], [])).toBe(false);
+    const open = { ...hatch, open: true };
+    expect(rayIsObstructed(0, 3, -2, 0, 3, 0, [open], [])).toBe(true);
+    expect(structuralPieceBlocks(open, 0, 2.5, -0.98)).toBe(true);
+    expect(structuralPieceBlocks(open, 0, 2.5, 0)).toBe(false);
+  });
+  it.each([
+    ['woodFenceLow', 'woodFence'], ['metalFenceLow', 'metalFence'], ['stoneBarrierLow', 'stoneBarrier'],
+  ] as const)('uses the actual height of %s and %s for collision and sight', (low, tall) => {
+    const short = { ...wall, kind: low };
+    const full = { ...wall, kind: tall };
+    expect(resolveActorMove(0, 0, 0, 1.8, 1, [short], []).blocked).toBe(true);
+    expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [short], [])).toBe(true);
+    expect(rayIsObstructed(0, 2.5, 0, 0, 2.5, 4, [short], [])).toBe(false);
+    expect(rayIsObstructed(0, 2.5, 0, 0, 2.5, 4, [full], [])).toBe(true);
+  });
+
   it('detects wall crossings away from the segment midpoint and permits clear paths and doorframes', () => {
     expect(rayIsObstructed(0.8, 2, 1, 0.8, 2, 10, [wall], [])).toBe(true);
     expect(rayIsObstructed(0, 2, 0, 0, 2, 1, [wall], [])).toBe(false);

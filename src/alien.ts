@@ -3,8 +3,17 @@ import { movePlanetPosition, planetDistanceMeters } from './planet';
 
 type Point = { x: number; z: number };
 export type AlienAmbush = { phase: 'seeking' | 'waiting'; cover: Point; watch: Point; remaining: number };
+export type AlienTarget = 'player' | 'aino';
 export const ALIEN_ATTACK_DURATION = 0.6;
 export const ALIEN_ATTACK_IMPACT_DELAY = 0.12;
+
+export function selectAlienTarget(current: AlienTarget,
+  player: { seen: boolean; heard: boolean; distance: number },
+  aino: { seen: boolean; distance: number } | null): AlienTarget {
+  if (aino?.seen && (!player.seen || aino.distance < player.distance)) return 'aino';
+  if (player.seen || player.heard) return 'player';
+  return current;
+}
 
 export function selectAlienCover(origin: Point, player: Point, usable: (point: Point) => boolean,
   concealed: (point: Point) => boolean): Point | null {

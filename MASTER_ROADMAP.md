@@ -14,6 +14,28 @@ Prompt #9 authorizes a partial independent-NPC, swimming/diving, controls, shado
 
 Prompt #10's partial gameplay checkpoint adds stone floor and wall, wooden half wall and porch railing, and a naturally spawning small-alien ambush prototype with real sensing and attacks. An original skinned Blender creature replaces the crude procedural visual when loaded; its foot contact and attack animation remain approximate and it is not claimed as final grounded-realism art. The frozen-source unit, build and serial browser gates pass. Release and Pages deployment are checked separately; final creature art, the larger aliens, caves, construction expansion, living people, grudges, persistent death and shelter healing remain open. Prompt #9's open requirements remain open.
 
+The combined continuation described below passed **516 units**, build and **457 serial Chrome cases**; historical "local" or pending-gate descriptions below predate that combined gate. Its bounded features remain partial and deployment must be checked separately. Do not treat the wider milestone as complete.
+
+The local continuation adds limited healing by resting in a player-built, roofed enclosed room using real food and water, and deterministic bounded quieter/busier nights. Test raiders and necromancers no longer spawn ambiently; their independent human replacements are not yet implemented. It is not yet a full Prompt #10 release; the solid prefab shelter is not an enterable healing location. The wider requirements above remain open.
+
+The same unpublished continuation adds simple half/full-height wooden fences, solid sheet-metal fences and stone boundaries with actual costs, collisions, paint, removal refunds and saves. Ground placement conservatively requires a level site or adjacent floor; terrain-following boundaries, other construction heights and broader art acceptance remain open.
+
+The local continuation also adds paid, saved paving beside compatible walls and textured existing roads. Ground-level restrictions, visible quality, broader construction heights and final release/device validation remain open.
+
+Aino can locally refuse recruitment when hungry, then accept persisted follow, stay and independent-work orders while retaining cargo. Her bounded movement can wait at obstacles and pauses outside the active radius. This is one survivor rather than the requested persistent population, relationships, grudges or deaths; the continuation has not passed the final gate or been published.
+
+A local roof-cover slice adds paid red corrugated clay tiles to existing roof cells, with saved appearance and demolition refunds. The instant clay-and-coal conversion is not a kiln or a finished material production system; broader construction, art and release acceptance remain open.
+
+The local continuation also adds a saved, manually operated wooden floor hatch and tests stair traversal through it. A closed hatch supports and obstructs the player; an open hatch leaves a passage and its raised lid has a bounded collider. An existing roof cell must be removed before placing a hatch at its height. Wood and stone floor slabs now also block player ascent and side entry, while retaining adjacent stair landings. General roof ceilings, underground construction and release acceptance remain open.
+
+Wood and metal ladders now have a local, bounded one-level hatch traversal with four selectable orientations, real costs, refunds, saved construction and landing recovery after reload. The hatch lid rotates consistently with its collision and obstruction. Clearance conservatively guards roofs and floors along the ladder route, but this is not general roof collision. Multi-level ladders, approximate procedural limb contact, physical devices, larger structures and full regression remain open.
+
+The local continuation also lets Aino remember a player's stone attack, refuse recruitment and retaliate with obstruction-aware melee. Her health and death persist and her carried stone can be recovered; her body is a basic static pose. Other individuals' grudges and deaths, varying personalities and a distinct replacement wanderer remain unimplemented.
+
+The unpublished small alien and Aino can now detect and damage each other with obstruction and range checks. Alien damage preserves Aino's player-specific grudge, order and cargo, and her death persists. This is not the requested hostile-human faction system or a population of independent survivors; alien persistence, wider encounters and final art remain open.
+
+Structural-piece levels are locally expanded to -3 through 8, with negative placement rejected where the sampled footprint intersects the edited heightfield. This remains a limited anchored slice: the terrain cannot form tunnels and standalone structures and roads cannot yet use those levels. Deep excavation, usable underground spaces, general construction elevations and final validation remain open.
+
 ## 1. Planet and exploration
 
 Create a massive procedural Earth-like world with streamed chunks, continents, oceans, islands, mountains, forests, deserts, tundra, polar regions, rivers, lakes and caves. Support longitude wrapping, proper polar traversal, climate zones and northern/southern hemispheres, distant terrain LOD, persistent terrain modifications, efficient loading, seamless exploration, map discovery and navigation.

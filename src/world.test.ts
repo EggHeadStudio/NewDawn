@@ -314,6 +314,13 @@ describe('procedural world', () => {
     world.setFloorCover([]);
     mesh.getMatrixAt(0, another);
     expect(another.elements).toEqual(original.elements);
+    world.setFloorCover([], [{ id: 'paving', kind: 'paving', x: floor.x, z: floor.z,
+      height: floor.y, rotation: 0, width: 2 }]);
+    mesh.getMatrixAt(0, another);
+    expect(new THREE.Vector3().setFromMatrixColumn(another, 0).length()).toBeLessThan(0.00002);
+    world.setFloorCover([]);
+    mesh.getMatrixAt(0, another);
+    expect(another.elements).toEqual(original.elements);
     world.setFloorCover([{ ...floor, kind: 'stoneFloor' }]);
     mesh.getMatrixAt(0, another);
     expect(new THREE.Vector3().setFromMatrixColumn(another, 0).length()).toBeLessThan(0.00002);

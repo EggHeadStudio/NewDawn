@@ -3,7 +3,7 @@ import {
   type GeographicPosition,
 } from './geography';
 import { geographicToPlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from './planet';
-import { edgeHeight, isEdgePiece, type StructuralPiece } from './construction';
+import { edgeHeight, isEdgePiece, isLadder, pieceOffset, type StructuralPiece } from './construction';
 import type { SolidBuilding } from './physics';
 import type { AnimalState, Species } from './wildlife';
 
@@ -207,6 +207,16 @@ export function combineCollisionQueries(query: CollisionQuery, ...results: Colli
 
 function structureObstacles(piece: StructuralPiece): CollisionObstacle[] {
   if (piece.kind === 'door' && piece.open) return [];
+  if ((piece.kind === 'hatch' && piece.open) || isLadder(piece.kind)) {
+    const hatch = piece.kind === 'hatch';
+    const point = (along: number) => {
+      const offset = pieceOffset(piece.rotation, along, hatch ? -0.98 : 0.78);
+      return { x: piece.x + offset.x, z: piece.z + offset.z };
+    };
+    const width = hatch ? 0.98 : 0.35;
+    return [{ type: 'segment', id: `structure:${piece.id}:0`, a: point(-width), b: point(width),
+      radius: hatch ? 0.09 : 0.05, bottomY: piece.y, topY: piece.y + (hatch ? 1.96 : 2.58) - 1e-5 }];
+  }
   if (!isEdgePiece(piece.kind)) return [];
   const intervals = piece.kind === 'doorframe' ? [[-1, -0.65], [0.65, 1]] : [[-1, 1]];
   return intervals.map(([start, end], index) => {

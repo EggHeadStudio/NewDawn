@@ -10,6 +10,33 @@ import { geographicDistanceMeters, transportBearing } from './geography';
 type Part = { offset: [number, number, number]; size: [number, number, number]; color: string; opacity?: number };
 // Match the shader's float32 cutoff so neither pass drops a boundary value.
 const opaqueThreshold = Math.fround(0.999);
+const woodFenceParts = (height: number): Part[] => [
+  { offset: [0, height / 2, 0], size: [1.96, height, 0.12], color: '#866343' },
+  ...[0.18, height - 0.18].map(y => ({
+    offset: [0, y, 0.1] as [number, number, number], size: [1.96, 0.11, 0.1] as [number, number, number], color: '#74553a',
+  })),
+];
+const metalFenceParts = (height: number): Part[] => [
+  { offset: [0, height / 2, 0], size: [1.96, height, 0.08], color: '#747e7d' },
+  ...[-0.88, 0, 0.88].map(x => ({
+    offset: [x, height / 2, 0.06] as [number, number, number],
+    size: [0.08, height, 0.08] as [number, number, number], color: '#545e5d',
+  })),
+];
+const stoneBarrierParts = (rows: number): Part[] => Array.from({ length: rows }, (_, row) => ({
+  offset: [0, 0.2875 + row * 0.575, 0],
+  size: [1.96, 0.56, 0.3], color: '#99958c',
+}));
+const ladderParts = (metal: boolean): Part[] => [
+  ...[-0.34, 0.34].map(x => ({
+    offset: [x, 1.29, 0.78] as [number, number, number],
+    size: [0.09, 2.58, 0.10] as [number, number, number], color: metal ? '#707d7d' : '#795538',
+  })),
+  ...Array.from({ length: 8 }, (_, i) => ({
+    offset: [0, 0.24 + i * 0.30, 0.78] as [number, number, number],
+    size: [0.70, 0.065, 0.09] as [number, number, number], color: metal ? '#9aabaa' : '#a1764b',
+  })),
+];
 const parts: Record<PieceKind, Part[]> = {
   floor: [{ offset: [0, 0.09, 0], size: [1.96, 0.18, 1.96], color: '#91663e' }],
   stoneFloor: [-0.49, 0.49].flatMap(x => [-0.49, 0.49].map(z => ({
@@ -28,6 +55,12 @@ const parts: Record<PieceKind, Part[]> = {
       offset: [x, 0.59, 0] as [number, number, number], size: [0.1, 0.9, 0.1] as [number, number, number], color: '#91663e',
     })),
   ],
+  woodFenceLow: woodFenceParts(1.15),
+  woodFence: woodFenceParts(2.3),
+  metalFenceLow: metalFenceParts(1.15),
+  metalFence: metalFenceParts(2.3),
+  stoneBarrierLow: stoneBarrierParts(2),
+  stoneBarrier: stoneBarrierParts(4),
   doorframe: [
     { offset: [-0.88, 1.15, 0], size: [0.24, 2.3, 0.2], color: '#725039' },
     { offset: [0.88, 1.15, 0], size: [0.24, 2.3, 0.2], color: '#725039' },
@@ -43,6 +76,9 @@ const parts: Record<PieceKind, Part[]> = {
   ],
   window: [{ offset: [0, 1.43, 0], size: [1.24, 1.02, 0.06], color: '#99d6dc', opacity: 0.38 }],
   roof: [{ offset: [0, FLOOR_HEIGHT, 0], size: [1.96, 0.16, 1.96], color: '#704c38' }],
+  hatch: [{ offset: [0, 0.09, 0], size: [1.96, 0.18, 1.96], color: '#77553a' }],
+  woodLadder: ladderParts(false),
+  metalLadder: ladderParts(true),
   stairs: Array.from({ length: 8 }, (_, index) => {
     const height = (index + 1) * FLOOR_HEIGHT / 8;
     return { offset: [0, height / 2, -0.875 + index * 0.25], size: [1.8, height, 0.25], color: '#91663e' } as Part;
@@ -61,7 +97,7 @@ export function createPieceGhost(kind: PieceKind) {
 
 /** A short-lived finished image used only while a removed piece is dismantled. */
 export function createRemovedPieceVisual(piece: StructuralPiece, paintColor?: string) {
-  if (!piece.roofShape) {
+  if (!piece.roofShape && !piece.roofCover) {
     const visual = createPieceGhost(piece.kind);
     for (const [index, part] of parts[piece.kind].entries()) {
       const mesh = visual.children[index] as THREE.Mesh;
@@ -79,18 +115,23 @@ export function createRemovedPieceVisual(piece: StructuralPiece, paintColor?: st
       door.position.z = -0.725;
       door.rotation.y = Math.PI / 2;
     }
+    if (piece.kind === 'hatch' && piece.open) {
+      const hatch = visual.children[0];
+      hatch.position.set(0, 0.98, -0.98);
+      hatch.rotation.x = Math.PI / 2;
+    }
     return visual;
   }
   const visual = new THREE.Group();
   const mesh = new THREE.Mesh(pitchedGeometry(piece, [true, true, true, true]),
-    new THREE.MeshStandardMaterial({ color: paintColor ?? '#704c38', roughness: 0.88 }));
+    new THREE.MeshStandardMaterial({ color: paintColor ?? (piece.roofCover === 'clay' ? '#a84d34' : '#704c38'), roughness: 0.88 }));
   mesh.position.y = FLOOR_HEIGHT;
   visual.add(mesh);
   return visual;
 }
 
 function pitchedGeometry(piece: StructuralPiece, sides: boolean[]) {
-  const { axis, heights } = piece.roofShape!;
+  const { axis, heights } = piece.roofShape ?? { axis: 0 as const, heights: [0, 0, 0] as [number, number, number] };
   const positions: number[] = [];
   const uvs: number[] = [];
   const vertex = (cross: number, along: number, height: number) =>
@@ -109,7 +150,16 @@ function pitchedGeometry(piece: StructuralPiece, sides: boolean[]) {
     const left = i - 1, right = i;
     const a = vertex(left, -1, heights[i]), b = vertex(right, -1, heights[i + 1]);
     const c = vertex(right, 1, heights[i + 1]), d = vertex(left, 1, heights[i]);
-    quad(a, d, c, b, 'roof');
+    if (piece.roofCover === 'clay') {
+      for (let x = 0; x < 4; x++) for (let z = 0; z < 16; z++) {
+        const x0 = left + x / 4, x1 = left + (x + 1) / 4;
+        const z0 = -1 + z / 8, z1 = -1 + (z + 1) / 8;
+        const height = (cross: number, along: number) => heights[i] + (heights[i + 1] - heights[i]) * (cross - left)
+          + 0.025 + 0.055 * (1 + Math.cos(Math.PI * 8 * (along + 1))) / 2;
+        quad(vertex(x0, z0, height(x0, z0)), vertex(x0, z1, height(x0, z1)),
+          vertex(x1, z1, height(x1, z1)), vertex(x1, z0, height(x1, z0)), 'roof');
+      }
+    } else quad(a, d, c, b, 'roof');
     const underside = (point: number[]) => [point[0], point[1] - 0.12, point[2]];
     quad(underside(a), underside(b), underside(c), underside(d), 'roof');
     if (sides[0]) quad(vertex(left, -1, -0.12), a, b, vertex(right, -1, -0.12), 'cross');
@@ -170,6 +220,31 @@ function constructionTexture(name: string, fallback: string, color = false, surf
   return texture;
 }
 
+function clayTileTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create clay tile texture');
+  for (let row = 0; row < 8; row++) for (let column = 0; column < 8; column++) {
+    const shade = 196 + ((row * 37 + column * 23) % 35);
+    context.fillStyle = `rgb(${shade},${shade},${shade})`;
+    context.fillRect(column * 32, row * 32, 32, 32);
+    context.fillStyle = 'rgba(32,27,24,0.28)';
+    context.fillRect(column * 32, row * 32, 32, 2);
+    context.fillStyle = 'rgba(40,34,29,0.15)';
+    context.fillRect(column * 32, row * 32, 2, 32);
+    for (let dot = 0; dot < 8; dot++) {
+      const x = column * 32 + (dot * 13 + row * 11) % 30;
+      const y = row * 32 + (dot * 19 + column * 7) % 30;
+      context.fillStyle = dot % 2 ? 'rgba(45,34,27,0.1)' : 'rgba(255,255,255,0.08)';
+      context.fillRect(x, y, 2, 1);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 export class ConstructionRenderer {
   readonly group = new THREE.Group();
   readonly shelter = new ShelterIndex();
@@ -177,6 +252,7 @@ export class ConstructionRenderer {
   private readonly wallGeometry = framedWallGeometry();
   private woodTextures: { color: THREE.Texture; normal: THREE.Texture } | null = null;
   private stoneTextures: { color: THREE.Texture; normal: THREE.Texture } | null = null;
+  private clayTexture: THREE.Texture | null = null;
   private roofGeometries: THREE.BufferGeometry[] = [];
   private roofBatches: Array<{ geometry: THREE.BufferGeometry; pieces: StructuralPiece[]; opaque: THREE.InstancedMesh; faded: THREE.InstancedMesh }> = [];
   private occlusionBatches: OcclusionBatch[] = [];
@@ -187,6 +263,8 @@ export class ConstructionRenderer {
   private occlusionTimer = 0;
   private readonly roofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88 });
   private readonly fadedRoofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, transparent: true, depthWrite: false });
+  private readonly clayRoofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 });
+  private readonly fadedClayRoofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, transparent: true, depthWrite: false });
   private readonly materials = new Map<string, THREE.MeshStandardMaterial>();
   private meshes: THREE.InstancedMesh[] = [];
   private doors: Array<{ piece: StructuralPiece; mesh: THREE.InstancedMesh; index: number }> = [];
@@ -207,6 +285,8 @@ export class ConstructionRenderer {
   constructor() {
     this.addOpacityShader(this.roofMaterial, 'opaque');
     this.addOpacityShader(this.fadedRoofMaterial, 'faded');
+    this.addOpacityShader(this.clayRoofMaterial, 'opaque');
+    this.addOpacityShader(this.fadedClayRoofMaterial, 'faded');
   }
 
   setTangentFrame(frame: PlanetTangentFrame | null) {
@@ -263,7 +343,7 @@ export class ConstructionRenderer {
     const visiblePieces = pieces.filter(piece => !this.hiddenPieces.has(piece.id) && (!this.tangentFrame
       || geographicDistanceMeters(this.tangentFrame.origin, planetPositionToGeographic(piece.x, piece.z)) < 1000));
     if (!this.woodTextures && typeof document !== 'undefined'
-        && visiblePieces.some(piece => ['floor', 'wall', 'halfWall', 'porchRailing', 'door', 'roof'].includes(piece.kind))) {
+        && visiblePieces.some(piece => ['floor', 'hatch', 'wall', 'halfWall', 'porchRailing', 'woodFenceLow', 'woodFence', 'door', 'roof'].includes(piece.kind))) {
       this.woodTextures = {
         color: constructionTexture('color', '#ffffff', true),
         normal: constructionTexture('normal', '#8080ff'),
@@ -276,11 +356,18 @@ export class ConstructionRenderer {
       }
     }
     if (!this.stoneTextures && typeof document !== 'undefined'
-        && visiblePieces.some(piece => piece.kind === 'stoneFloor' || piece.kind === 'stoneWall')) {
+        && visiblePieces.some(piece => ['stoneFloor', 'stoneWall', 'stoneBarrierLow', 'stoneBarrier'].includes(piece.kind))) {
       this.stoneTextures = {
         color: constructionTexture('color', '#ffffff', true, 'station-concrete'),
         normal: constructionTexture('normal', '#8080ff', false, 'station-concrete'),
       };
+    }
+    if (!this.clayTexture && typeof document !== 'undefined' && visiblePieces.some(piece => piece.roofCover === 'clay')) {
+      this.clayTexture = clayTileTexture();
+      for (const material of [this.clayRoofMaterial, this.fadedClayRoofMaterial]) {
+        material.map = this.clayTexture;
+        material.needsUpdate = true;
+      }
     }
     for (const mesh of this.meshes) { this.group.remove(mesh); mesh.dispose(); }
     this.roofGeometries.forEach(geometry => geometry.dispose());
@@ -301,7 +388,7 @@ export class ConstructionRenderer {
     const activeOccluders = new Set(pieces.filter(piece => isFloorPiece(piece.kind) || isEdgePiece(piece.kind)).map(piece => piece.id));
     for (const id of this.occlusionOpacity.keys()) if (!activeOccluders.has(id)) this.occlusionOpacity.delete(id);
     for (const kind of Object.keys(parts) as PieceKind[]) {
-      const selected = visiblePieces.filter(piece => piece.kind === kind && (kind !== 'roof' || !piece.roofShape));
+      const selected = visiblePieces.filter(piece => piece.kind === kind && (kind !== 'roof' || (!piece.roofShape && !piece.roofCover)));
       if (!selected.length) continue;
       for (const part of parts[kind]) {
         const occluder = isFloorPiece(kind) || isEdgePiece(kind);
@@ -317,15 +404,16 @@ export class ConstructionRenderer {
           paintedGroups.set(key, group);
         }
         for (const group of paintedGroups.values()) {
-        const stone = kind === 'stoneFloor' || kind === 'stoneWall';
-        const textured = isFloorPiece(kind) || ['wall', 'stoneWall', 'halfWall', 'porchRailing', 'door'].includes(kind);
+        const stone = ['stoneFloor', 'stoneWall', 'stoneBarrierLow', 'stoneBarrier'].includes(kind);
+        const metal = kind === 'metalFenceLow' || kind === 'metalFence' || kind === 'metalLadder';
+        const textured = isFloorPiece(kind) || stone || ['wall', 'halfWall', 'porchRailing', 'woodFenceLow', 'woodFence', 'door'].includes(kind);
         const framed = kind === 'wall' || kind === 'halfWall';
         const texture = stone ? this.stoneTextures : this.woodTextures;
-        const materialKey = `${group.color}:${part.opacity ?? 1}:${occluder}:${isFloorPiece(kind)}:${textured}:${framed}:${stone}`;
+        const materialKey = `${group.color}:${part.opacity ?? 1}:${occluder}:${isFloorPiece(kind)}:${textured}:${framed}:${stone}:${metal}`;
         let material = this.materials.get(materialKey);
         if (!material) {
           const floor = isFloorPiece(kind);
-          material = new THREE.MeshStandardMaterial({ color: group.color, roughness: part.opacity ? 0.2 : 0.88,
+          material = new THREE.MeshStandardMaterial({ color: group.color, roughness: part.opacity ? 0.2 : 0.88, metalness: metal ? 0.55 : 0,
             map: textured ? texture?.color ?? null : null, normalMap: textured ? texture?.normal ?? null : null,
             normalScale: new THREE.Vector2(0.55, 0.55), vertexColors: framed,
             transparent: (occluder && !floor) || part.opacity !== undefined, opacity: part.opacity ?? 1,
@@ -390,7 +478,7 @@ export class ConstructionRenderer {
         }
       }
     }
-    const pitched = visiblePieces.filter(piece => piece.kind === 'roof' && piece.roofShape);
+    const pitched = visiblePieces.filter(piece => piece.kind === 'roof' && (piece.roofShape || piece.roofCover));
     const roofSlots = new Map(pieces.filter(piece => piece.kind === 'roof').map(piece => [`${piece.x},${piece.z},${piece.y.toFixed(2)}`, piece]));
     const heightAt = (piece: StructuralPiece, x: number, z: number) => {
       if (!piece.roofShape) return 0;
@@ -401,7 +489,7 @@ export class ConstructionRenderer {
     };
     const batches = new Map<string, { piece: StructuralPiece; sides: boolean[]; x: number; z: number; pieces: StructuralPiece[] }>();
     for (const piece of pitched) {
-      const alongX = piece.roofShape!.axis === 1;
+      const alongX = piece.roofShape?.axis === 1;
       const neighbors = alongX ? [[-2, 0], [2, 0], [0, -2], [0, 2]] : [[0, -2], [0, 2], [-2, 0], [2, 0]];
       const sides = neighbors.map(([dx, dz]) => {
         const neighbor = roofSlots.get(`${piece.x + dx},${piece.z + dz},${piece.y.toFixed(2)}`);
@@ -414,7 +502,7 @@ export class ConstructionRenderer {
       });
       const x = Math.floor(piece.x / CHUNK_SIZE) * CHUNK_SIZE;
       const z = Math.floor(piece.z / CHUNK_SIZE) * CHUNK_SIZE;
-      const key = `${JSON.stringify(piece.roofShape)}:${sides.join(',')}:${x}:${z}`;
+      const key = `${JSON.stringify(piece.roofShape)}:${piece.roofCover ?? 'wood'}:${sides.join(',')}:${x}:${z}`;
       const batch = batches.get(key) ?? { piece, sides, x, z, pieces: [] };
       batch.pieces.push(piece);
       batches.set(key, batch);
@@ -422,7 +510,8 @@ export class ConstructionRenderer {
     for (const batch of batches.values()) {
       const geometry = pitchedGeometry(batch.piece, batch.sides);
       geometry.setAttribute('instanceOpacity', new THREE.InstancedBufferAttribute(new Float32Array(batch.pieces.map(piece => this.roofOpacity.get(piece.id) ?? 1)), 1));
-      const mesh = new THREE.InstancedMesh(geometry, this.roofMaterial, batch.pieces.length);
+      const clay = batch.piece.roofCover === 'clay';
+      const mesh = new THREE.InstancedMesh(geometry, clay ? this.clayRoofMaterial : this.roofMaterial, batch.pieces.length);
       const origin = this.positionInFrame(batch.x, batch.z);
       mesh.position.set(origin.x, 0, origin.z);
       mesh.userData.constructionKind = 'roof';
@@ -432,7 +521,7 @@ export class ConstructionRenderer {
         this.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.rotationInFrame({ ...piece, rotation: 0 }));
         this.matrix.compose(this.position, this.quaternion, new THREE.Vector3(1, 1, 1));
         mesh.setMatrixAt(index, this.matrix);
-        mesh.setColorAt(index, new THREE.Color(surfaceColor(paints.find(paint => paint.pieceId === piece.id), '#704c38')));
+        mesh.setColorAt(index, new THREE.Color(surfaceColor(paints.find(paint => paint.pieceId === piece.id), clay ? '#a84d34' : '#704c38')));
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -441,12 +530,12 @@ export class ConstructionRenderer {
       this.meshes.push(mesh);
       this.rayPieces.set(mesh, batch.pieces);
       this.roofGeometries.push(geometry);
-      this.addRoofBatch(mesh, batch.pieces);
+      this.addRoofBatch(mesh, batch.pieces, clay ? this.fadedClayRoofMaterial : this.fadedRoofMaterial);
     }
   }
 
-  private addRoofBatch(mesh: THREE.InstancedMesh, pieces: StructuralPiece[]) {
-    const faded = new THREE.InstancedMesh(mesh.geometry, this.fadedRoofMaterial, pieces.length);
+  private addRoofBatch(mesh: THREE.InstancedMesh, pieces: StructuralPiece[], material = this.fadedRoofMaterial) {
+    const faded = new THREE.InstancedMesh(mesh.geometry, material, pieces.length);
     faded.position.copy(mesh.position);
     faded.quaternion.copy(mesh.quaternion);
     faded.scale.copy(mesh.scale);
@@ -534,6 +623,7 @@ export class ConstructionRenderer {
   private setMatrix(mesh: THREE.InstancedMesh, index: number, piece: StructuralPiece, part: Part, doorAngle: number) {
     const rotation = this.rotationInFrame(piece);
     const offset = new THREE.Vector3(...part.offset);
+    if (piece.kind === 'hatch' && piece.open) offset.set(0, 0.98, -0.98);
     if (piece.kind === 'door') {
       offset.x += 0.725;
       offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), doorAngle);
@@ -543,7 +633,8 @@ export class ConstructionRenderer {
     const point = this.positionInFrame(piece.x, piece.z);
     this.position.set(point.x - mesh.position.x + offset.x, piece.y + offset.y, point.z - mesh.position.z + offset.z);
     this.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotation + doorAngle);
-    this.scale.set(...part.size);
+    if (piece.kind === 'hatch' && piece.open) this.scale.set(part.size[0], part.size[2], part.size[1]);
+    else this.scale.set(...part.size);
     this.matrix.compose(this.position, this.quaternion, this.scale);
     mesh.setMatrixAt(index, this.matrix);
   }

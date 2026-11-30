@@ -4,7 +4,7 @@ import type { NpcState } from './npc';
 import { safeSpawn } from './world';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
-import { FLOOR_HEIGHT, isEdgePiece, isFloorPiece, isStructuralPiece, type RoofStyle, type StructuralPiece } from './construction';
+import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isEdgePiece, isFloorPiece, isLadder, isStructuralPiece, type RoofStyle, type StructuralPiece } from './construction';
 import { isMineralInventory, type MineralInventory } from './economy';
 import { isIngots, isSmeltingJob, type SavedIngots, type SmeltingJob } from './smelting';
 import type { RoofAxis, RoofRequest } from './roof';
@@ -16,7 +16,7 @@ import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { isOnboardingState, type OnboardingState } from './onboarding';
 import { isTreeHarvestRecord, type TreeHarvestRecord } from './tree-harvest';
 import { isResourceStock, type ResourceStock } from './storage';
-import { isNeeds, type Needs } from './survival';
+import { isHealingCredit, isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
 import { isAutonomousNpc, type AutonomousNpcState } from './autonomous-npc';
@@ -61,6 +61,7 @@ export interface SaveData {
   diving?: DivingState;
   health?: number;
   needs?: Needs;
+  healingCredit?: number;
   serviceStation?: ServiceStation;
   tools?: Tool[];
   calendar: { minute: number; day: number; speed?: number };
@@ -147,13 +148,14 @@ export function isSaveData(value: unknown): value is SaveData {
     const doors: string[] = [];
     const windows: string[] = [];
     for (const piece of value.structures as StructuralPiece[]) {
+      if (value.version < 13 && (piece.level < 0 || piece.level > 3)) return false;
       if (value.version < 9 && (piece.kind === 'windowframe' || piece.kind === 'window')) return false;
       if (value.version < 9 && piece.roofShape !== undefined) return false;
       if (ids.has(piece.id)) return false;
       ids.add(piece.id);
       const location = `${piece.x},${piece.z},${piece.y.toFixed(4)},${piece.rotation}`;
       const category = isEdgePiece(piece.kind) && piece.kind !== 'door' && piece.kind !== 'window' ? 'edge'
-        : isFloorPiece(piece.kind) ? 'floor' : piece.kind;
+        : isFloorPiece(piece.kind) ? 'floor' : isLadder(piece.kind) || piece.kind === 'stairs' ? 'ascent' : piece.kind;
       const slot = `${piece.x},${piece.z},${piece.y.toFixed(4)},${category},${category === 'edge' || category === 'door' || category === 'window' ? piece.rotation : 0}`;
       if (slots.has(slot)) return false;
       slots.add(slot);
@@ -173,7 +175,8 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.pendingRoofs !== undefined) {
     if (value.version < 9 || !Array.isArray(value.pendingRoofs) || value.pendingRoofs.length > 10000
       || !value.pendingRoofs.every(request => isObject(request) && isNumber(request.y) && Math.abs(request.y) <= 10000
-        && isNumber(request.level) && Number.isInteger(request.level) && request.level >= 0 && request.level <= 3
+        && isNumber(request.level) && Number.isInteger(request.level)
+        && request.level >= (version >= 13 ? MIN_BUILD_LEVEL : 0) && request.level <= (version >= 13 ? MAX_BUILD_LEVEL : 3)
         && (request.style === undefined || ['flat', 'gable', 'single'].includes(String(request.style)))
         && (request.axis === undefined || ['auto', 'x', 'z'].includes(String(request.axis)))
         && (request.excludedCells === undefined || (Array.isArray(request.excludedCells)
@@ -190,7 +193,7 @@ export function isSaveData(value: unknown): value is SaveData {
     const ids = new Set<string>();
     for (const road of value.roads as unknown[]) {
       if (!isObject(road) || typeof road.id !== 'string' || road.id.length > 128 || ids.has(String(road.id))
-        || !['dirt', 'gravel', 'stone'].includes(String(road.kind))
+        || !['dirt', 'gravel', 'stone', 'paving'].includes(String(road.kind))
         || !isNumber(road.x) || !isNumber(road.z) || !isNumber(road.height) || !isNumber(road.rotation)
         || !isNumber(road.width) || road.width < 1 || road.width > 4) return false;
       ids.add(String(road.id));
@@ -230,6 +233,7 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.npcAppearanceSeed !== undefined && (!isNumber(value.npcAppearanceSeed) || !Number.isInteger(value.npcAppearanceSeed) || value.npcAppearanceSeed < 0 || value.npcAppearanceSeed > 0xffffffff)) return false;
   if (value.health !== undefined && (!isNumber(value.health) || value.health < 0 || value.health > 100)) return false;
   if (value.needs !== undefined && !isNeeds(value.needs)) return false;
+  if (value.healingCredit !== undefined && !isHealingCredit(value.healingCredit)) return false;
   if (value.serviceStation !== undefined && !isServiceStation(value.serviceStation)) return false;
   if (value.autonomousNpc !== undefined && !isAutonomousNpc(value.autonomousNpc)) return false;
   if (value.diving !== undefined && !isDivingState(value.diving)) return false;

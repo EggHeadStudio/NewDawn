@@ -30,6 +30,102 @@ async function writeSave(page: Page, save: SaveData) {
   }), save);
 }
 
+for (const layout of [
+  { name: 'desktop', width: 1440, height: 900, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+]) for (const scenario of ['fight', 'death', 'wall'] as const) {
+  test(`Aino and a small alien respect damage and cover in ${layout.name}: ${scenario}`, async ({ browser }, testInfo) => {
+    test.setTimeout(120000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(data.seed);
+        for (let x = -60; x <= 60; x += 2) for (let z = -59; z <= 59; z += 2) {
+          const y = world.heightAt(x, z);
+          const playerY = world.heightAt(x, z + 6);
+          if (y < 1 || playerY < 1 || [-2, -1, 0, 1, 2].some(dz => [-0.5, 0, 0.5].some(dx =>
+            Math.abs(world.heightAt(x + dx, z + dz) - y) > 0.3))
+            || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 15)) continue;
+          world.updateChunks(x, z, true);
+          const depleted = world.group.children.filter(object => object.userData.resourceId)
+            .map(object => object.userData.resourceId as string);
+          world.dispose();
+          return { x, y, z, playerY, depleted };
+        }
+        world.dispose();
+        throw new Error('No safe alien encounter site');
+      }, saved);
+      saved.version = 11;
+      delete saved.planetPositions;
+      saved.player = { x: site.x, y: site.playerY, z: site.z + 6 };
+      saved.npc = { x: site.x + 30, z: site.z + 30 };
+      saved.vehicle = { ...saved.vehicle, x: site.x + 35, z: site.z + 35 };
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x, z: site.z - (scenario === 'wall' ? 1.2 : 0.6),
+        health: scenario === 'death' ? 10 : 100, carrying: 2, activity: 'waiting', order: 'stay' };
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.buildings = [];
+      saved.depleted = site.depleted;
+      saved.structures = scenario === 'wall' ? [{
+        id: 'combat-wall', kind: 'wall', x: site.x, z: site.z, y: site.y, level: 0, rotation: 0, open: false,
+      }] : [];
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => page.evaluate(() => Boolean((window as unknown as {
+        __newDawnState(): { autonomousNpc: unknown };
+      }).__newDawnState().autonomousNpc))).toBe(true);
+      await page.evaluate(({ x, z, wall }) => {
+        (window as unknown as { __newDawnSpawnEnemy(kind: string, x: number, z: number): void })
+          .__newDawnSpawnEnemy('alien', x, z + (wall ? 1.2 : 0.6));
+      }, { ...site, wall: scenario === 'wall' });
+      const state = () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { health: number; autonomousNpc: { health?: number; carrying: number; order?: string; grudgeSeconds?: number };
+          enemies: Array<{ kind: string; health: number; target: string }> };
+      }).__newDawnState());
+      if (scenario === 'wall') {
+        await page.waitForTimeout(3000);
+        const blocked = await state();
+        expect(blocked.autonomousNpc.health).toBe(100);
+        expect(blocked.enemies.find(enemy => enemy.kind === 'alien')?.health).toBe(3);
+      } else {
+        await expect.poll(async () => (await state()).autonomousNpc.health, { timeout: 12000 })
+          .toBeLessThan(scenario === 'death' ? 1 : 100);
+        const attacked = await state();
+        expect(attacked.health).toBe(100);
+        expect(attacked.autonomousNpc).toMatchObject({ carrying: 2, order: 'stay' });
+        expect(attacked.autonomousNpc.grudgeSeconds ?? 0).toBe(0);
+        if (scenario === 'fight') {
+          expect(attacked.enemies.find(enemy => enemy.kind === 'alien')?.health).toBeLessThan(3);
+          await page.screenshot({ path: testInfo.outputPath('aino-alien-fight.png') });
+          await expect.poll(async () => (await state()).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 15000 }).toBe(false);
+          const survivor = (await state()).autonomousNpc;
+          expect(survivor.health).toBeGreaterThan(0);
+          await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(survivor.health);
+          await page.reload();
+          await page.locator('#continueGame').click();
+          await expect.poll(async () => (await state()).autonomousNpc?.health).toBe(survivor.health);
+          expect((await state()).autonomousNpc).toMatchObject({ carrying: 2, order: 'stay' });
+        } else {
+          await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(0);
+          await page.reload();
+          await page.locator('#continueGame').click();
+          expect((await state()).autonomousNpc).toMatchObject({ health: 0, carrying: 2 });
+        }
+      }
+    } finally { await context.close(); }
+  });
+}
+
 test('Aino conserves gathered stone through a reload and delivers it to storage', async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -113,7 +209,294 @@ test('Aino conserves gathered stone through a reload and delivers it to storage'
   await page.reload();
   await page.locator('#continueGame').click();
   expect((await readSave(page)).autonomousNpc?.carrying).toBe(2);
+  await page.locator('#pauseButton').click();
+  const resumed = await readSave(page);
+  resumed.buildings[0].contents = emptyStock();
+  resumed.autonomousNpc!.order = 'work';
+  await writeSave(page, resumed);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await readSave(page)).buildings[0].contents?.stone, { timeout: 30000 }).toBe(2);
+  const resumedDelivery = await readSave(page);
+  expect(resumedDelivery.autonomousNpc).toMatchObject({ order: 'work', carrying: 0 });
+  expect(resumedDelivery.depleted.filter(id => id === site.stone)).toHaveLength(1);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  expect((await readSave(page)).buildings[0].contents?.stone).toBe(2);
 });
+
+test('Aino follows without crossing a constructed wall', async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const saved = await readSave(page);
+  const site = await page.evaluate(async data => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+    const world = new World(data.seed);
+    world.updateChunks(data.player.x, data.player.z, true);
+    for (let dx = -20; dx <= 20; dx += 2) for (let dz = -20; dz <= 20; dz += 2) {
+      const x = Math.round((data.player.x + dx) / 2) * 2;
+      const z = Math.round((data.player.z + dz - 1) / 2) * 2 + 1;
+      const y = world.heightAt(x, z);
+      if (y <= 1 || Math.hypot(x - data.vehicle.x, z - data.vehicle.z) < 10
+        || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 14)) continue;
+      if ([-3, 0, 3].some(offset => Math.abs(world.heightAt(x, z + offset) - y) > 0.3)) continue;
+      const query = world.collisionObstacles({ from: { x, z: z - 3 }, to: { x, z: z + 3 }, radius: 0.5, limit: 64 });
+      if (!query.complete || query.obstacles.length) continue;
+      const playerY = world.heightAt(x, z - 3);
+      const position = { x, y, z, playerY, player: planetPositionToGeographic(x, z - 3, playerY) };
+      world.dispose();
+      return position;
+    }
+    world.dispose();
+    throw new Error('No safe wall-follow test site');
+  }, saved);
+  saved.player = { x: site.x, y: site.playerY, z: site.z - 3 };
+  saved.planetPositions!.player = site.player;
+  saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x, z: site.z + 3, hunger: 100, carrying: 0, activity: 'waiting', order: 'follow' };
+  saved.calendar.minute = 720;
+  saved.wildlife = [];
+  saved.buildings = [];
+  saved.structures = Array.from({ length: 11 }, (_, i) => ({
+    id: `wall-${i}`, kind: 'wall' as const, x: site.x + (i - 5) * 2, z: site.z, y: site.y, level: 0, rotation: 0 as const, open: false,
+  }));
+  await writeSave(page, saved);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  const snapshot = () => page.evaluate(() => (window as unknown as {
+    __newDawnState(): { autonomousNpc: { x: number; z: number } | null };
+  }).__newDawnState().autonomousNpc);
+  await expect.poll(async () => {
+    const npc = await snapshot();
+    return npc ? site.z + 3 - npc.z : 0;
+  }, { timeout: 10000 }).toBeGreaterThan(0.5);
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(500);
+    expect((await snapshot())?.z).toBeGreaterThan(site.z + 0.1);
+  }
+});
+
+test('a wall blocks a stone and prevents an angry Aino from attacking through it', async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  const yaw = await page.evaluate(() => (window as unknown as {
+    __newDawnState(): { player: { yaw: number } };
+  }).__newDawnState().player.yaw);
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const saved = await readSave(page);
+  const site = await page.evaluate(async ({ save, yaw }) => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const { movePlanetPosition, planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+    const world = new World(save.seed);
+    world.updateChunks(save.player.x, save.player.z, true);
+    for (let x = -20; x <= 20; x += 2) for (let z = -19; z <= 21; z += 2) {
+      const wallY = world.heightAt(x, z);
+      const from = { x: x + 1.24, z: z + 1.25 };
+      const target = movePlanetPosition(from, yaw * 180 / Math.PI, 3.5);
+      const y = world.heightAt(from.x, from.z), targetY = world.heightAt(target.x, target.z);
+      if (wallY < 1 || Math.max(Math.abs(y - wallY), Math.abs(targetY - wallY)) > 0.2
+        || (save.serviceStation && Math.hypot(x - save.serviceStation.x, z - save.serviceStation.z) < 15)) continue;
+      const obstacles = world.collisionObstacles({ from, to: target, radius: 0.7, limit: 64 });
+      if (!obstacles.complete || obstacles.obstacles.length) continue;
+      world.dispose();
+      return { x, z, y, wallY, from, target, geographic: planetPositionToGeographic(from.x, from.z, y) };
+    }
+    world.dispose();
+    throw new Error('No clear wall combat site');
+  }, { save: saved, yaw });
+  saved.player = { ...site.from, y: site.y };
+  saved.planetPositions!.player = site.geographic;
+  saved.npc = { x: site.x + 30, z: site.z + 30 };
+  saved.vehicle = { ...saved.vehicle, x: site.x + 40, z: site.z + 40 };
+  const positions = await page.evaluate(async data => {
+    const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+    return { npc: planetPositionToGeographic(data.npc.x, data.npc.z),
+      vehicle: planetPositionToGeographic(data.vehicle.x, data.vehicle.z) };
+  }, saved);
+  saved.planetPositions!.npc = positions.npc;
+  saved.planetPositions!.vehicle = positions.vehicle;
+  saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.target.x, z: site.target.z,
+    carrying: 0, hunger: 100, activity: 'resting', order: 'stay' };
+  saved.structures = [{ id: 'combat-wall', kind: 'wall', x: site.x, z: site.z, y: site.wallY,
+    level: 0, rotation: 0, open: false }];
+  saved.buildings = [];
+  saved.wildlife = [];
+  saved.calendar.minute = 720;
+  saved.stones = 2;
+  saved.selectedWeapon = 'stones';
+  await writeSave(page, saved);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  const snapshot = () => page.evaluate(() => (window as unknown as {
+    __newDawnState(): { health: number; selectedWeapon: string; lastStoneImpact: { kind: string } | null;
+      autonomousNpc: { x: number; z: number; health?: number; grudgeSeconds?: number } };
+  }).__newDawnState());
+  await expect.poll(async () => (await snapshot()).selectedWeapon).toBe('stones');
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await snapshot()).lastStoneImpact?.kind).toBe('structure');
+  expect((await snapshot()).autonomousNpc.health).toBeUndefined();
+  expect((await snapshot()).autonomousNpc.grudgeSeconds).toBeUndefined();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const angry = await readSave(page);
+  angry.autonomousNpc!.health = 75;
+  angry.autonomousNpc!.grudgeSeconds = 30;
+  delete angry.autonomousNpc!.order;
+  await writeSave(page, angry);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await snapshot()).autonomousNpc?.grudgeSeconds).toBeLessThan(30);
+  const before = await snapshot();
+  await page.waitForTimeout(5000);
+  const after = await snapshot();
+  expect(after.health).toBe(before.health);
+  expect(after.autonomousNpc.z).toBeLessThan(site.z);
+  expect(Math.hypot(after.autonomousNpc.x - before.autonomousNpc.x, after.autonomousNpc.z - before.autonomousNpc.z)).toBeLessThan(0.1);
+});
+
+for (const layout of [
+  { name: 'desktop', width: 1440, height: 900, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+  test(`Aino remembers a stone attack, defends herself and stays dead in ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(120000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      const yaw = await page.evaluate(() => (window as unknown as {
+        __newDawnState(): { player: { yaw: number } };
+      }).__newDawnState().player.yaw);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async ({ save, yaw }) => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { movePlanetPosition, planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(save.seed);
+        world.updateChunks(save.player.x, save.player.z, true);
+        for (let dx = -20; dx <= 20; dx += 2) for (let dz = -20; dz <= 20; dz += 2) {
+          const x = save.player.x + dx, z = save.player.z + dz, y = world.heightAt(x, z);
+          const target = movePlanetPosition({ x, z }, yaw * 180 / Math.PI, 3);
+          const ty = world.heightAt(target.x, target.z);
+          if (y < 1 || Math.abs(y - ty) > 0.15
+            || (save.serviceStation && Math.hypot(x - save.serviceStation.x, z - save.serviceStation.z) < 15)) continue;
+          const obstacles = world.collisionObstacles({ from: { x, z }, to: target, radius: 0.7, limit: 64 });
+          if (!obstacles.complete || obstacles.obstacles.length) continue;
+          world.dispose();
+          return { x, y, z, target, geographic: planetPositionToGeographic(x, z, y) };
+        }
+        world.dispose();
+        throw new Error('No clear site for Aino combat');
+      }, { save: saved, yaw });
+      saved.player = { x: site.x, y: site.y, z: site.z };
+      saved.planetPositions!.player = site.geographic;
+      saved.npc = { x: site.x + 30, z: site.z + 30 };
+      saved.vehicle = { ...saved.vehicle, x: site.x + 40, z: site.z + 40 };
+      const positions = await page.evaluate(async data => {
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        return { npc: planetPositionToGeographic(data.npc.x, data.npc.z),
+          vehicle: planetPositionToGeographic(data.vehicle.x, data.vehicle.z) };
+      }, saved);
+      saved.planetPositions!.npc = positions.npc;
+      saved.planetPositions!.vehicle = positions.vehicle;
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.target.x, z: site.target.z, carrying: 2, hunger: 100,
+        activity: 'resting', order: 'stay' };
+      saved.calendar.minute = 720;
+      saved.buildings = [];
+      saved.structures = [];
+      saved.wildlife = [];
+      saved.stones = 10;
+      saved.selectedWeapon = 'stones';
+      saved.resources.stone = 0;
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const snapshot = () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { health: number; selectedWeapon: string;
+          player: { x: number; z: number; yaw: number }; autonomousNpc: { x: number; z: number; health?: number; grudgeSeconds?: number; carrying: number } };
+      }).__newDawnState());
+      const throwStone = async () => {
+        if (layout.touch) await page.locator('#weaponButton').tap();
+        else await page.keyboard.press('c');
+      };
+      await expect.poll(async () => (await snapshot()).selectedWeapon).toBe('stones');
+      await throwStone();
+      await page.waitForTimeout(1000);
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(75);
+      expect((await readSave(page)).autonomousNpc).toMatchObject({ carrying: 2 });
+      expect((await readSave(page)).autonomousNpc?.order).toBeUndefined();
+      await expect.poll(async () => (await snapshot()).health, { timeout: 12000 }).toBeLessThan(100);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const hurt = await readSave(page);
+      expect(hurt.autonomousNpc!.grudgeSeconds).toBeGreaterThan(0);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect(page.locator('#actionB span')).toHaveText('Aino');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoStatus')).toHaveText('Aino remembers your attack and refuses to join');
+      await expect(page.locator('#ainoRecruit')).toBeDisabled();
+      await page.locator('#closeAino').click();
+      for (const health of [50, 25, 0]) {
+        await page.waitForTimeout(700);
+        if (health === 50 && !layout.touch) {
+          await page.keyboard.press('1');
+          await page.keyboard.press('Space');
+        } else await throwStone();
+        await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(health);
+      }
+      await page.screenshot({ path: testInfo.outputPath('aino-dead.png') });
+      const deadSave = await readSave(page);
+      const previousWood = deadSave.resources.wood;
+      if (!layout.touch) {
+        deadSave.resources.wood = 120;
+        await writeSave(page, deadSave);
+      }
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).autonomousNpc).toMatchObject({ health: 0, carrying: 2 });
+      await expect(page.locator('#actionB span')).toHaveText('Aino');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoStatus')).toHaveText('Aino has died');
+      if (!layout.touch) {
+        await page.locator('#ainoLoot').click();
+        await expect(page.locator('#panelNotification')).toContainText('Pack full');
+        expect((await readSave(page)).autonomousNpc?.carrying).toBe(2);
+        const freedSave = await readSave(page);
+        freedSave.resources.wood = previousWood;
+        await writeSave(page, freedSave);
+        await page.reload();
+        await page.locator('#continueGame').click();
+        await expect(page.locator('#actionB span')).toHaveText('Aino');
+        await page.keyboard.press('e');
+        await expect(page.locator('#ainoPanel')).toBeVisible();
+      }
+      await page.locator('#ainoLoot').click();
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.carrying).toBe(0);
+      expect((await readSave(page)).resources.stone).toBe(2);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).autonomousNpc).toMatchObject({ health: 0, carrying: 0 });
+      expect((await readSave(page)).resources.stone).toBe(2);
+    } finally { await context.close(); }
+  });
+}
 
 for (const layout of [
   { name: 'desktop', width: 1440, height: 900, touch: false },
@@ -122,6 +505,118 @@ for (const layout of [
 ]) {
   test.describe(`Aino interaction ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
+    test('can refuse, then follow and stay without losing her cargo across reload', async ({ page }, testInfo) => {
+      test.setTimeout(120000);
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const { x, z } = saved.player;
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: x + 1.5, z, hunger: 25, carrying: 2, activity: 'waiting' };
+      saved.calendar.minute = 720;
+      saved.buildings = [];
+      saved.wildlife = [];
+      saved.npc = { x: x + 30, z: z + 30 };
+      saved.vehicle = { ...saved.vehicle, x: x + 40, z: z + 40 };
+      const positions = await page.evaluate(async data => {
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        return {
+          npc: planetPositionToGeographic(data.npc.x, data.npc.z),
+          vehicle: planetPositionToGeographic(data.vehicle.x, data.vehicle.z),
+        };
+      }, saved);
+      saved.planetPositions!.npc = positions.npc;
+      saved.planetPositions!.vehicle = positions.vehicle;
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const interact = async () => {
+        await expect(page.locator('#actionB span')).toHaveText('Aino');
+        if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+        await expect(page.locator('#ainoPanel')).toBeVisible();
+      };
+      await interact();
+      await page.locator('#ainoRecruit').click();
+      await expect(page.locator('#panelNotification')).toHaveText('Aino is too hungry to join');
+      expect((await readSave(page)).autonomousNpc?.order).toBeUndefined();
+      await page.locator('#closeAino').click();
+      await page.locator('#pauseButton').click();
+      const fed = await readSave(page);
+      fed.autonomousNpc!.hunger = 100;
+      await writeSave(page, fed);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await interact();
+      await page.locator('#ainoRecruit').click();
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('stay');
+      await page.locator('[data-aino-order="follow"]').click();
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('follow');
+      await page.screenshot({ path: testInfo.outputPath('aino-orders.png') });
+      await page.locator('#closeAino').click();
+      const snapshot = () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { player: { x: number; z: number }; autonomousNpc: { x: number; z: number; activity: string } };
+      }).__newDawnState());
+      const before = await snapshot();
+      if (layout.touch) {
+        const box = await page.locator('#joystick').boundingBox();
+        if (!box) throw new Error('Joystick is not visible');
+        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await page.context().newCDPSession(page);
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: center.x, y: center.y - 37, id: 1 }] });
+          await page.waitForTimeout(1200);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally { await cdp.detach(); }
+      } else {
+        await page.keyboard.down('w');
+        await page.waitForTimeout(1200);
+        await page.keyboard.up('w');
+      }
+      expect(Math.hypot((await snapshot()).player.x - before.player.x, (await snapshot()).player.z - before.player.z)).toBeGreaterThan(1);
+      await expect.poll(async () => {
+        const aino = (await snapshot()).autonomousNpc;
+        return Math.hypot(aino.x - before.autonomousNpc.x, aino.z - before.autonomousNpc.z);
+      }, { timeout: 15000 }).toBeGreaterThan(0.5);
+      await expect.poll(async () => {
+        const current = await snapshot();
+        return Math.hypot(current.player.x - current.autonomousNpc.x, current.player.z - current.autonomousNpc.z);
+      }, { timeout: 15000 }).toBeLessThan(3);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const followed = await readSave(page);
+      expect(followed.autonomousNpc).toMatchObject({ order: 'follow', carrying: 2 });
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await interact();
+      await page.locator('[data-aino-order="stay"]').click();
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('stay');
+      await page.locator('#closeAino').click();
+      const staying = (await snapshot()).autonomousNpc;
+      await page.waitForTimeout(1500);
+      const after = (await snapshot()).autonomousNpc;
+      expect(Math.hypot(after.x - staying.x, after.z - staying.z)).toBeLessThan(0.05);
+      expect((await readSave(page)).autonomousNpc).toMatchObject({ order: 'stay', carrying: 2 });
+      await interact();
+      await page.locator('[data-aino-order="work"]').click();
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('work');
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).autonomousNpc).toMatchObject({ order: 'work', carrying: 2 });
+      if (layout.name === 'landscape') {
+        await page.evaluate(() => localStorage.setItem('new-dawn-language', 'fi'));
+        await page.reload();
+        await page.locator('#continueGame').click();
+        await interact();
+        await expect(page.locator('#ainoTitle')).toHaveText('AINO · SELVIYTYJÄ');
+        await expect(page.locator('[data-aino-order="work"]')).toHaveText('TYÖSKENTELE ITSENÄISESTI');
+        await expect(page.locator('#closeAino')).toHaveAttribute('aria-label', 'Sulje Ainon valikko');
+      }
+    });
+
     test('does not intercept a nearby storage interaction', async ({ page }) => {
       await page.goto('./');
       await page.locator('#newGame').click();

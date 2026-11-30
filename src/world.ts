@@ -11,6 +11,7 @@ import { NatureAssets, type NatureTreeVariant } from './nature-assets';
 import { GroundNatureAssets, type GroundAssetKind } from './ground-nature-assets';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import { isFloorPiece, type StructuralPiece } from './construction';
+import type { RoadSegment } from './roads';
 import { MAX_ACTIVE_TREES, TREE_WORK_REACH, treeYield, type TreeHarvestRecord, type TreeHarvestState } from './tree-harvest';
 import { timberGroundPose } from './timber-ground';
 import {
@@ -793,14 +794,15 @@ export class World {
     addCover(ferns, new THREE.ConeGeometry(0.11, 0.35, 3), '#7aa85d', 'fern');
   }
 
-  setFloorCover(pieces: readonly StructuralPiece[]) {
+  setFloorCover(pieces: readonly StructuralPiece[], roads: readonly RoadSegment[] = []) {
     this.coverFloorBuckets.clear();
     const bucket = (x: number, z: number) => {
       const wrap = (value: number, period: number) => ((value % period) + period) % period;
       return `${wrap(Math.floor(x / CHUNK_SIZE), PLANET_WIDTH / CHUNK_SIZE)},${wrap(Math.floor(z / CHUNK_SIZE), PLANET_HEIGHT * 2 / CHUNK_SIZE)}`;
     };
-    for (const piece of pieces) {
-      if (!isFloorPiece(piece.kind)) continue;
+    const surfaces = [...pieces.filter(piece => isFloorPiece(piece.kind)),
+      ...roads.map(road => ({ x: road.x, z: road.z, y: road.height }))];
+    for (const piece of surfaces) {
       const canonical = planetCoordinates(piece.x, piece.z);
       for (const point of [canonical, { x: canonical.x - PLANET_WIDTH / 2, z: PLANET_HEIGHT - canonical.z }]) {
         const key = bucket(point.x, point.z);

@@ -29,7 +29,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'hostileAinoInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -130,7 +130,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     planetPositionToGeographic(object.position.x, object.position.z, object.position.y);
   const ctx: any = createContext({
     THREE, structuredClone, Promise, Math, world, player, npc, vehicle,
-    playerGeographic: geo(player), npcGeographic: geo(npc), vehicleGeographic: geo(vehicle),
+    playerGeographic: geo(player), npcGeographic: geo(npc), vehicleGeographic: geo(vehicle), climbing: null,
     runtimeFrame: new PlanetaryRuntimeFrame(player.position),
     seed: 1847, outfit: 'ember', appearance: defaultAppearance(), characterName: 'Survivor',
     npcAppearanceSeed: 55764, wildlife: [], enemies: [],
@@ -142,9 +142,9 @@ function fixture(requiredRemainder?: 1 | 2) {
     structures: [], roads: [], surfacePaint: [], pendingRoofs: new Map(),
     autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
-    npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null,
+    npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null, autonomousNpc: null,
     divingState: { diving: false, air: 30 }, WATER_LEVEL: -0.08, SURFACE_SWIM_Y: -0.26,
-    health: 100, needs: initialNeeds(), serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
+    health: 100, needs: initialNeeds(), rest: { stillSeconds: 0, healingCredit: 0 }, serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
     gameStarted: true, driving: false, buildMode: false, prone: false, proneBlend: 0, attackCooldown: 0,
@@ -198,6 +198,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.handledStones.dropped.length = 0;
     ctx.backpackEquipped = true;
     Object.assign(ctx.needs, initialNeeds());
+    Object.assign(ctx.rest, { stillSeconds: 0, healingCredit: 0 });
     ctx.serviceStation = null;
     Object.assign(ctx.resources, { wood: 0, stone: 0, food: 3, water: 3 });
     Object.assign(ctx.npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined });

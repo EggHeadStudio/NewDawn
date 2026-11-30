@@ -37,3 +37,16 @@ it('translates prone controls and safety feedback', () => {
   expect(translate('Prone · press Jump or V to stand', 'fi')).toBe('Makuulla · nouse painamalla hyppyä tai V');
   expect(translate('Exit the current tool first', 'fi')).toBe('Sulje nykyinen työkalu ensin');
 });
+
+it('translates fence choices, iron costs and placement feedback', () => {
+  expect(translate('Tall metal fence', 'fi')).toBe('Korkea metalliaita');
+  expect(translate('4 iron ingots', 'fi')).toBe('4 rautaharkkoa');
+  expect(translate('Tall metal fence · 4 iron ingots', 'fi')).toBe('Korkea metalliaita · 4 rautaharkkoa');
+  expect(translate('Need 4 iron ingots', 'fi')).toBe('Tarvitset 4 rautaharkkoa');
+});
+
+it('translates Aino retaliation and cargo recovery', () => {
+  expect(translate('Aino remembers your attack and refuses to join', 'fi'))
+    .toBe('Aino muistaa hyökkäyksesi eikä suostu liittymään');
+  expect(translate("TAKE AINO'S STONE", 'fi')).toBe('OTA AINON KIVET');
+});

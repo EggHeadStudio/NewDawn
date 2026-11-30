@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { createEnemy, chooseEnemyKind, enemyIntent, enemyProfiles, stepEnemyProjectile } from './enemies';
+import { createEnemy, chooseAmbientEnemyKind, chooseEnemyKind, enemyIntent, enemyProfiles, stepEnemyProjectile } from './enemies';
 import { disposeCharacter } from './characters';
 import { PlanetaryProjectile } from './planetary-projectile';
 
@@ -13,6 +13,14 @@ describe('hostile characters', () => {
     expect(chooseEnemyKind(7, 0.8)).toBe('nightcreature');
     expect(chooseEnemyKind(12, 0.95)).toBe('champion');
     expect(chooseEnemyKind(12, 0.95)).toBe(chooseEnemyKind(12, 0.95));
+  });
+
+  it('keeps test raiders and wizards out of ambient night spawning', () => {
+    for (const day of [1, 3, 5, 7, 12, 100]) for (const roll of [0, 0.25, 0.5, 0.99]) {
+      expect(['undead', 'nightcreature']).toContain(chooseAmbientEnemyKind(day, roll));
+    }
+    expect(chooseAmbientEnemyKind(6, 0.9)).toBe('undead');
+    expect(chooseAmbientEnemyKind(7, 0.9)).toBe('nightcreature');
   });
 
   it('builds identifiable equipped silhouettes with articulated rigs', () => {

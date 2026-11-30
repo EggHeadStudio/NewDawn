@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { sawTree, timberAction } from './timber-helpers';
 import { removePiece } from './removal-helpers';
 
-type Piece = { id: string; kind: string; x: number; z: number; y: number; level: number; rotation: number; open: boolean; automatic?: boolean; roofShape?: { style: string; axis: number; heights: number[] } };
-type World = { version: number; resources: { wood: number }; ingots: { glass: number }; structures: Piece[]; roofStyle?: string; pendingRoofs?: Array<{ y: number; level: number }>; player: { x: number; y: number; z: number }; npc: { x: number; z: number }; vehicle: { x: number; z: number } };
+type Piece = { id: string; kind: string; x: number; z: number; y: number; level: number; rotation: number; open: boolean; automatic?: boolean; roofCover?: string; roofShape?: { style: string; axis: number; heights: number[] } };
+type World = { version: number; resources: { wood: number }; minerals: { clay: number; coal: number }; ingots: { glass: number }; structures: Piece[]; roofStyle?: string; pendingRoofs?: Array<{ y: number; level: number }>; player: { x: number; y: number; z: number }; npc: { x: number; z: number }; vehicle: { x: number; z: number } };
 
 async function readRecord(page: Page, key = 'primary') {
   return page.evaluate(key => new Promise<World>((resolve, reject) => {
@@ -234,6 +234,8 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
       get.onsuccess = () => {
         const data = get.result;
         data.resources.wood = 100;
+        data.minerals.clay = 2;
+        data.minerals.coal = 1;
         data.ingots.glass = 1;
         data.calendar.minute = 720;
         data.wildlife = [];
@@ -341,6 +343,12 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   await page.locator('#applyRoof').click();
   await expect(page.locator('#toast')).toHaveText('Roof reshaped · 0 wood');
   await expect.poll(async () => (await readRecord(page)).structures.find(piece => piece.kind === 'roof')?.roofShape?.style).toBe('gable');
+  await page.locator('#tileRoof').click();
+  await expect(page.locator('#toast')).toHaveText('Roof tiled · 2 clay and 1 coal');
+  await expect.poll(async () => (await readRecord(page)).structures.find(piece => piece.x === floor.x && piece.z === floor.z && piece.kind === 'roof')?.roofCover).toBe('clay');
+  expect((await readRecord(page)).minerals).toMatchObject({ clay: 0, coal: 0 });
+  await page.locator('#tileRoof').click();
+  await expect(page.locator('#toast')).toHaveText('Roof already tiled');
   const built = await readRecord(page);
   expect(built.resources.wood).toBe(75);
   expect(built.ingots.glass).toBe(0);

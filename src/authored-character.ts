@@ -22,9 +22,12 @@ type Avatar = {
     upperRest: THREE.Quaternion; lowerRest: THREE.Quaternion }[];
   swimLegs?: { upper: THREE.Object3D; lower: THREE.Object3D; side: number;
     upperRest: THREE.Quaternion; lowerRest: THREE.Quaternion }[];
+  climbLimbs?: { upper: THREE.Object3D; lower: THREE.Object3D; end: THREE.Object3D; side: number; arm: boolean;
+    upperRest: THREE.Quaternion; lowerRest: THREE.Quaternion }[];
   sawTime: number;
   swimTime: number;
   wasSwimming?: boolean;
+  wasClimbing?: boolean;
 };
 
 const loader = new GLTFLoader();
@@ -129,6 +132,36 @@ export function poseProneArm(model: THREE.Object3D, upper: THREE.Object3D, lower
   const parent = upper.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion();
   upper.quaternion.slerp(parent.invert().multiply(turn).multiply(world), blend);
   upper.updateWorldMatrix(false, true);
+}
+
+/** Two-bone reach toward a rung, using the current elbow/knee bend as its pole. */
+export function poseClimbLimb(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D, target: THREE.Vector3) {
+  upper.updateWorldMatrix(true, true);
+  const start = upper.getWorldPosition(new THREE.Vector3());
+  const joint = lower.getWorldPosition(new THREE.Vector3());
+  const tip = end.getWorldPosition(new THREE.Vector3());
+  const a = start.distanceTo(joint), b = joint.distanceTo(tip);
+  const reach = target.clone().sub(start);
+  if (a < 0.001 || b < 0.001 || reach.lengthSq() < 1e-8) return;
+  const distance = Math.min(a + b - 0.001, Math.max(Math.abs(a - b) + 0.001, reach.length()));
+  const direction = reach.normalize();
+  const along = (a * a - b * b + distance * distance) / (2 * distance);
+  const bend = joint.clone().sub(start).addScaledVector(direction, -joint.clone().sub(start).dot(direction));
+  if (bend.lengthSq() < 1e-8) bend.set(0, 0, -1).addScaledVector(direction, direction.z);
+  if (bend.lengthSq() < 1e-8) bend.set(1, 0, 0).addScaledVector(direction, -direction.x);
+  const goal = start.clone().addScaledVector(direction, along)
+    .addScaledVector(bend.normalize(), Math.sqrt(Math.max(0, a * a - along * along)));
+  const align = (bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) => {
+    if (from.lengthSq() < 1e-8 || to.lengthSq() < 1e-8) return;
+    const world = bone.getWorldQuaternion(new THREE.Quaternion());
+    const parent = bone.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion();
+    bone.quaternion.copy(parent.invert().multiply(new THREE.Quaternion().setFromUnitVectors(from.normalize(), to.normalize())).multiply(world));
+    bone.updateWorldMatrix(false, true);
+  };
+  align(upper, joint.clone().sub(start), goal.sub(start));
+  const movedJoint = lower.getWorldPosition(new THREE.Vector3());
+  align(lower, end.getWorldPosition(new THREE.Vector3()).sub(movedJoint),
+    start.addScaledVector(direction, distance).sub(movedJoint));
 }
 
 function headOnly(model: GLTF, feminine: boolean) {
@@ -300,6 +333,16 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
           { upper: rightLeg, lower: rightKnee, side: 1,
             upperRest: rightLeg.quaternion.clone(), lowerRest: rightKnee.quaternion.clone() }];
         }
+        const leftHand = model.getObjectByName('hand_l');
+        const leftFoot = model.getObjectByName('foot_l'), rightFoot = model.getObjectByName('foot_r');
+        if (upper && lower && leftUpper && leftLower && leftHand && leftLeg && rightLeg && leftKnee && rightKnee && leftFoot && rightFoot) {
+          avatar.climbLimbs = [
+            { upper: leftUpper, lower: leftLower, end: leftHand, side: -1, arm: true, upperRest: leftUpper.quaternion.clone(), lowerRest: leftLower.quaternion.clone() },
+            { upper, lower, end: hand, side: 1, arm: true, upperRest: upper.quaternion.clone(), lowerRest: lower.quaternion.clone() },
+            { upper: leftLeg, lower: leftKnee, end: leftFoot, side: -1, arm: false, upperRest: leftLeg.quaternion.clone(), lowerRest: leftKnee.quaternion.clone() },
+            { upper: rightLeg, lower: rightKnee, end: rightFoot, side: 1, arm: false, upperRest: rightLeg.quaternion.clone(), lowerRest: rightKnee.quaternion.clone() },
+          ];
+        }
       }
       group.add(model);
       const mixer = new THREE.AnimationMixer(model);
@@ -348,7 +391,7 @@ export function setAuthoredBackpackVisible(root: THREE.Group, visible: boolean) 
   if (avatar.backpack) avatar.backpack.visible = visible;
 }
 
-export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0, swimming = false) {
+export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0, swimming = false, climbing = false) {
   const avatar = root.userData.authoredAvatar as Avatar | undefined;
   if (!avatar || avatar.disposed || !avatar.mixers.length) return false;
   if (avatar.wasSwimming && !swimming) for (const limb of [...avatar.proneArms ?? [], ...avatar.swimLegs ?? []]) {
@@ -356,10 +399,15 @@ export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement:
     limb.lower.quaternion.copy(limb.lowerRest);
   }
   avatar.wasSwimming = swimming;
-  const name = prone || swimming ? 'A_TPose' : authoredAnimation(movement, running, action, carrying);
+  if (avatar.wasClimbing && !climbing) for (const limb of avatar.climbLimbs ?? []) {
+    limb.upper.quaternion.copy(limb.upperRest);
+    limb.lower.quaternion.copy(limb.lowerRest);
+  }
+  avatar.wasClimbing = climbing;
+  const name = prone || swimming || climbing ? 'A_TPose' : authoredAnimation(movement, running, action, carrying);
   for (const [kind, tool] of avatar.tools) {
-    tool.visible = root.userData.enemy ? kind === 'weapon'
-      : kind === visibleCharacterTool(action, attackTool);
+    tool.visible = !climbing && (root.userData.enemy ? kind === 'weapon'
+      : kind === visibleCharacterTool(action, attackTool));
   }
   if (name !== avatar.current) {
     if (avatar.current) avatar.actions.get(avatar.current)?.forEach(previous => previous.fadeOut(0.16));
@@ -368,6 +416,18 @@ export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement:
     avatar.current = name;
   }
   avatar.mixers.forEach(mixer => mixer.update(dt));
+  if (climbing) {
+    const phase = root.position.y / 0.3 * Math.PI;
+    root.updateWorldMatrix(true, true);
+    for (const limb of avatar.climbLimbs ?? []) {
+      limb.upper.quaternion.copy(limb.upperRest);
+      limb.lower.quaternion.copy(limb.lowerRest);
+      const stroke = Math.sin(phase + (limb.side < 0 ? 0 : Math.PI));
+      const target = root.localToWorld(new THREE.Vector3(limb.side * 0.24,
+        limb.arm ? 1.25 + stroke * 0.18 : 0.17 - stroke * 0.15, 0.43));
+      poseClimbLimb(limb.upper, limb.lower, limb.end, target);
+    }
+  }
   if (swimming) {
     avatar.swimTime += dt * (movement > 0.08 ? 4 : 1.5);
     for (const limb of [...avatar.proneArms ?? [], ...avatar.swimLegs ?? []]) {

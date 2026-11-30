@@ -1,14 +1,17 @@
-import { edgeHeight, isEdgePiece, isFloorPiece, type StructuralPiece } from './construction';
+import { edgeHeight, hatchLidBlocks, isEdgePiece, isFloorPiece, isLadder, pieceBlocks, pieceLocal, type StructuralPiece } from './construction';
 import { PlanetTangentFrame, planetDistanceMeters } from './planet';
 
 export type SolidBuilding = { kind: string; x: number; z: number; y: number; radius?: number };
 
 function obstructionHeight(piece: StructuralPiece) {
-  return edgeHeight(piece.kind) + (piece.kind === 'halfWall' || piece.kind === 'porchRailing' ? 0 : 0.05);
+  const height = edgeHeight(piece.kind);
+  return height + (height === 1.15 ? 0 : 0.05);
 }
 
 export function structuralPieceBlocks(piece: StructuralPiece, x: number, y: number, z: number, radius = 0.35) {
   if (piece.kind === 'door' && piece.open) return false;
+  if (hatchLidBlocks(piece, x, y, z, radius)) return true;
+  if (isLadder(piece.kind)) return pieceBlocks(piece, x, y, z, radius);
   if (isFloorPiece(piece.kind) || piece.kind === 'roof') {
     if (isFloorPiece(piece.kind)) return false;
     if (piece.kind === 'roof' && y > piece.y - 0.1 && y < piece.y + 0.35) return true;
@@ -89,12 +92,39 @@ function segmentsTouch(ax: number, az: number, bx: number, bz: number, cx: numbe
     || segmentDistanceSquared(cx, cz, dx, dz, bx, bz) <= tolerance;
 }
 
+function segmentIntersectsHatch(from: [number, number, number], to: [number, number, number], piece: StructuralPiece) {
+  let start = 0, end = 1;
+  const a = pieceLocal(piece, from[0], from[2]), b = pieceLocal(piece, to[0], to[2]);
+  from = [a.x, from[1], a.z];
+  to = [b.x, to[1], b.z];
+  const bounds = piece.open
+    ? [[-0.98, 0.98], [piece.y, piece.y + 1.96], [-1.07, -0.89]]
+    : [[-0.98, 0.98], [piece.y, piece.y + 0.18], [-0.98, 0.98]];
+  for (let axis = 0; axis < 3; axis++) {
+    const delta = to[axis] - from[axis];
+    const [min, max] = bounds[axis];
+    if (Math.abs(delta) < 1e-9) {
+      if (from[axis] < min || from[axis] > max) return false;
+      continue;
+    }
+    const a = (min - from[axis]) / delta, b = (max - from[axis]) / delta;
+    start = Math.max(start, Math.min(a, b));
+    end = Math.min(end, Math.max(a, b));
+    if (start > end) return false;
+  }
+  return true;
+}
+
 export function rayIsObstructed(
   fromX: number, fromY: number, fromZ: number,
   toX: number, toY: number, toZ: number,
   pieces: readonly StructuralPiece[], buildings: readonly SolidBuilding[],
 ) {
   for (const piece of pieces) {
+    if (piece.kind === 'hatch') {
+      if (segmentIntersectsHatch([fromX, fromY, fromZ], [toX, toY, toZ], piece)) return true;
+      continue;
+    }
     if (piece.kind === 'door' && piece.open) continue;
     if (!isEdgePiece(piece.kind) && piece.kind !== 'roof') continue;
     if (piece.kind === 'roof' && Math.min(fromY, toY) >= piece.y + 0.25) continue;

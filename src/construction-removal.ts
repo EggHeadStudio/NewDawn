@@ -4,12 +4,12 @@ import { roadCosts, type RoadSegment } from './roads';
 import { stockTotal, type ResourceStock } from './storage';
 import type { SmeltingJob } from './smelting';
 
-export type RemovalRefund = Inventory & { glass: number };
+export type RemovalRefund = Inventory & { glass: number; iron: number; clay: number };
 type RemovalFailure = { ok: false; reason: string };
 type RemovalSuccess<T> = { ok: true; refund: RemovalRefund } & T;
 export type RemovalPlan<T> = RemovalFailure | RemovalSuccess<T>;
 
-const emptyRefund = (): RemovalRefund => ({ wood: 0, stone: 0, food: 0, water: 0, glass: 0 });
+const emptyRefund = (): RemovalRefund => ({ wood: 0, stone: 0, food: 0, water: 0, glass: 0, iron: 0, clay: 0 });
 
 function halfCost(cost: Cost): RemovalRefund {
   const refund = emptyRefund();
@@ -20,7 +20,7 @@ function halfCost(cost: Cost): RemovalRefund {
 }
 
 function capacityProblem(refund: RemovalRefund, freeCapacity: number) {
-  const amount = refund.wood + refund.stone + refund.food + refund.water + refund.glass;
+  const amount = refund.wood + refund.stone + refund.food + refund.water + refund.glass + refund.iron + refund.clay;
   return amount > 0 && amount > Math.max(0, freeCapacity) + 1e-8
     ? 'Free space in Pack for returned materials' : null;
 }
@@ -39,7 +39,7 @@ export function planPieceRemoval(
   if (dependency) return { ok: false, reason: dependency };
   const remaining = [...pieces];
   const refund = emptyRefund();
-  if (!removePiece(id, remaining, refund)) return { ok: false, reason: 'Cannot remove this piece' };
+  if (!removePiece(id, remaining, refund, refund, refund)) return { ok: false, reason: 'Cannot remove this piece' };
   // A window additionally consumed one whole glass pane. Preserve that pane.
   if (piece.kind === 'window') refund.glass = 1;
   if (isRoomWall(piece.kind)) {
@@ -57,7 +57,7 @@ export function planPieceRemoval(
       const stillEnclosed = new Set(after.map(cell => `${cell.x},${cell.z}`));
       for (const roof of automatic) {
         const cell = `${roof.x},${roof.z}`;
-        if (formerlyEnclosed.has(cell) && !stillEnclosed.has(cell)) removePiece(roof.id, remaining, refund);
+        if (formerlyEnclosed.has(cell) && !stillEnclosed.has(cell)) removePiece(roof.id, remaining, refund, refund, refund);
       }
     }
   }
@@ -93,7 +93,10 @@ export function planRoadRemoval(road: RoadSegment, freeCapacity: number): Remova
   return capacity ? { ok: false, reason: capacity } : { ok: true, refund };
 }
 
-export function applyRemovalRefund(refund: RemovalRefund, inventory: Inventory, ingots: { glass: number }) {
+export function applyRemovalRefund(refund: RemovalRefund, inventory: Inventory, ingots: { glass: number; iron: number }, minerals?: { clay: number }) {
+  if (refund.clay && !minerals) throw new Error('Clay refund requires mineral inventory');
   for (const resource of ['wood', 'stone', 'food', 'water'] as const) inventory[resource] += refund[resource];
   ingots.glass += refund.glass;
+  ingots.iron += refund.iron;
+  if (minerals) minerals.clay += refund.clay;
 }

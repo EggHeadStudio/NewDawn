@@ -26,6 +26,8 @@ const text: Record<string, string> = {
     'Kahlaa syvään veteen uidaksesi. Kaksoispaina V:tä tai hyppyä uidessa sukeltaaksesi. Liiku eteenpäin ja suuntaa kameraa ylös tai alas syvyyden muuttamiseksi. Paina veden alla V:tä tai hyppyä pintautuaksesi.',
   'Air lasts 30 active seconds underwater. When it runs out, health falls; surfacing restores air, not health.':
     'Ilmaa riittää veden alla 30 aktiivista sekuntia. Ilman loputtua terveys vähenee; pintautuminen palauttaa ilman muttei terveyttä.',
+  'To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.':
+    'Parane pysymällä paikallasi rakentamassasi katetussa huoneessa. Lepo kuluttaa ateriaa kohti 1 ruoan ja 1 veden repusta; liike tai vahinko keskeyttää sen.',
   'Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.':
     'Välilyönti tai A kerää; E tai B toimii kohteen kanssa. Välilyönti hyökkää lähellä olevaa uhkaa kohti. Kosketuksella hyökkää asepainikkeella.',
   'Tools selects equipment and opens Pack, terrain, roads, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.':
@@ -34,6 +36,27 @@ const text: Record<string, string> = {
     'F poimii kiven, G vaihtaa kättä, H siirtää kiven käden ja repun välillä, J pudottaa sen. Kosketuksella käytä vastaavia Työkalut-valikon painikkeita.',
   'B or Build opens construction. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.':
     'B tai Rakentaminen avaa rakennusvalikon. Osoita ja klikkaa tai sijoita välilyönnillä / A:lla; R kiertää, [ ja ] vaihtavat kerrosta. Kosketuksella käytä näytön painikkeita.',
+  'Place a wood hatch at the upper level above stairs. E or B opens and closes it from nearby.':
+    'Sijoita puuluukku portaiden yläpuolelle ylempään kerrokseen. E tai B avaa ja sulkee luukun sen lähellä.',
+  'Rotate the ladder and hatch with R or Rotate so the hatch opens away from the ladder exit. Place a floor on the exit side. Open the hatch, stand at the ladder and press V or Jump. W/S or the joystick climbs; hold up to step onto the landing, then release before walking. Reload returns to the landing where you started.':
+    'Käännä tikapuut ja luukku R:llä tai Käännä-painikkeella niin, että luukku avautuu poispäin tikkaiden poistumispuolelta. Sijoita lattia poistumispuolelle. Avaa luukku, seiso tikkaiden luona ja paina V:tä tai hyppyä. W/S tai ohjaustikku kiipeää; pidä ylös astuaksesi tasanteelle ja vapauta ennen kävelyä. Lataus palauttaa lähtötasanteelle.',
+  'Wood ladder': 'Puutikapuut', 'Metal ladder': 'Metallitikapuut',
+  'Build a hatch above the ladder': 'Rakenna luukku tikkaiden yläpuolelle',
+  'Build a floor on the ladder exit side': 'Rakenna lattia tikkaiden poistumispuolelle',
+  'Ladder exit north': 'Tikkaiden poistuminen pohjoiseen', 'Ladder exit east': 'Tikkaiden poistuminen itään',
+  'Ladder exit south': 'Tikkaiden poistuminen etelään', 'Ladder exit west': 'Tikkaiden poistuminen länteen',
+  'Hatch hinge south': 'Luukun sarana etelässä', 'Hatch hinge west': 'Luukun sarana lännessä',
+  'Hatch hinge north': 'Luukun sarana pohjoisessa', 'Hatch hinge east': 'Luukun sarana idässä',
+  'Build a floor under the ladder': 'Rakenna lattia tikkaiden alle',
+  'Clear the ground at this level first': 'Raivaa maa tältä tasolta ensin',
+  'Open the hatch first': 'Avaa ensin luukku',
+  'Ladder passage is blocked': 'Tikaskäytävä on tukossa', 'Ladder landing is blocked': 'Tikkaiden tasanne on tukossa',
+  'Stand in front of the ladder': 'Seiso tikkaiden edessä', 'Free your hands before climbing': 'Vapauta kädet ennen kiipeämistä',
+  'Use up or down to reach a landing': 'Saavuta tasanne liikkumalla ylös tai alas',
+  'W/S or joystick up/down · reload returns to this landing': 'W/S tai ohjaustikku ylös/alas · lataus palauttaa tälle tasanteelle',
+  'World saved · reload returns to the ladder landing': 'Maailma tallennettu · lataus palauttaa tikkaiden tasanteelle',
+  'Climbing · W/S or joystick up/down · reload returns to starting landing': 'Kiipeäminen · W/S tai ohjaustikku ylös/alas · lataus palauttaa lähtötasanteelle',
+  Climbing: 'Kiipeää', 'Grab ladder': 'Tartu tikkaisiin',
   'Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.':
     'Työkalut → Pura käynnistää jatkuvan purkutilan. Osoita omaa rakennelmaa ja klikkaa tai napauta; Poistu, Escape tai kosketuksen B sulkee purkutilan.',
   'M or the minimap opens the atlas. E / B enters the rover. Drive with WASD / arrows or joystick; on touch hold A to accelerate and B to brake or reverse. E or the exit button leaves when stopped.':
@@ -42,6 +65,10 @@ const text: Record<string, string> = {
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
   Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
   Air: 'Ilma', Breath: 'Hengitys', Surface: 'Pintaan',
+  'Resting: 1 food and 1 water per meal': 'Lepo: ateria kuluttaa 1 ruoan ja 1 veden',
+  'Rest needs 1 food and 1 water in Pack': 'Lepoon tarvitaan 1 ruoka ja 1 vesi repussa',
+  'Eat and drink before resting': 'Syö ja juo ennen lepäämistä',
+  'Resting: healing': 'Lepää: terveys palautuu',
   'Could not restore diving state after page exit': 'Sukellustilaa ei voitu palauttaa sivulta poistumisen jälkeen',
   'Could not clear diving recovery state': 'Sukelluksen palautustilaa ei voitu tyhjentää',
   'Not enough level space to lie down': 'Ei tarpeeksi tasaista tilaa makuulle',
@@ -66,6 +93,14 @@ const text: Record<string, string> = {
   'Storage capacity': 'Varaston kapasiteetti', 'DEPOSIT ALL THAT FITS': 'TALLETA KAIKKI MAHTUVA',
   'TAKE ALL THAT FITS': 'OTA KAIKKI MAHTUVA', 'Deposit → storage · Take → Pack · one unit per press': 'Talleta → varastoon · Ota → reppuun · yksi yksikkö kerrallaan',
   'TARU PAMPULA · SURVIVOR': 'TARU PAMPULA · SELVIYTYJÄ', 'Close survivor menu': 'Sulje Tarun valikko',
+  'AINO · SURVIVOR': 'AINO · SELVIYTYJÄ', 'Close Aino menu': 'Sulje Ainon valikko',
+  'RECRUIT AINO': 'REKRYTOI AINO', 'FOLLOW ME': 'SEURAA MINUA', 'STAY HERE': 'PYSY TÄSSÄ',
+  'WORK INDEPENDENTLY': 'TYÖSKENTELE ITSENÄISESTI',
+  'TILE AIMED ROOF · 2 CLAY / 1 COAL': 'TIILITÄ OSOITETTU KATTO · 2 SAVEA / 1 HIILI',
+  'Roof tiled · 2 clay and 1 coal': 'Katto tiilitetty · 2 savea ja 1 hiili',
+  'Aim at an existing roof': 'Osoita olemassa olevaa kattoa',
+  'Roof already tiled': 'Katto on jo tiilitetty', 'Need 2 clay and 1 coal': 'Tarvitset 2 savea ja 1 hiilen',
+  'Clay-tiled roof': 'Savitiilikatto',
   RECRUIT: 'REKRYTOI', 'GATHER WOOD': 'KERÄÄ PUUTA', 'GATHER STONE': 'KERÄÄ KIVEÄ', REST: 'LEPÄÄ',
   'A friendly survivor.': 'Ystävällinen selviytyjä.',
   'A friendly survivor. Recruit Taru to assign a gathering task.': 'Ystävällinen selviytyjä. Rekrytoi Taru ja anna keräystehtävä.',
@@ -142,6 +177,14 @@ const text: Record<string, string> = {
   'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa',
   'Aino is gathering stone': 'Aino kerää kiveä', 'Aino is carrying stone to storage': 'Aino kuljettaa kiveä varastoon',
   'Aino is looking for food': 'Aino etsii ruokaa',
+  'Aino is following you': 'Aino seuraa sinua', 'Aino is too hungry to join': 'Aino on liian nälkäinen liittyäkseen',
+  'Aino joined your settlement': 'Aino liittyi asutukseesi',
+  'Aino remembers your attack': 'Aino muistaa hyökkäyksesi',
+  'Aino remembers your attack and refuses to join': 'Aino muistaa hyökkäyksesi eikä suostu liittymään',
+  'Aino is defending herself': 'Aino puolustautuu',
+  'An alien attacked Aino': 'Alien hyökkäsi Ainon kimppuun',
+  'Aino has died': 'Aino on kuollut',
+  "TAKE AINO'S STONE": 'OTA AINON KIVET', "Aino's stone recovered": 'Ainon kivet otettu',
   'You were rescued and returned to camp': 'Sinut pelastettiin ja palautettiin leiriin',
   'REMOVE MODE': 'PURKUTILA', Remove: 'Pura',
   'Removal tool': 'Purkutyökalu', 'Toggle removal mode': 'Kytke purkutila',
@@ -165,8 +208,22 @@ const text: Record<string, string> = {
   'Cannot remove this piece': 'Tätä osaa ei voi purkaa',
   'Wood floor': 'Puulattia', 'Wood wall': 'Puuseinä', 'Door frame': 'Oven karmi',
   'Stone floor': 'Kivilattia', 'Stone wall': 'Kiviseinä', 'Wood half wall': 'Puinen puoliseinä', 'Porch railing': 'Kuistikaide',
+  'Low wood fence': 'Matala puuaita', 'Tall wood fence': 'Korkea puuaita',
+  'Low metal fence': 'Matala metalliaita', 'Tall metal fence': 'Korkea metalliaita',
+  'Low stone boundary': 'Matala kivimuuri', 'Tall stone boundary': 'Korkea kivimuuri',
+  'Need 2 iron ingots': 'Tarvitset 2 rautaharkkoa', 'Need 4 iron ingots': 'Tarvitset 4 rautaharkkoa',
+  'Ready to place': 'Valmis sijoitettavaksi', 'Point at the terrain': 'Osoita maastoa',
+  'Level the ground before building the fence': 'Tasoita maa ennen aidan rakentamista',
+  'PAVING · 4 STONE': 'PIHAKIVEYS · 4 KIVEÄ', 'Paving road': 'Pihakiveys',
+  'paving road placed': 'Pihakiveys sijoitettu',
+  'Level the ground beside the wall first': 'Tasoita ensin seinän viereinen maa',
+  'Clear natural obstacles before paving': 'Poista luonnonesteet ennen pihakiveystä',
+  'Paving collision area unavailable': 'Pihakiveyksen törmäysaluetta ei voi tarkistaa',
+  'Remove paving before building here': 'Pura pihakiveys ennen rakentamista',
   'Wood door': 'Puuovi', 'Window frame': 'Ikkunan karmi', 'Glass window': 'Lasi-ikkuna',
-  'Wood roof': 'Puukatto', 'Wood stairs': 'Puuportaat', Shelter: 'Suoja',
+  'Wood roof': 'Puukatto', 'Wood stairs': 'Puuportaat', 'Wood hatch': 'Puuluukku', Shelter: 'Suoja',
+  'Hatch opened': 'Luukku avattu', 'Hatch closed': 'Luukku suljettu', 'Step clear of the hatch first': 'Siirry ensin pois luukun tieltä',
+  'Open hatch': 'Avaa luukku', 'Close hatch': 'Sulje luukku',
   Lamp: 'Lamppu', Generator: 'Generaattori', 'Wind Turbine': 'Tuulivoimala',
   Battery: 'Akku', 'Cable post': 'Kaapelipylväs', Smelter: 'Sulatto',
   'Wooden Torch Post': 'Puinen soihtupylväs', 'Dirt road': 'Maantie',
@@ -217,6 +274,15 @@ const replacements = Object.entries({ ...fragments, ...words }).sort((a, b) => b
 export function translate(message: string, language: Language): string {
   if (language === 'en') return message;
   const value = message.trim();
+  const placement = /^(.+) · ((?:\d+ (?:wood|stone|glass|iron ingots))(?: \/ \d+ (?:wood|stone|glass|iron ingots))*)$/.exec(value);
+  if (placement) {
+    const name = text[placement[1]] ?? placement[1];
+    const costs = placement[2].replace(/(\d+) (wood|stone|glass|iron ingots)/g, (_, amount: string, resource: string) =>
+      `${amount} ${{ wood: 'puuta', stone: 'kiveä', glass: 'lasia', 'iron ingots': 'rautaharkkoa' }[resource]}`);
+    return message.replace(value, `${name} · ${costs}`);
+  }
+  const buildCost = /^(\d+) (wood|stone|glass|iron ingots)$/.exec(value);
+  if (buildCost) return message.replace(value, `${buildCost[1]} ${{ wood: 'puuta', stone: 'kiveä', glass: 'lasia', 'iron ingots': 'rautaharkkoa' }[buildCost[2]]}`);
   const needs = /^Fullness (\d+)% · Hydration (\d+)%$/.exec(value);
   if (needs) return message.replace(value, `Kylläisyys ${needs[1]} % · Nesteytys ${needs[2]} %`);
   if (value.includes('E Service station')) return message.replace('E Service station', 'E huoltopiste');
@@ -255,7 +321,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildCatalog, #placementName, #placementStatus, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];

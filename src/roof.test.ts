@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StructuralPiece } from './construction';
-import { planRoofShapes, reconcileRoof, reshapeRoof } from './roof';
+import { coverRoofWithClay, planRoofShapes, reconcileRoof, reshapeRoof } from './roof';
 
 function wall(id: string, x: number, z: number, rotation: 0 | 1): StructuralPiece {
   return { id, kind: 'wall', x, z, y: 2, level: 0, rotation, open: false };
@@ -12,6 +12,25 @@ function room() {
 }
 
 describe('automatic roof reconciliation', () => {
+  it('tiles a real roof once using clay and coal and refunds clay if the room opens', () => {
+    const pieces = room();
+    const stock = { wood: 2, stone: 0, food: 0, water: 0 };
+    const minerals = { clay: 2, coal: 1 };
+    const request = { y: 2, level: 0, style: 'gable' as const };
+    expect(coverRoofWithClay(undefined, minerals)).toBe('no-roof');
+    expect(reconcileRoof(pieces, stock, request, true, () => 'roof')).toMatchObject({ status: 'built' });
+    const roof = pieces.find(piece => piece.kind === 'roof')!;
+    expect(coverRoofWithClay(roof, { clay: 2, coal: 0 })).toBe('insufficient');
+    expect(coverRoofWithClay(roof, minerals)).toBe('covered');
+    expect(minerals).toEqual({ clay: 0, coal: 0 });
+    expect(coverRoofWithClay(roof, minerals)).toBe('already-covered');
+    expect(reshapeRoof(pieces, { ...request, style: 'single' }, 0, 0).status).toBe('changed');
+    expect(roof.roofCover).toBe('clay');
+    pieces.shift();
+    expect(reconcileRoof(pieces, stock, request, true, () => 'unused', minerals)).toMatchObject({ removed: 1 });
+    expect(minerals.clay).toBe(1);
+    expect(stock.wood).toBe(1);
+  });
   it('covers an enclosed stone-walled room and retains it until a stone wall is removed', () => {
     const pieces: StructuralPiece[] = room().map(piece => ({ ...piece, kind: 'stoneWall' }));
     const stock = { wood: 2, stone: 0, food: 0, water: 0 };

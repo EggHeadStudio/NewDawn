@@ -98,6 +98,24 @@ test('loads locally bundled house materials after an offline production reload',
     });
     await context.setOffline(true);
     await production.reload();
+    const roadResponses: Array<{ status: number; fromWorker: boolean }> = [];
+    production.on('response', response => {
+      if (/\/(park_dirt_diff_1k|rocky_terrain_diff_1k)\.jpg$/.test(new URL(response.url()).pathname)) {
+        roadResponses.push({ status: response.status(), fromWorker: response.fromServiceWorker() });
+      }
+    });
+    const roadTextureSizes = await production.evaluate(async () => Promise.all(
+      ['park_dirt_diff_1k.jpg', 'rocky_terrain_diff_1k.jpg'].map(async name => {
+        const response = await fetch(`assets/environment/terrain/${name}`);
+        const image = await createImageBitmap(await response.blob());
+        const size = [image.width, image.height];
+        image.close();
+        return size;
+      }),
+    ));
+    expect(roadTextureSizes).toEqual([[1024, 1024], [1024, 1024]]);
+    expect(roadResponses).toHaveLength(2);
+    expect(roadResponses.every(response => response.status === 200 && response.fromWorker)).toBe(true);
     const textures: Array<{ name: string; status: number; fromWorker: boolean }> = [];
     const stoneTextures: Array<{ name: string; status: number; fromWorker: boolean }> = [];
     production.on('response', response => {
