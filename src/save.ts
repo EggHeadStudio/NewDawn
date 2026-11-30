@@ -19,6 +19,8 @@ import { isResourceStock, type ResourceStock } from './storage';
 import { isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
+import { isAutonomousNpc, type AutonomousNpcState } from './autonomous-npc';
+import { isDivingState, type DivingState } from './diving';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -55,6 +57,8 @@ export interface SaveData {
   ingots?: SavedIngots;
   ironPickaxe?: boolean;
   npcState?: NpcState;
+  autonomousNpc?: AutonomousNpcState;
+  diving?: DivingState;
   health?: number;
   needs?: Needs;
   serviceStation?: ServiceStation;
@@ -226,6 +230,8 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.health !== undefined && (!isNumber(value.health) || value.health < 0 || value.health > 100)) return false;
   if (value.needs !== undefined && !isNeeds(value.needs)) return false;
   if (value.serviceStation !== undefined && !isServiceStation(value.serviceStation)) return false;
+  if (value.autonomousNpc !== undefined && !isAutonomousNpc(value.autonomousNpc)) return false;
+  if (value.diving !== undefined && !isDivingState(value.diving)) return false;
   if (value.tools !== undefined && (!Array.isArray(value.tools) || !value.tools.every(tool => tool === 'axe' || tool === 'pickaxe'))) return false;
   if (value.axeRequiresCrafting !== undefined && value.axeRequiresCrafting !== true) return false;
   if (value.axeRequiresCrafting === true && value.selectedWeapon === 'axe'

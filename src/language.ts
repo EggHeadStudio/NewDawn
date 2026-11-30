@@ -13,9 +13,37 @@ const text: Record<string, string> = {
   'CUSTOMIZE CHARACTER': 'MUOKKAA HAHMOA', 'NEW WORLD': 'UUSI MAAILMA', CONTINUE: 'JATKA',
   'EXPORT SAVE': 'VIE TALLENNUS', 'IMPORT SAVE': 'TUO TALLENNUS', 'INSTALL GAME': 'ASENNA PELI',
   'Choose a save file': 'Valitse tallennustiedosto', PAUSED: 'TAUKO', RESUME: 'JATKA',
+  'CONTROLS GUIDE': 'OHJAUSOPAS', 'Close controls guide': 'Sulje ohjausopas',
+  'Movement and camera': 'Liikkuminen ja kamera', Water: 'Vesi',
+  'Actions and items': 'Toiminnot ja esineet', 'Building and travel': 'Rakentaminen ja matkustaminen',
+  'WASD or arrows move; hold Shift to run. On touch, move the joystick farther to run; release it to stop.':
+    'WASD tai nuolet liikuttavat; Shift pohjassa juokset. Kosketuksella juokset työntämällä ohjaustikkua kauemmas; vapauttaminen pysäyttää.',
+  'Click the world for mouse look, or right-drag to orbit. Use the wheel to zoom. On touch, drag the world to look and pinch to zoom.':
+    'Klikkaa maailmaa hiirikatselua varten tai kierrä kameraa raahaamalla oikealla painikkeella. Rulla lähentää. Kosketuksella raahaa maailmaa katsoaksesi ja nipistä lähentääksesi.',
+  'V or Jump jumps immediately. Double-press to lie down after landing; press again to stand.':
+    'V tai hyppy hyppää heti. Kaksoispainallus vie makuulle laskeuduttua; paina uudelleen noustaksesi.',
+  'Wade into deep water to swim. Double-press V or Jump while swimming to dive. Move forward and aim the camera up or down to change depth. Press V or Jump underwater to surface.':
+    'Kahlaa syvään veteen uidaksesi. Kaksoispaina V:tä tai hyppyä uidessa sukeltaaksesi. Liiku eteenpäin ja suuntaa kameraa ylös tai alas syvyyden muuttamiseksi. Paina veden alla V:tä tai hyppyä pintautuaksesi.',
+  'Air lasts 30 active seconds underwater. When it runs out, health falls; surfacing restores air, not health.':
+    'Ilmaa riittää veden alla 30 aktiivista sekuntia. Ilman loputtua terveys vähenee; pintautuminen palauttaa ilman muttei terveyttä.',
+  'Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.':
+    'Välilyönti tai A kerää; E tai B toimii kohteen kanssa. Välilyönti hyökkää lähellä olevaa uhkaa kohti. Kosketuksella hyökkää asepainikkeella.',
+  'Tools selects equipment and opens Pack, terrain, roads, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.':
+    'Työkaluista valitaan varusteet ja avataan reppu, maasto, tiet, maalaus ja purku. Näppäimet 1–4 valitsevat nyrkit, sahan, kirveen ja hakun; C heittää kiven.',
+  'F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.':
+    'F poimii kiven, G vaihtaa kättä, H siirtää kiven käden ja repun välillä, J pudottaa sen. Kosketuksella käytä vastaavia Työkalut-valikon painikkeita.',
+  'B or Build opens construction. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.':
+    'B tai Rakentaminen avaa rakennusvalikon. Osoita ja klikkaa tai sijoita välilyönnillä / A:lla; R kiertää, [ ja ] vaihtavat kerrosta. Kosketuksella käytä näytön painikkeita.',
+  'Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.':
+    'Työkalut → Pura käynnistää jatkuvan purkutilan. Osoita omaa rakennelmaa ja klikkaa tai napauta; Poistu, Escape tai kosketuksen B sulkee purkutilan.',
+  'M or the minimap opens the atlas. E / B enters the rover. Drive with WASD / arrows or joystick; on touch hold A to accelerate and B to brake or reverse. E or the exit button leaves when stopped.':
+    'M tai pienoiskartta avaa atlaksen. E / B nousee roveriin. Aja WASD:llä / nuolilla tai ohjaustikulla; kosketuksella pidä A pohjassa kiihdyttääksesi ja B jarruttaaksesi tai peruuttaaksesi. E tai poistumispainike poistuu pysähtyneestä autosta.',
   'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
   Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
+  Air: 'Ilma', Breath: 'Hengitys', Surface: 'Pintaan',
+  'Could not restore diving state after page exit': 'Sukellustilaa ei voitu palauttaa sivulta poistumisen jälkeen',
+  'Could not clear diving recovery state': 'Sukelluksen palautustilaa ei voitu tyhjentää',
   'Not enough level space to lie down': 'Ei tarpeeksi tasaista tilaa makuulle',
   'Exit the current tool first': 'Sulje nykyinen työkalu ensin',
   'Prone · press Jump or V to stand': 'Makuulla · nouse painamalla hyppyä tai V',
@@ -110,8 +138,12 @@ const text: Record<string, string> = {
   'The service station ground is protected': 'Huoltopisteen maasto on suojattu',
   'Too close to the service station': 'Liian lähellä huoltopistettä',
   'No safe service station site found in this world': 'Maailmasta ei löytynyt turvallista huoltopisteen paikkaa',
+  'No safe site found for Aino': 'Ainolle ei löytynyt turvallista paikkaa',
+  'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa',
+  'Aino is gathering stone': 'Aino kerää kiveä', 'Aino is carrying stone to storage': 'Aino kuljettaa kiveä varastoon',
+  'Aino is looking for food': 'Aino etsii ruokaa',
   'You were rescued and returned to camp': 'Sinut pelastettiin ja palautettiin leiriin',
-  'REMOVE MODE': 'PURKUTILA', 'QUICK REMOVE': 'PIKAPURKU', Remove: 'Pura',
+  'REMOVE MODE': 'PURKUTILA', Remove: 'Pura',
   'Removal tool': 'Purkutyökalu', 'Toggle removal mode': 'Kytke purkutila',
   'Exit removal mode': 'Poistu purkutilasta', EXIT: 'POISTU', Exit: 'Poistu',
   'Aim at your construction': 'Osoita omaa rakennelmaasi',
@@ -222,7 +254,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #toolHub, #toolHubButton, #buildRemove, #removeModePlacement, #removePiece, #removeToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];

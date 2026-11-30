@@ -10,6 +10,8 @@ Prompt #7 has a partially implemented checkpoint: wider station search, whole-ob
 
 Prompt #8 adds bounded enemy sight, hearing and last-known-position search, graded touch sprint and a stationary prone hiding prototype, plus headwear and rover suspension fitting changes. Navigation around obstacles, complete headwear/art acceptance and physical-device validation remain open. The optional alien ambush, faction combat and deterministic variation of night threat are not implemented. Prompt #7's realistic characters and station art remain unfinished; do not treat either prompt or the wider vision as complete. See the tracker and test report for the current gate.
 
+Prompt #9 authorizes a partial independent-NPC, swimming/diving, controls, shadow and demolition slice alongside unfinished phases 1–3. Its partial checkpoint passed 463 units, build and 400 serial Chrome cases, but is not a finished milestone: cloud shadows tied to the visible clouds and the reported tree-shadow drift remain unresolved, as do comprehensive collision, device and visual acceptance. See the tracker and test report for the actual verification and release state.
+
 ## 1. Planet and exploration
 
 Create a massive procedural Earth-like world with streamed chunks, continents, oceans, islands, mountains, forests, deserts, tundra, polar regions, rivers, lakes and caves. Support longitude wrapping, proper polar traversal, climate zones and northern/southern hemispheres, distant terrain LOD, persistent terrain modifications, efficient loading, seamless exploration, map discovery and navigation.

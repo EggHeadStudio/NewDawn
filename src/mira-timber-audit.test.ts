@@ -19,6 +19,7 @@ import {
 } from './planet';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
+import { diveSaveFingerprint, recoverDiveVitals } from './diving';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
 import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
@@ -141,14 +142,17 @@ function fixture(requiredRemainder?: 1 | 2) {
     structures: [], roads: [], surfacePaint: [], pendingRoofs: new Map(),
     autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
-    npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined },
+    npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null,
+    divingState: { diving: false, air: 30 }, WATER_LEVEL: -0.08, SURFACE_SWIM_Y: -0.26,
     health: 100, needs: initialNeeds(), serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
     gameStarted: true, driving: false, buildMode: false, prone: false, proneBlend: 0, attackCooldown: 0,
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
-    saveQueue: Promise.resolve(), openDatabase,
+    saveQueue: Promise.resolve(), lastSavedDiveFingerprint: null, pendingDiveFingerprints: new Set<string>(),
+    DIVE_RECOVERY_KEY: 'test-dive-recovery', sessionStorage: { getItem: () => null, removeItem: () => {} },
+    diveSaveFingerprint, recoverDiveVitals, openDatabase,
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
@@ -163,6 +167,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     refreshRoads() {}, refreshPaintMarkers() {}, updatePowerLines() {}, rebaseWorld() {}, updateRoverVisual() {},
     refreshDroppedStoneModels() {}, updateHeldStoneVisual() {},
     initializeServiceStation(saved: unknown) { ctx.serviceStation = saved ? structuredClone(saved) : null; },
+    initializeAutonomousNpc() {},
     constructionStages: { hiddenPieceIds: () => new Set() },
     constructionRenderer: { setHiddenPieceIds() {}, refresh() {} },
     scene: { add() {} },

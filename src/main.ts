@@ -9,6 +9,8 @@ import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCame
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave } from './save';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
+import { chooseAutonomousActivity, newAutonomousNpc, type AutonomousNpcState } from './autonomous-npc';
+import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
 import { seasonForDay, weatherForDay } from './calendar';
@@ -47,7 +49,7 @@ import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, ca
 import { advanceNeeds, consume, distillWater, initialNeeds } from './survival';
 import { createServiceStation, findServiceSite, repairStation, STATION_RADIUS, takeStationPart, takeStationSupply, type ServiceStation } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
-import { atmosphericFogRange, environmentLighting, moonlitSceneLighting } from './environment-lighting';
+import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
 import { celestialState, Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints, footprintSurface } from './footprints';
@@ -122,6 +124,7 @@ app.innerHTML = `
       <button id="continueGame" class="secondary">CONTINUE</button>
       <button id="exportSave" class="secondary">EXPORT SAVE</button>
       <button id="importSave" class="secondary">IMPORT SAVE</button>
+      <button id="menuControls" class="secondary" type="button">CONTROLS GUIDE</button>
       <input id="importSaveFile" class="hidden" type="file" accept=".json,application/json" aria-label="Choose a save file" />
       <button id="installGame" class="secondary hidden">INSTALL GAME</button>
       <p id="iosInstallHint" class="hidden">On iPhone or iPad, use Share → Add to Home Screen for the best full-screen experience.</p>
@@ -139,7 +142,7 @@ app.innerHTML = `
   </div>
   <div id="hud" class="hidden">
     <div class="topbar">
-      <div class="vitals"><div class="vital"><span>♥</span><div><i id="healthBar"></i></div></div><div class="vital stamina"><span>◆</span><div><i id="staminaBar"></i></div></div><div id="needsHud" class="needs-hud" aria-label="Hunger and thirst"></div></div>
+      <div class="vitals"><div id="healthVital" class="vital"><span>♥</span><div><i id="healthBar"></i></div></div><div id="airVital" class="vital air-vital hidden" role="status" aria-label="Breath"><span id="airLabel">Air</span><div><i id="airBar"></i></div><strong id="airSeconds"></strong></div><div class="vital stamina"><span>◆</span><div><i id="staminaBar"></i></div></div><div id="needsHud" class="needs-hud" aria-label="Hunger and thirst"></div></div>
       <div class="time-card"><strong id="timeText">06:00</strong><span id="seasonText">SPRING · DAY 1</span></div>
       <button id="pauseButton" class="icon-button" aria-label="Pause game">Ⅱ</button>
     </div>
@@ -171,12 +174,12 @@ app.innerHTML = `
       <button id="paintTool" class="hidden" aria-label="Paint surfaces">Paint</button>
     </div>
   </div>
-  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><button id="buildRemove" class="secondary" type="button">REMOVE MODE</button><p>Select a structure to start placing it.</p><div id="buildCatalog"></div></div>
+  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><p>Select a structure to start placing it.</p><div id="buildCatalog"></div></div>
   <div id="placementToolbar" class="placement-toolbar hidden" aria-label="Building placement">
     <strong id="placementName"></strong><span id="placementStatus" role="status"></span><small id="placementCoordinates"></small>
-    <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="removePiece" type="button">QUICK REMOVE</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
+    <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
     <details id="roofControls" class="hidden"><summary>ROOF STYLE</summary><div class="roof-controls"><label>Roof <select id="roofStyle" aria-label="Automatic roof style"><option value="flat">Flat</option><option value="gable" selected>Gable</option><option value="single">Single slope</option></select></label><label>Axis <select id="roofAxis" aria-label="Roof slope axis"><option value="auto">Auto</option><option value="x">East–west</option><option value="z">North–south</option></select></label><button id="applyRoof" type="button">APPLY TO AIMED ROOM</button><small>Reshape complete auto roof: 0 wood, no refund.</small></div></details>
-    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="removeModePlacement" type="button">REMOVE MODE</button><button id="confirmBuild" type="button">PLACE</button><button id="cancelBuild" type="button">CANCEL</button></div>
+    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="confirmBuild" type="button">PLACE</button><button id="cancelBuild" type="button">CANCEL</button></div>
     <small class="placement-hint">Point at ground · Click to place · Right-drag to orbit</small>
   </div>
   <div id="removeToolbar" class="remove-toolbar hidden" aria-label="Removal tool">
@@ -315,9 +318,30 @@ app.innerHTML = `
     <label class="setting">Quality <select id="graphicsQuality"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
     <label class="setting">Mobile button size <select id="buttonSize"><option value="normal">Normal</option><option value="large">Large</option></select></label>
     <button id="showPerformance" class="secondary" type="button">SHOW PERFORMANCE MONITOR</button>
+    <button id="pauseControls" class="secondary" type="button">CONTROLS GUIDE</button>
     <button id="skipIntroduction" class="secondary">SKIP INTRODUCTION</button><button id="restartIntroduction" class="secondary">RESTART INTRODUCTION</button>
     <p>Game version: ${__APP_VERSION__}<br><a href="${import.meta.env.BASE_URL}assets/environment/sky/moon-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Moon texture: Solar System Scope (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/animals/red-squirrel-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Squirrel model: vinish.dev (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/animals/gray-wolf-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Wolf model: vinish.dev (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/animals/grizzly-bear-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Bear model: vinish.dev (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/environment/trees/vinish-trees-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Palm model: vinish.dev (CC BY 4.0)</a></p><button id="exitFullscreen" class="secondary">EXIT FULLSCREEN</button>
     <button id="resumeGame" class="primary">RESUME</button><button id="saveGame" class="secondary">SAVE WORLD</button><button id="returnMenu" class="secondary">MAIN MENU</button></div>
+  <div id="controlsGuide" class="controls-guide hidden" role="dialog" aria-modal="true" aria-labelledby="controlsTitle">
+    <div class="controls-guide-card">
+      <header><h2 id="controlsTitle">CONTROLS GUIDE</h2><button id="closeControls" type="button" aria-label="Close controls guide">×</button></header>
+      <h3>Movement and camera</h3>
+      <p>WASD or arrows move; hold Shift to run. On touch, move the joystick farther to run; release it to stop.</p>
+      <p>Click the world for mouse look, or right-drag to orbit. Use the wheel to zoom. On touch, drag the world to look and pinch to zoom.</p>
+      <p>V or Jump jumps immediately. Double-press to lie down after landing; press again to stand.</p>
+      <h3>Water</h3>
+      <p>Wade into deep water to swim. Double-press V or Jump while swimming to dive. Move forward and aim the camera up or down to change depth. Press V or Jump underwater to surface.</p>
+      <p>Air lasts 30 active seconds underwater. When it runs out, health falls; surfacing restores air, not health.</p>
+      <h3>Actions and items</h3>
+      <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
+      <p>Tools selects equipment and opens Pack, terrain, roads, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
+      <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
+      <h3>Building and travel</h3>
+      <p>B or Build opens construction. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.</p>
+      <p>Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.</p>
+      <p>M or the minimap opens the atlas. E / B enters the rover. Drive with WASD / arrows or joystick; on touch hold A to accelerate and B to brake or reverse. E or the exit button leaves when stopped.</p>
+    </div>
+  </div>
   <div id="updatePanel" class="update-panel hidden" role="dialog" aria-labelledby="updateTitle"><strong id="updateTitle">New Dawn Update Available</strong><p>Save your world and restart to play the new version.</p><div><button id="applyUpdate" class="primary">UPDATE NOW</button><button id="laterUpdate" class="secondary">LATER</button></div></div>
   <div id="performanceMonitor" class="performance-monitor hidden" role="region" aria-label="Performance monitor">
     <strong>PERFORMANCE MONITOR</strong><pre id="performanceData"></pre>
@@ -363,6 +387,10 @@ sun.shadow.camera.bottom = -35;
 scene.add(sun, sun.target);
 const moon = new THREE.DirectionalLight('#8ca8dc', 0);
 moon.position.set(18, 30, -20);
+moon.shadow.camera.left = -35;
+moon.shadow.camera.right = 35;
+moon.shadow.camera.top = 35;
+moon.shadow.camera.bottom = -35;
 scene.add(moon, moon.target);
 const postLights = Array.from({ length: 4 }, () => {
   const light = new THREE.PointLight('#ffad57', 0, 9, 2);
@@ -441,6 +469,10 @@ let npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
 useAuthoredCharacter(npc, taruAppearance(npcAppearanceSeed), false, true);
 npc.position.set(-4, world.heightAt(-4, 2), 2);
 scene.add(npc);
+let autonomousNpcState: AutonomousNpcState | null = null;
+let autonomousNpc: THREE.Group | null = null;
+let autonomousWorkTimer = 0;
+let autonomousBlockedTime = 0;
 
 const vehicle = createVehicle();
 vehicle.position.set(8, world.heightAt(8, 4), 4);
@@ -551,6 +583,13 @@ let removalTarget: RemovalTarget | null = null;
 let playerVerticalVelocity = 0;
 let grounded = true;
 let swimming = false;
+const WATER_LEVEL = -0.08;
+const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
+const divingState: DivingState = { diving: false, air: MAX_AIR_SECONDS };
+let surfacing = false;
+let diveStartTime = 0;
+let airSaveTimer = 0;
+let swimmingBlend = 0;
 let playerRunning = false;
 let prone = false;
 let pronePending = false;
@@ -596,9 +635,10 @@ if (import.meta.env.DEV) {
         bunBone: npc.getObjectByName('authored-character')?.getObjectByName('taru-high-bun')?.parent?.name ?? null,
         x: npc.position.x, z: npc.position.z,
       },
-      cameraView: { pitch: cameraPitch, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
+      autonomousNpc: autonomousNpcState ? { ...autonomousNpcState, visible: autonomousNpc?.visible ?? false } : null,
+      cameraView: { pitch: cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
         groundClearance: cameraGlobalPosition.y - world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) },
-      swimming, waterContact, waterEffects: waterEffects.activeCount,
+      swimming, diving: { ...divingState, surfacing }, waterContact, waterEffects: waterEffects.activeCount,
       footprints: footprints.activeCount,
       impactEffects: effects.activeCount,
       lastImpactEffect: effects.lastImpact,
@@ -677,9 +717,9 @@ if (import.meta.env.DEV) {
       lighting: {
         minute: gameMinutes, day, latitude: atlasPosition().latitude,
         sun: { x: sun.position.x, y: sun.position.y, z: sun.position.z, targetX: sun.target.position.x, targetY: sun.target.position.y, targetZ: sun.target.position.z,
-          targetInScene: sun.target.parent === scene },
+          targetInScene: sun.target.parent === scene, castsShadow: sun.castShadow },
         moon: { x: moon.position.x, y: moon.position.y, z: moon.position.z, targetX: moon.target.position.x, targetY: moon.target.position.y, targetZ: moon.target.position.z,
-          targetInScene: moon.target.parent === scene },
+          targetInScene: moon.target.parent === scene, castsShadow: moon.castShadow },
       },
     }),
   });
@@ -912,6 +952,11 @@ addEventListener('resize', onResize);
 onResize();
 
 addEventListener('keydown', event => {
+  if (!document.querySelector('#controlsGuide')!.classList.contains('hidden')) {
+    if (event.code === 'Escape') { event.preventDefault(); closeControlsGuide(); }
+    if (event.code === 'Tab') { event.preventDefault(); document.querySelector<HTMLButtonElement>('#closeControls')!.focus(); }
+    return;
+  }
   if (event.code === 'Escape' && gameStarted) {
     if (document.pointerLockElement === canvas) {
       event.preventDefault();
@@ -1362,9 +1407,6 @@ document.querySelector('[data-tool="build"]')!.addEventListener('click', toggleB
 document.querySelector('#rotateBuild')!.addEventListener('click', rotateBuild);
 document.querySelector('#floorDown')!.addEventListener('click', () => changeFloor(-1));
 document.querySelector('#floorUp')!.addEventListener('click', () => changeFloor(1));
-document.querySelector('#removePiece')!.addEventListener('click', removeTargetPiece);
-document.querySelector('#buildRemove')!.addEventListener('click', enterRemoveTool);
-document.querySelector('#removeModePlacement')!.addEventListener('click', enterRemoveTool);
 document.querySelector('#removeExit')!.addEventListener('click', exitToolModes);
 document.querySelector('#toolHubRemove')!.addEventListener('click', () => {
   if (toolMode === 'remove') exitToolModes();
@@ -1465,6 +1507,7 @@ world.setVegetationQuality(graphicsQuality);
 sky.setQuality(graphicsQuality);
 renderer.shadowMap.enabled = graphicsQuality !== 'low';
 sun.shadow.mapSize.set(graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512, graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512);
+moon.shadow.mapSize.copy(sun.shadow.mapSize);
 onResize();
 function persistGraphics() {
   localStorage.setItem('new-dawn-graphics', JSON.stringify({ fogStart, fogEnd, quality: graphicsQuality }));
@@ -1478,6 +1521,11 @@ graphicsQualityInput.addEventListener('change', () => {
   sky.setQuality(graphicsQuality);
   renderer.shadowMap.enabled = graphicsQuality !== 'low';
   sun.shadow.mapSize.set(graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512, graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512);
+  moon.shadow.mapSize.copy(sun.shadow.mapSize);
+  for (const light of [sun, moon]) {
+    light.shadow.map?.dispose();
+    light.shadow.map = null;
+  }
   onResize();
   persistGraphics();
 });
@@ -1492,6 +1540,7 @@ document.querySelectorAll<HTMLButtonElement>('#outfits button').forEach(button =
 document.querySelector('#newGame')!.addEventListener('click', () => {
   seed = Number((document.querySelector('#worldSeed') as HTMLInputElement).value) || 1847;
   if (!safeSpawn(seed)) { toast('No safe spawn found for this seed. Try another.'); return; }
+  clearDiveRecovery();
   enterImmersiveMode();
   characterName = (document.querySelector('#playerName') as HTMLInputElement).value.trim() || 'Survivor';
   npcAppearanceSeed = ((seed >>> 0) + 53917) >>> 0;
@@ -1499,6 +1548,7 @@ document.querySelector('#newGame')!.addEventListener('click', () => {
     gathered: false, openedPack: false };
   resetWorld();
   initializeServiceStation();
+  initializeAutonomousNpc();
   rebaseWorld();
   startGame();
 });
@@ -1515,6 +1565,20 @@ document.querySelector('#exitFullscreen')!.addEventListener('click', () => {
   if (document.fullscreenElement) void document.exitFullscreen().catch(error => console.warn('Could not exit fullscreen', error));
 });
 document.querySelector('#pauseButton')!.addEventListener('click', togglePause);
+let controlsGuideOpener: HTMLButtonElement | null = null;
+function closeControlsGuide() {
+  document.querySelector('#controlsGuide')!.classList.add('hidden');
+  controlsGuideOpener?.focus();
+  controlsGuideOpener = null;
+}
+for (const selector of ['#menuControls', '#pauseControls']) {
+  document.querySelector<HTMLButtonElement>(selector)!.addEventListener('click', event => {
+    controlsGuideOpener = event.currentTarget as HTMLButtonElement;
+    document.querySelector('#controlsGuide')!.classList.remove('hidden');
+    document.querySelector<HTMLButtonElement>('#closeControls')!.focus();
+  });
+}
+document.querySelector('#closeControls')!.addEventListener('click', closeControlsGuide);
 document.querySelector('#resumeGame')!.addEventListener('click', togglePause);
 document.querySelector('#saveGame')!.addEventListener('click', () => saveGame(true));
 document.querySelector('#skipIntroduction')!.addEventListener('click', async () => {
@@ -1871,6 +1935,14 @@ function resetWorld() {
   heldStoneMesh.removeFromParent();
   scene.remove(player);
   scene.remove(npc);
+  if (autonomousNpc) {
+    scene.remove(autonomousNpc);
+    disposeCharacter(autonomousNpc);
+  }
+  autonomousNpc = null;
+  autonomousNpcState = null;
+  autonomousWorkTimer = 0;
+  autonomousBlockedTime = 0;
   disposeCharacter(player);
   disposeCharacter(npc);
   npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
@@ -1965,6 +2037,14 @@ function resetWorld() {
   proneBlend = 0;
   proneSlope = 0;
   lastJumpPress = -Infinity;
+  swimming = false;
+  grounded = true;
+  playerVerticalVelocity = 0;
+  swimmingBlend = 0;
+  Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
+  surfacing = false;
+  diveStartTime = 0;
+  airSaveTimer = 0;
   setJumpLabel();
   player = createPlayer(appearance);
   useAuthoredCharacter(player, appearance, true);
@@ -2107,7 +2187,8 @@ function startGame() {
   document.querySelector('#pausePanel')!.classList.add('hidden');
   document.querySelector('#survivorLabel')!.textContent = characterName;
   updateCameraHint();
-  if (!serviceStation) toast('No safe service station site found in this world');
+  if (!autonomousNpcState) toast('No safe site found for Aino');
+  else if (!serviceStation) toast('No safe service station site found in this world');
   else if (onboarding.mode === 'guide' && !onboarding.gathered) toast('Gather a nearby resource to begin');
 }
 
@@ -2150,7 +2231,25 @@ function clearMovement() {
 }
 
 function startJump() {
-  if (driving || !gameStarted || gameplayBlocked() || swimming) return;
+  if (driving || !gameStarted || gameplayBlocked()) return;
+  if (swimming) {
+    if (divingState.diving) {
+      surfacing = true;
+      diveStartTime = 0;
+      setJumpLabel();
+      return;
+    }
+    const now = performance.now();
+    if (now - lastJumpPress <= 400) {
+      divingState.diving = true;
+      surfacing = false;
+      diveStartTime = 0.7;
+      lastJumpPress = -Infinity;
+      setJumpLabel();
+      void saveGame(false);
+    } else lastJumpPress = now;
+    return;
+  }
   if (prone) {
     prone = false;
     pronePending = false;
@@ -2175,7 +2274,7 @@ function startJump() {
 
 function setJumpLabel() {
   const button = document.querySelector<HTMLButtonElement>('#jumpButton')!;
-  const label = prone ? 'Stand up' : 'Jump';
+  const label = swimming && divingState.diving ? 'Surface' : prone ? 'Stand up' : 'Jump';
   button.setAttribute('aria-label', label);
   button.querySelector('span')!.textContent = label;
 }
@@ -2852,20 +2951,10 @@ function newPieceId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8, '0')).join('');
 }
 
-function removeTargetPiece() {
-  if (!buildGhost || gameplayBlocked() || !isPieceKind(buildKind)) return;
-  const target = selectedPiece();
-  const piece = structures.find(other => other.x === target.x && other.z === target.z
-    && Math.abs(other.y - target.y) < 0.05 && other.kind === target.kind && other.rotation === target.rotation);
-  if (!piece) { toast('Select the same piece and aim at it to remove'); return; }
-  dismantlePiece(piece, true);
-}
-
-function dismantlePiece(piece: StructuralPiece, legacy = false) {
+function dismantlePiece(piece: StructuralPiece) {
   const plan = planPieceRemoval(piece.id, structures, packRoom());
   if (!plan.ok) {
-    if (legacy) toast(plan.reason);
-    else showRemovalFeedback({ category: 'piece', piece }, plan.reason, true);
+    showRemovalFeedback({ category: 'piece', piece }, plan.reason, true);
     return false;
   }
   structures.splice(0, structures.length, ...plan.remaining);
@@ -2892,8 +2981,7 @@ function dismantlePiece(piece: StructuralPiece, legacy = false) {
   updateResources(false);
   updateObjective();
   updatePlacement();
-  if (legacy) toast('Piece removed; half its materials returned');
-  else showRemovalFeedback(null, Object.values(plan.refund).some(amount => amount > 0)
+  showRemovalFeedback(null, Object.values(plan.refund).some(amount => amount > 0)
     ? 'Removed; materials returned' : 'Removed; no materials returned', false);
   void saveGame(false);
   return true;
@@ -3081,7 +3169,8 @@ function placementIssue() {
     if (ground <= 0.15) return 'Choose dry ground';
     if (buildingRecords.some(other => Math.hypot(piece.x - other.x, piece.z - other.z) < buildingRadius(other.kind) + 1)) return 'Too close to another building';
     if (pieceBlocks(piece, player.position.x, player.position.y, player.position.z)
-      || pieceBlocks(piece, npc.position.x, npc.position.y, npc.position.z)) return 'Move away from the character';
+      || pieceBlocks(piece, npc.position.x, npc.position.y, npc.position.z)
+      || (autonomousNpc && pieceBlocks(piece, autonomousNpc.position.x, autonomousNpc.position.y, autonomousNpc.position.z))) return 'Move away from the character';
     if (Math.hypot(piece.x - vehicle.position.x, piece.z - vehicle.position.z) < 1.5 && Math.abs(piece.y - vehicle.position.y) < 2) return 'Move away from the rover';
     if (world.findNearest(piece.x, piece.z, 1) || world.findNearestDeposit(piece.x, piece.z, 1)) return 'Clear nearby resources';
     const structuralProblem = replacementProblem(piece, structures, resources);
@@ -3094,6 +3183,7 @@ function placementIssue() {
   if (stationDistance(buildTarget) < STATION_RADIUS + footprint) return 'Too close to the service station';
   if (structures.some(piece => Math.hypot(piece.x - buildTarget.x, piece.z - buildTarget.z) < footprint + 1)) return 'Too close to another building';
   if (Math.hypot(buildTarget.x - npc.position.x, buildTarget.z - npc.position.z) < footprint + 0.6) return 'Move away from Taru';
+  if (autonomousNpc && planetDistanceMeters(buildTarget, autonomousNpc.position) < footprint + 0.6) return 'Move away from the character';
   if (Math.hypot(buildTarget.x - vehicle.position.x, buildTarget.z - vehicle.position.z) < footprint + 1.2) return 'Move away from the rover';
   if (world.findNearest(buildTarget.x, buildTarget.z, footprint + 0.45) || world.findNearestDeposit(buildTarget.x, buildTarget.z, footprint + 0.45)) return 'Clear nearby resources';
   const radius = footprint * 0.7;
@@ -3764,6 +3854,12 @@ function interact() {
     refreshNpcPanel();
     clearMovement();
     document.querySelector('#npcPanel')!.classList.remove('hidden');
+  } else if (autonomousNpcState && autonomousNpc && worldDistance(autonomousNpc.position, player.position) < 3) {
+    const messages = {
+      resting: 'Aino is resting', waiting: 'Aino is waiting', gathering: 'Aino is gathering stone',
+      delivering: 'Aino is carrying stone to storage', eating: 'Aino is looking for food',
+    } as const;
+    toast(messages[autonomousNpcState.activity]);
   } else {
     if (stationRange < STATION_RADIUS + 1) { toast('The service station ground is protected'); return; }
     world.dig(player.position.x, player.position.z);
@@ -4242,6 +4338,7 @@ function addAtlasMarker() {
 }
 
 let last = performance.now();
+let airClockActive = false;
 let accumulator = 0;
 const simulationStep = 1 / 30;
 const frameSamples = new FrameSamples();
@@ -4279,9 +4376,30 @@ document.querySelector('#startBenchmark')!.addEventListener('click', () => {
   performanceUpdate = 0;
 });
 document.addEventListener('visibilitychange', () => {
+  airClockActive = false;
+  last = performance.now();
   if (document.hidden) cancelBenchmark('page hidden');
 });
 window.addEventListener('resize', () => cancelBenchmark('viewport changed'));
+function updateDivingAir(seconds: number) {
+  const underwater = !driving && divingState.diving && player.position.y < WATER_LEVEL - 0.35;
+  const damage = advanceAir(divingState, underwater, seconds);
+  if (damage > 0) {
+    health = Math.max(0, health - damage);
+    if (health === 0) rescuePlayer();
+    else (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
+  }
+  document.querySelector('#healthVital')!.classList.toggle('hidden', underwater);
+  const airVital = document.querySelector<HTMLElement>('#airVital')!;
+  airVital.classList.toggle('hidden', !underwater);
+  airVital.classList.toggle('critical', underwater && divingState.air <= 5);
+  document.querySelector<HTMLElement>('#airBar')!.style.width = `${divingState.air / MAX_AIR_SECONDS * 100}%`;
+  document.querySelector('#airSeconds')!.textContent = `${Math.ceil(divingState.air)}s`;
+  if (underwater && seconds > 0) {
+    airSaveTimer += seconds;
+    if (airSaveTimer >= 5) { airSaveTimer = 0; void saveGame(false); }
+  } else airSaveTimer = 0;
+}
 document.querySelector('#copyPerformance')!.addEventListener('click', () => {
   if (!navigator.clipboard) { toast('Clipboard unavailable; select the report text'); return; }
   void navigator.clipboard.writeText(performanceData.textContent ?? '').then(
@@ -4291,16 +4409,20 @@ document.querySelector('#copyPerformance')!.addEventListener('click', () => {
 });
 function animate(now: number) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const elapsedSeconds = Math.max(0, (now - last) / 1000);
+  const dt = Math.min(0.05, elapsedSeconds);
   last = now;
   if (preview && !document.querySelector('#characterPanel')!.classList.contains('hidden')) preview.render(now);
   if (!gameStarted || gameplayBlocked() || document.hidden) {
+    airClockActive = false;
     accumulator = 0;
     frameSamples.reset();
     cancelBenchmark('gameplay interrupted');
     renderer.render(scene, camera);
     return;
   }
+  updateDivingAir(airClockActive ? elapsedSeconds : 0);
+  airClockActive = true;
   if (!performanceMonitor.classList.contains('hidden')) frameSamples.record(now);
   if (benchmark) {
     const state = benchmark.record(now);
@@ -4351,6 +4473,10 @@ requestAnimationFrame(animate);
 function rescuePlayer() {
   prone = false;
   pronePending = false;
+  swimming = false;
+  swimmingBlend = 0;
+  Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
+  surfacing = false;
   lastJumpPress = -Infinity;
   setJumpLabel();
   if (driving) {
@@ -4524,6 +4650,11 @@ function projectWorldEntities() {
     return changed;
   };
   project(npc);
+  if (autonomousNpc && autonomousNpcState) {
+    project(autonomousNpc);
+    autonomousNpcState.x = autonomousNpc.position.x;
+    autonomousNpcState.z = autonomousNpc.position.z;
+  }
   if (!driving) project(vehicle);
   let powerLinesChanged = false;
   buildings.forEach((building, index) => {
@@ -4746,6 +4877,9 @@ function updateGame(dt: number) {
   ambient.intensity = THREE.MathUtils.damp(ambient.intensity, moonlit.hemisphere, 5, dt);
   sun.intensity = THREE.MathUtils.damp(sun.intensity, lighting.sunlight, 5, dt);
   moon.intensity = THREE.MathUtils.damp(moon.intensity, moonlit.moonlight, 5, dt);
+  const casting = shadowSource(celestial.sun.y, lighting.sunlight, celestial.moon.y, moonlit.moonlight);
+  sun.castShadow = casting === 'sun';
+  moon.castShadow = casting === 'moon';
   ambient.color.lerpColors(nightAmbient, dayAmbient, lighting.daylight);
   ambient.groundColor.lerpColors(nightGround, dayGround, lighting.daylight);
   sun.color.lerpColors(noonSun, twilightSun, lighting.twilight);
@@ -4768,7 +4902,7 @@ function updateGame(dt: number) {
   const length = Math.hypot(inputX, inputZ);
   playerRunning = !gameplayBlocked() && (keys.has('ShiftLeft') || keys.has('ShiftRight')
     || stickPointer !== null && move.length() >= 0.85);
-  const speed = playerRunning ? 6.5 : 4;
+  const speed = swimming ? 2.4 : playerRunning ? 6.5 : 4;
   if (driving) {
     const throttle = !gameplayBlocked() && brakeTouch ? -1 : !gameplayBlocked() && accelerateTouch ? 1 : -inputZ;
     const proposal = proposeRoverDrive({ speedMps: vehicleSpeed, steerYawRad: roverSteeringYaw },
@@ -4828,8 +4962,11 @@ function updateGame(dt: number) {
     const stationCenter = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, nextX, nextZ);
     const collides = buildingRecords.some(b => Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2 : b.kind === 'storage' ? 1.6 : 1))
       || structures.some(piece => pieceBlocks(piece, nextX, target.position.y, nextZ))
+      || (swimming && structures.some(piece => (piece.kind === 'floor' || piece.kind === 'stairs')
+        && Math.abs(nextX - piece.x) < 1.3 && Math.abs(nextZ - piece.z) < 1.3
+        && target.position.y + 0.3 > piece.y && target.position.y - 0.3 < piece.y + 0.18))
       || Boolean(stationCenter && serviceStationWall(nextX, nextZ, stationCenter));
-    if (!collides && world.heightAt(nextX, nextZ) > -0.5) {
+    if (!collides && (!divingState.diving || world.heightAt(nextX, nextZ) < target.position.y + 0.3)) {
       const nextY = grounded
         ? floorSurface(structures, nextX, nextZ, target.position.y, world.heightAt(nextX, nextZ))
         : target.position.y;
@@ -4837,7 +4974,7 @@ function updateGame(dt: number) {
         body: wildlifeCollision.playerBody(), to: { position: nextPosition, bottomY: nextY }, dt,
         // Retain legacy player/world collision until projected polar resource density is resolved.
         includeStatic: false,
-        canOccupy: point => world.heightAt(point.x, point.z) > -0.5,
+        canOccupy: point => !divingState.diving || world.heightAt(point.x, point.z) < target.position.y + 0.3,
       });
       if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
       if (result.status !== 'incomplete' && result.travelledM > 1e-5) {
@@ -4864,15 +5001,42 @@ function updateGame(dt: number) {
 
   if (!driving) {
     const ground = world.heightAt(player.position.x, player.position.z);
-    const waterDepth = 0.08 - ground;
-    swimming = ground < 0.1 && waterDepth > 0.12;
+    const support = floorSurface(structures, player.position.x, player.position.z, player.position.y, ground);
+    const wasSwimming = swimming;
+    swimming = ground < WATER_LEVEL - 1.2 && player.position.y <= WATER_LEVEL + 0.45
+      && !(support > WATER_LEVEL - 1.2 && player.position.y >= support - 0.02);
+    if (swimming !== wasSwimming) setJumpLabel();
     if (swimming) {
       pronePending = false;
-      lastJumpPress = -Infinity;
-      player.position.y = THREE.MathUtils.lerp(player.position.y, Math.max(0.55, ground + 0.55), 1 - Math.exp(-6 * dt));
+      prone = false;
+      const barriers = structures.filter(piece => (piece.kind === 'floor' || piece.kind === 'roof')
+        && Math.abs(piece.x - player.position.x) < 1.3 && Math.abs(piece.z - player.position.z) < 1.3)
+        .map(piece => {
+          const height = piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y;
+          return { bottom: height, top: height + 0.18 };
+        });
+      let nextY = THREE.MathUtils.damp(player.position.y, SURFACE_SWIM_Y, 4, dt);
+      if (divingState.diving) {
+        diveStartTime = Math.max(0, diveStartTime - dt);
+        const vertical = surfacing ? 1 : diveStartTime > 0 ? -1
+          : -Math.sin(cameraPitch) * Math.max(0, -inputZ);
+        nextY = player.position.y + vertical * 1.6 * dt;
+      }
+      player.position.y = constrainSwimHeight(player.position.y, nextY, ground, SURFACE_SWIM_Y, barriers);
+      if (divingState.diving && surfacing && player.position.y >= SURFACE_SWIM_Y - 0.01) {
+        divingState.diving = false;
+        surfacing = false;
+        setJumpLabel();
+        void saveGame(false);
+      }
       playerVerticalVelocity = 0;
       grounded = false;
     } else {
+      if (divingState.diving) {
+        divingState.diving = false;
+        surfacing = false;
+        setJumpLabel();
+      }
       playerVerticalVelocity -= 16 * dt;
       const nextY = player.position.y + playerVerticalVelocity * dt;
       const walkedGround = floorSurface(structures, player.position.x, player.position.z, nextY, ground);
@@ -4894,12 +5058,13 @@ function updateGame(dt: number) {
   }
   const waterFloor = floorSurface(structures, player.position.x, player.position.z, player.position.y,
     world.heightAt(player.position.x, player.position.z));
-  footprints.update(dt, player.position, !driving && grounded && !swimming && !gameplayBlocked(), (x, z) => {
+  const touchingWater = !driving && player.position.y <= 0.65 && player.position.y > WATER_LEVEL - 1
+    && waterFloor < WATER_LEVEL;
+  footprints.update(dt, player.position, !driving && grounded && !touchingWater && !gameplayBlocked(), (x, z) => {
     const height = world.heightAt(x, z);
     if (floorSurface(structures, x, z, player.position.y, height) > height + 0.05) return undefined;
     return footprintSurface(biomeAt(x, z, seed), season, weather, height);
   }, (x, z) => world.heightAt(x, z));
-  const touchingWater = !driving && swimming && player.position.y <= 0.65 && waterFloor < -0.08;
   rippleTimer = Math.max(0, rippleTimer - dt);
   if (touchingWater && !waterContact) {
     waterEffects.emit(player.position.x, player.position.z, true);
@@ -4935,6 +5100,7 @@ function updateGame(dt: number) {
 
   const elapsed = performance.now();
   updateNpc(dt);
+  updateAutonomousNpc(dt);
   updateWildlife(wildlife, dt, seed, {
     x: player.position.x, z: player.position.z, geographic: playerGeographic,
   }, (x, z) => world.heightAt(x, z), (damage, predator) => {
@@ -5059,11 +5225,11 @@ function updateGame(dt: number) {
   }
 
   const focus = driving ? vehicle.position : player.position;
-  const look = new THREE.Vector3(focus.x, focus.y + (driving ? 1.9 : prone ? 0.7 : 1.8), focus.z);
+  const look = new THREE.Vector3(focus.x, focus.y + (driving ? 1.9 : swimming ? 0.3 : prone ? 0.7 : 1.8), focus.z);
   if (!cameraReady) { cameraFocus.copy(look); cameraReady = true; }
   cameraFocus.lerp(look, 1 - Math.exp(-cameraSettings.smoothing * dt));
   const inRoom = !driving && Boolean(constructionRenderer.shelter.roomAt(player.position.x, player.position.y, player.position.z));
-  const distance = Math.min(inRoom ? 6 : 24, cameraSettings.distance + (driving ? 2 : 0));
+  const distance = Math.min(divingState.diving ? 3.5 : swimming ? 7 : inRoom ? 6 : 24, cameraSettings.distance + (driving ? 2 : 0));
   const pitch = cameraPitchView(cameraPitch);
   const horizontal = distance * Math.cos(pitch.orbit);
   cameraDesired.set(
@@ -5087,12 +5253,25 @@ function updateGame(dt: number) {
       break;
     }
   }
-  const cameraGround = world.heightAt(cameraDesired.x, cameraDesired.z) + 0.7;
+  const underwaterCamera = divingState.diving && player.position.y < WATER_LEVEL - 0.5;
+  if (underwaterCamera) {
+    cameraDesired.y = Math.min(cameraDesired.y, WATER_LEVEL - 0.15);
+    for (let attempt = 0; attempt < 8 && world.heightAt(cameraDesired.x, cameraDesired.z) + 0.3 > WATER_LEVEL - 0.15; attempt++) {
+      cameraDesired.x = THREE.MathUtils.lerp(cameraDesired.x, cameraFocus.x, 0.5);
+      cameraDesired.z = THREE.MathUtils.lerp(cameraDesired.z, cameraFocus.z, 0.5);
+    }
+  }
+  const cameraGround = world.heightAt(cameraDesired.x, cameraDesired.z) + (underwaterCamera ? 0.3 : 0.7);
   cameraDesired.y = Math.max(cameraDesired.y, cameraGround);
   cameraGlobalPosition.lerp(cameraDesired, 1 - Math.exp(-cameraSettings.smoothing * dt));
-  cameraGlobalPosition.y = Math.max(cameraGlobalPosition.y, world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) + 0.5);
+  cameraGlobalPosition.y = Math.max(cameraGlobalPosition.y, world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) + (underwaterCamera ? 0.3 : 0.5));
   runtimeFrame.projectedToRender(cameraGlobalPosition, camera.position);
   aimFollowCamera(pitch.aimSlope);
+  if (cameraGlobalPosition.y < WATER_LEVEL && scene.fog instanceof THREE.Fog) {
+    scene.fog.color.set('#315e68');
+    scene.fog.near = 2;
+    scene.fog.far = Math.min(scene.fog.far, 28);
+  }
   if (scene.background instanceof THREE.Color) {
     sky.update(cameraGlobalPosition, celestial, lighting.daylight, lighting.twilight, scene.background, weather, wind, dt);
   }
@@ -5100,11 +5279,12 @@ function updateGame(dt: number) {
 
   animateCharacter(player, dt, actualMovement, playerRunning, animationActionTime > 0 ? animationAction : undefined);
   proneBlend = THREE.MathUtils.damp(proneBlend, prone ? 1 : 0, 10, dt);
+  swimmingBlend = THREE.MathUtils.damp(swimmingBlend, swimming ? 1 : 0, 5, dt);
   for (const name of ['player-fallback-visual', 'authored-character']) {
     const visual = player.getObjectByName(name);
     if (visual) {
-      visual.rotation.x = proneBlend * (Math.PI / 2 - proneSlope);
-      visual.position.y = Math.sin(proneBlend * Math.PI / 2) * 0.16;
+      visual.rotation.x = Math.max(proneBlend * (Math.PI / 2 - proneSlope), swimmingBlend * Math.PI / 2);
+      visual.position.y = Math.max(Math.sin(proneBlend * Math.PI / 2) * 0.16, swimmingBlend * 0.3);
     }
   }
   attachHandTorch(player, handTorch.group);
@@ -5355,13 +5535,147 @@ function updateNpc(dt: number) {
   Boolean(npcState.carrying) && npc.userData.workTimer === 0, npc.userData.workTimer as number);
 }
 
+function initializeAutonomousNpc(saved?: AutonomousNpcState) {
+  let state = saved ? { ...saved } : null;
+  if (!state) {
+    for (let radius = 4; radius <= 30 && !state; radius += 2) {
+      for (let angle = 0; angle < 360; angle += 30) {
+        const point = movePlanetPosition(player.position, angle, radius, playerGeographic);
+        const ground = world.heightAt(point.x, point.z);
+        if (ground <= 0.6 || Math.abs(world.heightAt(point.x + 0.8, point.z) - ground) > 0.5
+          || Math.abs(world.heightAt(point.x, point.z + 0.8) - ground) > 0.5
+          || planetDistanceMeters(point, npc.position) < 2 || planetDistanceMeters(point, vehicle.position) < 3
+          || stationDistance(point) < STATION_RADIUS + 1
+          || structures.some(piece => planetDistanceMeters(point, piece) < 2)
+          || resolvePlanetActorMove(point.x, point.z, point.x, point.z, ground, structures, buildingRecords).blocked) continue;
+        const obstacles = world.collisionObstacles({ from: point, to: point, radius: 0.45, limit: 64 });
+        if (!obstacles.complete || obstacles.obstacles.length) continue;
+        state = newAutonomousNpc(seed, point.x, point.z);
+        break;
+      }
+    }
+  }
+  if (!state) {
+    console.warn('No safe initial site for Aino near the player');
+    toast('No safe site found for Aino');
+    return;
+  }
+  autonomousNpcState = state;
+  const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'masculine', clothing: 'jacket',
+    hair: 'short', hat: 'cap', facialHair: 'none', outfit: 'azure' } satisfies CharacterAppearance;
+  autonomousNpc = createCharacter(look);
+  useAuthoredCharacter(autonomousNpc, look);
+  autonomousNpc.position.set(state.x, world.heightAt(state.x, state.z), state.z);
+  scene.add(autonomousNpc);
+}
+
+function updateAutonomousNpc(dt: number) {
+  const actor = autonomousNpc;
+  const state = autonomousNpcState;
+  if (!actor || !state) return;
+  const active = planetDistanceMeters(actor.position, player.position) < 60;
+  actor.visible = active;
+  if (!active) return;
+  state.hunger = Math.max(0, state.hunger - dt / 90);
+  autonomousWorkTimer = Math.max(0, autonomousWorkTimer - dt);
+  const storages = buildingRecords.filter(record => record.kind === 'storage');
+  const closest = (items: BuildingRecord[]) => items.sort((a, b) =>
+    planetDistanceMeters(a, actor.position) - planetDistanceMeters(b, actor.position))[0];
+  const cargoStorage = closest(storages.filter(record => stockRoom(record.contents ?? emptyStock(), STORAGE_CAPACITY) >= 2));
+  const foodStorage = closest(storages.filter(record => (record.contents?.food ?? 0) >= 1));
+  state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage), Boolean(foodStorage), Boolean(cargoStorage));
+  let destination: THREE.Vector3 | undefined;
+  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' ? foodStorage : undefined;
+  const visible = (target: { x: number; y: number; z: number }, excluded?: BuildingRecord) => {
+    const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, actor.position.x, actor.position.z);
+    const stationY = station ? world.heightAt(station.x, station.z) : 0;
+    return !enemySightBlocked({ x: actor.position.x, y: actor.position.y + 0.9, z: actor.position.z },
+      { x: target.x, y: target.y + 0.9, z: target.z }, structures, buildingRecords.filter(record => record !== excluded),
+      (x, z) => world.heightAt(x, z),
+      (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
+  };
+  if (storage) {
+    destination = new THREE.Vector3(storage.x, storage.y, storage.z);
+    if (planetDistanceMeters(actor.position, storage) < 2.5 && visible(destination, storage)) {
+      const contents = storage.contents ??= emptyStock();
+      if (state.activity === 'delivering' && state.carrying && stockRoom(contents, STORAGE_CAPACITY) >= state.carrying) {
+        contents.stone += state.carrying;
+        state.carrying = 0;
+        void saveGame(false);
+      } else if (state.activity === 'eating' && contents.food >= 1 && autonomousWorkTimer === 0) {
+        contents.food -= 1;
+        state.hunger = Math.min(100, state.hunger + 30);
+        autonomousWorkTimer = 1;
+        void saveGame(false);
+      }
+      destination = undefined;
+    }
+  } else if (state.activity === 'gathering') {
+    const target = world.findNearest(actor.position.x, actor.position.z, 40, 'stone');
+    if (target) {
+      destination = world.resourcePosition(target);
+      if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && autonomousWorkTimer === 0) {
+        const found = world.gatherNearest(actor.position.x, actor.position.z, 1.4, 'stone');
+        if (found) {
+          state.carrying = 2;
+          autonomousWorkTimer = 1;
+          destination = undefined;
+          void saveGame(false);
+        }
+      }
+    } else state.activity = 'waiting';
+  }
+  const cargo = actor.getObjectByName('cargo');
+  if (state.carrying && !cargo) {
+    const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3), new THREE.MeshStandardMaterial({ color: '#777d77' }));
+    parcel.position.set(0, 1.05, 0.45);
+    parcel.name = 'cargo';
+    actor.add(parcel);
+  } else if (!state.carrying && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
+  let movement = 0;
+  if (destination && autonomousBlockedTime < 2) {
+    const bearing = planetBearingDegrees(actor.position, destination);
+    const geographic = planetPositionToGeographic(actor.position.x, actor.position.z, actor.position.y);
+    const next = runtimeFrame.move(actor.position, geographic, bearing, Math.min(1.4 * dt, planetDistanceMeters(actor.position, destination)));
+    const body = { id: state.id, pose: { position: { x: actor.position.x, z: actor.position.z, geographic }, bottomY: actor.position.y },
+      radius: 0.35, height: 1.8 };
+    const result = wildlifeCollision.moveBody({ body, to: { position: next, bottomY: world.heightAt(next.x, next.z) },
+      dt, detour: true, canOccupy: point => {
+        const ground = world.heightAt(point.x, point.z);
+        const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
+        return ground > 0.1 && Math.abs(ground - actor.position.y) < 0.5
+          && planetDistanceMeters(point, vehicle.position) > 2
+          && !structures.some(piece => (piece.kind === 'floor' || piece.kind === 'stairs')
+            && Math.abs(piece.x - point.x) < 1.35 && Math.abs(piece.z - point.z) < 1.35
+            && piece.y < ground + 1.8 && piece.y + FLOOR_HEIGHT > ground)
+          && !(station && serviceStationWall(point.x, point.z, station, 0.35));
+      } });
+    if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
+    if (result.travelledM > 0.001) {
+      actor.position.x = result.pose.position.x;
+      actor.position.z = result.pose.position.z;
+      actor.position.y = world.heightAt(actor.position.x, actor.position.z);
+      state.x = actor.position.x;
+      state.z = actor.position.z;
+      actor.rotation.y = dampAngle(actor.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
+      autonomousBlockedTime = 0;
+      movement = 1;
+    } else autonomousBlockedTime += dt;
+  } else if (destination) {
+    state.activity = 'waiting';
+    autonomousBlockedTime += dt;
+    if (autonomousBlockedTime >= 7) autonomousBlockedTime = 0;
+  } else autonomousBlockedTime = 0;
+  animateCharacter(actor, dt, movement, false, undefined, Boolean(state.carrying));
+}
+
 function animateCharacter(character: THREE.Group, dt: number, movement: number, running = false, action?: typeof animationAction, carrying = false, actionTime = animationActionTime) {
   const attackTool = character === player ? selectedWeapon === 'axe' ? 'chop' : selectedWeapon === 'stick' ? 'stick'
     : selectedWeapon === 'saw' ? 'saw' : selectedWeapon === 'pickaxe' ? 'mine' : null : character.userData.enemy ? 'weapon' : null;
   const sawTarget: unknown = character.userData.sawTarget;
   if (updateAuthoredCharacter(character, dt, movement, running, action, carrying, attackTool,
     sawTarget instanceof THREE.Vector3 ? sawTarget : undefined, character === player && prone,
-    character === player ? proneBlend : 0)) return;
+    character === player ? proneBlend : 0, character === player && swimming)) return;
   const time = performance.now() * (running ? 0.011 : 0.007);
   const legL = character.getObjectByName('legL');
   const legR = character.getObjectByName('legR');
@@ -5372,6 +5686,20 @@ function animateCharacter(character: THREE.Group, dt: number, movement: number, 
   const kneeR = character.getObjectByName('kneeR');
   const elbowL = character.getObjectByName('elbowL');
   const elbowR = character.getObjectByName('elbowR');
+  if (character === player && swimming) {
+    const stroke = (1 + Math.sin(performance.now() * (movement > 0.1 ? 0.004 : 0.0015))) * 0.5;
+    if (armL && armR) {
+      armL.rotation.set(-2.5 + stroke * 0.8, 0, -stroke * 0.6);
+      armR.rotation.set(-2.5 + stroke * 0.8, 0, stroke * 0.6);
+    }
+    if (elbowL && elbowR) elbowL.rotation.x = elbowR.rotation.x = -stroke * 0.5;
+    if (legL && legR) {
+      legL.rotation.set(stroke * 0.25, 0, -stroke * 0.3);
+      legR.rotation.set(stroke * 0.25, 0, stroke * 0.3);
+    }
+    if (kneeL && kneeR) kneeL.rotation.x = kneeR.rotation.x = stroke * 0.6;
+    return;
+  }
   const moving = movement > 0.1;
   const swing = moving ? Math.sin(time) * (running ? 0.75 : 0.48) : 0;
   const blend = 1 - Math.exp(-12 * dt);
@@ -5527,6 +5855,7 @@ async function importSave(file: File) {
     } finally {
       db.close();
     }
+    clearDiveRecovery();
     toast('Save imported. Select Continue.');
   } catch (error) {
     console.error('Could not import world', error);
@@ -5535,6 +5864,28 @@ async function importSave(file: File) {
 }
 
 let saveQueue: Promise<void> = Promise.resolve();
+let lastSavedDiveFingerprint: string | null = null;
+const pendingDiveFingerprints = new Set<string>();
+const DIVE_RECOVERY_KEY = 'new-dawn-dive-recovery';
+
+function clearDiveRecovery() {
+  try { sessionStorage.removeItem(DIVE_RECOVERY_KEY); }
+  catch (error) {
+    console.error('Could not clear diving recovery state', error);
+    toast('Could not clear diving recovery state');
+  }
+}
+
+window.addEventListener('pagehide', () => {
+  if (!gameStarted || !divingState.diving) return;
+  const fingerprints = [...pendingDiveFingerprints];
+  if (lastSavedDiveFingerprint) fingerprints.push(lastSavedDiveFingerprint);
+  try {
+    sessionStorage.setItem(DIVE_RECOVERY_KEY, JSON.stringify({ fingerprints, air: divingState.air, health }));
+  } catch (error) {
+    console.error('Could not preserve diving state on page exit', error);
+  }
+});
 
 async function saveGame(notify: boolean) {
   if (!gameStarted) return false;
@@ -5549,11 +5900,13 @@ async function saveGame(notify: boolean) {
       wildlife: wildlife.map(animal => ({ ...animal })),
       player: { x: player.position.x, y: player.position.y, z: player.position.z },
       planetPositions: {
-        player: { ...playerGeographic, altitude: world.heightAt(player.position.x, player.position.z) },
+        player: { ...playerGeographic, altitude: player.position.y },
         vehicle: { ...vehicleGeographic, altitude: world.heightAt(vehicle.position.x, vehicle.position.z) },
         npc: { ...npcGeographic, altitude: world.heightAt(npc.position.x, npc.position.z) },
       },
       npc: { x: npc.position.x, z: npc.position.z },
+      ...(autonomousNpcState ? { autonomousNpc: { ...autonomousNpcState } } : {}),
+      diving: { ...divingState },
       resources,
       buildings: buildingRecords,
       structures,
@@ -5594,6 +5947,8 @@ async function saveGame(notify: boolean) {
       vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
     });
     if (!isSaveData(snapshot)) throw new Error('Invalid world state; the previous save was retained');
+    const fingerprint = diveSaveFingerprint(snapshot);
+    pendingDiveFingerprints.add(fingerprint);
     const pending = saveQueue.then(async () => {
       const db = await openDatabase();
       try {
@@ -5609,7 +5964,12 @@ async function saveGame(notify: boolean) {
       }
     });
     saveQueue = pending.then(() => undefined, () => undefined);
-    await pending;
+    try {
+      await pending;
+      lastSavedDiveFingerprint = fingerprint;
+    } finally {
+      pendingDiveFingerprints.delete(fingerprint);
+    }
     if (notify) toast('World saved');
     return true;
   } catch (error) {
@@ -5625,6 +5985,15 @@ async function loadGame() {
     const saved = await readSaveRecord('primary');
     if (!saved) { toast('No saved world found'); return false; }
     if (!isSaveData(saved)) { toast('Save is invalid or from an unsupported version'); return false; }
+    lastSavedDiveFingerprint = diveSaveFingerprint(saved);
+    try {
+      const recovery = sessionStorage.getItem(DIVE_RECOVERY_KEY);
+      if (recovery) recoverDiveVitals(saved, JSON.parse(recovery) as unknown);
+      sessionStorage.removeItem(DIVE_RECOVERY_KEY);
+    } catch (error) {
+      console.error('Could not restore diving state after page exit', error);
+      toast('Could not restore diving state after page exit');
+    }
       if (!saved.axeRequiresCrafting) {
         const backupDb = await openDatabase();
         try {
@@ -5838,9 +6207,19 @@ async function loadGame() {
       (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofAxis;
       refreshConstruction();
       if (save.player.y !== undefined) {
-        player.position.y = floorSurface(structures, player.position.x, player.position.z, save.player.y, world.heightAt(player.position.x, player.position.z));
+        const ground = world.heightAt(player.position.x, player.position.z);
+        const support = floorSurface(structures, player.position.x, player.position.z, save.player.y, ground);
+        const restoringDive = save.diving?.diving && ground < WATER_LEVEL - 1.2 && save.player.y <= SURFACE_SWIM_Y;
+        player.position.y = restoringDive ? Math.max(ground + 0.3, save.player.y) : support;
+        if (restoringDive) {
+          Object.assign(divingState, save.diving);
+          swimming = true;
+          grounded = false;
+          setJumpLabel();
+        }
       }
       initializeServiceStation(save.serviceStation);
+      initializeAutonomousNpc(save.autonomousNpc);
       vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
       vehicleGeographic.altitude = vehicle.position.y;
       roverSteeringYaw = 0;

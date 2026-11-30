@@ -45,3 +45,10 @@ export function moonlitSceneLighting(lighting: ReturnType<typeof environmentLigh
   const moonlight = lighting.moonlight * Math.max(0, Math.min(1, illumination)) * smoothstep(0, 0.08, moonHeight);
   return { moonlight, hemisphere: lighting.hemisphere + Math.max(2 * moonlight, lighting.starlight) };
 }
+
+export function shadowSource(sunHeight: number, sunlight: number, moonHeight: number, moonlight: number) {
+  const sun = sunHeight > 0 ? sunlight : 0;
+  const moon = moonHeight > 0 ? moonlight : 0;
+  if (Math.max(sun, moon) < 0.02) return 'none';
+  return sun >= moon ? 'sun' : 'moon';
+}

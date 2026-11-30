@@ -1,5 +1,12 @@
 # Development status
 
+## Prompt #9 — partial checkpoint
+
+- Tools has one entry for persistent targeted demolition, with the existing exit and safety rules. Aino is a second persistent survivor who can independently collect actual stone, deliver it to Storage, consume stored food, rest or wait; the active simulation is limited to 60 m. Obstructed routes may cause waiting instead of navigation around obstacles.
+- The player can wade, swim and dive, steer underwater with camera and movement, actively surface, lose air over 30 active real seconds and take drowning damage. Saved air and health receive conservative same-tab pagehide recovery when the snapshot matches; a process crash or unavailable sessionStorage cannot guarantee recovery. Swimming motion is a rough procedural approximation, not accepted realistic breaststroke. Wider bridge, roof and shore collisions need validation.
+- The main and pause menus have a scrollable FI/EN controls guide. The shadow-casting directional light follows the visible sun or sufficiently bright moon, but no visible-cloud-linked cloud shadows have been implemented. A limited stationary daytime comparison did not establish the reported tree-shadow drift's cause; it is not claimed fixed.
+- The corrected checkpoint passes **463/463 units**, production build and **400/400** single-worker Chrome cases. Multiple-seed NPC, broader water collision and physical-device acceptance remain open; Pages deployment is checked separately against the pushed commit. Prior realistic character/station art and alien requirements remain open. See the test report for actual executed checks.
+
 ## Prompt #8 — partial stealth and visual checkpoint
 
 - Existing enemies sense direction, distance, daylight, nearby light and posture, with terrain, constructed walls/floors/roofs and station walls blocking sight. Footsteps and work generate different hearing ranges. Awareness changes through calm, suspicious, investigating, chasing and searching, retaining a last observed position instead of tracking a hidden player. Enemies approach directly and can stop at obstacles; robust navigation and broader planetary obstruction acceptance remain open.

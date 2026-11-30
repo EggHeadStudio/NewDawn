@@ -466,7 +466,9 @@ for (const layout of layouts) {
 
       // Enter without ever choosing a construction type.
       await press(page, layout, '[data-tool="build"]');
-      await press(page, layout, '#buildRemove');
+      await expect(page.locator('#buildRemove, #removeModePlacement, #removePiece')).toHaveCount(0);
+      await press(page, layout, '#closeBuild');
+      await enterRemoveFromHub(page, layout);
       let point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
       expect(point).not.toBeNull();
       await expect(page.locator('#removeStatus')).toHaveText('Free space in Pack for returned materials');

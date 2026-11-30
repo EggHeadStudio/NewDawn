@@ -4,6 +4,7 @@ import { defaultAppearance } from './appearance';
 import { emptyMinerals } from './economy';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY } from './storage';
+import { newAutonomousNpc } from './autonomous-npc';
 
 function oldSave() {
   return {
@@ -16,6 +17,13 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('accepts absent legacy survivor state and rejects corrupt independent survivor cargo', () => {
+    const save = oldSave();
+    const npc = newAutonomousNpc(save.seed, 3, 5);
+    expect(isSaveData(save)).toBe(true);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save, autonomousNpc: npc })))).toBe(true);
+    expect(isSaveData({ ...save, autonomousNpc: { ...npc, carrying: 5 } })).toBe(false);
+  });
   it('retains physical stones without allowing an occupied hand or duplicate drops', () => {
     const save = { ...oldSave(), handledStones: { hand: 'right', dropped: [{ id: 'one', x: 2, y: 1, z: 3 }] } };
     expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);

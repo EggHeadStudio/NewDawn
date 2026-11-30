@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { collectTree, sawTree, walkTo } from './timber-helpers';
+import { removePiece } from './removal-helpers';
 
 type Piece = { id: string; kind: string; x: number; y: number; z: number; open: boolean;
   roofShape?: { style: string; axis: number } };
@@ -418,11 +419,12 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
     await choose('roof');
     await aim(floor, false);
     const beforeExtension = await readSave(page);
-    await press('#removePiece');
-    await expect(page.locator('#toast')).toHaveText('Piece removed; half its materials returned');
+    await removePiece(page, beforeExtension.structures.find(piece =>
+      piece.kind === 'roof' && piece.x === floor.x && piece.z === floor.z)!);
     await expect.poll(async () => (await readSave(page)).structures.filter(piece => piece.kind === 'roof').length).toBe(1);
     expect((await readSave(page)).resources.wood).toBe(beforeExtension.resources.wood + 1);
-    await choose('floor');
+    await press('[data-tool="build"]');
+    await press('[data-building="floor"]');
     await press('#floorUp');
     await aim(floor);
     await place();

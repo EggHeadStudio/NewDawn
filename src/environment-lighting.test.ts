@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { atmosphericFogRange, environmentLighting, moonlitSceneLighting } from './environment-lighting';
+import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
 
 describe('environment lighting', () => {
+  it('uses only the dominant visible celestial light for shadows', () => {
+    expect(shadowSource(0.7, 2, 0.3, 0.1)).toBe('sun');
+    expect(shadowSource(-0.2, 2, 0.7, 0.5)).toBe('moon');
+    expect(shadowSource(-0.2, 2, -0.1, 0.5)).toBe('none');
+    expect(shadowSource(-0.2, 0, 0.7, 0.01)).toBe('none');
+  });
   it('makes midnight much darker than noon without eliminating moonlight', () => {
     const noon = environmentLighting(720, 'Clear');
     const night = environmentLighting(0, 'Clear');

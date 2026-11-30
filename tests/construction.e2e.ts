@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { sawTree, timberAction } from './timber-helpers';
+import { removePiece } from './removal-helpers';
 
 type Piece = { id: string; kind: string; x: number; z: number; y: number; level: number; rotation: number; open: boolean; automatic?: boolean; roofShape?: { style: string; axis: number; heights: number[] } };
 type World = { version: number; resources: { wood: number }; ingots: { glass: number }; structures: Piece[]; roofStyle?: string; pendingRoofs?: Array<{ y: number; level: number }>; player: { x: number; y: number; z: number }; npc: { x: number; z: number }; vehicle: { x: number; z: number } };
@@ -172,12 +173,14 @@ test('floor cover clears on placement, persists on reload and returns on removal
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const status = document.querySelector('#placementStatus')!;
     const coordinates = document.querySelector('#placementCoordinates')!;
+    const player = (window as Window & { __newDawnState(): { player: { x: number; z: number } } }).__newDawnState().player;
     for (let y = 220; y <= 820; y += 12) for (let x = 140; x <= 1390; x += 12) {
       if (document.elementFromPoint(x, y) !== canvas) continue;
       canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
       const grid = /Grid (-?\d+), (-?\d+)/.exec(coordinates.textContent ?? '');
       if (!grid) continue;
       const key = `${grid[1]},${grid[2]}`;
+      if (Math.hypot(Number(grid[1]) - player.x, Number(grid[2]) - player.z) > 5) continue;
       if (target ? key === target : status.textContent === 'Ready to place' && !excluded.includes(key)) return { x, y, key };
     }
     return null;
@@ -192,8 +195,10 @@ test('floor cover clears on placement, persists on reload and returns on removal
     await page.locator('#confirmBuild').click();
     await expect.poll(async () => (await readRecord(page)).structures.length).toBe(1);
     if (await hidden() > 0) { built = point; break; }
-    await page.locator('#removePiece').click();
+    await removePiece(page, (await readRecord(page)).structures[0]);
     await expect.poll(async () => (await readRecord(page)).structures.length).toBe(0);
+    await page.locator('[data-tool="build"]').click();
+    await page.locator('[data-building="floor"]').click();
   }
   expect(built, 'No valid floor covering decorative vegetation').not.toBeNull();
   const count = await hidden();
@@ -202,12 +207,7 @@ test('floor cover clears on placement, persists on reload and returns on removal
   await page.reload();
   await page.locator('#continueGame').click();
   await expect.poll(hidden).toBe(count);
-  await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
-  const point = await scan([], built!.key);
-  expect(point).not.toBeNull();
-  await page.mouse.move(point!.x, point!.y);
-  await page.locator('#removePiece').click();
+  await removePiece(page, (await readRecord(page)).structures[0]);
   await expect.poll(hidden).toBe(0);
   await expect.poll(async () => (await readRecord(page)).structures.length).toBe(0);
 });
@@ -698,14 +698,10 @@ test('completes and demolishes a fixture-assisted room with a paid automatic roo
   await expect(page.locator('#pauseButton')).toBeVisible();
   expect((await readRecord(page)).structures.filter(piece => piece.kind === 'roof')).toHaveLength(1);
   await page.waitForTimeout(800);
-  await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="wall"]').click();
-  await page.mouse.move(point!.x, point!.y);
-  await expect(page.locator('#placementCoordinates')).toHaveText(coordinates);
-  await page.locator('#removePiece').click();
+  await removePiece(page, (await readRecord(page)).structures.find(piece =>
+    piece.kind === 'wall' && piece.x === target.x && piece.z === target.z)!);
   await expect.poll(async () => (await readRecord(page)).structures.filter(piece => piece.kind === 'roof').length).toBe(0);
   expect((await readRecord(page)).resources.wood).toBe(48);
-  await page.keyboard.press('Escape');
   await save(page);
   await page.reload();
   await page.locator('#continueGame').click();

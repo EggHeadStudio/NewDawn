@@ -18,8 +18,13 @@ type Avatar = {
   backpackVisible: boolean;
   backpack?: THREE.Object3D;
   sawRig?: { upper: THREE.Object3D; lower: THREE.Object3D; hand: THREE.Object3D; rest: THREE.Quaternion };
-  proneArms?: { model: THREE.Object3D; upper: THREE.Object3D; lower: THREE.Object3D; side: number }[];
+  proneArms?: { model: THREE.Object3D; upper: THREE.Object3D; lower: THREE.Object3D; side: number;
+    upperRest: THREE.Quaternion; lowerRest: THREE.Quaternion }[];
+  swimLegs?: { upper: THREE.Object3D; lower: THREE.Object3D; side: number;
+    upperRest: THREE.Quaternion; lowerRest: THREE.Quaternion }[];
   sawTime: number;
+  swimTime: number;
+  wasSwimming?: boolean;
 };
 
 const loader = new GLTFLoader();
@@ -112,13 +117,13 @@ export function poseSawArm(upper: THREE.Object3D, lower: THREE.Object3D, hand: T
   saw.quaternion.copy(hand.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(bladeRotation));
 }
 
-export function poseProneArm(model: THREE.Object3D, upper: THREE.Object3D, lower: THREE.Object3D, side: number, blend: number) {
+export function poseProneArm(model: THREE.Object3D, upper: THREE.Object3D, lower: THREE.Object3D, side: number, blend: number, sweep = 0) {
   model.updateWorldMatrix(true, true);
   const shoulder = upper.getWorldPosition(new THREE.Vector3());
   const elbow = lower.getWorldPosition(new THREE.Vector3());
   const direction = elbow.sub(shoulder);
   if (direction.lengthSq() < 1e-8) return;
-  const desired = new THREE.Vector3(side * 0.35, 0.94, 0).transformDirection(model.matrixWorld);
+  const desired = new THREE.Vector3(side * (0.35 + sweep * 1.15), 0.94 - sweep * 0.3, -sweep * 0.5).normalize().transformDirection(model.matrixWorld);
   const turn = new THREE.Quaternion().setFromUnitVectors(direction.normalize(), desired);
   const world = upper.getWorldQuaternion(new THREE.Quaternion());
   const parent = upper.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion();
@@ -166,7 +171,7 @@ function loadHead(feminine: boolean) {
 export function attachAuthoredCharacter(root: THREE.Group, appearance: CharacterAppearance, onError: (error: unknown) => void,
   options: { backpack?: boolean; highBun?: boolean; onBackpackError?: (error: unknown) => void } = {}) {
   const avatar: Avatar = { disposed: false, mixers: [], actions: new Map(), materials: new Set(), geometries: new Set(), skeletons: new Set(),
-    tools: new Map(), backpackVisible: true, sawTime: 0 };
+    tools: new Map(), backpackVisible: true, sawTime: 0, swimTime: 0 };
   root.userData.authoredAvatar = avatar;
   const fallbackParts = [...root.children];
   const feminine = appearance.body === 'feminine';
@@ -283,8 +288,17 @@ export function attachAuthoredCharacter(root: THREE.Group, appearance: Character
         const leftUpper = model.getObjectByName('upperarm_l');
         const leftLower = model.getObjectByName('lowerarm_l');
         if (upper && lower && leftUpper && leftLower) {
-          avatar.proneArms = [{ model, upper: leftUpper, lower: leftLower, side: -1 },
-            { model, upper, lower, side: 1 }];
+          avatar.proneArms = [{ model, upper: leftUpper, lower: leftLower, side: -1,
+            upperRest: leftUpper.quaternion.clone(), lowerRest: leftLower.quaternion.clone() },
+          { model, upper, lower, side: 1, upperRest: upper.quaternion.clone(), lowerRest: lower.quaternion.clone() }];
+        }
+        const leftLeg = model.getObjectByName('thigh_l'), rightLeg = model.getObjectByName('thigh_r');
+        const leftKnee = model.getObjectByName('calf_l'), rightKnee = model.getObjectByName('calf_r');
+        if (leftLeg && rightLeg && leftKnee && rightKnee) {
+          avatar.swimLegs = [{ upper: leftLeg, lower: leftKnee, side: -1,
+            upperRest: leftLeg.quaternion.clone(), lowerRest: leftKnee.quaternion.clone() },
+          { upper: rightLeg, lower: rightKnee, side: 1,
+            upperRest: rightLeg.quaternion.clone(), lowerRest: rightKnee.quaternion.clone() }];
         }
       }
       group.add(model);
@@ -334,10 +348,15 @@ export function setAuthoredBackpackVisible(root: THREE.Group, visible: boolean) 
   if (avatar.backpack) avatar.backpack.visible = visible;
 }
 
-export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0) {
+export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0, swimming = false) {
   const avatar = root.userData.authoredAvatar as Avatar | undefined;
   if (!avatar || avatar.disposed || !avatar.mixers.length) return false;
-  const name = prone ? 'A_TPose' : authoredAnimation(movement, running, action, carrying);
+  if (avatar.wasSwimming && !swimming) for (const limb of [...avatar.proneArms ?? [], ...avatar.swimLegs ?? []]) {
+    limb.upper.quaternion.copy(limb.upperRest);
+    limb.lower.quaternion.copy(limb.lowerRest);
+  }
+  avatar.wasSwimming = swimming;
+  const name = prone || swimming ? 'A_TPose' : authoredAnimation(movement, running, action, carrying);
   for (const [kind, tool] of avatar.tools) {
     tool.visible = root.userData.enemy ? kind === 'weapon'
       : kind === visibleCharacterTool(action, attackTool);
@@ -349,8 +368,23 @@ export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement:
     avatar.current = name;
   }
   avatar.mixers.forEach(mixer => mixer.update(dt));
-  if (proneBlend > 0) for (const arm of avatar.proneArms ?? []) {
-    poseProneArm(arm.model, arm.upper, arm.lower, arm.side, proneBlend);
+  if (swimming) {
+    avatar.swimTime += dt * (movement > 0.08 ? 4 : 1.5);
+    for (const limb of [...avatar.proneArms ?? [], ...avatar.swimLegs ?? []]) {
+      limb.upper.quaternion.copy(limb.upperRest);
+      limb.lower.quaternion.copy(limb.lowerRest);
+    }
+  }
+  else avatar.swimTime = 0;
+  if (proneBlend > 0 || swimming) for (const arm of avatar.proneArms ?? []) {
+    poseProneArm(arm.model, arm.upper, arm.lower, arm.side, swimming ? 1 : proneBlend,
+      swimming ? (1 + Math.sin(avatar.swimTime)) * 0.5 : 0);
+    if (swimming) arm.lower.rotateX((1 + Math.sin(avatar.swimTime)) * 0.2);
+  }
+  if (swimming) for (const leg of avatar.swimLegs ?? []) {
+    const stroke = (1 + Math.sin(avatar.swimTime + Math.PI * 0.45)) * 0.5;
+    leg.upper.rotateZ(leg.side * stroke * 0.32);
+    leg.lower.rotateX(stroke * 0.5);
   }
   const saw = avatar.tools.get('saw');
   if (action === 'saw' && sawTarget && saw && avatar.sawRig) {
