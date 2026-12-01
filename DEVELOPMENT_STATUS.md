@@ -1,6 +1,18 @@
 # Development status
 
+## Prompt #11 A — local replacement wanderers (partial, unpublished)
+
+Dead registered workers now retain their bodies and cargo while a saved 90-active-second timer runs. A new numbered worker with independently seeded appearance, fresh needs and no inherited order or grudge appears at a safe site near the player; blocked sites retry. Lineage, timer and identity survive reload, and the worker uses the existing interaction and work systems. A maximum of 62 generated successors can ever be retained in one save; no further arrivals occur at that limit. There is no travel-to-arrival, complete distant work, personality, equipment or starvation/dehydration damage. This is not a finished milestone or a published release.
+
+Hungry nearby workers can now also gather an actual loaded berry bush, eat one of its two units and keep the other in a bounded saved personal food inventory without losing stone cargo. Carried food can be eaten while distant or recovered from a deceased worker when Pack capacity allows. They still cannot autonomously collect water or forage while distant. The FI/EN guide and inspection display describe the partial behavior.
+
+The local shared registry now targets ten named founders. Six additional identities migrate once into existing saves, preserving intentional omissions of the older two additions; blocked sites remain pending and retry. Natural default-seed starts and other seeds, edited legacy saves, contested stock and reload have focused desktop and touch-emulated evidence. This does not establish a general distributed population, natural distant work, full survival/equipment, robust navigation or physical-device performance. The previous four-worker description below remains the published baseline.
+
+The latest frozen-source release attempt passed 534 units and build but **528/539** serial browser cases. After test-only corrections, the failed and related cases passed in focused serial runs; the full run itself remains 528/539. This local continuation is not published. See `TEST_REPORT.md`.
+
 ## Prompt #11 A — bounded population continuation (published, partial)
+
+The follow-up checkpoint below was published as `0e76daaef14c6b94294fb222bbd99802e7f30c20`; Pages workflow [46566338494](https://github.com/EggHeadStudio/NewDawn/actions/runs/46566338494) succeeded for that commit and the live bundle was checked. Its full browser run was 514/518, followed by passing failed and related cases after test-only corrections; it is not a clean 518/518 run or completion of Prompt #11.
 
 **Follow-up checkpoint:** a worker already overlapping a floor, hatch or stair footprint may move outward or tangentially without moving deeper, rather than being trapped by the occupancy check. New entry remains blocked, and other wall and terrain collision checks remain active. A controlled saved overlap, retained cargo and reload passed in desktop and both touch-emulated orientations, as did the existing wall-blocking cases. Living workers beyond 60 m also now lose hunger and hydration at their normal active-time rates, saved on normal saves. If already within range and unobstructed they can consume finite food/water or deliver carried stone without moving; dead or angry workers cannot. Controlled distant resource contention, walls, station supplies and reload pass in all three browser layouts. The full regression was 514/518; the failed cases and related layouts passed after test-only corrections as described in `TEST_REPORT.md`. Remote movement and gathering, starvation/dehydration health consequences and natural distant activity remain open. This does not establish a fix for all NPC stalls or for the earlier natural-house obstruction; deployment is checked separately.
 

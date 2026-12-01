@@ -48,7 +48,7 @@ test.describe('stone obstruction', () => {
   test('a simulated stone stops at a solid wall', async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
-    await save(page);
+    await save(page, false);
     const wall = await page.evaluate(async () => {
       const { World } = await import('/NewDawn/src/world.ts');
       const { snapPiece } = await import('/NewDawn/src/construction.ts');
@@ -96,6 +96,8 @@ test.describe('stone obstruction', () => {
     });
     await page.reload();
     await page.locator('#continueGame').click();
+    await expect.poll(async () => (await state(page)).selectedWeapon).toBe('stones');
+    expect((await state(page)).stones).toBe(2);
     await page.evaluate(() => {
       const win = window as Window & { __newDawnState: () => Snapshot; weaponFrames?: Snapshot[] };
       win.weaponFrames = [];

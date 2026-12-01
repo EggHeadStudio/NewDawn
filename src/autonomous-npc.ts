@@ -2,6 +2,18 @@ import { PLANET_WIDTH } from './planet';
 
 export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';
+export type WandererId = `wanderer-${number}`;
+export interface ReplacementState {
+  remaining: number;
+  successor?: WandererId;
+}
+
+export interface WorkerInventory {
+  food: number;
+}
+
+export const MAX_WANDERERS = 62;
+export const REPLACEMENT_DELAY = 90;
 
 export interface AutonomousNpcState {
   id: 'aino';
@@ -16,6 +28,8 @@ export interface AutonomousNpcState {
   order?: AutonomousOrder;
   health?: number;
   grudgeSeconds?: number;
+  replacement?: ReplacementState;
+  inventory?: WorkerInventory;
 }
 
 // This fixed second identity is deliberately not a general population registry.
@@ -26,26 +40,91 @@ export interface SecondSurvivorState extends Omit<AutonomousNpcState, 'id' | 'na
 export const EXTRA_WORKERS = [
   { id: 'sini', name: 'Sini', seedOffset: 271913 },
   { id: 'kaisa', name: 'Kaisa', seedOffset: 391237 },
+  { id: 'elias', name: 'Elias', seedOffset: 481314 },
+  { id: 'maija', name: 'Maija', seedOffset: 573247 },
+  { id: 'onni', name: 'Onni', seedOffset: 681294 },
+  { id: 'helmi', name: 'Helmi', seedOffset: 791119 },
+  { id: 'ville', name: 'Ville', seedOffset: 899322 },
+  { id: 'aava', name: 'Aava', seedOffset: 997237 },
 ] as const;
-export type AdditionalWorkerId = typeof EXTRA_WORKERS[number]['id'];
+export type AdditionalWorkerId = typeof EXTRA_WORKERS[number]['id'] | WandererId;
+export type FoundingWorkerId = typeof EXTRA_WORKERS[number]['id'];
+export type WorkerId = 'aino' | 'leena' | AdditionalWorkerId;
 export interface AdditionalWorkerState extends Omit<AutonomousNpcState, 'id' | 'name'> {
   id: AdditionalWorkerId;
-  name: typeof EXTRA_WORKERS[number]['name'];
+  name: string;
+  replacementOf?: WorkerId;
 }
 export type WorkerState = AutonomousNpcState | SecondSurvivorState | AdditionalWorkerState;
+
+// Existing partial lists are intentional: only the six new founders are added on migration.
+export function pendingFounders(saved?: readonly AdditionalWorkerState[], pending: readonly AdditionalWorkerId[] = [],
+  expanded = false): FoundingWorkerId[] {
+  const waiting = new Set(pending);
+  if (!saved) for (const definition of EXTRA_WORKERS) waiting.add(definition.id);
+  else if (!expanded) for (const definition of EXTRA_WORKERS.slice(2)) waiting.add(definition.id);
+  return EXTRA_WORKERS.filter(definition => waiting.has(definition.id)
+    && !saved?.some(worker => worker.id === definition.id)).map(definition => definition.id);
+}
 
 export function newAdditionalWorker(seed: number, definition: typeof EXTRA_WORKERS[number], x: number, z: number): AdditionalWorkerState {
   return { id: definition.id, name: definition.name, appearanceSeed: ((seed >>> 0) + definition.seedOffset) >>> 0,
     x, z, hunger: 100, carrying: 0, activity: 'resting' };
 }
 
+export function newWanderer(seed: number, index: number, replacementOf: WorkerId, x: number, z: number):
+  AdditionalWorkerState & { id: WandererId; replacementOf: WorkerId } {
+  if (!Number.isInteger(index) || index < 1 || index > MAX_WANDERERS) throw new RangeError('Invalid wanderer index');
+  return { id: `wanderer-${index}`, name: `Wanderer ${index}`,
+    appearanceSeed: ((seed >>> 0) + Math.imul(index, 2654435761)) >>> 0,
+    replacementOf, x, z, hunger: 100, thirst: 100, carrying: 0, activity: 'resting' };
+}
+
+export function isWandererId(value: unknown): value is WandererId {
+  if (typeof value !== 'string' || !/^wanderer-[1-9]\d*$/.test(value)) return false;
+  return Number(value.slice(9)) <= MAX_WANDERERS;
+}
+
+export function advanceReplacementDelay(state: WorkerState, dt: number) {
+  if (!Number.isFinite(dt) || dt < 0) throw new RangeError('NPC elapsed time must be finite and nonnegative');
+  if ((state.health ?? 100) > 0) return false;
+  state.replacement ??= { remaining: REPLACEMENT_DELAY };
+  if (state.replacement.successor) return false;
+  state.replacement.remaining = Math.max(0, state.replacement.remaining - dt);
+  return state.replacement.remaining === 0;
+}
+
 export function isAdditionalPopulation(value: unknown): value is AdditionalWorkerState[] {
-  if (!Array.isArray(value) || value.length > EXTRA_WORKERS.length) return false;
+  if (!Array.isArray(value) || value.length > EXTRA_WORKERS.length + MAX_WANDERERS) return false;
   const ids = new Set<string>();
   return value.every(worker => {
     const definition = EXTRA_WORKERS.find(item => item.id === worker?.id);
-    if (!definition || ids.has(definition.id) || !isWorker(worker, definition.id, definition.name)) return false;
-    ids.add(definition.id);
+    const index = isWandererId(worker?.id) ? Number(worker.id.slice(9)) : null;
+    const id = definition?.id ?? (index === null ? null : `wanderer-${index}`);
+    const name = definition?.name ?? (index === null ? null : `Wanderer ${index}`);
+    if (!id || !name || ids.has(id) || !isWorker(worker, id, name)) return false;
+    if (definition ? worker.replacementOf !== undefined
+      : !(worker.replacementOf === 'aino' || worker.replacementOf === 'leena'
+        || EXTRA_WORKERS.some(item => item.id === worker.replacementOf) || isWandererId(worker.replacementOf))) return false;
+    ids.add(id);
+    return true;
+  });
+}
+
+export function isReplacementLineage(aino: AutonomousNpcState | undefined, leena: SecondSurvivorState | undefined,
+  additions: readonly AdditionalWorkerState[]) {
+  const people: WorkerState[] = [...(aino ? [aino] : []), ...(leena ? [leena] : []), ...additions];
+  return people.every(person => {
+    if (person.replacement?.successor) {
+      const successor = additions.find(worker => worker.id === person.replacement?.successor);
+      if (!successor || successor.replacementOf !== person.id) return false;
+    }
+    if ('replacementOf' in person && person.replacementOf) {
+      const parent = people.find(worker => worker.id === person.replacementOf);
+      if (!parent || parent.replacement?.successor !== person.id) return false;
+      if (isWandererId(parent.id) && isWandererId(person.id)
+        && Number(parent.id.slice(9)) >= Number(person.id.slice(9))) return false;
+    }
     return true;
   });
 }
@@ -92,11 +171,21 @@ function isWorker(value: unknown, id: string, name: string): boolean {
     && typeof npc.hunger === 'number' && Number.isFinite(npc.hunger) && npc.hunger >= 0 && npc.hunger <= 100
     && (npc.carrying === 0 || npc.carrying === 2)
     && (npc.thirst === undefined || (typeof npc.thirst === 'number' && Number.isFinite(npc.thirst) && npc.thirst >= 0 && npc.thirst <= 100))
+    && (npc.inventory === undefined || (typeof npc.inventory === 'object' && npc.inventory !== null
+      && !Array.isArray(npc.inventory) && Number.isInteger((npc.inventory as WorkerInventory).food)
+      && (npc.inventory as WorkerInventory).food >= 0 && (npc.inventory as WorkerInventory).food <= 2))
     && ['resting', 'waiting', 'gathering', 'delivering', 'eating', 'drinking', 'following', 'scouting'].includes(String(npc.activity))
     && (npc.order === undefined || npc.order === 'follow' || npc.order === 'stay' || npc.order === 'work')
     && (npc.health === undefined || (typeof npc.health === 'number' && Number.isFinite(npc.health) && npc.health >= 0 && npc.health <= 100))
     && (npc.grudgeSeconds === undefined || (typeof npc.grudgeSeconds === 'number' && Number.isFinite(npc.grudgeSeconds)
-      && npc.grudgeSeconds >= 0 && npc.grudgeSeconds <= AINO_GRUDGE_SECONDS));
+      && npc.grudgeSeconds >= 0 && npc.grudgeSeconds <= AINO_GRUDGE_SECONDS))
+    && (npc.replacement === undefined || (npc.health === 0 && typeof npc.replacement === 'object'
+      && npc.replacement !== null && !Array.isArray(npc.replacement)
+      && typeof (npc.replacement as ReplacementState).remaining === 'number'
+      && Number.isFinite((npc.replacement as ReplacementState).remaining)
+      && (npc.replacement as ReplacementState).remaining >= 0 && (npc.replacement as ReplacementState).remaining <= REPLACEMENT_DELAY
+      && ((npc.replacement as ReplacementState).successor === undefined
+        || (isWandererId((npc.replacement as ReplacementState).successor) && (npc.replacement as ReplacementState).remaining === 0))));
 }
 
 export function isAutonomousNpc(value: unknown): value is AutonomousNpcState {

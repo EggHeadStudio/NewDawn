@@ -84,7 +84,7 @@ async function reloadGame(page: Page, layout: Layout) {
   await expect(page.locator('#pauseButton')).toBeVisible();
 }
 
-async function startFixture(page: Page, layout: Layout, initialIron = 0) {
+async function startFixture(page: Page, layout: Layout, initialIron = 0, isolatePopulation = false) {
   await page.goto('./');
   await press(page, layout, '#newGame');
   const save = await saveWhilePaused(page, layout);
@@ -92,6 +92,15 @@ async function startFixture(page: Page, layout: Layout, initialIron = 0) {
   save.ingots = { iron: initialIron, copper: 0, glass: 1 };
   save.wildlife = [];
   save.calendar.minute = 720;
+  if (isolatePopulation) {
+    const workers = [save.autonomousNpc, save.secondSurvivor, ...(save.additionalWorkers ?? [])];
+    workers.forEach((worker, index) => {
+      if (!worker) return;
+      worker.x = save.player.x + 100 + index * 2;
+      worker.z = save.player.z + 100;
+      worker.order = 'stay';
+    });
+  }
   await writeSave(page, save);
   await reloadGame(page, layout);
 }
@@ -106,12 +115,24 @@ function relocate(save: SaveData, position: { x: number; y: number; z: number })
 }
 
 /** Hover is only a read-only probe; the actual place/remove action is a real click or touch. */
-async function findPlacement(page: Page, minDistance: number, maxDistance: number, touch: boolean) {
-  return page.evaluate(({ minDistance, maxDistance, touch }) => {
+async function findPlacement(page: Page, minDistance: number, maxDistance: number, touch: boolean,
+  pavingFixture?: { seed: number; depleted: string[] }) {
+  return page.evaluate(async ({ minDistance, maxDistance, touch, pavingFixture }) => {
     const debug = window as unknown as { __newDawnState(): Debug;
       __newDawnProject(p: { x: number; y: number; z: number }): { x: number; y: number } };
     const player = debug.__newDawnState().player;
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+    const world = pavingFixture ? new (await import('/NewDawn/src/world.ts')).World(pavingFixture.seed) : null;
+    if (world && pavingFixture) world.restoreDepleted(pavingFixture.depleted);
+    const toolbar = document.querySelector<HTMLElement>('#roadToolbar')!;
+    let roadBounds: DOMRect | null = null;
+    if (world) {
+      toolbar.style.visibility = 'hidden';
+      toolbar.classList.remove('hidden');
+      roadBounds = toolbar.getBoundingClientRect();
+      toolbar.classList.add('hidden');
+      toolbar.style.removeProperty('visibility');
+    }
     const offsets: Array<{ x: number; z: number; d: number }> = [];
     for (let x = -6; x <= 6; x += 0.75) for (let z = -6; z <= 6; z += 0.75) {
       const d = Math.hypot(x, z);
@@ -132,23 +153,38 @@ async function findPlacement(page: Page, minDistance: number, maxDistance: numbe
       const x = Number(grid[1]), z = Number(grid[2]);
       const distance = Math.hypot(x - player.x, z - player.z);
       if (distance < minDistance || distance > maxDistance) return null;
-      return { x: point.x, y: point.y, gridX: x, gridZ: z, elevation: Number(grid[3] ?? player.y) };
+      let blockers: string[] = [];
+      if (world) {
+        const paving = { x, z: z + (player.z < z ? -1 : 1) };
+        const projected = debug.__newDawnProject({ ...paving, y: Number(grid[3] ?? player.y) });
+        if (projected.x < 4 || projected.x >= innerWidth - 4 || projected.y < 4 || projected.y >= innerHeight - 4
+          || (roadBounds && projected.x >= roadBounds.left - 4 && projected.x <= roadBounds.right + 4
+            && projected.y >= roadBounds.top - 4 && projected.y <= roadBounds.bottom + 4)
+          || document.elementFromPoint(projected.x, projected.y) !== canvas) return null;
+        const result = world.collisionObstacles({ from: paving, to: paving, radius: Math.SQRT2, limit: 64 });
+        if (!result.complete || !result.obstacles.length
+          || result.obstacles.some(obstacle => !/^(tree|resource):[^:]+$/.test(obstacle.id))) return null;
+        blockers = result.obstacles.map(obstacle => obstacle.id.split(':')[1]);
+      }
+      return { x: point.x, y: point.y, gridX: x, gridZ: z, elevation: Number(grid[3] ?? player.y), blockers };
     };
-    for (const offset of offsets) {
-      const point = debug.__newDawnProject({ x: player.x + offset.x, y: player.y, z: player.z + offset.z });
-      const result = probe(point);
-      if (result) return result;
-    }
-    // At narrow aspect ratios a sloping terrain hit can be missed by projections
-    // at the player's height. Scan visible canvas pixels for the same valid site.
-    for (let y = 16; y < innerHeight - (touch ? 59 : 4); y += 16) {
-      for (let x = 16; x < innerWidth - 4; x += 16) {
-        const result = probe({ x, y });
+    try {
+      for (const offset of offsets) {
+        const point = debug.__newDawnProject({ x: player.x + offset.x, y: player.y, z: player.z + offset.z });
+        const result = probe(point);
         if (result) return result;
       }
-    }
-    return null;
-  }, { minDistance, maxDistance, touch });
+      // At narrow aspect ratios a sloping terrain hit can be missed by projections
+      // at the player's height. Scan visible canvas pixels for the same valid site.
+      for (let y = 16; y < innerHeight - (touch ? 59 : 4); y += 16) {
+        for (let x = 16; x < innerWidth - 4; x += 16) {
+          const result = probe({ x, y });
+          if (result) return result;
+        }
+      }
+      return null;
+    } finally { world?.dispose(); }
+  }, { minDistance, maxDistance, touch, pavingFixture });
 }
 
 async function aimAndPlace(page: Page, layout: Layout, point: Point) {
@@ -163,11 +199,19 @@ async function aimAndPlace(page: Page, layout: Layout, point: Point) {
 }
 
 async function aimRemoval(page: Page, label: string, key: string, position: { x: number; y: number; z: number }, touch = false) {
+  await page.waitForTimeout(300);
   return page.evaluate(({ label, key, position, touch }) => {
     const debug = window as unknown as { __newDawnState(): Debug;
       __newDawnProject(p: { x: number; y: number; z: number }): Point };
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const center = debug.__newDawnProject(position);
+    const matches = (x: number, y: number) => {
+      if (document.elementFromPoint(x, y) !== canvas) return false;
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+      const target = debug.__newDawnState().removal.target;
+      return document.querySelector('#removeTargetName')?.textContent === label
+        && (target === key || (key.endsWith(':') && target?.startsWith(key)));
+    };
     for (let radius = 0; radius <= 168; radius += 8) {
       for (let dy = -radius; dy <= radius; dy += 8) for (let dx = -radius; dx <= radius; dx += 8) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
@@ -176,10 +220,9 @@ async function aimRemoval(page: Page, label: string, key: string, position: { x:
           || document.elementFromPoint(x, y) !== canvas) continue;
         if (touch && [[-20, 0], [20, 0], [0, -20], [0, 20]].some(([ox, oy]) =>
           document.elementFromPoint(x + ox, y + oy) !== canvas)) continue;
-        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
-        if (document.querySelector('#removeTargetName')?.textContent !== label) continue;
-        const target = debug.__newDawnState().removal.target;
-        if (target === key || (key.endsWith(':') && target?.startsWith(key))) return { x, y };
+        if (matches(x, y) && (!touch
+          || ([[ -2, 0 ], [ 2, 0 ], [ 0, -2 ], [ 0, 2 ]].every(([dx, dy]) => matches(x + dx, y + dy))
+            && matches(x, y)))) return { x, y };
       }
     }
     return null;
@@ -681,7 +724,7 @@ for (const layout of layouts) {
       expect((await state(page)).player.z).toBeGreaterThan(wall.z + 0.3);
       const before = await saveWhilePaused(page, layout);
       await press(page, layout, '#resumeGame');
-      point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z });
+      point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z }, layout.touch);
       expect(point).not.toBeNull();
       await tapAt(page, layout, point!);
       await expect(page.locator('#removeStatus')).toHaveText('Removed; materials returned');
@@ -711,7 +754,7 @@ for (const layout of layouts) {
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
     try {
-      await startFixture(page, layout);
+      await startFixture(page, layout, 0, true);
       await press(page, layout, '[data-tool="build"]');
       await press(page, layout, '[data-building="storage"]');
       const location = await findPlacement(page, 2.35, 3.1, layout.touch)
@@ -800,10 +843,30 @@ for (const layout of layouts) {
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
     try {
-      await startFixture(page, layout);
+      await startFixture(page, layout, 0, true);
       await press(page, layout, '[data-tool="build"]');
       await press(page, layout, '[data-building="wall"]');
-      const location = await findPlacement(page, 2.5, 5.5, layout.touch);
+      const fixture = await readSave(page);
+      let location = await findPlacement(page, 2.5, 5.5, layout.touch,
+        { seed: fixture.seed, depleted: fixture.depleted ?? [] });
+      for (let attempt = 0; !location && attempt < 5; attempt++) {
+        await closeBuild(page, layout);
+        const cameraPoint = await page.evaluate(() => {
+          for (let y = innerHeight * 0.3; y < innerHeight * 0.7; y += 20) {
+            for (let x = innerWidth * 0.55; x < innerWidth - 30; x += 20) {
+              if (document.elementFromPoint(x, y)?.id === 'game') return { x, y };
+            }
+          }
+          return null;
+        });
+        expect(cameraPoint).not.toBeNull();
+        await dragCamera(page, layout, cameraPoint!, 'right', 120, 10);
+        await page.waitForTimeout(300);
+        await press(page, layout, '[data-tool="build"]');
+        await press(page, layout, '[data-building="wall"]');
+        location = await findPlacement(page, 2.5, 5.5, layout.touch,
+          { seed: fixture.seed, depleted: fixture.depleted ?? [] });
+      }
       expect(location).not.toBeNull();
       await aimAndPlace(page, layout, location!);
       const save = await saveWhilePaused(page, layout);
@@ -811,8 +874,7 @@ for (const layout of layouts) {
       const player = (await state(page)).player;
       const x = wall.x + (wall.rotation === 1 ? (player.x < wall.x ? -1 : 1) : 0);
       const z = wall.z + (wall.rotation === 0 ? (player.z < wall.z ? -1 : 1) : 0);
-      const nearbyTrees = (await state(page)).trees.filter(tree => Math.hypot(tree.x - x, tree.z - z) < 3);
-      expect(nearbyTrees.length).toBeGreaterThan(0);
+      expect(location!.blockers.length).toBeGreaterThan(0);
       const terrain = await page.evaluate(async ({ x, z, y, seed }) => {
         const path = '/NewDawn/src/world.ts';
         const { terrainHeight } = await import(path) as typeof import('../src/world');
@@ -827,25 +889,45 @@ for (const layout of layouts) {
       await reloadGame(page, layout);
       await openRoadTool(page, layout.touch);
       await press(page, layout, '[data-road="paving"]');
-      const point = await page.evaluate(({ x, z, y }) => {
-        const debug = window as unknown as { __newDawnProject(p: { x: number; y: number; z: number }): Point };
-        return debug.__newDawnProject({ x, z, y });
-      }, { x, z, y: wall.y });
-      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point)).toBe('game');
+      const pavingPoint = async () => {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const point = await page.evaluate(({ x, z, y }) => {
+            const debug = window as unknown as { __newDawnProject(p: { x: number; y: number; z: number }): Point };
+            const point = debug.__newDawnProject({ x, z, y });
+            return document.elementFromPoint(point.x, point.y)?.id === 'game' ? point : null;
+          }, { x, z, y: wall.y });
+          if (point) return point;
+          await press(page, layout, '#roadExit');
+          const cameraPoint = await page.evaluate(() => {
+            for (let y = innerHeight * 0.3; y < innerHeight * 0.7; y += 20) {
+              for (let x = innerWidth * 0.55; x < innerWidth - 30; x += 20) {
+                if (document.elementFromPoint(x, y)?.id === 'game') return { x, y };
+              }
+            }
+            return null;
+          });
+          expect(cameraPoint).not.toBeNull();
+          await dragCamera(page, layout, cameraPoint!, 'right', 120, 10);
+          await page.waitForTimeout(300);
+          await openRoadTool(page, layout.touch);
+          await press(page, layout, '[data-road="paving"]');
+        }
+        throw new Error('Paving target remains inaccessible after camera adjustments');
+      };
+      let point = await pavingPoint();
       await tapAt(page, layout, point);
       const status = await page.locator('#roadStatus').textContent();
-      if (layout.name !== 'portrait') expect(status).toBe('Clear natural obstacles before paving');
-      if (status === 'Clear natural obstacles before paving') {
-        const blocked = await saveWhilePaused(page, layout);
-        expect(blocked.roads).toHaveLength(0);
-        expect(blocked.resources.stone).toBe(save.resources.stone);
-        blocked.depleted = [...new Set([...blocked.depleted, ...nearbyTrees.map(tree => tree.id)])];
-        await writeSave(page, blocked);
-        await reloadGame(page, layout);
-        await openRoadTool(page, layout.touch);
-        await press(page, layout, '[data-road="paving"]');
-        await tapAt(page, layout, point);
-      }
+      expect(status).toBe('Clear natural obstacles before paving');
+      const blocked = await saveWhilePaused(page, layout);
+      expect(blocked.roads).toHaveLength(0);
+      expect(blocked.resources.stone).toBe(save.resources.stone);
+      blocked.depleted = [...new Set([...(blocked.depleted ?? []), ...location!.blockers])];
+      await writeSave(page, blocked);
+      await reloadGame(page, layout);
+      await openRoadTool(page, layout.touch);
+      await press(page, layout, '[data-road="paving"]');
+      point = await pavingPoint();
+      await tapAt(page, layout, point);
       await expect(page.locator('#roadStatus')).toHaveText('paving road placed');
       const built = await saveWhilePaused(page, layout);
       const paving = built.roads!.find(road => road.kind === 'paving')!;
@@ -864,7 +946,21 @@ for (const layout of layouts) {
       await walkTo(page, layout, player);
       await enterRemoveFromHub(page, layout);
       await page.waitForTimeout(1200); // Let the follow camera settle before targeting the wall edge.
-      const target = await aimRemoval(page, 'Paving road', `road:${paving.id}`, { x, y: paving.height + 0.05, z });
+      let target = await aimRemoval(page, 'Paving road', `road:${paving.id}`, { x, y: paving.height + 0.05, z }, layout.touch);
+      for (let attempt = 0; !target && attempt < 8; attempt++) {
+        const cameraPoint = await page.evaluate(() => {
+          for (let y = innerHeight * 0.25; y < innerHeight * 0.65; y += 20) {
+            for (let x = innerWidth * 0.52; x < innerWidth - 130; x += 20) {
+              if (document.elementFromPoint(x, y)?.id === 'game') return { x, y };
+            }
+          }
+          return null;
+        });
+        expect(cameraPoint).not.toBeNull();
+        await dragCamera(page, layout, cameraPoint!, 'right', 100, 0);
+        await page.waitForTimeout(500);
+        target = await aimRemoval(page, 'Paving road', `road:${paving.id}`, { x, y: paving.height + 0.05, z }, layout.touch);
+      }
       expect(target).not.toBeNull();
       await tapAt(page, layout, target!);
       await expect.poll(async () => (await readSave(page)).roads?.length).toBe(0);

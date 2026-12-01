@@ -19,7 +19,7 @@ import { isResourceStock, type ResourceStock } from './storage';
 import { isHealingCredit, isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
-import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './autonomous-npc';
+import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isReplacementLineage, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './autonomous-npc';
 import { isDivingState, type DivingState } from './diving';
 
 export interface SaveData {
@@ -61,6 +61,7 @@ export interface SaveData {
   secondSurvivor?: SecondSurvivorState;
   additionalWorkers?: AdditionalWorkerState[];
   pendingAdditionalWorkers?: AdditionalWorkerId[];
+  expandedPopulation?: true;
   diving?: DivingState;
   health?: number;
   needs?: Needs;
@@ -243,6 +244,10 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.additionalWorkers !== undefined && !isAdditionalPopulation(value.additionalWorkers)) return false;
   if (value.pendingAdditionalWorkers !== undefined && (!isAdditionalPopulation(value.additionalWorkers)
     || !isPendingAdditionalWorkers(value.pendingAdditionalWorkers, value.additionalWorkers))) return false;
+  if (value.expandedPopulation !== undefined && (value.expandedPopulation !== true
+    || !isAdditionalPopulation(value.additionalWorkers)
+    || !isPendingAdditionalWorkers(value.pendingAdditionalWorkers, value.additionalWorkers))) return false;
+  if (!isReplacementLineage(value.autonomousNpc, value.secondSurvivor, value.additionalWorkers ?? [])) return false;
   if (value.diving !== undefined && !isDivingState(value.diving)) return false;
   if (value.tools !== undefined && (!Array.isArray(value.tools) || !value.tools.every(tool => tool === 'axe' || tool === 'pickaxe'))) return false;
   if (value.axeRequiresCrafting !== undefined && value.axeRequiresCrafting !== true) return false;

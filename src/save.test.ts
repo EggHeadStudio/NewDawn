@@ -4,7 +4,7 @@ import { defaultAppearance } from './appearance';
 import { emptyMinerals } from './economy';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY } from './storage';
-import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor } from './autonomous-npc';
+import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer } from './autonomous-npc';
 
 function oldSave() {
   return {
@@ -17,6 +17,19 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('round-trips a replacement without losing the dead person or allowing duplicate lineage', () => {
+    const parent = { ...newAutonomousNpc(1847, 2, 3), health: 0, carrying: 2 as const,
+      replacement: { remaining: 0, successor: 'wanderer-1' as const } };
+    const successor = newWanderer(1847, 1, 'aino', 4, 5);
+    const save = { ...oldSave(), autonomousNpc: parent, additionalWorkers: [successor] };
+    expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
+    expect(isSaveData({ ...save, additionalWorkers: [] })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [{ ...successor, replacementOf: 'leena' }] })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [successor, successor] })).toBe(false);
+    expect(isSaveData({ ...save, autonomousNpc: { ...parent, health: 100 } })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [{ ...successor, inventory: { food: 1 } }] })).toBe(true);
+    expect(isSaveData({ ...save, additionalWorkers: [{ ...successor, inventory: { food: -1 } }] })).toBe(false);
+  });
   it('accepts legacy saves and bounded additional people without duplicate IDs', () => {
     const save = oldSave();
     const worker = newAdditionalWorker(save.seed, EXTRA_WORKERS[0], 4, 5);
@@ -29,6 +42,22 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, additionalWorkers: [], pendingAdditionalWorkers: ['kaisa', 'kaisa'] })).toBe(false);
     expect(isSaveData({ ...save, pendingAdditionalWorkers: ['kaisa'] })).toBe(false);
     expect(isSaveData({ ...save, additionalWorkers: [], pendingAdditionalWorkers: ['unknown'] })).toBe(false);
+  });
+  it('round-trips the scaled founders and their pending migration without losing lineages', () => {
+    const base = oldSave();
+    const people = EXTRA_WORKERS.map((definition, index) => newAdditionalWorker(base.seed, definition, index, 3));
+    const dead = { ...people[2], health: 0, carrying: 2 as const,
+      replacement: { remaining: 0, successor: 'wanderer-1' as const } };
+    const successor = newWanderer(base.seed, 1, dead.id, 9, 9);
+    const save = { ...base, additionalWorkers: [people[0], dead, successor],
+      pendingAdditionalWorkers: ['kaisa', 'aava'], expandedPopulation: true };
+    expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
+    expect(isSaveData({ ...save, additionalWorkers: [...save.additionalWorkers, successor] })).toBe(false);
+    expect(isSaveData({ ...save, pendingAdditionalWorkers: ['elias'] })).toBe(false);
+    expect(isSaveData({ ...save, pendingAdditionalWorkers: ['aava', 'aava'] })).toBe(false);
+    expect(isSaveData({ ...save, expandedPopulation: false })).toBe(false);
+    expect(isSaveData({ ...save, pendingAdditionalWorkers: undefined })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [people[0], successor] })).toBe(false);
   });
   it('round-trips bounded lower and higher structure levels and pending roofs', () => {
     const base = { ...oldSave(), version: 13, appearance: defaultAppearance(), playerName: 'Survivor',

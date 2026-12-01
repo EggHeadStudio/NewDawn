@@ -424,7 +424,7 @@ for (const layout of [
       saved.planetPositions!.npc = positions.npc;
       saved.planetPositions!.vehicle = positions.vehicle;
       saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.target.x, z: site.target.z, carrying: 2, hunger: 100,
-        activity: 'resting', order: 'stay' };
+        activity: 'resting', order: 'stay', inventory: { food: 1 } };
       saved.calendar.minute = 720;
       saved.buildings = [];
       saved.structures = [];
@@ -487,6 +487,9 @@ for (const layout of [
         await page.locator('#ainoLoot').click();
         await expect(page.locator('#panelNotification')).toContainText('Pack full');
         expect((await readSave(page)).autonomousNpc?.carrying).toBe(2);
+        await page.locator('#ainoLootFood').click();
+        await expect(page.locator('#panelNotification')).toContainText('Pack full');
+        expect((await readSave(page)).autonomousNpc?.inventory?.food).toBe(1);
         const freedSave = await readSave(page);
         freedSave.resources.wood = previousWood;
         await writeSave(page, freedSave);
@@ -499,10 +502,14 @@ for (const layout of [
       await page.locator('#ainoLoot').click();
       await expect.poll(async () => (await readSave(page)).autonomousNpc?.carrying).toBe(0);
       expect((await readSave(page)).resources.stone).toBe(2);
+      await page.locator('#ainoLootFood').click();
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.inventory?.food).toBe(0);
+      expect((await readSave(page)).resources.food).toBe(deadSave.resources.food + 1);
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).autonomousNpc).toMatchObject({ health: 0, carrying: 0 });
       expect((await readSave(page)).resources.stone).toBe(2);
+      expect((await readSave(page)).resources.food).toBe(deadSave.resources.food + 1);
     } finally { await context.close(); }
   });
 }
@@ -524,6 +531,10 @@ for (const layout of [
       const saved = await readSave(page);
       const { x, z } = saved.player;
       saved.autonomousNpc = { ...saved.autonomousNpc!, x: x + 1.5, z, hunger: 25, carrying: 2, activity: 'waiting' };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, x: x + 100, z, hunger: 100, thirst: 100, order: 'stay' };
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => ({
+        ...worker, x: x + 110, z, hunger: 100, thirst: 100, order: 'stay',
+      }));
       saved.calendar.minute = 720;
       saved.buildings = [];
       saved.wildlife = [];

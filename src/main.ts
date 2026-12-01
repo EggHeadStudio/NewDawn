@@ -9,7 +9,7 @@ import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCame
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave } from './save';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
-import { EXTRA_WORKERS, advanceAutonomousNeeds, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
+import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -254,7 +254,7 @@ app.innerHTML = `
     </div>
   </div>
   <div id="npcPanel" class="panel hidden"><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button><h2>TARU PAMPULA · SURVIVOR</h2><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
-  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button></div>
+  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button></div>
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
     <button id="closeCraft" class="close" aria-label="Close pack">×</button>
     <h2 id="packTitle">PACK &amp; CRAFTING</h2>
@@ -339,7 +339,7 @@ app.innerHTML = `
       <p>To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.</p>
       <h3>Actions and items</h3>
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
-      <p>Inspect a survivor with E or B to see their fullness and hydration. Thirsty survivors can drink water from Storage; they use real stored water.</p>
+      <p>Inspect a survivor with E or B to see their fullness, hydration and carried food. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage; they use real stored water or station supplies.</p>
       <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
       <h3>Building and travel</h3>
@@ -494,6 +494,8 @@ let secondRuntime = newWorkerRuntime();
 const population: Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> = [];
 let pendingAdditionalWorkers: AdditionalWorkerId[] = [];
 let additionalSpawnRetry = 0;
+let replacementRetry = 0;
+let replacementSaveTimer = 0;
 
 const vehicle = createVehicle();
 vehicle.position.set(8, world.heightAt(8, 4), 4);
@@ -1976,17 +1978,19 @@ function refreshAinoPanel() {
   document.querySelector('#closeAino')!.setAttribute('aria-label', `Close ${name} menu`);
   document.querySelector('#ainoRecruit')!.textContent = `RECRUIT ${name.toUpperCase()}`;
   document.querySelector('#ainoLoot')!.textContent = `TAKE ${name.toUpperCase()}'S STONE`;
+  document.querySelector('#ainoLootFood')!.textContent = `TAKE ${name.toUpperCase()}'S FOOD`;
   document.querySelector('#ainoStatus')!.textContent = dead ? `${name} has died`
     : angry ? `${name} remembers your attack and refuses to join` : messages[state.activity];
   const details = document.querySelector('#workerDetails')!;
   details.classList.remove('hidden');
-  details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying}`;
+  details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0}`;
   (document.querySelector('#ainoRecruit') as HTMLButtonElement).disabled = dead || angry || state.order !== undefined;
   document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => {
     button.disabled = dead || angry || state.order === undefined;
     button.setAttribute('aria-pressed', String(button.dataset.ainoOrder === state.order));
   });
   document.querySelector('#ainoLoot')!.classList.toggle('hidden', !dead || state.carrying === 0);
+  document.querySelector('#ainoLootFood')!.classList.toggle('hidden', !dead || !state.inventory?.food);
 }
 
 document.querySelector('#ainoRecruit')!.addEventListener('click', async () => {
@@ -2017,6 +2021,16 @@ document.querySelector('#ainoLoot')!.addEventListener('click', async () => {
   updateResources();
   refreshAinoPanel();
   if (await saveGame(false)) toast(`${state.name}'s stone recovered`);
+});
+document.querySelector('#ainoLootFood')!.addEventListener('click', async () => {
+  const state = selectedWorkerEntry()?.state;
+  const food = state?.inventory?.food ?? 0;
+  if (!state || (state.health ?? 100) > 0 || !food || !packCanCollect(food)) return;
+  resources.food += food;
+  state.inventory!.food = 0;
+  updateResources();
+  refreshAinoPanel();
+  if (await saveGame(false)) toast(`${state.name}'s food recovered`);
 });
 
 function refreshNpcPanel() {
@@ -2166,6 +2180,8 @@ function resetWorld() {
   population.length = 0;
   pendingAdditionalWorkers = [];
   additionalSpawnRetry = 0;
+  replacementRetry = 0;
+  replacementSaveTimer = 0;
   ainoRuntime = newWorkerRuntime();
   secondRuntime = newWorkerRuntime();
   disposeCharacter(player);
@@ -5756,6 +5772,7 @@ function updateGame(dt: number) {
     if (spawnPendingAdditionalWorkers()) void saveGame(false);
   }
   for (const { actor, state, runtime } of workerEntries()) updateAutonomousNpc(dt, lighting.daylight, actor, state, runtime);
+  updateWorkerReplacements(dt);
   updateWildlife(wildlife, dt, seed, {
     x: player.position.x, z: player.position.z, geographic: playerGeographic,
   }, (x, z) => world.heightAt(x, z), (damage, predator) => {
@@ -6327,6 +6344,8 @@ function findSurvivorSpawn(reserved: readonly { x: number; z: number }[] = []) {
         || resolvePlanetActorMove(point.x, point.z, point.x, point.z, ground, structures, buildingRecords).blocked) continue;
       const obstacles = world.collisionObstacles({ from: point, to: point, radius: 0.45, limit: 64 });
       if (!obstacles.complete || obstacles.obstacles.length) continue;
+      if (wildlife.some(animal => animal.health > 0 && planetDistanceMeters(point, animal) < 2)
+        || enemies.some(enemy => planetDistanceMeters(point, enemy.position) < 2)) continue;
       return point;
     }
   }
@@ -6369,13 +6388,11 @@ function initializeSecondSurvivor(saved?: SecondSurvivorState, reserved: readonl
   population.push({ actor: secondSurvivor, state, runtime: secondRuntime });
 }
 
-function initializeAdditionalWorkers(saved?: AdditionalWorkerState[], pending?: AdditionalWorkerId[]) {
+function initializeAdditionalWorkers(saved?: AdditionalWorkerState[], pending?: AdditionalWorkerId[], expanded = false) {
   if (saved) {
     for (const state of saved) installAdditionalWorker({ ...state });
-    pendingAdditionalWorkers = [...(pending ?? [])];
-  } else {
-    pendingAdditionalWorkers = EXTRA_WORKERS.map(definition => definition.id);
   }
+  pendingAdditionalWorkers = pendingFounders(saved, pending, expanded);
   spawnPendingAdditionalWorkers();
   additionalSpawnRetry = 15;
   if (pendingAdditionalWorkers.length) {
@@ -6389,7 +6406,8 @@ function spawnPendingAdditionalWorkers() {
   for (const definition of EXTRA_WORKERS) {
     if (!pendingAdditionalWorkers.includes(definition.id)) continue;
     const point = findSurvivorSpawn();
-    if (!point) continue;
+    // Every pending founder uses the same search; retry once, not once per unsited person.
+    if (!point) break;
     installAdditionalWorker(newAdditionalWorker(seed, definition, point.x, point.z));
     pendingAdditionalWorkers = pendingAdditionalWorkers.filter(id => id !== definition.id);
     spawned = true;
@@ -6398,14 +6416,57 @@ function spawnPendingAdditionalWorkers() {
 }
 
 function installAdditionalWorker(state: AdditionalWorkerState) {
-  const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine',
-    facialHair: 'none', clothing: state.id === 'sini' ? 'jacket' : 'shirt',
-    outfit: state.id === 'sini' ? 'sage' : 'ember' } satisfies CharacterAppearance;
+  const seeded = appearanceFromSeed(state.appearanceSeed);
+  const look = state.id !== 'sini' && state.id !== 'kaisa'
+    ? (isWandererId(state.id) || seeded.body === 'masculine' ? seeded : { ...seeded, facialHair: 'none' as const })
+    : { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine' as const,
+      facialHair: 'none' as const, clothing: state.id === 'sini' ? 'jacket' as const : 'shirt' as const,
+      outfit: state.id === 'sini' ? 'sage' as const : 'ember' as const };
   const actor = createCharacter(look);
   useAuthoredCharacter(actor, look);
   actor.position.set(state.x, world.heightAt(state.x, state.z), state.z);
   scene.add(actor);
   population.push({ actor, state, runtime: newWorkerRuntime() });
+}
+
+function updateWorkerReplacements(dt: number) {
+  const ready: WorkerState[] = [];
+  let countdownChanged = false;
+  let reachedReady = false;
+  for (const { state } of workerEntries()) {
+    if ((state.health ?? 100) > 0 || state.replacement?.successor) continue;
+    const previous = state.replacement?.remaining;
+    if (advanceReplacementDelay(state, dt)) {
+      ready.push(state);
+      if (previous !== 0) reachedReady = true;
+    } else if (previous !== state.replacement?.remaining) countdownChanged = true;
+  }
+  if (!countdownChanged) {
+    replacementSaveTimer = 0;
+  } else replacementSaveTimer += dt;
+  if (reachedReady || replacementSaveTimer >= 5) {
+    replacementSaveTimer = 0;
+    void saveGame(false);
+  }
+  replacementRetry = Math.max(0, replacementRetry - dt);
+  if (!ready.length || replacementRetry > 0) return;
+  replacementRetry = 15;
+  const highest = Math.max(0, ...workerEntries().map(({ state }) =>
+    isWandererId(state.id) ? Number(state.id.slice(9)) : 0));
+  if (highest >= MAX_WANDERERS) {
+    console.warn('Wanderer population limit reached; deceased survivors remain in the world');
+    return;
+  }
+  const point = findSurvivorSpawn();
+  if (!point) {
+    console.warn('No safe site found for a replacement wanderer; arrival will be retried');
+    return;
+  }
+  const parent = ready[0];
+  const successor = newWanderer(seed, highest + 1, parent.id, point.x, point.z);
+  parent.replacement!.successor = successor.id;
+  installAdditionalWorker(successor);
+  void saveGame(false);
 }
 
 function useWorkerStorage(state: WorkerState, runtime: WorkerRuntime, storage: BuildingRecord) {
@@ -6433,6 +6494,15 @@ function useWorkerStationWater(state: WorkerState, runtime: WorkerRuntime, stati
   else if (station.part === 'installed' && station.water > 0) station.water--;
   else return false;
   state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
+  runtime.workTimer = 1;
+  void saveGame(false);
+  return true;
+}
+
+function useWorkerOwnFood(state: WorkerState, runtime: WorkerRuntime) {
+  if (!state.inventory?.food || runtime.workTimer !== 0) return false;
+  state.inventory.food--;
+  state.hunger = Math.min(100, state.hunger + 30);
   runtime.workTimer = 1;
   void saveGame(false);
   return true;
@@ -6474,7 +6544,7 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     state.activity = 'waiting';
     return;
   }
-  if (!active && !buildingRecords.some(record => record.kind === 'storage'
+  if (!active && !(state.inventory?.food && state.hunger < 60) && !buildingRecords.some(record => record.kind === 'storage'
     && planetDistanceMeters(actor.position, record) < 2.5)
     && !(serviceStation && planetDistanceMeters(actor.position, serviceStation) < 2.5)) return;
   const storages = buildingRecords.filter(record => record.kind === 'storage');
@@ -6483,12 +6553,17 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
   const cargoStorage = closest(storages.filter(record => stockRoom(record.contents ?? emptyStock(), STORAGE_CAPACITY) >= 2));
   const foodStorage = closest(storages.filter(record => (record.contents?.food ?? 0) >= 1));
   const waterStorage = closest(storages.filter(record => (record.contents?.water ?? 0) >= 1));
+  const wildFood = active && state.hunger < 60 && !(state.inventory?.food)
+    ? world.findNearest(actor.position.x, actor.position.z, 40, 'food') : undefined;
+  const useWildFood = Boolean(wildFood && (!foodStorage
+    || planetDistanceMeters(actor.position, world.resourcePosition(wildFood)) < planetDistanceMeters(actor.position, foodStorage)));
   const stationWater = serviceStation && (serviceStation.suppliesWater > 0
     || (serviceStation.part === 'installed' && serviceStation.water > 0)) ? serviceStation : null;
-  state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage), Boolean(foodStorage), storages.length > 0,
+  state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage),
+    Boolean(state.inventory?.food || foodStorage || wildFood), storages.length > 0,
     Boolean(waterStorage || stationWater));
   let destination: THREE.Vector3 | undefined;
-  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' ? foodStorage
+  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' && !useWildFood ? foodStorage
     : state.activity === 'drinking' ? waterStorage : undefined;
   const visible = (target: { x: number; y: number; z: number }, excluded?: BuildingRecord) => {
     const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, actor.position.x, actor.position.z);
@@ -6500,7 +6575,9 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
   };
   const angry = (state.grudgeSeconds ?? 0) > 0;
   if (!active) {
-    if (state.activity === 'drinking' && !waterStorage && stationWater
+    if (state.activity === 'eating' && (state.inventory?.food ?? 0) > 0) {
+      useWorkerOwnFood(state, runtime);
+    } else if (state.activity === 'drinking' && !waterStorage && stationWater
       && planetDistanceMeters(actor.position, stationWater) < 2.5) {
       const target = { x: stationWater.x, y: world.heightAt(stationWater.x, stationWater.z), z: stationWater.z };
       if (visible(target)) useWorkerStationWater(state, runtime, stationWater);
@@ -6547,7 +6624,8 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       else if (runtime.attackCooldown === 0) {
         actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, player.position));
         runtime.attackCooldown = 2;
-        damagePlayer(8, `${state.name} is defending herself`);
+        const fixedFemale = state.id === 'aino' || state.id === 'leena' || state.id === 'sini' || state.id === 'kaisa';
+        damagePlayer(8, `${state.name} is defending ${fixedFemale ? 'herself' : 'themself'}`);
         void saveGame(false);
       }
     }
@@ -6557,11 +6635,25 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       useWorkerStationWater(state, runtime, stationWater);
       destination = undefined;
     }
+  } else if (state.activity === 'eating' && (state.inventory?.food ?? 0) > 0) {
+    useWorkerOwnFood(state, runtime);
   } else if (storage) {
     destination = new THREE.Vector3(storage.x, storage.y, storage.z);
     if (planetDistanceMeters(actor.position, storage) < 2.5 && visible(destination, storage)) {
       useWorkerStorage(state, runtime, storage);
       destination = undefined;
+    }
+  } else if (state.activity === 'eating' && wildFood && useWildFood) {
+    destination = world.resourcePosition(wildFood);
+    if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && runtime.workTimer === 0) {
+      const found = world.gatherNearest(actor.position.x, actor.position.z, 1.4, 'food');
+      if (found) {
+        state.inventory = { food: 1 };
+        state.hunger = Math.min(100, state.hunger + 30);
+        runtime.workTimer = 1;
+        destination = undefined;
+        void saveGame(false);
+      }
     }
   } else if (state.activity === 'following' && planetDistanceMeters(actor.position, player.position) > 2.2) {
     destination = player.position;
@@ -6879,9 +6971,11 @@ async function saveGame(notify: boolean) {
       npc: { x: npc.position.x, z: npc.position.z },
       ...(autonomousNpcState ? { autonomousNpc: { ...autonomousNpcState } } : {}),
       ...(secondSurvivorState ? { secondSurvivor: { ...secondSurvivorState } } : {}),
-      additionalWorkers: workerEntries().filter(entry => entry.state.id === 'sini' || entry.state.id === 'kaisa')
-        .map(entry => ({ ...entry.state } as AdditionalWorkerState)),
+      additionalWorkers: workerEntries().map(entry => entry.state)
+        .filter((state): state is AdditionalWorkerState => state.id !== 'aino' && state.id !== 'leena')
+        .map(state => ({ ...state })),
       pendingAdditionalWorkers: [...pendingAdditionalWorkers],
+      expandedPopulation: true,
       diving: { ...divingState },
       resources,
       buildings: buildingRecords,
@@ -7201,7 +7295,7 @@ async function loadGame() {
         ...(save.additionalWorkers ?? []), ...(save.secondSurvivor ? [save.secondSurvivor] : []),
       ]);
       initializeSecondSurvivor(save.secondSurvivor, save.additionalWorkers);
-      initializeAdditionalWorkers(save.additionalWorkers, save.pendingAdditionalWorkers);
+      initializeAdditionalWorkers(save.additionalWorkers, save.pendingAdditionalWorkers, save.expandedPopulation);
       vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
       vehicleGeographic.altitude = vehicle.position.y;
       roverSteeringYaw = 0;

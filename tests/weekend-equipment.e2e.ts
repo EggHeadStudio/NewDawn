@@ -145,13 +145,34 @@ for (const viewport of [
       await sawTree(page, tree.id, viewport.touch);
       await workTree(page, tree.id, viewport.touch);
 
-      const rock = await looseStone(page, (await state(page)).player);
-      await walkTo(page, rock, viewport.touch);
-      await timberAction(page, viewport.touch);
-      await expect(page.locator('#toast')).toHaveText('+2 stone');
-      await save(page, viewport.touch);
+      let collectedRock: string | undefined;
+      for (let attempt = 0; attempt < 6 && !collectedRock; attempt++) {
+        // Other survivors can deplete a candidate while the player travels.
+        await save(page, viewport.touch);
+        const rock = await looseStone(page, (await state(page)).player);
+        await activate('#resumeGame');
+        await walkTo(page, rock, viewport.touch);
+        await save(page, viewport.touch);
+        if ((await readSave(page)).depleted.includes(rock.id)) {
+          await activate('#resumeGame');
+          continue;
+        }
+        await activate('#resumeGame');
+        await timberAction(page, viewport.touch);
+        const collected = await page.locator('#toast').textContent() === '+2 stone';
+        await save(page, viewport.touch);
+        const after = await readSave(page);
+        if (collected) {
+          expect(after.depleted).toContain(rock.id);
+          collectedRock = rock.id;
+        } else {
+          expect(after.depleted, 'Uncollected target must have been taken by another survivor').toContain(rock.id);
+          await activate('#resumeGame');
+        }
+      }
+      expect(collectedRock, 'Player must gather a real stone').toBeDefined();
       expect(await readSave(page)).toMatchObject({ resources: { wood: 3, stone: 2 }, tools: [] });
-      expect((await readSave(page)).depleted).toContain(rock.id);
+      expect((await readSave(page)).depleted).toContain(collectedRock);
       await activate('#resumeGame');
 
       await activate('#toolHubButton');

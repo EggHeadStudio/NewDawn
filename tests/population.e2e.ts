@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
-import { emptyStock } from '../src/storage';
+import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
 
 async function readSave(page: Page): Promise<SaveData> {
   return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
@@ -31,11 +31,33 @@ async function writeSave(page: Page, save: SaveData) {
 
 type Person = { id: string; x: number; z: number; hunger: number; thirst?: number; carrying: number; activity: string; order?: string;
   grudgeSeconds?: number; visible: boolean };
+async function samplePopulationPerformance(page: Page) {
+  return page.evaluate(() => new Promise<{
+    fps: number; p95: number; over50: number; people: number; animals: number;
+  }>(resolve => {
+    const state = (window as unknown as { __newDawnState(): {
+      population: Person[]; wildlife: unknown[];
+    } }).__newDawnState();
+    const frames: number[] = [];
+    let start = 0, previous = 0;
+    const tick = (now: number) => {
+      if (!start) start = now;
+      if (previous) frames.push(now - previous);
+      previous = now;
+      if (now - start < 5000) { requestAnimationFrame(tick); return; }
+      const sorted = [...frames].sort((a, b) => a - b);
+      resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+        over50: frames.filter(time => time > 50).length, people: state.population.length, animals: state.wildlife.length });
+    };
+    requestAnimationFrame(tick);
+  }));
+}
 const layouts = [
   { name: 'desktop', width: 1440, height: 900, touch: false },
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ];
+const founderIds = ['aino', 'leena', 'sini', 'kaisa', 'elias', 'maija', 'onni', 'helmi', 'ville', 'aava'];
 
 for (const layout of layouts) {
   test(`natural population performance sample: ${layout.name}`, async ({ browser }, testInfo) => {
@@ -47,29 +69,38 @@ for (const layout of layouts) {
       await page.locator('#newGame').click();
       await expect.poll(async () => page.evaluate(() => (window as unknown as {
         __newDawnState(): { population: Person[] };
-      }).__newDawnState().population.length)).toBe(4);
-      const sample = await page.evaluate(() => new Promise<{
-        fps: number; p95: number; over50: number; people: number; animals: number;
-      }>(resolve => {
-        const state = (window as unknown as { __newDawnState(): {
-          population: Person[]; wildlife: unknown[];
-        } }).__newDawnState();
-        const frames: number[] = [];
-        let start = 0, previous = 0;
-        const tick = (now: number) => {
-          if (!start) start = now;
-          if (previous) frames.push(now - previous);
-          previous = now;
-          if (now - start < 5000) { requestAnimationFrame(tick); return; }
-          const sorted = [...frames].sort((a, b) => a - b);
-          resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
-            over50: frames.filter(time => time > 50).length, people: state.population.length, animals: state.wildlife.length });
-        };
-        requestAnimationFrame(tick);
-      }));
+      }).__newDawnState().population.length)).toBe(10);
+      const sample = await samplePopulationPerformance(page);
       console.log(`${layout.name} natural sample: ${JSON.stringify(sample)}`);
       await testInfo.attach('natural-performance', { body: JSON.stringify(sample), contentType: 'application/json' });
       await page.screenshot({ path: testInfo.outputPath('natural-performance.png') });
+    } finally { await context.close(); }
+  });
+
+  test(`replacement population performance sample: ${layout.name}`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const save = await readSave(page);
+      save.autonomousNpc = { ...save.autonomousNpc!, health: 0, replacement: { remaining: 0 } };
+      save.secondSurvivor = { ...save.secondSurvivor!, hunger: 40, order: 'stay' };
+      save.additionalWorkers = save.additionalWorkers!.map(worker => ({ ...worker, hunger: 40, order: 'stay' }));
+      await writeSave(page, save);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { population: Person[] };
+      }).__newDawnState().population.some(person => person.id === 'wanderer-1'))).toBe(true);
+      const sample = await samplePopulationPerformance(page);
+      console.log(`${layout.name} replacement sample: ${JSON.stringify(sample)}`);
+      await testInfo.attach('replacement-performance', { body: JSON.stringify(sample), contentType: 'application/json' });
+      await page.screenshot({ path: testInfo.outputPath('replacement-performance.png') });
     } finally { await context.close(); }
   });
 
@@ -84,9 +115,9 @@ for (const layout of layouts) {
     try {
       await page.goto('./');
       await page.locator('#newGame').click();
-      await expect.poll(async () => (await population()).length).toBe(4);
+      await expect.poll(async () => (await population()).length).toBe(10);
       const start = await population();
-      expect(start.map(p => p.id)).toEqual(['aino', 'leena', 'sini', 'kaisa']);
+      expect(start.map(p => p.id)).toEqual(founderIds);
       await expect.poll(async () => {
         const now = await population();
         return Math.max(...now.slice(2).map((p, i) => Math.hypot(p.x - start[i + 2].x, p.z - start[i + 2].z)));
@@ -96,10 +127,10 @@ for (const layout of layouts) {
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
       const saved = await readSave(page);
-      expect(saved.additionalWorkers?.map(p => p.id)).toEqual(['sini', 'kaisa']);
+      expect(saved.additionalWorkers?.map(p => p.id)).toEqual(founderIds.slice(2));
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect.poll(async () => (await population()).length).toBe(4);
+      await expect.poll(async () => (await population()).length).toBe(10);
       const loaded = await population();
       for (const person of saved.additionalWorkers!) {
         const current = loaded.find(p => p.id === person.id)!;
@@ -132,6 +163,7 @@ for (const layout of layouts) {
       const waiting = structuredClone(saved);
       waiting.additionalWorkers = waiting.additionalWorkers!.filter(p => p.id !== 'kaisa');
       waiting.pendingAdditionalWorkers = ['kaisa'];
+      waiting.autonomousNpc = { ...waiting.autonomousNpc!, health: 0, replacement: { remaining: 0 } };
       const sea = await page.evaluate(async seed => {
         const { World } = await import('/NewDawn/src/world.ts');
         const { movePlanetPosition, planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
@@ -158,27 +190,31 @@ for (const layout of layouts) {
       await writeSave(page, waiting);
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect.poll(async () => (await population()).length).toBe(3);
+      await expect.poll(async () => (await population()).length).toBe(9);
       await page.waitForTimeout(16000);
       expect((await population()).some(p => p.id === 'kaisa')).toBe(false);
+      expect((await population()).some(p => p.id === 'wanderer-1')).toBe(false);
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
       const blocked = await readSave(page);
       expect(blocked.pendingAdditionalWorkers).toEqual(['kaisa']);
       expect(blocked.additionalWorkers!.some(p => p.id === 'kaisa')).toBe(false);
+      expect(blocked.autonomousNpc?.replacement).toEqual({ remaining: 0 });
       blocked.player = saved.player;
       blocked.planetPositions!.player = saved.planetPositions!.player;
       await writeSave(page, blocked);
       await page.reload();
       await page.locator('#continueGame').click();
       await expect.poll(async () => (await population()).filter(p => p.id === 'kaisa').length).toBe(1);
+      await expect.poll(async () => (await population()).filter(p => p.id === 'wanderer-1').length).toBe(1);
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
       const arrived = await readSave(page);
       expect(arrived.pendingAdditionalWorkers).toEqual([]);
       expect(arrived.additionalWorkers!.filter(p => p.id === 'kaisa')).toHaveLength(1);
+      expect(arrived.autonomousNpc?.replacement).toEqual({ remaining: 0, successor: 'wanderer-1' });
       await page.reload();
       await page.locator('#continueGame').click();
       await expect.poll(async () => (await population()).filter(p => p.id === 'kaisa').length).toBe(1);
@@ -186,6 +222,7 @@ for (const layout of layouts) {
       // Simulate an existing pre-population save, preserving both original people.
       delete saved.additionalWorkers;
       delete saved.pendingAdditionalWorkers;
+      delete saved.expandedPopulation;
       saved.autonomousNpc!.carrying = 2;
       saved.autonomousNpc!.health = 75;
       saved.autonomousNpc!.order = 'stay';
@@ -194,17 +231,17 @@ for (const layout of layouts) {
       await writeSave(page, saved);
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect.poll(async () => (await population()).length).toBe(4);
+      await expect.poll(async () => (await population()).length).toBe(10);
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
       const migrated = await readSave(page);
       expect(migrated.autonomousNpc).toMatchObject({ carrying: 2, health: 75, order: 'stay' });
       expect(migrated.secondSurvivor).toMatchObject({ carrying: 2, health: 0 });
-      expect(migrated.additionalWorkers?.map(p => p.id)).toEqual(['sini', 'kaisa']);
+      expect(migrated.additionalWorkers?.map(p => p.id)).toEqual(founderIds.slice(2));
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect.poll(async () => (await population()).map(p => p.id)).toEqual(['aino', 'leena', 'sini', 'kaisa']);
+      await expect.poll(async () => (await population()).map(p => p.id)).toEqual(founderIds);
       const distant = await readSave(page);
       distant.additionalWorkers = distant.additionalWorkers!.map(worker => worker.id === 'sini'
         ? { ...worker, x: distant.player.x + 100, z: distant.player.z, carrying: 2, order: 'stay', health: 75,
@@ -247,8 +284,213 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
+  test(`a deceased survivor is retained when a new wanderer arrives: ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    const population = () => page.evaluate(() => (window as unknown as {
+      __newDawnState(): { population: Person[] };
+    }).__newDawnState().population);
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.autonomousNpc = { ...saved.autonomousNpc!, health: 0, carrying: 2, order: 'stay',
+        grudgeSeconds: 30, replacement: { remaining: 1 } };
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).filter(person => person.id === 'wanderer-1').length,
+        { timeout: 15000 }).toBe(1);
+      const arrived = await readSave(page);
+      expect(arrived.autonomousNpc).toMatchObject({ id: 'aino', health: 0, carrying: 2,
+        grudgeSeconds: 30, replacement: { remaining: 0, successor: 'wanderer-1' } });
+      expect(arrived.additionalWorkers!.find(worker => worker.id === 'wanderer-1')).toMatchObject({
+        name: 'Wanderer 1', replacementOf: 'aino', carrying: 0,
+      });
+      expect(arrived.additionalWorkers!.find(worker => worker.id === 'wanderer-1')!.order).toBeUndefined();
+      expect(arrived.additionalWorkers!.find(worker => worker.id === 'wanderer-1')!.grudgeSeconds).toBeUndefined();
+      const start = (await population()).find(person => person.id === 'wanderer-1')!;
+      await expect.poll(async () => {
+        const now = (await population()).find(person => person.id === 'wanderer-1')!;
+        return Math.hypot(now.x - start.x, now.z - start.z);
+      }, { timeout: 20000 }).toBeGreaterThan(0.3);
+      await page.screenshot({ path: testInfo.outputPath('wanderer-in-game.png') });
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).filter(person => person.id === 'wanderer-1').length).toBe(1);
+      const reloaded = await readSave(page);
+      expect(reloaded.autonomousNpc).toMatchObject({ health: 0, carrying: 2,
+        replacement: { successor: 'wanderer-1' } });
+      expect(reloaded.additionalWorkers!.filter(worker => worker.id === 'wanderer-1')).toHaveLength(1);
+
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const interaction = await readSave(page);
+      interaction.autonomousNpc = { ...interaction.autonomousNpc!, x: interaction.player.x + 100, z: interaction.player.z };
+      interaction.secondSurvivor = { ...interaction.secondSurvivor!, x: interaction.player.x + 110,
+        z: interaction.player.z, order: 'stay' };
+      interaction.additionalWorkers = interaction.additionalWorkers!.map(worker => worker.id === 'wanderer-1'
+        ? { ...worker, x: interaction.player.x + 1.5, z: interaction.player.z, hunger: 100, thirst: 100 }
+        : { ...worker, x: interaction.player.x + 120, z: interaction.player.z, order: 'stay' });
+      await writeSave(page, interaction);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect(page.locator('#actionB span')).toHaveText('Wanderer 1');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoTitle')).toHaveText('WANDERER 1 · SURVIVOR');
+      await page.locator('#ainoRecruit').click();
+      await page.locator('[data-aino-order="stay"]').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(worker => worker.id === 'wanderer-1')?.order).toBe('stay');
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers?.find(worker => worker.id === 'wanderer-1')?.order).toBe('stay');
+    } finally { await context.close(); }
+  });
+
+  test(`simultaneous deaths have unique replacement lineages across reload: ${layout.name}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const save = await readSave(page);
+      save.autonomousNpc = { ...save.autonomousNpc!, health: 0, replacement: { remaining: 0 } };
+      save.secondSurvivor = { ...save.secondSurvivor!, health: 0, replacement: { remaining: 0 } };
+      await writeSave(page, save);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.some(person => person.id === 'wanderer-1'))
+        .toBe(true);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const first = await readSave(page);
+      expect(first.autonomousNpc?.replacement?.successor).toBe('wanderer-1');
+      expect(first.secondSurvivor?.replacement).toEqual({ remaining: 0 });
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.some(person => person.id === 'wanderer-2'))
+        .toBe(true);
+      const both = await readSave(page);
+      expect(both.autonomousNpc?.replacement?.successor).toBe('wanderer-1');
+      expect(both.secondSurvivor?.replacement?.successor).toBe('wanderer-2');
+      expect(both.additionalWorkers!.filter(person => person.id === 'wanderer-1')).toHaveLength(1);
+      expect(both.additionalWorkers!.filter(person => person.id === 'wanderer-2')).toHaveLength(1);
+      expect(both.additionalWorkers!.find(person => person.id === 'wanderer-1')?.replacementOf).toBe('aino');
+      expect(both.additionalWorkers!.find(person => person.id === 'wanderer-2')?.replacementOf).toBe('leena');
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const reloaded = await readSave(page);
+      expect(reloaded.additionalWorkers!.filter(person => person.id === 'wanderer-1')).toHaveLength(1);
+      expect(reloaded.additionalWorkers!.filter(person => person.id === 'wanderer-2')).toHaveLength(1);
+    } finally { await context.close(); }
+  });
+
+  test(`hungry workers gather finite berries and keep their own food: ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(data.seed);
+        try {
+          world.setRenderDistance(3);
+          world.updateChunks(data.player.x, data.player.z, true);
+          world.restoreDepleted(data.depleted ?? []);
+          const bushes = world.group.children.filter(object => object.userData.resource === 'food');
+          for (const bush of bushes) {
+            const point = world.resourcePosition(bush);
+            if (Math.hypot(point.x - data.player.x, point.z - data.player.z) > 25) continue;
+            for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 4) {
+              const x = point.x + Math.cos(angle) * 1.15, z = point.z + Math.sin(angle) * 1.15;
+              const y = world.heightAt(x, z);
+              const query = world.collisionObstacles({ from: { x, z }, to: { x, z }, radius: 0.35, limit: 64 });
+              if (y <= 1 || Math.abs(y - world.heightAt(point.x, point.z)) > 0.4 || !query.complete || query.obstacles.length
+                || Math.hypot(x - data.player.x, z - data.player.z) < 3
+                || Math.hypot(x - data.vehicle.x, z - data.vehicle.z) < 4
+                || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 12)) continue;
+              const id = bush.userData.resourceId as string;
+              return { x, z, storageY: world.heightAt(x + 20, z), id, otherFood: bushes.map(other => other.userData.resourceId as string)
+                .filter(otherId => otherId !== id) };
+            }
+          }
+          throw new Error('No safe natural berry test site');
+        } finally { world.dispose(); }
+      }, saved);
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.buildings = [{ kind: 'storage', x: site.x + 20, y: site.storageY, z: site.z, rotation: 0,
+        contents: { ...emptyStock(), wood: STORAGE_CAPACITY - 1, food: 1 } }];
+      saved.depleted = [...new Set([...(saved.depleted ?? []), ...site.otherFood])];
+      saved.autonomousNpc = { ...saved.autonomousNpc!, order: 'stay', hunger: 100 };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, order: 'stay', hunger: 100 };
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => ({ ...worker, x: site.x, z: site.z,
+        hunger: 40, thirst: 100, carrying: 2, order: 'stay' }));
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).depleted?.includes(site.id), { timeout: 15000 }).toBe(true);
+      const gathered = await readSave(page);
+      const worker = gathered.additionalWorkers!.find(person => person.id === 'sini')!;
+      expect(worker.hunger).toBeGreaterThan(69);
+      expect(worker).toMatchObject({ carrying: 2, inventory: { food: 1 } });
+      expect(gathered.additionalWorkers!.find(person => person.id === 'kaisa')!).toMatchObject({ carrying: 2 });
+      expect(gathered.additionalWorkers!.find(person => person.id === 'kaisa')!.hunger).toBeLessThan(41);
+      expect(gathered.additionalWorkers!.find(person => person.id === 'kaisa')!.inventory).toBeUndefined();
+      expect(gathered.resources.food).toBe(saved.resources.food);
+      expect(gathered.buildings[0].contents?.food).toBe(1);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers!.find(person => person.id === 'sini'))
+        .toMatchObject({ carrying: 2, inventory: { food: 1 } });
+
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const distant = await readSave(page);
+      distant.additionalWorkers = distant.additionalWorkers!.map(person => person.id === 'sini'
+        ? { ...person, x: distant.player.x + 100, z: distant.player.z, hunger: 10 }
+        : person);
+      await writeSave(page, distant);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(person => person.id === 'sini')?.inventory?.food)
+        .toBe(0);
+      const eaten = (await readSave(page)).additionalWorkers!.find(person => person.id === 'sini')!;
+      expect(eaten.hunger).toBeGreaterThan(39);
+      expect(eaten.carrying).toBe(2);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers!.find(person => person.id === 'sini'))
+        .toMatchObject({ carrying: 2, inventory: { food: 0 } });
+    } finally { await context.close(); }
+  });
+
   test(`additional worker gathers, delivers and accepts an order: ${layout.name}`, async ({ browser }) => {
-    test.setTimeout(120000);
+    test.setTimeout(layout.touch ? 120000 : 240000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -375,7 +617,7 @@ for (const layout of layouts) {
         return movePlanetPosition(state.player, state.player.yaw * 180 / Math.PI, 3);
       });
       combat.additionalWorkers = combat.additionalWorkers!.map(worker => worker.id === 'sini'
-        ? { ...worker, x: target.x, z: target.z, carrying: 2, order: 'stay', health: 100 } : worker);
+        ? { ...worker, x: target.x, z: target.z, carrying: 2, order: 'stay', health: 100, inventory: { food: 1 } } : worker);
       combat.stones = 10;
       combat.selectedWeapon = 'stones';
       combat.resources.stone = 0;
@@ -403,10 +645,34 @@ for (const layout of layouts) {
       await page.locator('#ainoLoot').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.carrying).toBe(0);
       expect((await readSave(page)).resources.stone).toBe(2);
+      await expect(page.locator('#ainoLootFood')).toBeVisible();
+      await page.locator('#ainoLootFood').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.inventory?.food).toBe(0);
+      expect((await readSave(page)).resources.food).toBe(combat.resources.food + 1);
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')).toMatchObject({ health: 0, carrying: 0 });
       expect((await readSave(page)).resources.stone).toBe(2);
+      expect((await readSave(page)).resources.food).toBe(combat.resources.food + 1);
+      if (!layout.touch) {
+        await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.replacement?.remaining,
+          { timeout: 15000 }).toBeLessThan(90);
+        await page.locator('#pauseButton').click();
+        await page.locator('#saveGame').click();
+        await expect(page.locator('#panelNotification')).toHaveText('World saved');
+        const paused = (await readSave(page)).additionalWorkers!.find(p => p.id === 'sini')!.replacement!.remaining;
+        await page.waitForTimeout(1500);
+        expect((await readSave(page)).additionalWorkers!.find(p => p.id === 'sini')!.replacement!.remaining).toBe(paused);
+        await page.reload();
+        await page.locator('#continueGame').click();
+        await expect.poll(async () => (await readSave(page)).additionalWorkers?.filter(p => p.id === 'wanderer-1').length,
+          { timeout: 160000, intervals: [1000] }).toBe(1);
+        const replacement = await readSave(page);
+        expect(replacement.additionalWorkers!.find(p => p.id === 'sini')).toMatchObject({
+          health: 0, carrying: 0, replacement: { remaining: 0, successor: 'wanderer-1' },
+        });
+        expect(replacement.additionalWorkers!.find(p => p.id === 'wanderer-1')!.replacementOf).toBe('sini');
+      }
     } finally { await context.close(); }
   });
 
@@ -518,35 +784,42 @@ for (const layout of layouts) {
       saved.buildings = [{ kind: 'storage', x: site.x, y: site.y, z: site.z - 1, rotation: 0,
         contents: { ...emptyStock(), water: 1 } }];
       saved.structures = [];
-      saved.additionalWorkers = saved.additionalWorkers!.map(worker => ({
-        ...worker, x: site.x, z: site.z + 1, hunger: 100, thirst: 10, carrying: 0, order: 'stay',
-        health: 100, grudgeSeconds: 0, activity: 'waiting',
-      }));
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => worker.id === 'sini' || worker.id === 'kaisa'
+        ? { ...worker, x: site.x, z: site.z + 1, hunger: 100, thirst: 10, carrying: 0, order: 'stay',
+          health: 100, grudgeSeconds: 0, activity: 'waiting' }
+        : { ...worker, x: site.x + 100, z: site.z, hunger: 100, thirst: 100, order: 'stay' });
       await writeSave(page, saved);
       await page.reload();
       await page.locator('#continueGame').click();
       await expect.poll(async () => (await readSave(page)).buildings[0].contents?.water).toBe(0);
       const consumed = await readSave(page);
-      const workers = consumed.additionalWorkers!;
+      const workers = consumed.additionalWorkers!.filter(worker => worker.id === 'sini' || worker.id === 'kaisa');
       expect(workers.filter(worker => worker.thirst! > 39)).toHaveLength(1);
       expect(workers.filter(worker => worker.thirst! < 11)).toHaveLength(1);
+      expect(consumed.additionalWorkers!.filter(worker => worker.id !== 'sini' && worker.id !== 'kaisa'
+        && worker.thirst! > 99)).toHaveLength(6);
       expect((await population()).filter(person => person.id === 'sini' || person.id === 'kaisa')
         .every(person => !person.visible)).toBe(true);
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).buildings[0].contents?.water).toBe(0);
-      expect((await readSave(page)).additionalWorkers!.filter(worker => worker.thirst! > 39)).toHaveLength(1);
+      expect((await readSave(page)).additionalWorkers!.filter(worker =>
+        (worker.id === 'sini' || worker.id === 'kaisa') && worker.thirst! > 39)).toHaveLength(1);
 
       const food = structuredClone(saved);
       food.buildings[0].contents = { ...emptyStock(), food: 1 };
-      food.additionalWorkers = food.additionalWorkers!.map(worker => ({ ...worker, hunger: 10, thirst: 100 }));
+      food.additionalWorkers = food.additionalWorkers!.map(worker => worker.id === 'sini' || worker.id === 'kaisa'
+        ? { ...worker, hunger: 10, thirst: 100 } : worker);
       await writeSave(page, food);
       await page.reload();
       await page.locator('#continueGame').click();
       await expect.poll(async () => (await readSave(page)).buildings[0].contents?.food).toBe(0);
       const fed = await readSave(page);
-      expect(fed.additionalWorkers!.filter(worker => worker.hunger > 39)).toHaveLength(1);
-      expect(fed.additionalWorkers!.filter(worker => worker.hunger < 11)).toHaveLength(1);
+      const fedWorkers = fed.additionalWorkers!.filter(worker => worker.id === 'sini' || worker.id === 'kaisa');
+      expect(fedWorkers.filter(worker => worker.hunger > 39)).toHaveLength(1);
+      expect(fedWorkers.filter(worker => worker.hunger < 11)).toHaveLength(1);
+      expect(fed.additionalWorkers!.filter(worker => worker.id !== 'sini' && worker.id !== 'kaisa'
+        && worker.hunger > 99)).toHaveLength(6);
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).buildings[0].contents?.food).toBe(0);

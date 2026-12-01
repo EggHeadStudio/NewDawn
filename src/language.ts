@@ -186,6 +186,8 @@ const text: Record<string, string> = {
   'Some survivors are waiting for a safe site': 'Osa selviytyjistä odottaa turvallista paikkaa',
   'Inspect a survivor with E or B to see their fullness and hydration. Thirsty survivors can drink water from Storage; they use real stored water.':
     'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi kylläisyyden ja nesteytyksen. Janoiset selviytyjät voivat juoda varastosta oikeaa varastoitua vettä.',
+  'Inspect a survivor with E or B to see their fullness, hydration and carried food. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage; they use real stored water or station supplies.':
+    'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi kylläisyyden, nesteytyksen ja mukana olevan ruoan. Nälkäiset selviytyjät voivat kerätä ja syödä lähellä olevia marjapensaita. Janoiset selviytyjät voivat juoda varastosta oikeaa varastoitua vettä tai käyttää aseman vesivaroja.',
   'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa', 'Aino is exploring': 'Aino tutkii ympäristöä',
   'Aino is gathering stone': 'Aino kerää kiveä', 'Aino is carrying stone to storage': 'Aino kuljettaa kiveä varastoon',
   'Aino is looking for food': 'Aino etsii ruokaa', 'Aino is looking for water': 'Aino etsii vettä',
@@ -198,6 +200,7 @@ const text: Record<string, string> = {
   'An alien attacked Leena': 'Alien hyökkäsi Leenan kimppuun',
   'Aino has died': 'Aino on kuollut',
   "TAKE AINO'S STONE": 'OTA AINON KIVET', "Aino's stone recovered": 'Ainon kivet otettu',
+  "TAKE AINO'S FOOD": 'OTA AINON RUOKA', "Aino's food recovered": 'Ainon ruoka otettu',
   'Leena is resting': 'Leena lepää', 'Leena is waiting': 'Leena odottaa', 'Leena is exploring': 'Leena tutkii ympäristöä',
   'Leena is gathering stone': 'Leena kerää kiveä', 'Leena is carrying stone to storage': 'Leena kuljettaa kiveä varastoon',
   'Leena is looking for food': 'Leena etsii ruokaa', 'Leena is looking for water': 'Leena etsii vettä',
@@ -207,6 +210,7 @@ const text: Record<string, string> = {
   'Leena remembers your attack and refuses to join': 'Leena muistaa hyökkäyksesi eikä suostu liittymään',
   'Leena is defending herself': 'Leena puolustautuu', 'Leena has died': 'Leena on kuollut',
   "TAKE LEENA'S STONE": 'OTA LEENAN KIVET', "Leena's stone recovered": 'Leenan kivet otettu',
+  "TAKE LEENA'S FOOD": 'OTA LEENAN RUOKA', "Leena's food recovered": 'Leenan ruoka otettu',
   'You were rescued and returned to camp': 'Sinut pelastettiin ja palautettiin leiriin',
   'REMOVE MODE': 'PURKUTILA', Remove: 'Pura',
   'Removal tool': 'Purkutyökalu', 'Toggle removal mode': 'Kytke purkutila',
@@ -295,9 +299,19 @@ const replacements = Object.entries({ ...fragments, ...words }).sort((a, b) => b
 
 export function translate(message: string, language: Language): string {
   if (language === 'en') return message;
-  for (const [name, genitive] of [['Sini', 'Sinin'], ['Kaisa', 'Kaisan']] as const) {
+  const wanderer = /\b(?:Wanderer|WANDERER) ([1-9]\d*)\b/.exec(message);
+  if (wanderer) {
+    const number = wanderer[1];
+    return translate(message.replaceAll(`Wanderer ${number}`, 'Leena')
+      .replaceAll(`WANDERER ${number}`, 'LEENA').replaceAll('defending themself', 'defending herself'), language)
+      .replaceAll('Leenan', `Vaeltajan ${number}`).replaceAll('LEENAN', `VAELTAJAN ${number}`)
+      .replaceAll('Leena', `Vaeltaja ${number}`).replaceAll('LEENA', `VAELTAJA ${number}`);
+  }
+  for (const [name, genitive] of [['Sini', 'Sinin'], ['Kaisa', 'Kaisan'], ['Elias', 'Eliaksen'],
+    ['Maija', 'Maijan'], ['Onni', 'Onnin'], ['Helmi', 'Helmin'], ['Ville', 'Villen'], ['Aava', 'Aavan']] as const) {
     if (message.includes(name) || message.includes(name.toUpperCase())) {
-      return translate(message.replaceAll(name, 'Leena').replaceAll(name.toUpperCase(), 'LEENA'), language)
+      return translate(message.replaceAll(name, 'Leena').replaceAll(name.toUpperCase(), 'LEENA')
+        .replaceAll('defending themself', 'defending herself'), language)
         .replaceAll('Leenan', genitive).replaceAll('LEENAN', genitive.toUpperCase())
         .replaceAll('Leena', name).replaceAll('LEENA', name.toUpperCase());
     }
@@ -314,11 +328,11 @@ export function translate(message: string, language: Language): string {
   if (buildCost) return message.replace(value, `${buildCost[1]} ${{ wood: 'puuta', stone: 'kiveä', glass: 'lasia', 'iron ingots': 'rautaharkkoa' }[buildCost[2]]}`);
   const needs = /^Fullness (\d+)% · Hydration (\d+)%$/.exec(value);
   if (needs) return message.replace(value, `Kylläisyys ${needs[1]} % · Nesteytys ${needs[2]} %`);
-  const worker = /^(Aino|Leena) · (resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness (\d+) · hydration (\d+) · stone (\d+)$/.exec(value);
+  const worker = /^(Aino|Leena) · (resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness (\d+) · hydration (\d+) · stone (\d+)(?: · food (\d+))?$/.exec(value);
   if (worker) {
     const activity: Record<string, string> = { resting: 'lepää', waiting: 'odottaa', gathering: 'kerää kiveä',
       delivering: 'kuljettaa kiveä', eating: 'syö', drinking: 'juo', scouting: 'tutkii ympäristöä', following: 'seuraa sinua' };
-    return message.replace(value, `${worker[1]} · ${activity[worker[2]]} · kylläisyys ${worker[3]} · nesteytys ${worker[4]} · kivi ${worker[5]}`);
+    return message.replace(value, `${worker[1]} · ${activity[worker[2]]} · kylläisyys ${worker[3]} · nesteytys ${worker[4]} · kivi ${worker[5]}${worker[6] === undefined ? '' : ` · ruoka ${worker[6]}`}`);
   }
   const leena = /^Leena · (resting|waiting|gathering|delivering|eating|scouting|following) · fullness (\d+) · stone (\d+)$/.exec(value);
   if (leena) {

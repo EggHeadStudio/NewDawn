@@ -275,12 +275,27 @@ test('the placement ghost is actually rendered in the world', async ({ page }) =
   await page.locator('[data-tool="build"]').click();
   await selectBuildItem(page, '[data-building="shelter"]');
   let valid = false;
-  for (const y of [230, 270, 310, 190]) {
-    for (const x of [420, 300, 540, 220, 620]) {
-      await page.mouse.move(x, y);
+  for (const direction of ['w', 'd', 's', 'a', '']) {
+    const point = await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+      for (let y = 16; y < innerHeight - 16; y += 12) for (let x = 16; x < innerWidth - 16; x += 12) {
+        if (document.elementFromPoint(x, y) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+        if (document.querySelector('#placementStatus')?.textContent === 'Ready to place') return { x, y };
+      }
+      return null;
+    });
+    if (point) {
+      await page.mouse.move(point.x, point.y);
       if (await page.locator('#placementStatus').innerText() === 'Ready to place') { valid = true; break; }
     }
-    if (valid) break;
+    if (!direction) break;
+    await page.keyboard.press('Escape');
+    await page.keyboard.down(direction);
+    await page.waitForTimeout(1000);
+    await page.keyboard.up(direction);
+    await page.locator('[data-tool="build"]').click();
+    await selectBuildItem(page, '[data-building="shelter"]');
   }
   expect(valid).toBeTruthy();
   await page.waitForTimeout(1000);

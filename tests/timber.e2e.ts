@@ -181,7 +181,9 @@ for (const viewport of [
       await expect.poll(async () => (await target())?.harvest).toMatchObject({ phase: 'logs', total, remaining: total! - 3 });
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', `Collect cut wood, ${total! - 3} remaining`);
       if (!viewport.touch) {
-        await walkTo(page, { x: tree.x + 82, z: tree.z }, false);
+        for (let distance = 16; distance <= 96 && await target(); distance += 16) {
+          await walkTo(page, { x: tree.x + distance, z: tree.z }, false);
+        }
         expect(await target()).toBeUndefined();
         await walkTo(page, tree, false);
         await expect.poll(async () => (await target())?.harvest).toMatchObject({ phase: 'logs', total, remaining: total! - 3 });

@@ -1,7 +1,59 @@
 import { describe, expect, it } from 'vitest';
-import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, advanceAutonomousNeeds, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isSecondSurvivor, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc } from './autonomous-npc';
+import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isReplacementLineage, isSecondSurvivor, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc } from './autonomous-npc';
 
 describe('independent survivor state', () => {
+  it('migrates only new founders once, retaining legacy partial lists and pending sites', () => {
+    const all = EXTRA_WORKERS.map(item => item.id);
+    const sini = newAdditionalWorker(1847, EXTRA_WORKERS[0], 4, 5);
+    expect(new Set(all).size).toBe(8);
+    expect(pendingFounders()).toEqual(all);
+    expect(pendingFounders([sini], ['kaisa'])).toEqual(all.slice(1));
+    expect(pendingFounders([], [])).toEqual(all.slice(2));
+    expect(pendingFounders([sini], [], true)).toEqual([]);
+    expect(pendingFounders([sini], ['kaisa', 'elias'], true)).toEqual(['kaisa', 'elias']);
+    expect(pendingFounders([sini], ['sini'], true)).toEqual([]);
+  });
+  it('schedules a distinct, memoryless successor only after a death and preserves its lineage', () => {
+    const parent = newAutonomousNpc(1847, 2, 3);
+    parent.order = 'follow';
+    parent.carrying = 2;
+    expect(advanceReplacementDelay(parent, 90)).toBe(false);
+    expect(parent.replacement).toBeUndefined();
+    parent.health = 0;
+    expect(advanceReplacementDelay(parent, 30)).toBe(false);
+    expect(parent.replacement?.remaining).toBe(60);
+    expect(advanceReplacementDelay(parent, 60)).toBe(true);
+    const successor = newWanderer(1847, 1, parent.id, 9, 10);
+    expect(successor).toMatchObject({ id: 'wanderer-1', name: 'Wanderer 1', replacementOf: 'aino',
+      hunger: 100, thirst: 100, carrying: 0 });
+    expect(successor.order).toBeUndefined();
+    expect(successor.grudgeSeconds).toBeUndefined();
+    expect(isAdditionalPopulation([successor])).toBe(true);
+    expect(isReplacementLineage(parent, undefined, [successor])).toBe(false);
+    parent.replacement!.successor = successor.id;
+    expect(isReplacementLineage(parent, undefined, [successor])).toBe(true);
+    expect(advanceReplacementDelay(parent, 90)).toBe(false);
+    expect(parent).toMatchObject({ health: 0, carrying: 2, order: 'follow' });
+    expect(isAdditionalPopulation([{ ...successor, name: 'Sini' }])).toBe(false);
+    expect(isAdditionalPopulation([{ ...successor, replacementOf: 'unknown' }])).toBe(false);
+    expect(isAutonomousNpc({ ...parent, replacement: { remaining: -1 } })).toBe(false);
+    expect(isAutonomousNpc({ ...parent, replacement: { remaining: 5, successor: successor.id } })).toBe(false);
+    expect(() => newWanderer(1847, 0, parent.id, 0, 0)).toThrow(RangeError);
+    expect(() => newWanderer(1847, MAX_WANDERERS + 1, parent.id, 0, 0)).toThrow(RangeError);
+    expect(() => advanceReplacementDelay(parent, Infinity)).toThrow(RangeError);
+    expect(isWandererId(`wanderer-${MAX_WANDERERS}`)).toBe(true);
+    for (const id of ['wanderer-0', 'wanderer-01', `wanderer-${MAX_WANDERERS + 1}`]) {
+      expect(isWandererId(id)).toBe(false);
+    }
+
+    successor.health = 0;
+    successor.replacement = { remaining: 0, successor: 'wanderer-2' };
+    const next = newWanderer(1847, 2, successor.id, 11, 12);
+    expect(isReplacementLineage(parent, undefined, [successor, next])).toBe(true);
+    expect(isReplacementLineage(parent, undefined, [successor, { ...next, replacementOf: 'aino' }])).toBe(false);
+    expect(isReplacementLineage(parent, undefined, [{ ...successor, replacementOf: next.id },
+      { ...next, health: 0, replacement: { remaining: 0, successor: successor.id } }])).toBe(false);
+  });
   it('advances living needs without changing cargo and leaves dead workers unchanged', () => {
     const npc = newAdditionalWorker(1847, EXTRA_WORKERS[0], 4, 5);
     npc.carrying = 2;
@@ -91,6 +143,15 @@ describe('independent survivor state', () => {
     expect(isAdditionalPopulation(JSON.parse(JSON.stringify([{ ...npc, activity: 'drinking' }])))).toBe(true);
     expect(isAdditionalPopulation([{ ...npc, thirst: -1 }])).toBe(false);
     expect(isAdditionalPopulation([{ ...npc, thirst: Infinity }])).toBe(false);
+  });
+
+  it('preserves bounded personal food on old and new worker saves', () => {
+    const worker = newAdditionalWorker(1847, EXTRA_WORKERS[0], 4, 5);
+    expect(isAdditionalPopulation([worker])).toBe(true);
+    expect(isAdditionalPopulation([{ ...worker, carrying: 2, inventory: { food: 1 } }])).toBe(true);
+    for (const inventory of [{ food: -1 }, { food: 3 }, { food: 0.5 }, { food: Infinity }, {}, null]) {
+      expect(isAdditionalPopulation([{ ...worker, inventory }])).toBe(false);
+    }
   });
 
   it('gathers without a store and explores with retained cargo, but waits when stores are full', () => {

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { movePlanetPosition, planetDistanceMeters } from './planet';
+import type { WorkerId } from './autonomous-npc';
 
 type Point = { x: number; z: number };
 export type AlienAmbush = { phase: 'seeking' | 'waiting'; cover: Point; watch: Point; remaining: number };
-export type AlienTarget = 'player' | 'aino' | 'leena' | 'sini' | 'kaisa';
+export type AlienTarget = 'player' | WorkerId;
 export const ALIEN_ATTACK_DURATION = 0.6;
 export const ALIEN_ATTACK_IMPACT_DELAY = 0.12;
 

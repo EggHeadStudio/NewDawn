@@ -60,6 +60,14 @@ it('translates Leena activity and retained cargo without changing their values',
   expect(translate('Some survivors are waiting for a safe site', 'fi')).toBe('Osa selviytyjistä odottaa turvallista paikkaa');
 });
 
+it('translates scaled founders without changing their identity or needs', () => {
+  for (const name of ['Elias', 'Maija', 'Onni', 'Helmi', 'Ville', 'Aava']) {
+    expect(translate(`${name} · drinking · fullness 37 · hydration 15 · stone 2`, 'fi'))
+      .toBe(`${name} · juo · kylläisyys 37 · nesteytys 15 · kivi 2`);
+    expect(translate(`${name} is defending themself`, 'fi')).toBe(`${name} puolustautuu`);
+  }
+});
+
 it('translates additional worker interactions while retaining their names and quantities', () => {
   expect(translate('Sini · delivering · fullness 37 · stone 2', 'fi'))
     .toBe('Sini · kuljettaa kiveä · kylläisyys 37 · kivi 2');
@@ -70,4 +78,10 @@ it('translates additional worker interactions while retaining their names and qu
   expect(translate("TAKE KAISA'S STONE", 'fi')).toBe('OTA KAISAN KIVET');
   expect(translate('Sini remembers your attack and refuses to join', 'fi'))
     .toBe('Sini muistaa hyökkäyksesi eikä suostu liittymään');
+  expect(translate('Wanderer 1 · drinking · fullness 37 · hydration 15 · stone 2', 'fi'))
+    .toBe('Vaeltaja 1 · juo · kylläisyys 37 · nesteytys 15 · kivi 2');
+  expect(translate('WANDERER 1 · SURVIVOR', 'fi')).toBe('VAELTAJA 1 · SELVIYTYJÄ');
+  expect(translate("TAKE WANDERER 1'S FOOD", 'fi')).toBe('OTA VAELTAJAN 1 RUOKA');
+  expect(translate('Wanderer 1 · eating · fullness 37 · hydration 15 · stone 2 · food 1', 'fi'))
+    .toBe('Vaeltaja 1 · syö · kylläisyys 37 · nesteytys 15 · kivi 2 · ruoka 1');
 });

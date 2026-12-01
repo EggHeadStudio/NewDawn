@@ -48,6 +48,32 @@ function totals(save: SaveData) {
   return result;
 }
 
+async function expectNaturalConservation(page: Page, before: SaveData, after: SaveData) {
+  const carried = (save: SaveData) => [save.autonomousNpc, save.secondSurvivor, ...(save.additionalWorkers ?? [])]
+    .reduce<number>((sum, worker) => sum + (worker?.carrying ?? 0), 0);
+  const newDepletion = (after.depleted ?? []).filter(id => !(before.depleted ?? []).includes(id));
+  expect(new Set(after.depleted).size).toBe((after.depleted ?? []).length);
+  for (const id of before.depleted ?? []) expect(after.depleted).toContain(id);
+  expect(after.npcState?.carrying).toBe(before.npcState?.carrying);
+  const kinds = await page.evaluate(async ({ seed, ids }) => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(seed);
+    try {
+      return ids.map(id => {
+        const [x, z] = id.split(',').map(Number);
+        world.updateChunks(x, z, true);
+        return world.group.children.find(object => object.userData.resourceId === id)?.userData.resource;
+      });
+    } finally { world.dispose(); }
+  }, { seed: before.seed, ids: newDepletion });
+  expect(kinds).toEqual(newDepletion.map(() => 'stone'));
+  const expected = totals(before);
+  expected.stone += carried(before) + newDepletion.length * 2;
+  const actual = totals(after);
+  actual.stone += carried(after);
+  expect(actual).toEqual(expected);
+}
+
 async function saveGame(page: Page, resume = true) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
@@ -419,10 +445,10 @@ test('normally harvests timber, pays for Storage, deposits and retrieves resourc
   await saveGame(page);
   const final = await readSave(page);
   expect(final.resources.wood).toBe(1);
-  expect(totals(final)).toEqual(totals(built));
+  await expectNaturalConservation(page, built, final);
   await continueGame(page);
   await saveGame(page);
-  expect(totals(await readSave(page))).toEqual(totals(final));
+  await expectNaturalConservation(page, built, await readSave(page));
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
   const port = (portServer.address() as { port: number }).port;

@@ -393,6 +393,10 @@ for (const layout of [
         world.updateChunks(data.player.x, data.player.z, true);
         world.restoreDepleted(data.depleted ?? []);
         const stones = world.group.children.filter(object => object.userData.resource === 'stone');
+        world.setRenderDistance(3);
+        world.updateChunks(data.player.x, data.player.z, true);
+        const berries = world.group.children.filter(object => object.userData.resource === 'food')
+          .map(object => object.userData.resourceId as string);
         for (const stone of stones) {
           const p = world.resourcePosition(stone);
           if (Math.hypot(p.x - data.player.x, p.z - data.player.z) > 25) continue;
@@ -408,7 +412,7 @@ for (const layout of [
               || Math.hypot(x - data.vehicle.x, z - data.vehicle.z) < 4
               || (data.serviceStation && Math.hypot(sx - data.serviceStation.x, sz - data.serviceStation.z) < 12)) continue;
             const result = { x, z, ax, az, sx, sz, sy, stone: stone.userData.resourceId as string,
-              otherStones: stones.filter(other => other !== stone).map(other => other.userData.resourceId as string) };
+              otherStones: stones.filter(other => other !== stone).map(other => other.userData.resourceId as string), berries };
             world.dispose();
             return result;
           }
@@ -421,7 +425,7 @@ for (const layout of [
       save.calendar.minute = 720;
       save.wildlife = [];
       save.buildings = [{ kind: 'storage', x: site.sx, y: site.sy, z: site.sz, rotation: 0, contents: emptyStock() }];
-      save.depleted = [...new Set([...(save.depleted ?? []), ...site.otherStones])];
+      save.depleted = [...new Set([...(save.depleted ?? []), ...site.otherStones, ...site.berries])];
       await writeSave(page, save);
       await page.reload();
       await page.locator('#continueGame').click();
@@ -586,7 +590,11 @@ for (const layout of [
             || [-3.3, 1.5].some(offset => Math.abs(world.heightAt(x + offset, z) - y) > 0.4)) continue;
           const query = world.collisionObstacles({ from: { x, z }, to: { x, z }, radius: 5, limit: 64 });
           if (!query.complete || query.obstacles.length) continue;
-          const result = { x, y, z, geographic: planetPositionToGeographic(x, z, y) };
+          world.setRenderDistance(3);
+          world.updateChunks(x, z, true);
+          const berries = world.group.children.filter(object => object.userData.resource === 'food')
+            .map(object => object.userData.resourceId as string);
+          const result = { x, y, z, geographic: planetPositionToGeographic(x, z, y), berries };
           world.dispose();
           return result;
         }
@@ -595,13 +603,15 @@ for (const layout of [
       }, inspect);
       inspect.player = { x: clearSite.x, y: clearSite.y, z: clearSite.z };
       inspect.planetPositions!.player = clearSite.geographic;
-      inspect.secondSurvivor = { ...inspect.secondSurvivor!, x: inspect.player.x + 1.5, z: inspect.player.z, activity: 'waiting', hunger: 10 };
+      inspect.secondSurvivor = { ...inspect.secondSurvivor!, x: inspect.player.x + 1.5, z: inspect.player.z,
+        activity: 'waiting', hunger: 10, inventory: { food: 0 } };
       inspect.autonomousNpc = { ...inspect.autonomousNpc!, x: inspect.player.x - 3.3, z: inspect.player.z,
         activity: 'resting', hunger: 100, order: 'stay' };
       inspect.npc = { x: inspect.player.x + 35, z: inspect.player.z + 35 };
       inspect.vehicle = { ...inspect.vehicle, x: inspect.player.x + 40, z: inspect.player.z + 40 };
       inspect.calendar.minute = 720;
       inspect.buildings = [];
+      inspect.depleted = [...new Set([...(inspect.depleted ?? []), ...clearSite.berries])];
       const positions = await page.evaluate(async data => {
         const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
         return { npc: planetPositionToGeographic(data.npc.x, data.npc.z),
