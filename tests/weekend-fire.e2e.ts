@@ -84,7 +84,7 @@ test('renders softly rounded sparks instead of square particles', { tag: ['@fire
   await page.goto('./');
   const pixels = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
-    const { FireSparks } = await import('/NewDawn/src/fire-render.ts');
+    const { FireSparks } = await import('/NewDawn/src/systems/fire/renderer.ts');
     const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
     renderer.setSize(128, 128);
     const scene = new THREE.Scene();

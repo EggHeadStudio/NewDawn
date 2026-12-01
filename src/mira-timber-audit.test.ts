@@ -7,13 +7,13 @@ import * as THREE from 'three';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
-import { isWandererId, newAutonomousNpc } from './autonomous-npc';
+import { isWandererId, newAutonomousNpc } from './systems/npc/workers';
 import { dampAngle } from './camera';
 import { floorSurface, pieceBlocks, type StructuralPiece } from './construction';
 import { emptyMinerals } from './economy';
 import { buildingRadius } from './gameplay';
 import { geographicBearing, geographicDistanceMeters } from './geography';
-import { chooseNpcActivity } from './npc';
+import { chooseNpcActivity } from './systems/npc/taru';
 import {
   geographicToPlanetPosition, nearestPlanetPosition, planetDistanceMeters, planetOffset,
   planetPositionToGeographic,

@@ -22,7 +22,7 @@ for (const layout of [
       const site = await page.evaluate(async () => {
         const { World } = await import('/NewDawn/src/world.ts');
         const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
-        const { newAutonomousNpc } = await import('/NewDawn/src/autonomous-npc.ts');
+        const { newAutonomousNpc } = await import('/NewDawn/src/systems/npc/workers.ts');
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
           const request = indexedDB.open('new-dawn', 1);
           request.onsuccess = () => resolve(request.result);

@@ -1,5 +1,5 @@
-import { PLANET_WIDTH } from './planet';
-import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorkerIdentity } from './worker-identity';
+import { PLANET_WIDTH } from '../../planet';
+import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorkerIdentity } from './identity';
 
 export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';

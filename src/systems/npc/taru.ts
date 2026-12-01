@@ -1,4 +1,4 @@
-import type { Position } from './gameplay';
+import type { Position } from '../../gameplay';
 
 export type NpcJob = 'idle' | 'wood' | 'stone';
 export type NpcActivity = 'resting' | 'seeking storage' | 'gathering' | 'delivering' | 'taking cover';

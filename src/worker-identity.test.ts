@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isAppearance } from './appearance';
-import { generatedWorkerIdentity, isGeneratedWorkerIdentity } from './worker-identity';
+import { generatedWorkerIdentity, isGeneratedWorkerIdentity } from './systems/npc/identity';
 
 describe('seeded worker identities', () => {
   it('is deterministic and distinct across the bounded founder and wanderer slots', () => {

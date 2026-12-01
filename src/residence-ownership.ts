@@ -1,5 +1,5 @@
 import { FLOOR_HEIGHT, type StructuralPiece, type StructureOwner } from './construction';
-import type { WorkerState } from './autonomous-npc';
+import type { WorkerState } from './systems/npc/workers';
 import {
   indexResidentialShelter, inspectIndexedResidentialShelter, MAX_RESIDENTIAL_CELLS,
   type ResidentialIndex, type ResidentialPosition, type ResidentialShelter,

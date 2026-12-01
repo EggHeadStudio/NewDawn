@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isReplacementLineage, isSecondSurvivor, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName } from './autonomous-npc';
+import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isReplacementLineage, isSecondSurvivor, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName } from './systems/npc/workers';
 
 describe('independent survivor state', () => {
   it('keeps legacy names while versioned identities affect real food and water decisions', () => {

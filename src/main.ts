@@ -5,8 +5,13 @@ import type { GameContext } from './game/context';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { AtlasRenderer } from './systems/atlas/renderer';
+import { roadMesh } from './systems/construction/road-renderer';
+import { createTouchActions, installJoystick } from './systems/input/touch';
+import { refreshStorageVisual } from './systems/storage/visual';
 import { renderGameLayout } from './systems/ui/layout';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
+import { installStoragePanel } from './systems/ui/panels/storage';
+import { createToastNotifier } from './systems/ui/panels/toast';
 import { icon, icons, type IconName } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn, seededNoise } from './world';
 import { TreeClearance } from './tree-occlusion';
@@ -18,8 +23,8 @@ import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCame
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
-import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
-import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
+import { chooseNpcActivity, type NpcJob, type NpcState } from './systems/npc/taru';
+import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -45,7 +50,7 @@ import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates,
   planetDistanceMeters, planetOffset, planetPositionToGeographic,
 } from './planet';
-import { connectionLayout, pavingBoundary, pavingBounds, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
+import { connectionLayout, pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import { availableStoneHand, MAX_DROPPED_STONES, type HandledStones } from './handled-stones';
@@ -62,7 +67,7 @@ import { ConstructionStages, type StageTarget } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, startSmelting, type SmeltableOre, type SmeltingJob } from './smelting';
-import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, depositAll, emptyStock, packStock, stockKeys, stockRoom, stockTotal, takeAll, transferStock, type ResourceStock, type StockKey } from './storage';
+import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { advanceNeeds, advanceRest, consume, createShorelineCache, distillWater, initialNeeds } from './survival';
 import { createServiceStation, findServiceSite, repairStation, STATION_RADIUS, takeStationPart, takeStationSupply, type ServiceStation } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
@@ -80,10 +85,10 @@ import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
   type CollisionQuery,
 } from './wildlife-collision';
-import { craftTorch, nearbyFireLights, togglePostFlame, toggleTorchEquipment, toggleTorchFlame, type TorchState } from './fire';
-import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity, torchFirePosition, updateFireAnimation } from './fire-render';
+import { craftTorch, nearbyFireLights, togglePostFlame, toggleTorchEquipment, toggleTorchFlame, type TorchState } from './systems/fire/torch';
+import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity, torchFirePosition, updateFireAnimation } from './systems/fire/renderer';
 import {
-  createCharacter, createShelter, createStorage, updateStorageVisual, createLamp, createGenerator,
+  createCharacter, createShelter, createStorage, createLamp, createGenerator,
   createWindTurbine, createVehicle, createEnemy, createBattery, createCable, createSmelter, type Outfit,
 } from './assets';
 
@@ -276,7 +281,6 @@ const mineralInventory = emptyMinerals();
 const ingots = { iron: 0, copper: 0, glass: 0 };
 let ironPickaxe = false;
 let activeSmelter: BuildingRecord | null = null;
-let activeStorage: BuildingRecord | null = null;
 const tools: Tool[] = [];
 const torch: TorchState = { crafted: false, equipped: false, lit: false };
 let visiblePostLights: TorchPostRecord[] = [];
@@ -1047,40 +1051,10 @@ canvas.addEventListener('wheel', event => {
 
 const stickArea = document.querySelector<HTMLDivElement>('#joystick')!;
 const stick = document.querySelector<HTMLDivElement>('#stick')!;
-let stickPointer: number | null = null;
-stickArea.addEventListener('pointerdown', startStick);
-stickArea.addEventListener('pointermove', moveStick);
-stickArea.addEventListener('pointerup', stopStick);
-stickArea.addEventListener('pointercancel', stopStick);
-stickArea.addEventListener('lostpointercapture', stopStick);
-function startStick(event: PointerEvent) {
-  if (gameplayBlocked() || stickPointer !== null) return;
-  stickPointer = event.pointerId;
-  stickArea.setPointerCapture(event.pointerId);
-  moveStick(event);
-}
-function moveStick(event: PointerEvent) {
-  if (gameplayBlocked() || event.pointerId !== stickPointer || !stickArea.hasPointerCapture(event.pointerId)) return;
-  const rect = stickArea.getBoundingClientRect();
-  const dx = event.clientX - (rect.left + rect.width / 2);
-  const dy = event.clientY - (rect.top + rect.height / 2);
-  const length = Math.min(38, Math.hypot(dx, dy));
-  const angle = Math.atan2(dy, dx);
-  const x = Math.cos(angle) * length;
-  const y = Math.sin(angle) * length;
-  stick.style.transform = `translate(${x}px, ${y}px)`;
-  move.set(x / 38, y / 38);
-}
-function stopStick(event: PointerEvent) {
-  if (event.pointerId !== stickPointer) return;
-  stickPointer = null;
-  move.set(0, 0);
-  stick.style.transform = 'translate(0, 0)';
-}
+const joystick = installJoystick(stickArea, stick, move, gameplayBlocked);
 
 const actionA = document.querySelector<HTMLButtonElement>('#actionA')!;
 const actionB = document.querySelector<HTMLButtonElement>('#actionB')!;
-const actionResetters: Array<() => void> = [];
 let suppressTouchClick = false;
 document.addEventListener('pointerdown', event => {
   suppressTouchClick = false;
@@ -1106,109 +1080,18 @@ for (const selector of ['#hud', '#placementToolbar']) {
     if (event instanceof MouseEvent && event.detail > 0 && event.target instanceof Element) event.target.closest('button')?.blur();
   });
 }
-function setupAction(button: HTMLButtonElement, action: () => void, setDrivingInput?: (pressed: boolean) => void) {
-  let touch: { id: number; x: number; y: number } | null = null;
-  let touchTap: boolean | null = null;
-  let touchActionHandled = false;
-  let drivingPointer: number | null = null;
-  button.addEventListener('pointerdown', event => {
-    if (gameplayBlocked()) return;
-    if (touch || drivingPointer !== null) return;
-    touchTap = event.pointerType === 'touch' ? false : null;
-    if (driving && setDrivingInput) {
-      drivingPointer = event.pointerId;
-      setDrivingInput(true);
-      button.setPointerCapture(event.pointerId);
-    } else if (event.pointerType === 'touch') {
-      touch = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      button.setPointerCapture(event.pointerId);
-    }
-  });
-  button.addEventListener('pointerup', event => {
-    if (drivingPointer === event.pointerId) {
-      drivingPointer = null;
-      setDrivingInput?.(false);
-    }
-    if (!touch || touch.id !== event.pointerId) return;
-    const rect = button.getBoundingClientRect();
-    const tapped = Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 15
-      && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
-    touch = null;
-    touchTap = tapped;
-    suppressTouchClick = true;
-    if (tapped && !driving && !gameplayBlocked()) {
-      action();
-      touchActionHandled = true;
-    }
-  });
-  const cancel = (event: PointerEvent) => {
-    if (touch?.id === event.pointerId) { touch = null; touchTap = false; touchActionHandled = false; suppressTouchClick = true; }
-    if (drivingPointer === event.pointerId) { drivingPointer = null; setDrivingInput?.(false); }
-  };
-  button.addEventListener('pointercancel', cancel);
-  button.addEventListener('lostpointercapture', event => {
-    cancel(event);
-  });
-  actionResetters.push(() => {
-    const pointer = touch?.id ?? drivingPointer;
-    if (touch) { touchTap = false; suppressTouchClick = true; }
-    touch = null;
-    touchActionHandled = false;
-    drivingPointer = null;
-    setDrivingInput?.(false);
-    if (pointer !== null && button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer);
-  });
-  button.addEventListener('click', event => {
-    if (event.detail === 0) {
-      if (!driving && !gameplayBlocked()) action();
-      return;
-    }
-    if (touchTap !== null) {
-      const tapped = touchTap;
-      touchTap = null;
-      const alreadyHandled = touchActionHandled;
-      touchActionHandled = false;
-      if (!tapped || alreadyHandled) return;
-    }
-    if (!driving && !gameplayBlocked()) action();
-  });
-}
-setupAction(actionA, () => buildMode ? placeBuilding() : gather(false), pressed => { accelerateTouch = pressed; });
-setupAction(actionB, () => buildMode ? cancelBuild() : toolMode === 'remove' ? exitToolModes() : interact(), pressed => { brakeTouch = pressed; });
-setupAction(document.querySelector<HTMLButtonElement>('#jumpButton')!, startJump);
-setupAction(document.querySelector<HTMLButtonElement>('#weaponButton')!, useWeapon);
-function enableMultiTouchClick(button: HTMLButtonElement) {
-  let touch: { id: number; x: number; y: number } | null = null;
-  button.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch') return;
-    if (touch) return;
-    touch = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    button.setPointerCapture(event.pointerId);
-  });
-  button.addEventListener('pointerup', event => {
-    if (!touch || event.pointerId !== touch.id) return;
-    const rect = button.getBoundingClientRect();
-    const tapped = Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 15
-      && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
-    touch = null;
-    suppressTouchClick = true;
-    if (tapped) button.click();
-  });
-  const cancel = (event: PointerEvent) => {
-    if (touch?.id === event.pointerId) { touch = null; suppressTouchClick = true; }
-  };
-  button.addEventListener('pointercancel', cancel);
-  button.addEventListener('lostpointercapture', cancel);
-  actionResetters.push(() => {
-    const pointer = touch?.id;
-    if (touch) suppressTouchClick = true;
-    touch = null;
-    if (pointer !== undefined && button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer);
-  });
-}
+const touchActions = createTouchActions({
+  gameplayBlocked,
+  driving: () => driving,
+  suppressClick: () => { suppressTouchClick = true; },
+});
+touchActions.setupAction(actionA, () => buildMode ? placeBuilding() : gather(false), pressed => { accelerateTouch = pressed; });
+touchActions.setupAction(actionB, () => buildMode ? cancelBuild() : toolMode === 'remove' ? exitToolModes() : interact(), pressed => { brakeTouch = pressed; });
+touchActions.setupAction(document.querySelector<HTMLButtonElement>('#jumpButton')!, startJump);
+touchActions.setupAction(document.querySelector<HTMLButtonElement>('#weaponButton')!, useWeapon);
 document.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
   if (![actionA, actionB, document.querySelector('#jumpButton'), document.querySelector('#weaponButton')].includes(button)) {
-    enableMultiTouchClick(button);
+    touchActions.enableMultiTouchClick(button);
   }
 });
 addEventListener('blur', () => { ladderHeldKeys.clear(); uiTouchPointers.clear(); clearMovement(); });
@@ -2483,9 +2366,7 @@ function clearMovement() {
   pendingGroundJump = null;
   keys.clear();
   move.set(0, 0);
-  if (stickPointer !== null && stickArea.hasPointerCapture(stickPointer)) stickArea.releasePointerCapture(stickPointer);
-  stickPointer = null;
-  stick.style.transform = 'translate(0, 0)';
+  joystick.reset();
   accelerateTouch = false;
   brakeTouch = false;
   const pointers = new Set([...cameraPointers.keys(), ...toolPointers]);
@@ -2500,7 +2381,7 @@ function clearMovement() {
   setRemovalTarget(null);
   leftClickStart = null;
   for (const pointer of pointers) if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
-  actionResetters.forEach(reset => reset());
+  touchActions.reset();
 }
 
 function startJump() {
@@ -2869,62 +2750,6 @@ function applyTerrainAtClient(clientX: number, clientY: number) {
 
 const roadMeshes = new THREE.Group();
 scene.add(roadMeshes);
-const roadTextures = new Map<RoadKind, THREE.Texture>();
-
-function roadTexture(kind: RoadKind) {
-  const cached = roadTextures.get(kind);
-  if (cached) return cached;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = kind === 'paving' ? 256 : 1;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Unable to create road texture');
-  context.fillStyle = kind === 'paving' ? '#55554f' : '#ffffff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  if (kind === 'paving') {
-    for (let row = 0; row < 4; row++) for (let column = 0; column < 4; column++) {
-      const shade = 126 + (row * 17 + column * 23) % 20;
-      context.fillStyle = `rgb(${shade},${shade},${shade - 5})`;
-      context.fillRect(column * 64 + 2, row * 64 + 2, 60, 60);
-      context.strokeStyle = 'rgba(230,225,205,0.2)';
-      context.strokeRect(column * 64 + 3, row * 64 + 3, 58, 58);
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  roadTextures.set(kind, texture);
-  if (kind !== 'paving') {
-    const file = kind === 'dirt' ? 'terrain/park_dirt_diff_1k.jpg'
-      : kind === 'gravel' ? 'terrain/rocky_terrain_diff_1k.jpg' : 'construction/station-concrete-color.jpg';
-    const path = `${import.meta.env.BASE_URL}assets/environment/${file}`;
-    const pending = new THREE.TextureLoader().load(path, loaded => {
-      texture.image = loaded.image;
-      texture.needsUpdate = true;
-      loaded.dispose();
-    }, undefined, error => {
-      console.error(`Failed to load road texture ${path}`, error);
-      pending.dispose();
-    });
-  }
-  return texture;
-}
-
-function roadMesh(segment: RoadSegment, slots: ReadonlySet<string>) {
-  const group = new THREE.Group();
-  segment.rotation = segment.kind === 'paving' ? 0 : connectionLayout(segment.x, segment.z, slots).rotation;
-  group.position.set(segment.x, segment.height + 0.035, segment.z);
-  group.rotation.y = segment.rotation;
-  const bounds = segment.kind === 'paving' ? pavingBounds(segment.x, segment.z, segment.height, structures)
-    : { minX: -1, maxX: 1, minZ: -1, maxZ: 1 };
-  const surface = new THREE.Mesh(new THREE.PlaneGeometry(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ), new THREE.MeshStandardMaterial({
-    color: '#ffffff', map: roadTexture(segment.kind), roughness: 0.96,
-  }));
-  surface.rotation.x = -Math.PI / 2;
-  surface.position.set((bounds.minX + bounds.maxX) / 2, 0, (bounds.minZ + bounds.maxZ) / 2);
-  surface.receiveShadow = true;
-  surface.name = 'road-surface';
-  group.add(surface);
-  return group;
-}
 
 function refreshRoads() {
   for (const model of roadModels.values()) {
@@ -2938,7 +2763,7 @@ function refreshRoads() {
   roadModels.clear();
   const slots = roadSlots(roads);
   for (const segment of roads) {
-    const model = roadMesh(segment, slots);
+    const model = roadMesh(segment, slots, structures);
     model.visible = !constructionStages.roadHidden(segment.id);
     roadModels.set(segment.id, model);
     roadMeshes.add(model);
@@ -3478,7 +3303,7 @@ function dismantleTarget(target: RemovalTarget) {
     if (index < 0) return;
     const plan = planRoadRemoval(target.road, packRoom());
     if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
-    const visual = roadMesh({ ...target.road }, roadSlots(roads));
+    const visual = roadMesh({ ...target.road }, roadSlots(roads), structures);
     roads.splice(index, 1);
     world.setFloorCover(structures, roads);
     applyRemovalRefund(plan.refund, resources, ingots, mineralInventory);
@@ -3494,7 +3319,7 @@ function dismantleTarget(target: RemovalTarget) {
   if (index < 0 || buildingRecords[index] !== target.record) return;
   const plan = planBuildingRemoval(target.record, packRoom());
   if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
-  if (activeStorage === target.record) closeStorage();
+  if (storagePanel.isActive(target.record)) closeStorage();
   if (activeSmelter === target.record) activeSmelter = null;
   buildings.splice(index, 1);
   buildingRecords.splice(index, 1);
@@ -4384,11 +4209,7 @@ function interact() {
   if (storage && storage.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity)) {
     releasePointerLock();
     clearMovement();
-    activeStorage = storage.record;
-    activeStorage.contents ??= emptyStock();
-    document.querySelector('#storagePanel')!.classList.remove('hidden');
-    refreshStorage();
-    document.querySelector<HTMLButtonElement>('#closeStorage')!.focus();
+    storagePanel.open(storage.record);
   } else if (smelter && smelter.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position))) {
     releasePointerLock();
     activeSmelter = smelter.record;
@@ -4469,7 +4290,7 @@ function updateResources(retryRoof = true) {
   });
   refreshEquipmentPanel();
   updateNeedsUi();
-  if (activeStorage) refreshStorage();
+  storagePanel.refresh();
 }
 
 function currentPack(): ResourceStock {
@@ -4501,89 +4322,22 @@ function applyPack(stock: ResourceStock) {
   stones = stock.throwingStones;
 }
 
-function closeStorage() {
-  activeStorage = null;
-  document.querySelector('#storagePanel')!.classList.add('hidden');
-}
-
-const stockLabels: Record<StockKey, string> = {
-  wood: 'Wood', stone: 'Stone', food: 'Food', water: 'Water', clay: 'Clay', sand: 'Sand',
-  coal: 'Coal', copperOre: 'Copper ore', ironOre: 'Iron ore', limestone: 'Limestone',
-  iron: 'Iron ingots', copper: 'Copper ingots', glass: 'Glass', throwingStones: 'Throwing stones',
-};
-
-function refreshStorageVisual(building: THREE.Group, contents?: ResourceStock) {
-  const signature = contents ? stockKeys.map(key => contents[key]).join(',') : '';
-  if (building.userData.stockSignature === signature) return;
-  updateStorageVisual(building, contents);
-  building.userData.stockSignature = signature;
-}
-
-function refreshStorage() {
-  if (!activeStorage) return;
-  const contents = activeStorage.contents ??= emptyStock();
-  const model = buildings[buildingRecords.indexOf(activeStorage)];
-  if (!model) {
-    console.error('Storage model missing for the active building');
-    closeStorage();
-    toast('Storage is unavailable');
-    return;
-  }
-  refreshStorageVisual(model, contents);
-  const pack = currentPack();
-  const stored = stockTotal(contents);
-  document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;
-  document.querySelector<HTMLProgressElement>('#storageFill')!.value = stored;
-  const capacity = carryingCapacity(backpackEquipped);
-  document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack) + stationPartLoad()}/${capacity} units`;
-  const grid = document.querySelector('#storageItems')!;
-  if (!grid.children.length) {
-    grid.innerHTML = stockKeys.map(key => {
-      const image: IconName = key === 'wood' || key === 'stone' || key === 'food' || key === 'water' ? key
-        : key === 'throwingStones' ? 'stones' : key === 'iron' || key === 'copper' || key === 'glass' ? 'ingot' : 'mineral';
-      return `<div class="storage-row" data-stock="${key}"><div>${icon(image)}<span>${stockLabels[key]}<small data-count></small></span></div>
-        <button data-deposit="${key}" aria-label="Deposit one ${stockLabels[key]}">↓</button>
-        <button data-take="${key}" aria-label="Take one ${stockLabels[key]}">↑</button></div>`;
-    }).join('');
-  }
-  for (const key of stockKeys) {
-    const row = grid.querySelector(`[data-stock="${key}"]`)!;
-    row.querySelector('[data-count]')!.textContent = `Pack ${pack[key]} · Stored ${contents[key]}`;
-    row.querySelector<HTMLButtonElement>('[data-deposit]')!.disabled = pack[key] <= 0 || stockRoom(contents, STORAGE_CAPACITY) < Math.min(1, pack[key]);
-    row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, capacity - stationPartLoad()) < Math.min(1, contents[key]);
-  }
-  document.querySelector<HTMLButtonElement>('#depositAll')!.disabled = stockTotal(pack) === 0 || stockRoom(contents, STORAGE_CAPACITY) === 0;
-  document.querySelector<HTMLButtonElement>('#takeAll')!.disabled = stockTotal(contents) === 0 || stockRoom(pack, capacity - stationPartLoad()) === 0;
-}
-
-function transferStorage(key?: StockKey, take = false) {
-  if (!activeStorage || !buildingRecords.includes(activeStorage)
-    || planetDistanceMeters(activeStorage, player.position) >= 3.2) {
-    closeStorage();
-    toast('Move closer to Storage');
-    return;
-  }
-  const contents = activeStorage.contents ??= emptyStock();
-  const pack = currentPack();
-  const capacity = carryingCapacity(backpackEquipped) - stationPartLoad();
-  const amount = key === undefined ? take ? takeAll(contents, pack, capacity) : depositAll(pack, contents)
-    : take ? transferStock(contents, pack, key, 1, capacity)
-    : transferStock(pack, contents, key, 1, STORAGE_CAPACITY);
-  if (amount === 0) { toast(take ? 'Pack full or no stored resources' : 'Storage full or nothing to deposit'); return; }
-  applyPack(pack);
-  updateResources();
-  toast(`${take ? 'Taken' : 'Deposited'} ${amount}${key ? ` ${stockLabels[key]}` : ' resource units'}`);
-  void saveGame(false);
-}
-
-document.querySelector('#closeStorage')!.addEventListener('click', closeStorage);
-document.querySelector('#depositAll')!.addEventListener('click', () => transferStorage());
-document.querySelector('#takeAll')!.addEventListener('click', () => transferStorage(undefined, true));
-document.querySelector('#storageItems')!.addEventListener('click', event => {
-  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
-  const key = button?.dataset.deposit ?? button?.dataset.take;
-  if (key && stockKeys.some(candidate => candidate === key)) transferStorage(key as StockKey, button?.dataset.take !== undefined);
+const storagePanel = installStoragePanel({
+  buildings,
+  buildingRecords,
+  playerPosition: () => player.position,
+  backpackEquipped: () => backpackEquipped,
+  currentPack,
+  stationPartLoad,
+  applyPack,
+  updateResources,
+  toast,
+  save: () => { void saveGame(false); },
 });
+
+function closeStorage() {
+  storagePanel.close();
+}
 
 function updateNeedsUi() {
   const hunger = Math.ceil(needs.hunger);
@@ -4682,66 +4436,9 @@ function closeResourceDetails() {
   document.querySelector('#resourceToggle')!.setAttribute('aria-expanded', 'false');
 }
 
-const panelNotification = document.createElement('div');
-panelNotification.id = 'panelNotification';
-panelNotification.className = 'panel-notification';
-panelNotification.setAttribute('role', 'status');
-panelNotification.setAttribute('aria-live', 'polite');
-panelNotification.setAttribute('aria-atomic', 'true');
-let lastUiAction: Element | null = null;
-document.addEventListener('click', event => {
-  lastUiAction = event.target instanceof Element ? event.target.closest('button') : null;
-}, true);
-let notificationHost: HTMLElement | null = null;
-const notificationObserver = new MutationObserver(() => {
-  if (panelNotification.closest('.hidden') || (notificationHost && getComputedStyle(notificationHost).display === 'none')) {
-    panelNotification.remove();
-    notificationObserver.disconnect();
-    notificationHost = null;
-  }
-});
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
+const notify = createToastNotifier();
 function toast(message: string) {
-  const element = document.querySelector('#toast')!;
-  element.textContent = message;
-  element.classList.add('visible');
-  const surfaces = [
-    '.update-panel:not(.hidden)',
-    '.atlas-panel:not(.hidden) .atlas-controls',
-    '.tool-hub:not(.hidden)',
-    '.performance-monitor:not(.hidden)',
-    '.character-panel:not(.hidden) .character-options',
-    '.screen.active .menu-card',
-    '.panel:not(.hidden)',
-    '.placement-toolbar:not(.hidden)',
-    '.tool-toolbar:not(.hidden)',
-  ];
-  const activeSurface = surfaces.map(selector => document.querySelector<HTMLElement>(selector))
-    .find(surface => surface && getComputedStyle(surface).display !== 'none');
-  notificationObserver.disconnect();
-  if (activeSurface) {
-    panelNotification.textContent = '';
-    const action = lastUiAction?.closest('.pack-grid, .build-actions, .tool-hub-grid, .floor-controls, .roof-controls, .placement-buttons, .tool-actions, .paint-presets, .performance-monitor > div, .update-panel > div') ?? lastUiAction;
-    const hubHeader = activeSurface.matches('.tool-hub') ? activeSurface.querySelector('header') : null;
-    if (hubHeader) hubHeader.insertBefore(panelNotification, hubHeader.querySelector('button'));
-    else if (action && activeSurface.contains(action)) action.insertAdjacentElement('afterend', panelNotification);
-    else activeSurface.prepend(panelNotification);
-    panelNotification.textContent = message;
-    panelNotification.scrollIntoView({ block: 'nearest' });
-    notificationHost = activeSurface.closest<HTMLElement>('.atlas-panel, .character-panel, .screen') ?? activeSurface;
-    notificationObserver.observe(notificationHost, { attributes: true, attributeFilter: ['class'] });
-  } else {
-    panelNotification.remove();
-    notificationHost = null;
-  }
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    element.classList.remove('visible');
-    panelNotification.remove();
-    notificationObserver.disconnect();
-    notificationHost = null;
-  }, Math.max(1800, Math.min(6000, message.length * 80)));
+  notify(message);
 }
 
 function showMap() {
@@ -5716,7 +5413,7 @@ function updateGame(dt: number) {
   }
   const length = Math.hypot(inputX, inputZ);
   playerRunning = !gameplayBlocked() && (keys.has('ShiftLeft') || keys.has('ShiftRight')
-    || stickPointer !== null && move.length() >= 0.85);
+    || joystick.active && move.length() >= 0.85);
   if (prone) playerRunning = false;
   const speed = swimming ? 2.4 : prone ? 0.9 : playerRunning ? 6.5 : 4;
   if (climbing) {

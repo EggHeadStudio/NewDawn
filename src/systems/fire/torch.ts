@@ -1,6 +1,6 @@
-import type { Inventory } from './gameplay';
-import type { MineralInventory } from './economy';
-import { nearestPlanetPosition } from './planet';
+import type { Inventory } from '../../gameplay';
+import type { MineralInventory } from '../../economy';
+import { nearestPlanetPosition } from '../../planet';
 
 export interface TorchState {
   crafted: boolean;

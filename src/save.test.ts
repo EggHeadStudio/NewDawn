@@ -4,7 +4,7 @@ import { defaultAppearance } from './appearance';
 import { emptyMinerals } from './economy';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY } from './storage';
-import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer } from './autonomous-npc';
+import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer } from './systems/npc/workers';
 
 function oldSave() {
   return {

@@ -1,6 +1,6 @@
 import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
-import { EXTRA_WORKERS, newAdditionalWorker } from '../src/autonomous-npc';
+import { EXTRA_WORKERS, newAdditionalWorker } from '../src/systems/npc/workers';
 import type { StructuralPiece } from '../src/construction';
 import type { SaveData } from '../src/save';
 import { emptyStock, STORAGE_CAPACITY } from '../src/storage';

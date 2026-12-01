@@ -1,6 +1,6 @@
 import { buildingCosts, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import type { Outfit } from './assets';
-import type { NpcState } from './npc';
+import type { NpcState } from './systems/npc/taru';
 import { safeSpawn } from './world';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
@@ -8,7 +8,7 @@ import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isEdgePiece, isFloorPie
 import { isMineralInventory, type MineralInventory } from './economy';
 import { isIngots, isSmeltingJob, type SavedIngots, type SmeltingJob } from './smelting';
 import type { RoofAxis, RoofRequest } from './roof';
-import { isTorchState, type TorchState } from './fire';
+import { isTorchState, type TorchState } from './systems/fire/torch';
 import { isSurfacePaint, type SurfacePaint } from './paint';
 import type { RoadSegment } from './roads';
 import { geographicDistanceMeters, isAtlasState, isGeographicPosition, type AtlasState, type GeographicPosition } from './geography';
@@ -19,7 +19,7 @@ import { isResourceStock, type ResourceStock } from './storage';
 import { isHealingCredit, isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
-import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isReplacementLineage, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './autonomous-npc';
+import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isReplacementLineage, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './systems/npc/workers';
 import { isDivingState, type DivingState } from './diving';
 
 export interface SaveData {

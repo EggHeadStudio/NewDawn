@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseNpcActivity, stepToward, type NpcState } from './npc';
+import { chooseNpcActivity, stepToward, type NpcState } from './systems/npc/taru';
 
 describe('survivor tasks', () => {
   const state: NpcState = { recruited: true, job: 'wood', carrying: null };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity,
-  torchFirePosition, updateFireAnimation } from './fire-render';
+  torchFirePosition, updateFireAnimation } from './systems/fire/renderer';
 
 describe('handheld torch attachment', () => {
   it('moves from the procedural arm to the authored hand when the asset loads', () => {

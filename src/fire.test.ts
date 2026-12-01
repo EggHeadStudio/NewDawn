@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyMinerals } from './economy';
-import { craftTorch, isTorchState, nearbyFireLights, togglePostFlame, toggleTorchEquipment, toggleTorchFlame } from './fire';
+import { craftTorch, isTorchState, nearbyFireLights, togglePostFlame, toggleTorchEquipment, toggleTorchFlame } from './systems/fire/torch';
 import { PLANET_WIDTH } from './planet';
 
 describe('fire gameplay', () => {

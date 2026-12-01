@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
-import { damageAutonomousNpc, newAutonomousNpc, recruitAutonomousNpc } from './autonomous-npc';
+import { damageAutonomousNpc, newAutonomousNpc, recruitAutonomousNpc } from './systems/npc/workers';
 import { FLOOR_HEIGHT, type StructuralPiece } from './construction';
 import {
   claimResidence, giftResidence, inspectResidenceOwnership, reconcileResidenceOwnership, vacateDeadOwner,

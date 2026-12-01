@@ -1,4 +1,4 @@
-import { appearanceOptions, isAppearance, type CharacterAppearance } from './appearance';
+import { appearanceOptions, isAppearance, type CharacterAppearance } from '../../appearance';
 
 export type WorkerPersonality = 'prepared' | 'patient';
 export interface GeneratedWorkerIdentity {

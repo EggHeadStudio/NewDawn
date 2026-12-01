@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { movePlanetPosition, planetDistanceMeters } from './planet';
-import type { WorkerId } from './autonomous-npc';
+import type { WorkerId } from './systems/npc/workers';
 
 type Point = { x: number; z: number };
 export type AlienAmbush = { phase: 'seeking' | 'waiting'; cover: Point; watch: Point; remaining: number };

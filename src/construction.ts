@@ -1,6 +1,6 @@
 import { canAfford, spend, type Cost, type Inventory } from './gameplay';
 import { PLANET_WIDTH } from './planet';
-import { isWorkerId, type WorkerId } from './autonomous-npc';
+import { isWorkerId, type WorkerId } from './systems/npc/workers';
 
 export type PieceKind = 'floor' | 'stoneFloor' | 'wall' | 'stoneWall' | 'halfWall' | 'porchRailing'
   | 'woodFenceLow' | 'woodFence' | 'metalFenceLow' | 'metalFence' | 'stoneBarrierLow' | 'stoneBarrier'
