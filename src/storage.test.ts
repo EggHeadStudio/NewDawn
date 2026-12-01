@@ -56,6 +56,19 @@ describe('pack and storage resources', () => {
     expect(stockTotal(pack) + stockTotal(storage) + stockTotal(nearlyFull)).toBe(PACK_CAPACITY - 1 + 5 + STORAGE_CAPACITY - 2);
   });
 
+  it('accepts deposits beyond the old 600-unit limit and preserves overflow when full', () => {
+    const storage = { ...emptyStock(), wood: 600, stone: 100 };
+    const pack = { ...emptyStock(), wood: 120 };
+    expect(depositAll(pack, storage)).toBe(120);
+    expect(stockTotal(storage)).toBe(820);
+    expect(stockTotal(pack)).toBe(0);
+    storage.stone = STORAGE_CAPACITY - storage.wood - 1;
+    pack.wood = 5;
+    expect(depositAll(pack, storage)).toBe(1);
+    expect(pack.wood).toBe(4);
+    expect(stockTotal(storage)).toBe(STORAGE_CAPACITY);
+  });
+
   it('preserves every resource through bulk deposit, JSON reload and withdrawal', () => {
     const pack = emptyStock();
     stockKeys.forEach((key, i) => { pack[key] = i + 1; });

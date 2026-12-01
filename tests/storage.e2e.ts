@@ -95,6 +95,83 @@ for (const layout of [
   test.describe(`storage ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
 
+    test('extends legacy Storage and accepts real follower and player deposits above 600', async ({ page }, testInfo) => {
+      test.setTimeout(180000);
+      const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
+      await page.goto('./');
+      await press('#newGame');
+      await saveGame(page, false);
+      const legacy = await readSave(page);
+      legacy.version = 11;
+      delete legacy.planetPositions;
+      legacy.npcState = { recruited: true, job: 'wood', carrying: 'wood', carryingAmount: 3 };
+      legacy.npc = { x: legacy.player.x - 3.3, z: legacy.player.z - 3.3 };
+      legacy.vehicle = { x: legacy.player.x + 30, z: legacy.player.z + 30 };
+      legacy.resources = { wood: PACK_CAPACITY, stone: 0, food: 0, water: 0 };
+      legacy.wildlife = [];
+      legacy.calendar.minute = 720;
+      legacy.additionalWorkers ??= [];
+      legacy.pendingAdditionalWorkers = [];
+      legacy.expandedPopulation = true;
+      for (const worker of [legacy.autonomousNpc, legacy.secondSurvivor, ...legacy.additionalWorkers]) {
+        if (worker) { worker.x = legacy.player.x + 20; worker.z = legacy.player.z + 20; }
+      }
+      const shed = { x: legacy.player.x - 1.8, z: legacy.player.z - 1.8 };
+      const clearing = await page.evaluate(async ({ seed, shed }) => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(seed);
+        try {
+          return {
+            depleted: world.group.children.filter(object => object.userData.resourceId)
+              .map(object => object.userData.resourceId as string),
+            height: world.heightAt(shed.x, shed.z),
+          };
+        } finally { world.dispose(); }
+      }, { seed: legacy.seed, shed });
+      legacy.depleted = clearing.depleted;
+      legacy.buildings = [{ kind: 'storage', ...shed, y: clearing.height, rotation: Math.PI / 4,
+        contents: { ...emptyStock(), wood: 600 } }];
+      await writeSave(page, legacy);
+      await continueGame(page);
+      await expect.poll(async () => (await readSave(page)).buildings[0]?.contents?.wood).toBe(603);
+      expect((await readSave(page)).npcState?.carrying).toBeNull();
+      const visibleStock = () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { storageVisuals: Array<{ counts: number[] }> };
+      }).__newDawnState().storageVisuals[0]?.counts);
+      const openStorage = async () => {
+        if (layout.touch) await press('#actionB');
+        else await page.keyboard.press('e');
+        await expect(page.locator('#storagePanel')).toBeVisible();
+      };
+      await expect.poll(visibleStock).toEqual([5, 0, 0]);
+      await openStorage();
+      await expect(page.locator('#storageCapacity')).toHaveText(`Storage 603/${STORAGE_CAPACITY} units`);
+      await press('#depositAll');
+      await expect(page.locator('#storageCapacity')).toHaveText(`Storage 723/${STORAGE_CAPACITY} units`);
+      await expect.poll(visibleStock).toEqual([6, 0, 0]);
+      await press('#closeStorage');
+      await expect.poll(visibleStock).toEqual([6, 0, 0]);
+      await openStorage();
+      await press('#takeAll');
+      await expect(page.locator('#storageCapacity')).toHaveText(`Storage 603/${STORAGE_CAPACITY} units`);
+      await expect.poll(visibleStock).toEqual([5, 0, 0]);
+      await press('#closeStorage');
+      await expect.poll(visibleStock).toEqual([5, 0, 0]);
+      await openStorage();
+      await press('#depositAll');
+      await press('#closeStorage');
+      await expect.poll(visibleStock).toEqual([6, 0, 0]);
+      await saveGame(page);
+      const stored = await readSave(page);
+      expect(stored.buildings[0].contents?.wood).toBe(723);
+      expect(stored.resources.wood).toBe(0);
+      await continueGame(page);
+      await expect.poll(visibleStock).toEqual([6, 0, 0]);
+      await saveGame(page);
+      expect((await readSave(page)).buildings[0].contents).toEqual(stored.buildings[0].contents);
+      await page.screenshot({ path: testInfo.outputPath('storage-expanded-gameplay.png') });
+    });
+
     test('preserves overflowing legacy resources, transfers each stock, and refuses full-pack mining', async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();

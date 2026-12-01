@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
-import { emptyStock } from '../src/storage';
+import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
 import { selectSaw, timberAction, timberState, workTree } from './timber-helpers';
 
 async function readSave(page: Page): Promise<SaveData> {
@@ -128,7 +128,7 @@ for (const layout of [
       expect(delivered.resources.wood).toBe(50);
       expect(delivered.minerals?.coal).toBe(3);
       expect(delivered.buildings[0].contents?.coal).toBe(0);
-      delivered.buildings[0].contents = { ...emptyStock(), wood: 600 };
+      delivered.buildings[0].contents = { ...emptyStock(), wood: STORAGE_CAPACITY };
       delivered.npc = { x: delivered.player.x + 1.5, z: delivered.player.z };
       delivered.npcState = { recruited: true, job: 'wood', carrying: 'wood', carryingAmount: 3 };
       await writeSave(page, delivered);

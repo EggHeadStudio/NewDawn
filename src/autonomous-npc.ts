@@ -22,6 +22,7 @@ export interface AutonomousNpcState {
   name: 'Aino';
   appearanceSeed: number;
   x: number;
+  y?: number;
   z: number;
   hunger: number;
   thirst?: number;
@@ -184,6 +185,7 @@ function isWorker(value: unknown, id: string, name: string): boolean {
     && typeof npc.appearanceSeed === 'number' && Number.isInteger(npc.appearanceSeed)
     && npc.appearanceSeed >= 0 && npc.appearanceSeed <= 0xffffffff
     && typeof npc.x === 'number' && Number.isFinite(npc.x) && Math.abs(npc.x) <= PLANET_WIDTH * 2
+    && (npc.y === undefined || (typeof npc.y === 'number' && Number.isFinite(npc.y) && Math.abs(npc.y) <= 10000))
     && typeof npc.z === 'number' && Number.isFinite(npc.z) && Math.abs(npc.z) <= PLANET_WIDTH * 2
     && typeof npc.hunger === 'number' && Number.isFinite(npc.hunger) && npc.hunger >= 0 && npc.hunger <= 100
     && (npc.carrying === 0 || npc.carrying === 2)

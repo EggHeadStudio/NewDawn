@@ -23,6 +23,18 @@ describe('modular construction', () => {
     expect(workerFloorBlocksMove(adjacent, { x: 0.6, y: 2, z: 0 }, { x: 0.8, y: 2, z: 0 })).toBe(true);
   });
 
+  it('lets a grounded worker step onto a nearby floor while blocking an overhead slab', () => {
+    for (const kind of ['floor', 'stoneFloor'] as const) {
+      const floor = piece(kind, 0, 0, 2);
+      const surface = floorSurface([floor], 1.3, 0, 2, 2, 0.35);
+      expect(surface).toBeCloseTo(2.18);
+      expect(workerFloorBlocksMove([floor], { x: 1.5, y: 2, z: 0 }, { x: 1.3, y: surface, z: 0 })).toBe(false);
+      const overhead = { ...floor, y: 3 };
+      expect(floorSurface([overhead], 1.3, 0, 2, 2, 0.35)).toBe(2);
+      expect(workerFloorBlocksMove([overhead], { x: 1.5, y: 2, z: 0 }, { x: 1.3, y: 2, z: 0 })).toBe(true);
+    }
+  });
+
   it('only places negative-level parts when the entire footprint is clear of terrain', () => {
     const floor = piece('floor', 0, 0, 2, -1);
     expect(excavatedPlacementClear(floor, () => 2)).toBe(true);

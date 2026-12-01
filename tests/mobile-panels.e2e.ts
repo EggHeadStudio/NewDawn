@@ -25,7 +25,10 @@ async function swipeScroll(page: Page, selector: string) {
   const from = box.y + box.height * 0.8;
   const to = Math.max(box.y + 15, from - 100);
   await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(from)] });
-  await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(to)] });
+  for (let step = 1; step <= 8; step++) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(from + (to - from) * step / 8)] });
+    await page.waitForTimeout(20);
+  }
   await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await session.detach();
   await page.waitForTimeout(100);

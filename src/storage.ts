@@ -4,7 +4,7 @@ import type { Ingots } from './smelting';
 
 export const PACK_CAPACITY = 120;
 export const POCKET_CAPACITY = 40;
-export const STORAGE_CAPACITY = 600;
+export const STORAGE_CAPACITY = 2400;
 export const stockKeys = [
   'wood', 'stone', 'food', 'water', 'clay', 'sand', 'coal', 'copperOre',
   'ironOre', 'limestone', 'iron', 'copper', 'glass', 'throwingStones',

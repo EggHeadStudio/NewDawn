@@ -273,7 +273,7 @@ Batch 005D-A3 retains one in four leaf/needle clusters and enlarges retained clu
 ## Buildings
 - Modular wooden roofs: original procedural flat tiles and sloped gable/single-slope surfaces with end caps. Irregular gable requests use a single-slope fallback. Roofing currently has one plain dark wood material, without authored shingles or additional material variants.
 - Shelter
-- Storage
+- Storage: original procedural open-sided wooden shed with three instanced stock categories and at most 18 visible items reflecting saved contents. It uses no external asset; paint affects the structure rather than its contents. The existing solid footprint remains, so the shed is not enterable or owned, and its visual quality is not final.
 - Lamp
 - Generator
 - Wind turbine

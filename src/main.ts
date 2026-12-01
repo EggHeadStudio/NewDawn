@@ -73,7 +73,7 @@ import {
 import { craftTorch, nearbyFireLights, togglePostFlame, toggleTorchEquipment, toggleTorchFlame, type TorchState } from './fire';
 import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity, torchFirePosition, updateFireAnimation } from './fire-render';
 import {
-  createCharacter, createShelter, createStorage, createLamp, createGenerator,
+  createCharacter, createShelter, createStorage, updateStorageVisual, createLamp, createGenerator,
   createWindTurbine, createVehicle, createEnemy, createBattery, createCable, createSmelter, type Outfit,
 } from './assets';
 
@@ -353,6 +353,8 @@ app.innerHTML = `
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
       <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
       <p>Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.</p>
+      <p>Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.</p>
+      <p>Storage holds up to 2400 resource units. Its visible supplies reflect its contents; survivors can bring gathered materials when there is room.</p>
       <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
       <h3>Building and travel</h3>
@@ -497,10 +499,11 @@ let secondSurvivorState: SecondSurvivorState | null = null;
 let secondSurvivor: THREE.Group | null = null;
 let selectedWorker: WorkerState['id'] = 'aino';
 type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
+  corpseSupportTimer: number;
   senseTimer: number; threat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null;
   scoutTarget: THREE.Vector3 | null; scoutSequence: number };
 function newWorkerRuntime(): WorkerRuntime {
-  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, senseTimer: 0, threat: null,
+  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, corpseSupportTimer: 0, senseTimer: 0, threat: null,
     scoutTarget: null, scoutSequence: 0 };
 }
 let ainoRuntime = newWorkerRuntime();
@@ -548,6 +551,7 @@ const tools: Tool[] = [];
 const torch: TorchState = { crafted: false, equipped: false, lit: false };
 let visiblePostLights: TorchPostRecord[] = [];
 let postLightTimer = 0;
+let storageVisualTimer = 0;
 const buildings: THREE.Group[] = [];
 const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
@@ -759,6 +763,13 @@ if (import.meta.env.DEV) {
         flightHeight: animal.species === 'bird' ? animalModels.get(animal.id)?.userData.flightHeight ?? 0 : null })),
       roads: roads.map(road => ({ id: road.id, x: road.x, z: road.z,
         modelX: roadModels.get(road.id)?.position.x, modelZ: roadModels.get(road.id)?.position.z })),
+      storageVisuals: buildings.flatMap((model, index) => {
+        if (buildingRecords[index]?.kind !== 'storage') return [];
+        return [{ counts: ['storage-wood', 'storage-stone', 'storage-supplies'].map(name => {
+          const item = model.getObjectByName(name);
+          return item instanceof THREE.InstancedMesh ? item.count : -1;
+        }) }];
+      }),
       removal: { active: toolMode === 'remove', target: removalTarget ? removalTargetKey(removalTarget) : null },
       paintTarget: paintAimTarget,
       constructionStages: constructionStages.snapshot(),
@@ -870,6 +881,7 @@ function refreshConstruction() {
   constructionRenderer.setHiddenPieceIds(hiddenConstructionPieces);
   refreshDroppedStoneModels(true);
   constructionRenderer.refresh(structures, surfacePaint);
+  for (const { actor, state } of workerEntries()) placeWorkerOnSurface(actor, state);
 }
 
 function syncConstructionStages(dt = 0) {
@@ -2259,7 +2271,7 @@ function resetWorld() {
   scene.add(npc);
   buildings.forEach((building, index) => {
     scene.remove(building);
-    if (buildingRecords[index]?.kind !== 'torchpost') return;
+    if (buildingRecords[index]?.kind !== 'torchpost' && buildingRecords[index]?.kind !== 'storage') return;
     building.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       object.geometry.dispose();
@@ -2270,6 +2282,7 @@ function resetWorld() {
   buildingRecords.length = 0;
   visiblePostLights = [];
   postLightTimer = 0;
+  storageVisualTimer = 0;
   postLights.forEach(light => { light.intensity = 0; });
   structures.length = 0;
   structureCollisionDirty = true;
@@ -4400,6 +4413,11 @@ function interact() {
       toast('Step out of the doorway first');
       return;
     }
+    if (door.piece.open && [npc, ...workerEntries().filter(entry => (entry.state.health ?? 100) > 0).map(entry => entry.actor)]
+      .some(actor => pieceBlocks({ ...door.piece, open: false }, actor.position.x, actor.position.y, actor.position.z))) {
+      toast('Someone is in the doorway');
+      return;
+    }
     door.piece.open = !door.piece.open;
     structureCollisionDirty = true;
     toast(door.piece.open ? 'Door opened' : 'Door closed');
@@ -4542,9 +4560,24 @@ const stockLabels: Record<StockKey, string> = {
   iron: 'Iron ingots', copper: 'Copper ingots', glass: 'Glass', throwingStones: 'Throwing stones',
 };
 
+function refreshStorageVisual(building: THREE.Group, contents?: ResourceStock) {
+  const signature = contents ? stockKeys.map(key => contents[key]).join(',') : '';
+  if (building.userData.stockSignature === signature) return;
+  updateStorageVisual(building, contents);
+  building.userData.stockSignature = signature;
+}
+
 function refreshStorage() {
   if (!activeStorage) return;
   const contents = activeStorage.contents ??= emptyStock();
+  const model = buildings[buildingRecords.indexOf(activeStorage)];
+  if (!model) {
+    console.error('Storage model missing for the active building');
+    closeStorage();
+    toast('Storage is unavailable');
+    return;
+  }
+  refreshStorageVisual(model, contents);
   const pack = currentPack();
   const stored = stockTotal(contents);
   document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;
@@ -5594,21 +5627,22 @@ function updateEnemyProjectiles(dt: number) {
 
 function projectWorldEntities() {
   projectServiceStation();
-  const project = (object: THREE.Object3D) => {
+  const project = (object: THREE.Object3D, preserveY = false) => {
     const point = nearestPlanetPosition(object.position.x, object.position.z, player.position.x, player.position.z);
     const changed = point.x !== object.position.x || point.z !== object.position.z;
     if (changed) {
       if (planetCoordinates(object.position.x, object.position.z).reflected !== planetCoordinates(point.x, point.z).reflected) {
         object.rotation.y = Math.PI - object.rotation.y;
       }
-      object.position.set(point.x, world.heightAt(point.x, point.z), point.z);
+      object.position.set(point.x, preserveY ? object.position.y : world.heightAt(point.x, point.z), point.z);
     }
     return changed;
   };
   project(npc);
   for (const { actor, state } of workerEntries()) {
-    project(actor);
+    project(actor, true);
     state.x = actor.position.x;
+    state.y = actor.position.y;
     state.z = actor.position.z;
   }
   if (!driving) project(vehicle);
@@ -6131,6 +6165,15 @@ function updateGame(dt: number) {
   }
   for (const { actor, state, runtime } of workerEntries()) updateAutonomousNpc(dt, lighting.daylight, actor, state, runtime);
   updateWorkerReplacements(dt);
+  storageVisualTimer -= dt;
+  if (storageVisualTimer <= 0) {
+    storageVisualTimer = 0.5;
+    buildings.forEach((building, index) => {
+      const record = buildingRecords[index];
+      if (record.kind !== 'storage') return;
+      refreshStorageVisual(building, record.contents);
+    });
+  }
   updateWildlife(wildlife, dt, seed, {
     x: player.position.x, z: player.position.z, geographic: playerGeographic,
   }, (x, z) => world.heightAt(x, z), (damage, predator) => {
@@ -6712,6 +6755,16 @@ function findSurvivorSpawn(reserved: readonly { x: number; z: number }[] = []) {
   return null;
 }
 
+function workerSurface(x: number, z: number, fromY: number, ground = world.heightAt(x, z)) {
+  return floorSurface(structures, x, z, fromY, ground, 0.35);
+}
+
+function placeWorkerOnSurface(actor: THREE.Group, state: WorkerState) {
+  const ground = world.heightAt(state.x, state.z);
+  state.y = workerSurface(state.x, state.z, state.y ?? ground, ground);
+  actor.position.set(state.x, state.y, state.z);
+}
+
 function initializeAutonomousNpc(saved?: AutonomousNpcState, reserved: readonly { x: number; z: number }[] = []) {
   const point = saved ? null : findSurvivorSpawn(reserved);
   const state = saved ? { ...saved } : point ? newAutonomousNpc(seed, point.x, point.z) : null;
@@ -6725,7 +6778,7 @@ function initializeAutonomousNpc(saved?: AutonomousNpcState, reserved: readonly 
     hair: 'short', hat: 'cap', facialHair: 'none', outfit: 'azure' } satisfies CharacterAppearance;
   autonomousNpc = createCharacter(look);
   useAuthoredCharacter(autonomousNpc, look);
-  autonomousNpc.position.set(state.x, world.heightAt(state.x, state.z), state.z);
+  placeWorkerOnSurface(autonomousNpc, state);
   scene.add(autonomousNpc);
   population.push({ actor: autonomousNpc, state, runtime: ainoRuntime });
 }
@@ -6743,7 +6796,7 @@ function initializeSecondSurvivor(saved?: SecondSurvivorState, reserved: readonl
     hair: 'long', hairColor: 'red', hat: 'none', facialHair: 'none', outfit: 'ember' } satisfies CharacterAppearance;
   secondSurvivor = createCharacter(look);
   useAuthoredCharacter(secondSurvivor, look);
-  secondSurvivor.position.set(state.x, world.heightAt(state.x, state.z), state.z);
+  placeWorkerOnSurface(secondSurvivor, state);
   scene.add(secondSurvivor);
   population.push({ actor: secondSurvivor, state, runtime: secondRuntime });
 }
@@ -6784,7 +6837,7 @@ function installAdditionalWorker(state: AdditionalWorkerState) {
       outfit: state.id === 'sini' ? 'sage' as const : 'ember' as const });
   const actor = createCharacter(look);
   useAuthoredCharacter(actor, look);
-  actor.position.set(state.x, world.heightAt(state.x, state.z), state.z);
+  placeWorkerOnSurface(actor, state);
   scene.add(actor);
   population.push({ actor, state, runtime: newWorkerRuntime() });
 }
@@ -6903,9 +6956,15 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     if (!active) return;
     actor.rotation.order = 'YXZ';
     actor.rotation.x = -Math.PI / 2;
+    runtime.corpseSupportTimer = Math.max(0, runtime.corpseSupportTimer - dt);
+    if (runtime.corpseSupportTimer > 0) return;
+    runtime.corpseSupportTimer = 0.5;
     const dx = Math.sin(actor.rotation.y), dz = Math.cos(actor.rotation.y);
-    actor.position.y = Math.max(...[0, 0.6, 1.2, 1.8].map(distance =>
-      world.heightAt(actor.position.x + dx * distance, actor.position.z + dz * distance))) + 0.1;
+    actor.position.y = Math.max(...[0, 0.6, 1.2, 1.8].map(distance => {
+      const x = actor.position.x + dx * distance, z = actor.position.z + dz * distance;
+      return floorSurface(structures, x, z, actor.position.y, world.heightAt(x, z));
+    })) + 0.1;
+    state.y = actor.position.y;
     return;
   }
   runtime.workTimer = Math.max(0, runtime.workTimer - dt);
@@ -7099,21 +7158,23 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     const next = runtimeFrame.move(actor.position, geographic, bearing, Math.min(1.4 * dt, planetDistanceMeters(actor.position, destination)));
     const body = { id: state.id, pose: { position: { x: actor.position.x, z: actor.position.z, geographic }, bottomY: actor.position.y },
       radius: 0.35, height: 1.8 };
-    const result = wildlifeCollision.moveBody({ body, to: { position: next, bottomY: world.heightAt(next.x, next.z) },
+    const result = wildlifeCollision.moveBody({ body, to: { position: next, bottomY: workerSurface(next.x, next.z, actor.position.y) },
       dt, detour: true, canOccupy: point => {
         const ground = world.heightAt(point.x, point.z);
+        const surface = workerSurface(point.x, point.z, actor.position.y, ground);
         const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
-        return ground > 0.1 && Math.abs(ground - actor.position.y) < 0.5
+        return ground > 0.1 && Math.abs(surface - actor.position.y) < 0.5
           && planetDistanceMeters(point, vehicle.position) > 2
-          && !workerFloorBlocksMove(structures, actor.position, { x: point.x, y: ground, z: point.z })
+          && !workerFloorBlocksMove(structures, actor.position, { x: point.x, y: surface, z: point.z })
           && !(station && serviceStationWall(point.x, point.z, station, 0.35));
       } });
     if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
     if (result.travelledM > 0.001) {
       actor.position.x = result.pose.position.x;
       actor.position.z = result.pose.position.z;
-      actor.position.y = world.heightAt(actor.position.x, actor.position.z);
+      actor.position.y = workerSurface(actor.position.x, actor.position.z, actor.position.y);
       state.x = actor.position.x;
+      state.y = actor.position.y;
       state.z = actor.position.z;
       actor.rotation.y = dampAngle(actor.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
       runtime.blockedTime = 0;

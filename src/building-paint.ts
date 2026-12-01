@@ -4,7 +4,7 @@ const originalColors = new WeakMap<THREE.MeshStandardMaterial, THREE.Color>();
 
 export function paintBuilding(root: THREE.Group, color?: string) {
   root.traverse(object => {
-    if (!(object instanceof THREE.Mesh)) return;
+    if (!(object instanceof THREE.Mesh) || object.userData.storageContents) return;
     for (let parent: THREE.Object3D | null = object; parent && parent !== root; parent = parent.parent) {
       if (parent.name === 'post-flame' || parent === root.userData.embers) return;
     }

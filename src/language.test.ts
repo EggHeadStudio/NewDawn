@@ -8,6 +8,11 @@ it('translates live resource counts, costs and ownership labels without changing
   expect(translate('Deposit one Copper ore', 'fi')).toBe('Talleta yksi kuparimalmi');
   expect(translate('Save exported', 'en')).toBe('Save exported');
   expect(translate('Pinehaven', 'fi')).toBe('Pinehaven');
+  expect(translate('Storage holds up to 2400 resource units. Its visible supplies reflect its contents; survivors can bring gathered materials when there is room.', 'fi'))
+    .toContain('2400 resurssiyksikköä');
+  expect(translate('Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.', 'fi'))
+    .toContain('Suljetut ovet estävät kulun');
+  expect(translate('Someone is in the doorway', 'fi')).toBe('Joku on oven tiellä');
 });
 
 it('translates Taru cargo and overflow reasons, not only static menu headings', () => {

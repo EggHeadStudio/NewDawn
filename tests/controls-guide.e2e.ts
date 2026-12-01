@@ -20,6 +20,8 @@ for (const layout of [
       await expect(guide).toContainText('Nälkäiset selviytyjät voivat kerätä ja syödä');
       await expect(guide).toContainText('Anna repustasi vettä');
       await expect(guide).toContainText('Rannalla he voivat tislata vettä varaston puulla');
+      await expect(guide).toContainText('Suljetut ovet estävät kulun');
+      await expect(guide).toContainText('2400 resurssiyksikköä');
       const card = guide.locator('.controls-guide-card');
       const dimensions = await card.evaluate(element => ({
         scroll: element.scrollHeight, client: element.clientHeight,
@@ -48,6 +50,8 @@ for (const layout of [
       await expect(guide).toContainText('Hungry survivors can gather and eat nearby berry bushes');
       await expect(guide).toContainText('Give water from your Pack');
       await expect(guide).toContainText('At the shore they can distil water using Storage wood');
+      await expect(guide).toContainText('Closed doors block them');
+      await expect(guide).toContainText('2400 resource units');
     });
   });
 }

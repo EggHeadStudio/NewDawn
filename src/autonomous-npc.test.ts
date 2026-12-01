@@ -202,8 +202,10 @@ describe('independent survivor state', () => {
   it('rejects invalid saved identities, cargo, positions and needs', () => {
     const npc = newAutonomousNpc(1847, 2, 3);
     expect(isAutonomousNpc(npc)).toBe(true);
+    expect(isAutonomousNpc({ ...npc, y: 12.5 })).toBe(true);
     for (const invalid of [{ ...npc, id: 'taru' }, { ...npc, carrying: 3 },
-      { ...npc, x: Infinity }, { ...npc, hunger: -1 }, { ...npc, activity: 'unknown' }, { ...npc, order: 'unknown' }]) {
+      { ...npc, x: Infinity }, { ...npc, y: Infinity }, { ...npc, y: 10001 },
+      { ...npc, hunger: -1 }, { ...npc, activity: 'unknown' }, { ...npc, order: 'unknown' }]) {
       expect(isAutonomousNpc(invalid)).toBe(false);
     }
   });

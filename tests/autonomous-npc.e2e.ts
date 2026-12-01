@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { EXTRA_WORKERS, newAdditionalWorker } from '../src/autonomous-npc';
+import type { StructuralPiece } from '../src/construction';
 import type { SaveData } from '../src/save';
 import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
+import { walkTo } from './timber-helpers';
 
 async function readSave(page: Page): Promise<SaveData> {
   return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
@@ -28,6 +31,176 @@ async function writeSave(page: Page, save: SaveData) {
       tx.onabort = () => { db.close(); reject(tx.error); };
     };
   }), save);
+}
+
+for (const layout of [
+  { name: 'desktop', width: 1440, height: 900, touch: false, worker: 'aino' },
+  { name: 'portrait', width: 390, height: 844, touch: true, worker: 'leena' },
+  { name: 'landscape', width: 844, height: 390, touch: true, worker: 'sini' },
+] as const) {
+  test(`follower enters an open floored home but not a closed door in ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(120000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(data.seed);
+        try {
+          for (let x = -60; x <= 60; x += 2) for (let z = -60; z <= 60; z += 2) {
+            const y = world.heightAt(x, z);
+            if (y < 1 || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 15)
+              || [-3, -2, -1, 0, 1, 2, 3, 4].some(dz => [-1, 0, 1].some(dx =>
+                Math.abs(world.heightAt(x + dx, z + dz) - y) > 0.18))) continue;
+            world.updateChunks(x, z, true);
+            const depleted = world.group.children.filter(object => object.userData.resourceId)
+              .map(object => object.userData.resourceId as string);
+            return { x, y, z, depleted };
+          }
+          throw new Error('No level home site');
+        } finally { world.dispose(); }
+      }, saved);
+      const { x, y, z } = site;
+      const piece = (id: string, kind: StructuralPiece['kind'], px: number, pz: number,
+        rotation: 0 | 1 = 0): StructuralPiece => ({ id, kind, x: px, z: pz, y, level: 0, rotation, open: false });
+      saved.version = 11;
+      delete saved.planetPositions;
+      saved.player = { x, y: y + 0.18, z: z - 1.3 };
+      saved.npc = { x: x + 40, z: z + 40 };
+      saved.vehicle = { ...saved.vehicle, x: x + 45, z: z + 45 };
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: x + 30, z: z + 30, order: 'stay' };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, x: x + 32, z: z + 32, order: 'stay' };
+      saved.additionalWorkers = [newAdditionalWorker(saved.seed, EXTRA_WORKERS[0], x + 34, z + 34)];
+      saved.pendingAdditionalWorkers = [];
+      saved.expandedPopulation = true;
+      const follower = layout.worker === 'aino' ? saved.autonomousNpc : layout.worker === 'leena'
+        ? saved.secondSurvivor : saved.additionalWorkers[0];
+      Object.assign(follower, { x, z: z + 3.5, hunger: 100, thirst: 100, carrying: 0, order: 'follow', activity: 'following' });
+      delete follower.y;
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.buildings = [];
+      saved.depleted = site.depleted;
+      saved.structures = [
+        piece('floor-front', 'floor', x, z), piece('floor-back', 'floor', x, z - 2),
+        piece('roof-front', 'roof', x, z), piece('roof-back', 'roof', x, z - 2),
+        piece('wall-left-front', 'wall', x - 1, z, 1), piece('wall-right-front', 'wall', x + 1, z, 1),
+        piece('wall-left-back', 'wall', x - 1, z - 2, 1), piece('wall-right-back', 'wall', x + 1, z - 2, 1),
+        piece('wall-back', 'wall', x, z - 3), piece('door-frame', 'doorframe', x, z + 1),
+        piece('door', 'door', x, z + 1),
+      ];
+      expect(await page.evaluate(async data => (await import('/NewDawn/src/save.ts')).isSaveData(data), saved)).toBe(true);
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const worker = () => page.evaluate(id => (window as unknown as {
+        __newDawnState(): { population: Array<{ id: string; x: number; y: number; z: number }> };
+      }).__newDawnState().population.find(person => person.id === id), layout.worker);
+      await expect.poll(async () => (await worker())?.z, { timeout: 15000 }).toBeLessThan(z + 2.1);
+      await page.waitForTimeout(1200);
+      expect((await worker())!.z).toBeGreaterThan(z + 1.25);
+      if (layout.touch) await page.locator('#actionB').tap();
+      else await page.keyboard.press('e');
+      await expect.poll(async () => (await readSave(page)).structures?.find(part => part.id === 'door')?.open).toBe(true);
+      await expect.poll(async () => (await worker())?.z, { timeout: 10000, intervals: [50] }).toBeLessThan(z + 1.25);
+      if (layout.touch) await page.locator('#actionB').tap();
+      else await page.keyboard.press('e');
+      await expect(page.locator('#toast')).toHaveText('Someone is in the doorway');
+      expect((await readSave(page)).structures?.find(part => part.id === 'door')?.open).toBe(true);
+      await walkTo(page, { x, z: z - 2.9 }, layout.touch);
+      await expect.poll(async () => (await worker())?.z, { timeout: 20000 }).toBeLessThan(z + 0.65);
+      expect((await worker())!.y).toBeCloseTo(y + 0.18, 2);
+      await page.screenshot({ path: testInfo.outputPath('follower-on-home-floor.png') });
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const after = await readSave(page);
+      const persisted = layout.worker === 'aino' ? after.autonomousNpc : layout.worker === 'leena'
+        ? after.secondSurvivor : after.additionalWorkers?.find(person => person.id === 'sini');
+      expect(persisted?.y).toBeCloseTo(y + 0.18, 2);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await worker())?.y).toBeCloseTo(y + 0.18, 2);
+    } finally { await context.close(); }
+  });
+}
+
+for (const layout of [
+  { name: 'desktop', width: 1440, height: 900, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+  test(`a deceased worker stays on a saved upper floor in ${layout.name}`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
+    try {
+      await page.goto('./');
+      await press('#newGame');
+      await press('#pauseButton');
+      await press('#saveGame');
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(data.seed);
+        try {
+          const x = Math.round(data.player.x / 2) * 2, z = Math.round(data.player.z / 2) * 2;
+          return { x, z, y: world.heightAt(x, z) + 2.4 };
+        } finally { world.dispose(); }
+      }, saved);
+      saved.version = 11;
+      delete saved.planetPositions;
+      saved.player = { x: site.x + 0.5, y: site.y + 0.18, z: site.z };
+      saved.npc = { x: site.x + 50, z: site.z + 50 };
+      saved.vehicle = { ...saved.vehicle, x: site.x + 60, z: site.z + 60 };
+      if (saved.serviceStation) Object.assign(saved.serviceStation, { x: site.x + 80, z: site.z + 80 });
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x - 0.5, y: site.y + 0.18, z: site.z,
+        health: 0, hunger: 100, thirst: 100, carrying: 2, order: 'stay', activity: 'resting' };
+      if (saved.secondSurvivor) Object.assign(saved.secondSurvivor, { x: site.x + 70, z: site.z + 70, order: 'stay' });
+      saved.additionalWorkers = (saved.additionalWorkers ?? []).map((worker, i) =>
+        ({ ...worker, x: site.x + 90 + i * 2, z: site.z + 90, order: 'stay' }));
+      saved.pendingAdditionalWorkers = [];
+      saved.expandedPopulation = true;
+      saved.wildlife = [];
+      saved.calendar.minute = 720;
+      saved.structures = [{ id: 'legacy-upper-floor', kind: 'floor', x: site.x, z: site.z,
+        y: site.y, level: 1, rotation: 0, open: false }];
+      expect(await page.evaluate(async data => (await import('/NewDawn/src/save.ts')).isSaveData(data), saved)).toBe(true);
+      await writeSave(page, saved);
+      await page.reload();
+      await press('#continueGame');
+      const worker = () => page.evaluate(() => (window as Window & { __newDawnState(): {
+        autonomousNpc: { y: number; health: number; carrying: number };
+      } }).__newDawnState().autonomousNpc);
+      await expect.poll(async () => (await worker())?.health).toBe(0);
+      await page.waitForTimeout(600);
+      expect((await worker()).y).toBeCloseTo(site.y + 0.28, 1);
+      await page.screenshot({ path: testInfo.outputPath('upper-floor-corpse.png') });
+      if (layout.touch) await press('#actionB'); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoStatus')).toHaveText('Aino has died');
+      await press('#ainoLoot');
+      await expect.poll(async () => (await readSave(page)).autonomousNpc?.carrying).toBe(0);
+      await press('#closeAino');
+      await press('#pauseButton');
+      await press('#saveGame');
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      expect((await readSave(page)).autonomousNpc?.y).toBeCloseTo(site.y + 0.28, 1);
+      await page.reload();
+      await press('#continueGame');
+      await page.waitForTimeout(600);
+      expect((await worker()).y).toBeCloseTo(site.y + 0.28, 1);
+      expect(await worker()).toMatchObject({ health: 0, carrying: 0 });
+    } finally { await context.close(); }
+  });
 }
 
 for (const layout of [

@@ -224,6 +224,7 @@ test('a small alien can attack and its movement is visible in gameplay', async (
   await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation, { timeout: 5000 }).toBe('run');
   const angle = (await state(page)).cameraAngle;
   await page.mouse.click(1000, 500);
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement === document.querySelector('#game'))).toBe(true);
   await page.mouse.move(1180, 500, { steps: 4 });
   await expect.poll(async () => Math.abs((await state(page)).cameraAngle - angle)).toBeGreaterThan(0.3);
   await page.screenshot({ path: testInfo.outputPath('alien-before-attack.png') });

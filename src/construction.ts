@@ -259,11 +259,11 @@ export function hatchLidBlocks(piece: StructuralPiece, x: number, y: number, z: 
     && Math.abs(local.x) < 0.98 + radius && Math.abs(local.z + 0.98) < 0.09 + radius;
 }
 
-export function floorSurface(pieces: readonly StructuralPiece[], x: number, z: number, y: number, ground: number) {
+export function floorSurface(pieces: readonly StructuralPiece[], x: number, z: number, y: number, ground: number, radius = 0) {
   let surface = ground;
   for (const piece of pieces) {
     if ((!isFloorPiece(piece.kind) && piece.kind !== 'stairs') || (piece.kind === 'hatch' && piece.open)
-      || Math.abs(x - piece.x) > 1 || Math.abs(z - piece.z) > 1) continue;
+      || Math.abs(x - piece.x) > 1 + radius || Math.abs(z - piece.z) > 1 + radius) continue;
     const along = piece.rotation === 0 ? z - piece.z : piece.rotation === 1 ? x - piece.x
       : piece.rotation === 2 ? piece.z - z : piece.x - x;
     const rise = piece.kind === 'stairs' ? Math.max(0, Math.min(1, (along + 1) / 2)) * FLOOR_HEIGHT : 0;
@@ -304,6 +304,7 @@ export function workerFloorBlocksMove(pieces: readonly StructuralPiece[], from: 
   return pieces.some(piece => {
     if ((!isFloorPiece(piece.kind) && piece.kind !== 'stairs')
       || piece.y >= to.y + 1.8 || piece.y + FLOOR_HEIGHT <= to.y) return false;
+    if ((piece.kind === 'floor' || piece.kind === 'stoneFloor') && to.y >= piece.y + 0.18 - 1e-6) return false;
     const depth = (position: PlayerPosition) => Math.min(
       1.35 - Math.abs(position.x - piece.x), 1.35 - Math.abs(position.z - piece.z));
     const toDepth = depth(to);

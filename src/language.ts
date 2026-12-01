@@ -87,9 +87,14 @@ const text: Record<string, string> = {
     'M tai pienoiskartta avaa atlaksen. E / B nousee roveriin. Aja WASD:llä / nuolilla tai ohjaustikulla; kosketuksella pidä A pohjassa kiihdyttääksesi ja B jarruttaaksesi tai peruuttaaksesi. E tai poistumispainike poistuu pysähtyneestä autosta.',
   'In the atlas, drag to move and use the wheel, zoom buttons or a two-finger pinch to zoom. Select a point and confirm travel; Return goes back to the previous place. Unsafe or unavailable destinations are refused.':
     'Siirrä atlasta raahaamalla ja lähennä rullalla, zoomauspainikkeilla tai kahden sormen eleellä. Valitse paikka ja vahvista siirtyminen; Paluu vie edelliseen paikkaan. Turvattomat ja tuntemattomat kohteet hylätään.',
+  'Storage holds up to 2400 resource units. Its visible supplies reflect its contents; survivors can bring gathered materials when there is room.':
+    'Varastoon mahtuu enintään 2400 resurssiyksikköä. Näkyvät tavarat kuvaavat sen sisältöä; selviytyjät voivat tuoda keräämiään materiaaleja, kun tilaa on.',
+  'Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.':
+    'Itsenäiset perässäsi seuraavat selviytyjät voivat nousta matalille puu- ja kivilattioille avoimista ovista. Suljetut ovet estävät kulun, ja reitti voi silti juuttua.',
   'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
   Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
+  'Storage is unavailable': 'Varasto ei ole käytettävissä',
   Air: 'Ilma', Breath: 'Hengitys', Surface: 'Pintaan',
   'Resting: 1 food and 1 water per meal': 'Lepo: ateria kuluttaa 1 ruoan ja 1 veden',
   'Rest needs 1 food and 1 water in Pack': 'Lepoon tarvitaan 1 ruoka ja 1 vesi repussa',
@@ -278,6 +283,7 @@ const text: Record<string, string> = {
   'Wood door': 'Puuovi', 'Window frame': 'Ikkunan karmi', 'Glass window': 'Lasi-ikkuna',
   'Wood roof': 'Puukatto', 'Wood stairs': 'Puuportaat', 'Wood hatch': 'Puuluukku', Shelter: 'Suoja',
   'Hatch opened': 'Luukku avattu', 'Hatch closed': 'Luukku suljettu', 'Step clear of the hatch first': 'Siirry ensin pois luukun tieltä',
+  'Someone is in the doorway': 'Joku on oven tiellä',
   'Open hatch': 'Avaa luukku', 'Close hatch': 'Sulje luukku',
   Lamp: 'Lamppu', Generator: 'Generaattori', 'Wind Turbine': 'Tuulivoimala',
   Battery: 'Akku', 'Cable post': 'Kaapelipylväs', Smelter: 'Sulatto',

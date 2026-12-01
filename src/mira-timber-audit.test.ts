@@ -30,7 +30,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -241,6 +241,25 @@ function deliver(ctx: any) {
 }
 
 describe('Mira timber conservation audit', () => {
+  it('resettles a stationary worker when their supporting floor is removed', () => {
+    const f = fixture();
+    const { ctx, location } = f;
+    try {
+      const ground = ctx.world.heightAt(location.x, location.z);
+      const state = { id: 'aino', x: location.x, y: ground + 2.18, z: location.z };
+      const actor = new THREE.Group();
+      actor.position.set(state.x, state.y, state.z);
+      ctx.population.push({ actor, state });
+      ctx.structures.push({ id: 'raised-floor', kind: 'floor', x: state.x, y: ground + 2, z: state.z, level: 1, rotation: 0 });
+      ctx.refreshConstruction();
+      expect(actor.position.y).toBeCloseTo(ground + 2.18);
+      ctx.structures.splice(0, 1);
+      ctx.refreshConstruction();
+      expect(actor.position.y).toBeCloseTo(ground);
+      expect(state.y).toBeCloseTo(ground);
+    } finally { f.dispose(); }
+  });
+
   it('blocks full-pack log and loose-stone collection before depleting the world', async () => {
     const f = fixture();
     const { ctx, tree } = f;

@@ -1,7 +1,7 @@
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { sawTree, timberAction } from './timber-helpers';
+import { sawTree, timberAction, walkTo as walkToSite } from './timber-helpers';
 import { removePiece } from './removal-helpers';
 
 type Piece = { id: string; kind: string; x: number; z: number; y: number; level: number; rotation: number; open: boolean; automatic?: boolean; roofCover?: string; roofShape?: { style: string; axis: number; heights: number[] } };
@@ -250,7 +250,32 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.waitForTimeout(500);
+  const people = await page.evaluate(() => (window as Window & { __newDawnState(): {
+    player: { x: number; z: number }; npcVisual: { x: number; z: number };
+    population: Array<{ x: number; z: number }>;
+  } }).__newDawnState());
+  const destination = await page.evaluate(async ({ origin, actors }) => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(1847);
+    try {
+      return Array.from({ length: 16 }, (_, index) => {
+        const angle = index * Math.PI / 8;
+        const x = origin.x + 14 * Math.cos(angle), z = origin.z + 14 * Math.sin(angle);
+        const y = world.heightAt(x, z);
+        return { x, z, y, clearance: Math.min(...actors.map(actor => Math.hypot(x - actor.x, z - actor.z))) };
+      }).filter(point => point.y > 1 && [-3, 0, 3].every(dx => [-3, 0, 3].every(dz =>
+        Math.abs(world.heightAt(point.x + dx, point.z + dz) - point.y) < 0.6)))
+        .sort((a, b) => b.clearance - a.clearance)[0] ?? null;
+    } finally { world.dispose(); }
+  }, { origin: people.player, actors: [people.npcVisual, ...people.population] });
+  expect(destination, 'No natural building area away from other people').not.toBeNull();
+  await walkToSite(page, destination!, false);
+  await save(page);
   const start = await readRecord(page);
+  await page.locator('#pauseButton').click();
+  if (await page.locator('#cameraFollow').isChecked()) await page.locator('#cameraFollow').uncheck();
+  if (!await page.locator('#legacyCamera').isChecked()) await page.locator('#legacyCamera').check();
+  await page.locator('#resumeGame').click();
   await page.locator('[data-tool="build"]').click();
   await selectBuildItem(page, '[data-building="floor"]');
   const scan = async (target?: { x: number; z: number }, onlyReady = true, excluded: string[] = []) => page.evaluate(({ target, onlyReady, player, excluded }) => {
@@ -262,7 +287,8 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
         if (document.elementFromPoint(x, y) !== canvas) continue;
         canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
         const match = /Grid (-?\d+), (-?\d+)/.exec(coordinates.textContent ?? '');
-        if (!match || (onlyReady && status.textContent !== 'Ready to place' && !status.textContent?.startsWith('Replace wall'))) continue;
+        if (!match || status.textContent === 'Point at the terrain'
+          || (onlyReady && status.textContent !== 'Ready to place' && !status.textContent?.startsWith('Replace wall'))) continue;
         const grid = { x: Number(match[1]), z: Number(match[2]) };
         if (target ? grid.x === target.x && grid.z === target.z : !excluded.includes(`${grid.x},${grid.z}`) && Math.hypot(grid.x - player.x, grid.z - player.z) >= 3.5
           && Math.hypot(grid.x - player.x, grid.z - player.z) <= 6) return { x, y, grid };
@@ -274,25 +300,40 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
     await page.locator('#changeBuild').click();
     await selectBuildItem(page, `[data-building="${kind}"]`);
   };
-  const excluded: string[] = [];
+  const survey = () => page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+    const status = document.querySelector('#placementStatus')!;
+    const coordinates = document.querySelector('#placementCoordinates')!;
+    const ready = new Set<string>();
+    for (let y = 220; y <= 820; y += 10) for (let x = 140; x <= 1390; x += 10) {
+      if (document.elementFromPoint(x, y) !== canvas) continue;
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+      const match = /Grid (-?\d+), (-?\d+)/.exec(coordinates.textContent ?? '');
+      if (match && status.textContent === 'Ready to place') ready.add(`${match[1]},${match[2]}`);
+    }
+    return [...ready];
+  });
+  const floors = new Set(await survey());
+  await choose('wall');
+  const horizontalWalls = new Set(await survey());
+  await page.locator('#rotateBuild').click();
+  const verticalWalls = new Set(await survey());
+  await page.locator('#rotateBuild').click();
+  await choose('floor');
+  const sites = [...floors].map(key => {
+    const [x, z] = key.split(',').map(Number);
+    return { x, z };
+  }).filter(({ x, z }) => {
+    const distance = Math.hypot(x - start.player.x, z - start.player.z);
+    return distance >= 3.5 && distance <= 6 && floors.has(`${x + 2},${z}`)
+      && horizontalWalls.has(`${x},${z - 1}`) && horizontalWalls.has(`${x},${z + 1}`)
+      && horizontalWalls.has(`${x + 2},${z - 1}`) && horizontalWalls.has(`${x + 2},${z + 1}`)
+      && verticalWalls.has(`${x - 1},${z}`) && verticalWalls.has(`${x + 3},${z}`);
+  });
   let floorPoint: Awaited<ReturnType<typeof scan>> = null;
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const candidate = await scan(undefined, true, excluded);
-    if (!candidate) break;
-    excluded.push(`${candidate.grid.x},${candidate.grid.z}`);
-    const { x, z } = candidate.grid;
-    if (!await scan({ x: x + 2, z })) continue;
-    await choose('wall');
-    const north = await scan({ x, z: z - 1 });
-    const south = await scan({ x, z: z + 1 });
-    const north2 = await scan({ x: x + 2, z: z - 1 });
-    const south2 = await scan({ x: x + 2, z: z + 1 });
-    await page.locator('#rotateBuild').click();
-    const west = await scan({ x: x - 1, z });
-    const east = await scan({ x: x + 3, z });
-    await page.locator('#rotateBuild').click();
-    await choose('floor');
-    if (north && south && north2 && south2 && west && east) { floorPoint = await scan(candidate.grid); break; }
+  for (const site of sites) {
+    floorPoint = await scan(site);
+    if (floorPoint) break;
   }
   expect(floorPoint, 'No clear site for a two-cell house').not.toBeNull();
   await page.mouse.move(floorPoint!.x, floorPoint!.y);
@@ -305,13 +346,39 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
     { x: secondFloor.x, z: floor.z - 1 }, { x: secondFloor.x, z: floor.z + 1 },
     { x: floor.x - 1, z: floor.z }, { x: secondFloor.x + 1, z: floor.z },
   ].sort((a, b) => Math.hypot(a.x - start.player.x, a.z - start.player.z) - Math.hypot(b.x - start.player.x, b.z - start.player.z));
+  const cameraAngle = () => page.evaluate(() => (window as Window & {
+    __newDawnState(): { cameraAngle: number };
+  }).__newDawnState().cameraAngle);
   const aim = async (target: { x: number; z: number }, ready = true) => {
-    const point = await scan(target, ready);
-    if (!point) {
-      const blocked = await scan(target, false);
-      throw new Error(`No valid target for ${target.x},${target.z}; ${blocked ? await page.locator('#placementStatus').innerText() : 'outside visible terrain'}`);
+    for (let attempt = 0; attempt < 20 && !await scan(target, false); attempt++) {
+      const point = await page.evaluate(() => {
+        const canvas = document.querySelector('#game');
+        for (let y = 90; y < innerHeight - 40; y += 12) {
+          for (let x = 82; x < innerWidth - 56; x += 12) {
+            if ([x, x - 65].every(px => document.elementFromPoint(px, y) === canvas)) return { x, y };
+          }
+        }
+        return null;
+      });
+      expect(point, 'No accessible area for the build camera gesture').not.toBeNull();
+      const before = await cameraAngle();
+      await page.mouse.move(point!.x, point!.y);
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.move(point!.x - 65, point!.y, { steps: 4 });
+      await page.mouse.up({ button: 'right' });
+      await page.waitForTimeout(500);
+      expect(Math.abs(await cameraAngle() - before), 'Build camera gesture did not orbit').toBeGreaterThan(0.01);
     }
-    await page.mouse.move(point!.x, point!.y);
+    await expect(async () => {
+      const point = await scan(target, ready);
+      if (!point) {
+        const blocked = await scan(target, false);
+        throw new Error(`No valid target for ${target.x},${target.z}; ${blocked ? await page.locator('#placementStatus').innerText() : 'outside visible terrain'}`);
+      }
+      await page.mouse.move(point.x, point.y);
+      await expect(page.locator('#placementCoordinates')).toContainText(`Grid ${target.x}, ${target.z}`, { timeout: 500 });
+      if (ready) await expect(page.locator('#placementStatus')).toHaveText(/Ready to place|Replace wall/, { timeout: 500 });
+    }).toPass({ timeout: 30000, intervals: [100, 250, 500] });
   };
   await aim(secondFloor);
   await page.locator('#confirmBuild').click();
@@ -359,7 +426,7 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   await page.waitForTimeout(500);
   await page.screenshot({ path: testInfo.outputPath('player-built-gable.png') });
   await page.locator('#pauseButton').click();
-  await page.locator('#cameraFollow').uncheck();
+  if (await page.locator('#cameraFollow').isChecked()) await page.locator('#cameraFollow').uncheck();
   await page.locator('#resumeGame').click();
   let position = start.player;
   const walkTo = async (target: { x: number; z: number }) => {
@@ -367,8 +434,9 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
       const dx = target.x - position.x, dz = target.z - position.z;
       const distance = Math.hypot(dx, dz);
       if (distance < 0.25) return;
-      const cameraX = dx * Math.cos(0.78) - dz * Math.sin(0.78);
-      const cameraZ = dx * Math.sin(0.78) + dz * Math.cos(0.78);
+      const angle = await cameraAngle();
+      const cameraX = dx * Math.cos(angle) - dz * Math.sin(angle);
+      const cameraZ = dx * Math.sin(angle) + dz * Math.cos(angle);
       const largest = Math.max(Math.abs(cameraX), Math.abs(cameraZ));
       const keys = [
         ...(Math.abs(cameraX) > largest * 0.4 ? [cameraX > 0 ? 'd' : 'a'] : []),
