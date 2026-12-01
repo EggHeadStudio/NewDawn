@@ -29,7 +29,7 @@ async function writeSave(page: Page, save: SaveData) {
   }), save);
 }
 
-type Person = { id: string; x: number; z: number; carrying: number; activity: string; order?: string;
+type Person = { id: string; x: number; z: number; hunger: number; thirst?: number; carrying: number; activity: string; order?: string;
   grudgeSeconds?: number; visible: boolean };
 const layouts = [
   { name: 'desktop', width: 1440, height: 900, touch: false },
@@ -208,7 +208,7 @@ for (const layout of layouts) {
       const distant = await readSave(page);
       distant.additionalWorkers = distant.additionalWorkers!.map(worker => worker.id === 'sini'
         ? { ...worker, x: distant.player.x + 100, z: distant.player.z, carrying: 2, order: 'stay', health: 75,
-          grudgeSeconds: 100 }
+          hunger: 80, thirst: 70, grudgeSeconds: 100 }
         : worker);
       await writeSave(page, distant);
       await page.reload();
@@ -219,11 +219,15 @@ for (const layout of layouts) {
       const later = (await population()).find(p => p.id === 'sini')!;
       expect(later).toMatchObject({ x: away.x, z: away.z, carrying: 2 });
       expect(later.grudgeSeconds!).toBeLessThan(away.grudgeSeconds!);
+      expect(later.hunger).toBeLessThan(away.hunger);
+      expect(later.thirst!).toBeLessThan(away.thirst!);
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
       const returned = await readSave(page);
       expect(returned.additionalWorkers!.find(p => p.id === 'sini')!.grudgeSeconds!).toBeLessThan(100);
+      expect(returned.additionalWorkers!.find(p => p.id === 'sini')!.hunger).toBeLessThan(80);
+      expect(returned.additionalWorkers!.find(p => p.id === 'sini')!.thirst!).toBeLessThan(70);
       const location = await page.evaluate(async data => {
         const { World } = await import('/NewDawn/src/world.ts');
         const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
@@ -477,6 +481,239 @@ for (const layout of layouts) {
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).additionalWorkers?.find(worker => worker.id === 'sini')?.carrying).toBe(2);
+    } finally { await context.close(); }
+  });
+
+  test(`distant workers share nearby finite stock without crossing a wall: ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    const population = () => page.evaluate(() => (window as unknown as {
+      __newDawnState(): { population: Person[] };
+    }).__newDawnState().population);
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(data.seed);
+        try {
+          for (let dx = 100; dx <= 160; dx += 2) for (let dz = -30; dz <= 30; dz += 2) {
+            const x = Math.round((data.player.x + dx) / 2) * 2;
+            const z = Math.round((data.player.z + dz - 1) / 2) * 2 + 1;
+            const y = world.heightAt(x, z);
+            if (y <= 1 || [-1, 1].some(offset => Math.abs(world.heightAt(x, z + offset) - y) > 0.2)) continue;
+            return { x, y, z };
+          }
+          throw new Error('No dry distant storage test site');
+        } finally { world.dispose(); }
+      }, saved);
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.buildings = [{ kind: 'storage', x: site.x, y: site.y, z: site.z - 1, rotation: 0,
+        contents: { ...emptyStock(), water: 1 } }];
+      saved.structures = [];
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => ({
+        ...worker, x: site.x, z: site.z + 1, hunger: 100, thirst: 10, carrying: 0, order: 'stay',
+        health: 100, grudgeSeconds: 0, activity: 'waiting',
+      }));
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).buildings[0].contents?.water).toBe(0);
+      const consumed = await readSave(page);
+      const workers = consumed.additionalWorkers!;
+      expect(workers.filter(worker => worker.thirst! > 39)).toHaveLength(1);
+      expect(workers.filter(worker => worker.thirst! < 11)).toHaveLength(1);
+      expect((await population()).filter(person => person.id === 'sini' || person.id === 'kaisa')
+        .every(person => !person.visible)).toBe(true);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).buildings[0].contents?.water).toBe(0);
+      expect((await readSave(page)).additionalWorkers!.filter(worker => worker.thirst! > 39)).toHaveLength(1);
+
+      const food = structuredClone(saved);
+      food.buildings[0].contents = { ...emptyStock(), food: 1 };
+      food.additionalWorkers = food.additionalWorkers!.map(worker => ({ ...worker, hunger: 10, thirst: 100 }));
+      await writeSave(page, food);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).buildings[0].contents?.food).toBe(0);
+      const fed = await readSave(page);
+      expect(fed.additionalWorkers!.filter(worker => worker.hunger > 39)).toHaveLength(1);
+      expect(fed.additionalWorkers!.filter(worker => worker.hunger < 11)).toHaveLength(1);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).buildings[0].contents?.food).toBe(0);
+
+      const angry = structuredClone(saved);
+      angry.additionalWorkers = angry.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, grudgeSeconds: 30 } : { ...worker, health: 0 });
+      await writeSave(page, angry);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).find(person => person.id === 'sini')?.visible).toBe(false);
+      await page.waitForTimeout(1200);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const refused = await readSave(page);
+      expect(refused.buildings[0].contents?.water).toBe(1);
+      expect(refused.additionalWorkers!.find(worker => worker.id === 'sini')!.thirst!).toBeLessThan(11);
+      expect(refused.additionalWorkers!.find(worker => worker.id === 'kaisa')!.thirst).toBe(10);
+
+      const blocked = structuredClone(saved);
+      blocked.structures = [{ id: 'remote-wall', kind: 'wall', x: site.x, z: site.z, y: site.y,
+        level: 0, rotation: 0, open: false }];
+      blocked.additionalWorkers = blocked.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, carrying: 2, hunger: 100, thirst: 100, order: 'work' } : { ...worker, health: 0 });
+      blocked.buildings[0].contents = emptyStock();
+      await writeSave(page, blocked);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).find(person => person.id === 'sini')?.visible).toBe(false);
+      await page.waitForTimeout(1500);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const stillBlocked = await readSave(page);
+      expect(stillBlocked.additionalWorkers!.find(worker => worker.id === 'sini')?.carrying).toBe(2);
+      expect(stillBlocked.buildings[0].contents?.stone).toBe(0);
+      stillBlocked.structures = [];
+      await writeSave(page, stillBlocked);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).buildings[0].contents?.stone).toBe(2);
+      expect((await readSave(page)).additionalWorkers!.find(worker => worker.id === 'sini')?.carrying).toBe(0);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).buildings[0].contents?.stone).toBe(2);
+      expect((await readSave(page)).additionalWorkers!.find(worker => worker.id === 'sini')?.carrying).toBe(0);
+    } finally { await context.close(); }
+  });
+
+  test(`distant worker drinks finite station supplies and repaired water: ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      if (!saved.serviceStation) throw new Error('No station in this world');
+      const away = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(data.seed);
+        try {
+          for (let dx = 100; dx <= 160; dx += 2) for (let dz = -30; dz <= 30; dz += 2) {
+            const x = data.station.x + dx, z = data.station.z + dz, y = world.heightAt(x, z);
+            if (y > 1) return { x, y, z, geographic: planetPositionToGeographic(x, z, y) };
+          }
+          throw new Error('No dry distant player test site');
+        } finally { world.dispose(); }
+      }, { seed: saved.seed, station: saved.serviceStation });
+      saved.player = { x: away.x, y: away.y, z: away.z };
+      saved.planetPositions!.player = away.geographic;
+      saved.serviceStation = { ...saved.serviceStation, part: 'installed', suppliesWater: 1, water: 1 };
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, x: saved.serviceStation!.x, z: saved.serviceStation!.z + 1,
+          thirst: 10, hunger: 100, carrying: 2, order: 'stay', health: 100, grudgeSeconds: 0 }
+        : { ...worker, health: 0 });
+      saved.autonomousNpc = { ...saved.autonomousNpc!, hunger: 100, thirst: 100, order: 'stay' };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, hunger: 100, thirst: 100, order: 'stay' };
+      saved.buildings = [];
+      saved.wildlife = [];
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).serviceStation?.suppliesWater).toBe(0);
+      const supplied = await readSave(page);
+      expect(supplied.serviceStation!.water).toBe(1);
+      expect(supplied.additionalWorkers!.find(worker => worker.id === 'sini')!).toMatchObject({ carrying: 2 });
+      expect(supplied.additionalWorkers!.find(worker => worker.id === 'sini')!.thirst!).toBeGreaterThan(39);
+      supplied.additionalWorkers!.find(worker => worker.id === 'sini')!.thirst = 10;
+      await writeSave(page, supplied);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).serviceStation?.water).toBe(0);
+      const pumped = await readSave(page);
+      expect(pumped.additionalWorkers!.find(worker => worker.id === 'sini')!.thirst!).toBeGreaterThan(39);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).serviceStation).toMatchObject({ suppliesWater: 0, water: 0 });
+      expect((await readSave(page)).additionalWorkers!.find(worker => worker.id === 'sini')!.carrying).toBe(2);
+    } finally { await context.close(); }
+  });
+
+  test(`worker can leave an overlapping floor and reload outside it: ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(data.seed);
+        try {
+          world.updateChunks(data.player.x, data.player.z, true);
+          for (let dx = -18; dx <= 18; dx += 2) for (let dz = -18; dz <= 18; dz += 2) {
+            const x = Math.round((data.player.x + dx) / 2) * 2;
+            const z = Math.round((data.player.z + dz) / 2) * 2;
+            const y = world.heightAt(x, z), playerY = world.heightAt(x + 25, z);
+            if (y <= 1 || playerY <= 1 || Math.hypot(x - data.vehicle.x, z - data.vehicle.z) < 10
+              || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 14)) continue;
+            if ([0, 1, 2, 3, 4].some(offset => Math.abs(world.heightAt(x + offset, z) - y) > 0.3)) continue;
+            const query = world.collisionObstacles({ from: { x, z }, to: { x: x + 5, z }, radius: 0.6, limit: 64 });
+            if (!query.complete || query.obstacles.length) continue;
+            return { x, z, y, playerY, player: planetPositionToGeographic(x + 25, z, playerY) };
+          }
+          throw new Error('No safe floor escape fixture site');
+        } finally { world.dispose(); }
+      }, saved);
+      saved.player = { x: site.x + 25, y: site.playerY, z: site.z };
+      saved.planetPositions!.player = site.player;
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x + 55, z: site.z + 30, order: 'stay' };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, x: site.x + 57, z: site.z + 30, order: 'stay' };
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, x: site.x + 0.3, z: site.z, hunger: 100, carrying: 2, activity: 'scouting' }
+        : { ...worker, x: site.x + 59, z: site.z + 30, order: 'stay' });
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.buildings = [];
+      saved.structures = [{ id: 'existing-floor', kind: 'floor', x: site.x, y: site.y,
+        z: site.z, level: 0, rotation: 0, open: false }];
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const sini = async () => (await page.evaluate(() => (window as unknown as {
+        __newDawnState(): { population: Person[] };
+      }).__newDawnState().population)).find(person => person.id === 'sini');
+      await expect.poll(async () => (await sini())?.x ?? -Infinity, { timeout: 15000 }).toBeGreaterThan(site.x + 1.5);
+      expect((await sini())?.carrying).toBe(2);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      expect((await readSave(page)).additionalWorkers?.find(worker => worker.id === 'sini')?.x).toBeGreaterThan(site.x + 1.5);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await sini())?.x ?? -Infinity).toBeGreaterThan(site.x + 1.5);
     } finally { await context.close(); }
   });
 }

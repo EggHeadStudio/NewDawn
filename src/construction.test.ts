@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPiece, enclosedCells, excavatedPlacementClear, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, hatchCeiling, isStructuralPiece, pieceBlocks, pieceProblem, removePiece, replacePiece, replacementProblem, snapPiece, suggestFloorEdge, type PieceKind, type StructuralPiece } from './construction';
+import { addPiece, enclosedCells, excavatedPlacementClear, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, hatchCeiling, isStructuralPiece, pieceBlocks, pieceProblem, removePiece, replacePiece, replacementProblem, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type StructuralPiece } from './construction';
 import type { Inventory } from './gameplay';
 
 function piece(kind: PieceKind, x = 0, z = 1, y = 2, level = 0): StructuralPiece {
@@ -8,6 +8,21 @@ function piece(kind: PieceKind, x = 0, z = 1, y = 2, level = 0): StructuralPiece
 function inventory(): Inventory { return { wood: 12, stone: 0, food: 0, water: 0 }; }
 
 describe('modular construction', () => {
+  it('lets an overlapping worker escape a floor without entering or moving deeper into it', () => {
+    for (const kind of ['floor', 'stoneFloor', 'hatch', 'stairs'] as const) {
+      const floor = piece(kind, 0, 0, 2);
+      const at = (x: number, z = 0, y = 2) => ({ x, y, z });
+      expect(workerFloorBlocksMove([floor], at(0.5), at(0.6))).toBe(false);
+      expect(workerFloorBlocksMove([floor], at(0.5), at(0.4))).toBe(true);
+      expect(workerFloorBlocksMove([floor], at(1.5), at(1.2))).toBe(true);
+      expect(workerFloorBlocksMove([floor], at(1.2), at(1.5))).toBe(false);
+      expect(workerFloorBlocksMove([floor], at(0.5), at(0.5, 0.1))).toBe(false);
+      expect(workerFloorBlocksMove([floor], at(1.5, 0, 5), at(1.2, 0, 5))).toBe(false);
+    }
+    const adjacent = [piece('floor', 0, 0, 2), piece('floor', 2, 0, 2)];
+    expect(workerFloorBlocksMove(adjacent, { x: 0.6, y: 2, z: 0 }, { x: 0.8, y: 2, z: 0 })).toBe(true);
+  });
+
   it('only places negative-level parts when the entire footprint is clear of terrain', () => {
     const floor = piece('floor', 0, 0, 2, -1);
     expect(excavatedPlacementClear(floor, () => 2)).toBe(true);

@@ -668,14 +668,17 @@ for (const layout of [
       const before = await distantState();
       if (!before) throw new Error('Distant survivor was not restored');
       await page.waitForTimeout(1200);
-      expect(await distantState()).toMatchObject({ x: before.x, z: before.z, hunger: before.hunger,
-        carrying: before.carrying, visible: false });
+      const after = await distantState();
+      expect(after).toMatchObject({ x: before.x, z: before.z, carrying: before.carrying, visible: false });
+      expect(after!.hunger).toBeLessThan(before.hunger);
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const savedDistant = (await readSave(page)).secondSurvivor!;
+      expect(savedDistant.hunger).toBeLessThan(42);
       await page.reload();
       await page.locator('#continueGame').click();
-      expect((await readSave(page)).secondSurvivor).toMatchObject({ id: 'leena', hunger: 42, carrying: 2 });
+      expect((await readSave(page)).secondSurvivor).toMatchObject({ id: 'leena', hunger: savedDistant.hunger, carrying: 2 });
     } finally { await context.close(); }
   });
 }

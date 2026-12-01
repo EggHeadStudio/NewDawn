@@ -38,11 +38,11 @@ async function equipment(page: Page) {
   } }).__newDawnState());
 }
 
-async function save(page: Page) {
+async function save(page: Page, resume = true) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.locator('#resumeGame').click();
+  if (resume) await page.locator('#resumeGame').click();
 }
 
 for (const viewport of [
@@ -61,7 +61,7 @@ for (const viewport of [
       };
       await page.goto('./');
       await page.locator('#newGame').click();
-      await save(page);
+      await save(page, false);
       const fixture = await page.evaluate(async () => {
         const { World } = await import('/NewDawn/src/world.ts');
         const save = await new Promise<TestSave>((resolve, reject) => {
@@ -103,6 +103,10 @@ for (const viewport of [
       await page.reload();
       await page.locator('#continueGame').click();
       await expect(page.locator('#pauseButton')).toBeVisible();
+      await expect.poll(async () => page.evaluate(point => {
+        const state = (window as Window & { __newDawnState: () => { player: { x: number; z: number } } }).__newDawnState();
+        return Math.hypot(state.player.x - point.x, state.player.z - point.z);
+      }, fixture)).toBeLessThan(0.5);
       const gather = async () => {
         if (viewport.touch) await page.locator('#actionA').tap();
         else await page.keyboard.press('Space');

@@ -48,11 +48,11 @@ function totals(save: SaveData) {
   return result;
 }
 
-async function saveGame(page: Page) {
+async function saveGame(page: Page, resume = true) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.locator('#resumeGame').click();
+  if (resume) await page.locator('#resumeGame').click();
 }
 
 async function continueGame(page: Page) {
@@ -201,7 +201,7 @@ for (const layout of [
       const interact = async () => layout.touch ? page.locator('#actionB').tap() : page.keyboard.press('e');
       await page.goto('./');
       await press('#newGame');
-      await saveGame(page);
+      await saveGame(page, false);
       const legacy = await readSave(page);
       const deposit = await page.evaluate(async () => {
         const { World } = await import('/NewDawn/src/world.ts');
@@ -228,6 +228,7 @@ for (const layout of [
       legacy.buildings = [{ kind: 'storage', x: legacy.player.x + 3, z: legacy.player.z, y: 1, rotation: 0 }];
       await writeSave(page, legacy);
       await continueGame(page);
+      await expect(page.locator('#packHud')).toHaveText(`${stockTotal(contents(legacy))}/${POCKET_CAPACITY}`);
       await pack();
       await expect(page.locator('#packCapacity')).toContainText(`/${POCKET_CAPACITY} units`);
       await expect(page.locator('#packCapacity')).toContainText('Over capacity');

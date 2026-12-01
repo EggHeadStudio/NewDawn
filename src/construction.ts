@@ -300,6 +300,20 @@ export function floorBlocksBody(piece: StructuralPiece, position: PlayerPosition
     && position.y < piece.y + 0.18 - 1e-6 && position.y + height > piece.y + 1e-6;
 }
 
+export function workerFloorBlocksMove(pieces: readonly StructuralPiece[], from: PlayerPosition, to: PlayerPosition) {
+  return pieces.some(piece => {
+    if ((!isFloorPiece(piece.kind) && piece.kind !== 'stairs')
+      || piece.y >= to.y + 1.8 || piece.y + FLOOR_HEIGHT <= to.y) return false;
+    const depth = (position: PlayerPosition) => Math.min(
+      1.35 - Math.abs(position.x - piece.x), 1.35 - Math.abs(position.z - piece.z));
+    const toDepth = depth(to);
+    if (toDepth <= 0) return false;
+    if (piece.y >= from.y + 1.8 || piece.y + FLOOR_HEIGHT <= from.y) return true;
+    const fromDepth = depth(from);
+    return fromDepth <= 0 || toDepth > fromDepth + 1e-6;
+  });
+}
+
 /**
  * The top of an existing stair meets the edge of the next cell's floor.
  * The capsule can overlap that edge while its feet follow the actual stair;

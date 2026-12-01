@@ -9,7 +9,7 @@ import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCame
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave } from './save';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
-import { EXTRA_WORKERS, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
+import { EXTRA_WORKERS, advanceAutonomousNeeds, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -41,7 +41,7 @@ import { climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForC
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
+import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
 import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
@@ -6408,9 +6408,40 @@ function installAdditionalWorker(state: AdditionalWorkerState) {
   population.push({ actor, state, runtime: newWorkerRuntime() });
 }
 
+function useWorkerStorage(state: WorkerState, runtime: WorkerRuntime, storage: BuildingRecord) {
+  const contents = storage.contents ??= emptyStock();
+  if (state.activity === 'delivering' && state.carrying && stockRoom(contents, STORAGE_CAPACITY) >= state.carrying) {
+    contents.stone += state.carrying;
+    state.carrying = 0;
+    void saveGame(false);
+  } else if (state.activity === 'eating' && contents.food >= 1 && runtime.workTimer === 0) {
+    contents.food -= 1;
+    state.hunger = Math.min(100, state.hunger + 30);
+    runtime.workTimer = 1;
+    void saveGame(false);
+  } else if (state.activity === 'drinking' && contents.water >= 1 && runtime.workTimer === 0) {
+    contents.water -= 1;
+    state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
+    runtime.workTimer = 1;
+    void saveGame(false);
+  }
+}
+
+function useWorkerStationWater(state: WorkerState, runtime: WorkerRuntime, station: ServiceStation) {
+  if (runtime.workTimer !== 0) return false;
+  if (station.suppliesWater > 0) station.suppliesWater--;
+  else if (station.part === 'installed' && station.water > 0) station.water--;
+  else return false;
+  state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
+  runtime.workTimer = 1;
+  void saveGame(false);
+  return true;
+}
+
 function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, state: WorkerState, runtime: WorkerRuntime) {
   const active = planetDistanceMeters(actor.position, player.position) < 60;
   actor.visible = active;
+  advanceAutonomousNeeds(state, dt);
   if ((state.health ?? 100) > 0 && (state.grudgeSeconds ?? 0) > 0) {
     state.grudgeSeconds = Math.max(0, state.grudgeSeconds! - dt);
     runtime.grudgeSaveTimer += dt;
@@ -6419,15 +6450,17 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       void saveGame(false);
     }
   }
-  if (!active) return;
-  const cargo = actor.getObjectByName('cargo');
-  if (state.carrying && !cargo) {
-    const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3), new THREE.MeshStandardMaterial({ color: '#777d77' }));
-    parcel.position.set(0, 1.05, 0.45);
-    parcel.name = 'cargo';
-    actor.add(parcel);
-  } else if (!state.carrying && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
+  if (active) {
+    const cargo = actor.getObjectByName('cargo');
+    if (state.carrying && !cargo) {
+      const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3), new THREE.MeshStandardMaterial({ color: '#777d77' }));
+      parcel.position.set(0, 1.05, 0.45);
+      parcel.name = 'cargo';
+      actor.add(parcel);
+    } else if (!state.carrying && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
+  }
   if ((state.health ?? 100) <= 0) {
+    if (!active) return;
     actor.rotation.order = 'YXZ';
     actor.rotation.x = -Math.PI / 2;
     const dx = Math.sin(actor.rotation.y), dz = Math.cos(actor.rotation.y);
@@ -6435,10 +6468,15 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       world.heightAt(actor.position.x + dx * distance, actor.position.z + dz * distance))) + 0.1;
     return;
   }
-  state.hunger = Math.max(0, state.hunger - dt / 90);
-  state.thirst = Math.max(0, (state.thirst ?? 100) - dt / 60);
   runtime.workTimer = Math.max(0, runtime.workTimer - dt);
   runtime.attackCooldown = Math.max(0, runtime.attackCooldown - dt);
+  if (!active && (state.grudgeSeconds ?? 0) > 0) {
+    state.activity = 'waiting';
+    return;
+  }
+  if (!active && !buildingRecords.some(record => record.kind === 'storage'
+    && planetDistanceMeters(actor.position, record) < 2.5)
+    && !(serviceStation && planetDistanceMeters(actor.position, serviceStation) < 2.5)) return;
   const storages = buildingRecords.filter(record => record.kind === 'storage');
   const closest = (items: BuildingRecord[]) => items.sort((a, b) =>
     planetDistanceMeters(a, actor.position) - planetDistanceMeters(b, actor.position))[0];
@@ -6461,6 +6499,16 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
   };
   const angry = (state.grudgeSeconds ?? 0) > 0;
+  if (!active) {
+    if (state.activity === 'drinking' && !waterStorage && stationWater
+      && planetDistanceMeters(actor.position, stationWater) < 2.5) {
+      const target = { x: stationWater.x, y: world.heightAt(stationWater.x, stationWater.z), z: stationWater.z };
+      if (visible(target)) useWorkerStationWater(state, runtime, stationWater);
+    } else if (storage && planetDistanceMeters(actor.position, storage) < 2.5 && visible(storage, storage)) {
+      useWorkerStorage(state, runtime, storage);
+    }
+    return;
+  }
   runtime.senseTimer -= dt;
   if (runtime.senseTimer <= 0) {
     runtime.senseTimer = 0.2;
@@ -6506,32 +6554,13 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
   } else if (state.activity === 'drinking' && !waterStorage && stationWater) {
     destination = new THREE.Vector3(stationWater.x, world.heightAt(stationWater.x, stationWater.z), stationWater.z);
     if (planetDistanceMeters(actor.position, stationWater) < 2.5 && visible(destination) && runtime.workTimer === 0) {
-      if (stationWater.suppliesWater > 0) stationWater.suppliesWater--;
-      else stationWater.water--;
-      state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
-      runtime.workTimer = 1;
+      useWorkerStationWater(state, runtime, stationWater);
       destination = undefined;
-      void saveGame(false);
     }
   } else if (storage) {
     destination = new THREE.Vector3(storage.x, storage.y, storage.z);
     if (planetDistanceMeters(actor.position, storage) < 2.5 && visible(destination, storage)) {
-      const contents = storage.contents ??= emptyStock();
-      if (state.activity === 'delivering' && state.carrying && stockRoom(contents, STORAGE_CAPACITY) >= state.carrying) {
-        contents.stone += state.carrying;
-        state.carrying = 0;
-        void saveGame(false);
-      } else if (state.activity === 'eating' && contents.food >= 1 && runtime.workTimer === 0) {
-        contents.food -= 1;
-        state.hunger = Math.min(100, state.hunger + 30);
-        runtime.workTimer = 1;
-        void saveGame(false);
-      } else if (state.activity === 'drinking' && contents.water >= 1 && runtime.workTimer === 0) {
-        contents.water -= 1;
-        state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
-        runtime.workTimer = 1;
-        void saveGame(false);
-      }
+      useWorkerStorage(state, runtime, storage);
       destination = undefined;
     }
   } else if (state.activity === 'following' && planetDistanceMeters(actor.position, player.position) > 2.2) {
@@ -6575,9 +6604,7 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
         const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
         return ground > 0.1 && Math.abs(ground - actor.position.y) < 0.5
           && planetDistanceMeters(point, vehicle.position) > 2
-          && !structures.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'stairs')
-            && Math.abs(piece.x - point.x) < 1.35 && Math.abs(piece.z - point.z) < 1.35
-            && piece.y < ground + 1.8 && piece.y + FLOOR_HEIGHT > ground)
+          && !workerFloorBlocksMove(structures, actor.position, { x: point.x, y: ground, z: point.z })
           && !(station && serviceStationWall(point.x, point.z, station, 0.35));
       } });
     if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');

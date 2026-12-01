@@ -64,6 +64,13 @@ export function isPendingAdditionalWorkers(value: unknown, existing: readonly Ad
 export const AINO_GRUDGE_SECONDS = 120;
 export const AINO_HIT_DAMAGE = 25;
 
+export function advanceAutonomousNeeds(state: WorkerState, dt: number) {
+  if (!Number.isFinite(dt) || dt < 0) throw new RangeError('NPC elapsed time must be finite and nonnegative');
+  if ((state.health ?? 100) <= 0) return;
+  state.hunger = Math.max(0, state.hunger - dt / 90);
+  state.thirst = Math.max(0, (state.thirst ?? 100) - dt / 60);
+}
+
 export function newAutonomousNpc(seed: number, x: number, z: number): AutonomousNpcState {
   return { id: 'aino', name: 'Aino', appearanceSeed: ((seed >>> 0) + 76123) >>> 0,
     x, z, hunger: 100, carrying: 0, activity: 'resting' };

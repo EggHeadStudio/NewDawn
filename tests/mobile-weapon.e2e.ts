@@ -272,11 +272,11 @@ test.describe('stone obstruction', () => {
   });
 });
 
-async function save(page: Page) {
+async function save(page: Page, resume = true) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.locator('#resumeGame').click();
+  if (resume) await page.locator('#resumeGame').click();
 }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
@@ -287,8 +287,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       test.setTimeout(150000);
       await page.goto('./');
       await page.locator('#newGame').click();
-      await save(page);
-      await page.evaluate(async () => {
+      await save(page, false);
+      const fixture = await page.evaluate(async () => {
         const { World } = await import('/NewDawn/src/world.ts');
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
           const request = indexedDB.open('new-dawn', 1);
@@ -333,10 +333,12 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           tx.onerror = () => reject(tx.error);
         });
         db.close();
+        return { x, z };
       });
       await page.reload();
       await page.locator('#continueGame').click();
       await expect(page.locator('#joystick')).toBeVisible();
+      await expect.poll(async () => planetDistanceMeters((await state(page)).player, fixture)).toBeLessThan(0.5);
       {
         const joystick = (await page.locator('#joystick').boundingBox())!;
         const action = (await page.locator('#actionA').boundingBox())!;
@@ -362,7 +364,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       const evidence = testInfo.outputPath();
       await mkdir(evidence, { recursive: true });
       await page.screenshot({ path: join(evidence, `stone-equipped-${viewport.width}x${viewport.height}.png`) });
-      await save(page);
+      await save(page, false);
       await page.evaluate(() => new Promise<void>((resolve, reject) => {
         const request = indexedDB.open('new-dawn', 1);
         request.onerror = () => reject(request.error);
@@ -505,7 +507,37 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await expect(page.locator('#toast')).toHaveText('No stones remaining');
       expect((await state(page)).projectiles).toHaveLength(0);
       expect((await state(page)).stones).toBe(0);
-      await save(page);
+      await save(page, false);
+      await page.evaluate(async () => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open('new-dawn', 1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const record = await new Promise<Fixture>((resolve, reject) => {
+          const request = db.transaction('saves').objectStore('saves').get('primary');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const world = new World(record.seed);
+        try {
+          world.updateChunks(record.player.x, record.player.z, true);
+          world.restoreDepleted(record.depleted);
+          const nearby = world.group.children.filter(object => object.userData.resource === 'stone'
+            && Math.hypot(world.resourcePosition(object).x - record.player.x,
+              world.resourcePosition(object).z - record.player.z) < 20)
+            .map(object => object.userData.resourceId as string);
+          record.depleted = [...new Set([...record.depleted, ...nearby])];
+        } finally { world.dispose(); }
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('saves', 'readwrite');
+          tx.objectStore('saves').put(record, 'primary');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      });
       await page.reload();
       await page.locator('#continueGame').click();
       await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Throw stone, 0 remaining');

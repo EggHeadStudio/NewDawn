@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isSecondSurvivor, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc } from './autonomous-npc';
+import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, advanceAutonomousNeeds, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isSecondSurvivor, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc } from './autonomous-npc';
 
 describe('independent survivor state', () => {
+  it('advances living needs without changing cargo and leaves dead workers unchanged', () => {
+    const npc = newAdditionalWorker(1847, EXTRA_WORKERS[0], 4, 5);
+    npc.carrying = 2;
+    advanceAutonomousNeeds(npc, 90);
+    expect(npc.hunger).toBe(99);
+    expect(npc.thirst).toBe(98.5);
+    expect(npc.carrying).toBe(2);
+    npc.hunger = 0.1;
+    npc.thirst = 0.1;
+    advanceAutonomousNeeds(npc, 90);
+    expect(npc.hunger).toBe(0);
+    expect(npc.thirst).toBe(0);
+    npc.health = 0;
+    npc.hunger = 40;
+    npc.thirst = 50;
+    advanceAutonomousNeeds(npc, 90);
+    expect(npc).toMatchObject({ hunger: 40, thirst: 50, carrying: 2 });
+    expect(() => advanceAutonomousNeeds(npc, -1)).toThrow(RangeError);
+  });
+
   it('validates bounded unique additional identities and preserves worker combat and cargo', () => {
     const workers = EXTRA_WORKERS.map((definition, index) => newAdditionalWorker(1847, definition, index, 3));
     workers[0].carrying = 2;
