@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 
 type TestSave = {
@@ -232,7 +233,7 @@ test('builds a smelter, resumes a fuelled job after reload and forges an iron pi
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="smelter"]').click();
+  await selectBuildItem(page, '[data-building="smelter"]');
   let valid = false;
   for (const y of [0.55, 0.65, 0.75, 0.45]) {
     for (const x of [0.5, 0.35, 0.65, 0.25, 0.75]) {

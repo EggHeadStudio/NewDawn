@@ -1,0 +1,49 @@
+import { expect, test } from '@playwright/test';
+
+for (const layout of [
+  { name: 'desktop', width: 1280, height: 720, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+  test(`${layout.name}: construction categories, back, roads and removal`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
+    try {
+      await page.goto('./');
+      await page.locator('#menu [data-language]').selectOption('fi');
+      await press('#newGame');
+      if (layout.touch) await press('[data-tool="build"]');
+      else await page.keyboard.press('b');
+      await expect(page.locator('[data-build-category="fences"]')).toHaveText('Aidat ja muurit');
+      await expect(page.locator('[data-building="woodFenceLow"]')).toBeHidden();
+      await page.screenshot({ path: testInfo.outputPath('build-categories.png') });
+      if (layout.touch) await press('[data-build-category="fences"]');
+      else {
+        await page.locator('[data-build-category="fences"]').focus();
+        await page.keyboard.press('Enter');
+      }
+      await expect(page.locator('[data-build-category="fences/wood"]')).toHaveText('Puu');
+      if (layout.touch) await press('[data-build-category="fences/wood"]');
+      else await page.keyboard.press('Enter');
+      await expect(page.locator('[data-building="woodFenceLow"]')).toBeVisible();
+      await expect(page.locator('[data-building="woodFence"]')).toBeVisible();
+      await expect(page.locator('[data-building="metalFence"]')).toBeHidden();
+      await press('#buildBack');
+      await expect(page.locator('[data-build-category="fences/metal"]')).toBeVisible();
+      await press('#buildBack');
+      await press('[data-build-category="roads"]');
+      await press('[data-build-road]');
+      await expect(page.locator('#roadToolbar')).toBeVisible();
+      await expect(page.locator('[data-road="paving"]')).toBeVisible();
+      await press('#roadExit');
+      await press('#toolHubButton');
+      await expect(page.locator('#toolHubRemove')).toBeVisible();
+      await expect(page.locator('[data-hub="road"]')).toHaveCount(0);
+      await press('#toolHubRemove');
+      await expect(page.locator('#removeToolbar')).toBeVisible();
+      await press('#removeExit');
+    } finally { await context.close(); }
+  });
+}

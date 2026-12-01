@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { sawTree, timberAction } from './timber-helpers';
@@ -138,7 +139,7 @@ test('preserves a selected flat roof across reload and uses gable for a new worl
   await page.locator('#newGame').click();
   await expect(page.locator('#roofStyle')).toHaveValue('gable');
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   await page.locator('#roofControls summary').click();
   await page.locator('#roofStyle').selectOption('flat');
   await page.keyboard.press('Escape');
@@ -168,7 +169,7 @@ test('floor cover clears on placement, persists on reload and returns on removal
   } }).__newDawnState().groundArt.hiddenByFloors);
   expect(await hidden()).toBe(0);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   const scan = (excluded: string[], target?: string) => page.evaluate(({ excluded, target }) => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const status = document.querySelector('#placementStatus')!;
@@ -198,7 +199,7 @@ test('floor cover clears on placement, persists on reload and returns on removal
     await removePiece(page, (await readRecord(page)).structures[0]);
     await expect.poll(async () => (await readRecord(page)).structures.length).toBe(0);
     await page.locator('[data-tool="build"]').click();
-    await page.locator('[data-building="floor"]').click();
+    await selectBuildItem(page, '[data-building="floor"]');
   }
   expect(built, 'No valid floor covering decorative vegetation').not.toBeNull();
   const count = await hidden();
@@ -251,7 +252,7 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   await page.waitForTimeout(500);
   const start = await readRecord(page);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   const scan = async (target?: { x: number; z: number }, onlyReady = true, excluded: string[] = []) => page.evaluate(({ target, onlyReady, player, excluded }) => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const status = document.querySelector('#placementStatus')!;
@@ -271,7 +272,7 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   }, { target, onlyReady, player: start.player, excluded });
   const choose = async (kind: string) => {
     await page.locator('#changeBuild').click();
-    await page.locator(`[data-building="${kind}"]`).click();
+    await selectBuildItem(page, `[data-building="${kind}"]`);
   };
   const excluded: string[] = [];
   let floorPoint: Awaited<ReturnType<typeof scan>> = null;
@@ -451,7 +452,7 @@ for (const viewport of [
         else await page.locator('#confirmBuild').click();
       };
       const choose = async (kind: string) => {
-        await page.locator(`[data-building="${kind}"]`).click();
+        await selectBuildItem(page, `[data-building="${kind}"]`);
         await expect(page.locator('#buildPanel')).toBeHidden();
         await expect(page.locator('#floorControls')).toBeVisible();
       };
@@ -526,7 +527,7 @@ for (const viewport of [
       await page.reload();
       await page.locator('#continueGame').click();
       await page.locator('[data-tool="build"]').click();
-      await page.locator('[data-building="windowframe"]').click();
+      await selectBuildItem(page, '[data-building="windowframe"]');
       let point: { x: number; y: number } | undefined;
       for (const y of [0.55, 0.65, 0.75, 0.45, 0.8]) {
         for (const x of [0.5, 0.35, 0.65, 0.25, 0.75]) {
@@ -541,7 +542,7 @@ for (const viewport of [
       await expect.poll(async () => (await readRecord(page)).structures.length).toBe(1);
       const frame = (await readRecord(page)).structures[0];
       await page.locator('#changeBuild').click();
-      await page.locator('[data-building="window"]').click();
+      await selectBuildItem(page, '[data-building="window"]');
       let aimed = false;
       for (const dy of [0, -8, 8, -16, 16, -32, 32, -48, 48]) {
         for (const dx of [0, -8, 8, -16, 16, -32, 32, -48, 48]) {
@@ -647,7 +648,7 @@ test('completes and demolishes a fixture-assisted room with a paid automatic roo
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.waitForTimeout(800);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="wall"]').click();
+  await selectBuildItem(page, '[data-building="wall"]');
   let point: { x: number; y: number } | undefined;
   for (const y of [500, 600, 700, 400]) {
     for (const x of [720, 500, 950, 350, 1100]) {
@@ -692,7 +693,7 @@ test('completes and demolishes a fixture-assisted room with a paid automatic roo
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.waitForTimeout(800);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="wall"]').click();
+  await selectBuildItem(page, '[data-building="wall"]');
   await page.mouse.move(point!.x, point!.y);
   await expect(page.locator('#placementCoordinates')).toHaveText(coordinates);
   await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
@@ -726,7 +727,7 @@ test('retries an unpaid roof after gathering wood and reloads without duplicate 
   await page.reload();
   await page.locator('#continueGame').click();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="wall"]').click();
+  await selectBuildItem(page, '[data-building="wall"]');
   let point: { x: number; y: number } | undefined;
   for (const y of [500, 600, 700, 400]) {
     for (const x of [720, 500, 950, 350, 1100]) {
@@ -770,7 +771,7 @@ test('retries an unpaid roof after gathering wood and reloads without duplicate 
   await page.reload();
   await page.locator('#continueGame').click();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="wall"]').click();
+  await selectBuildItem(page, '[data-building="wall"]');
   await page.mouse.move(point!.x, point!.y);
   await expect(page.locator('#placementCoordinates')).toHaveText(coordinates);
   await page.locator('#confirmBuild').click();

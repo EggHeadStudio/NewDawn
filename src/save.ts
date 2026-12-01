@@ -19,7 +19,7 @@ import { isResourceStock, type ResourceStock } from './storage';
 import { isHealingCredit, isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
-import { isAutonomousNpc, type AutonomousNpcState } from './autonomous-npc';
+import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './autonomous-npc';
 import { isDivingState, type DivingState } from './diving';
 
 export interface SaveData {
@@ -58,6 +58,9 @@ export interface SaveData {
   ironPickaxe?: boolean;
   npcState?: NpcState;
   autonomousNpc?: AutonomousNpcState;
+  secondSurvivor?: SecondSurvivorState;
+  additionalWorkers?: AdditionalWorkerState[];
+  pendingAdditionalWorkers?: AdditionalWorkerId[];
   diving?: DivingState;
   health?: number;
   needs?: Needs;
@@ -236,6 +239,10 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.healingCredit !== undefined && !isHealingCredit(value.healingCredit)) return false;
   if (value.serviceStation !== undefined && !isServiceStation(value.serviceStation)) return false;
   if (value.autonomousNpc !== undefined && !isAutonomousNpc(value.autonomousNpc)) return false;
+  if (value.secondSurvivor !== undefined && !isSecondSurvivor(value.secondSurvivor)) return false;
+  if (value.additionalWorkers !== undefined && !isAdditionalPopulation(value.additionalWorkers)) return false;
+  if (value.pendingAdditionalWorkers !== undefined && (!isAdditionalPopulation(value.additionalWorkers)
+    || !isPendingAdditionalWorkers(value.pendingAdditionalWorkers, value.additionalWorkers))) return false;
   if (value.diving !== undefined && !isDivingState(value.diving)) return false;
   if (value.tools !== undefined && (!Array.isArray(value.tools) || !value.tools.every(tool => tool === 'axe' || tool === 'pickaxe'))) return false;
   if (value.axeRequiresCrafting !== undefined && value.axeRequiresCrafting !== true) return false;

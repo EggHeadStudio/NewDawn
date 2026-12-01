@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { selectBuildItem } from './build-menu';
 import { planetPositionToGeographic } from '../src/planet';
 import type { SaveData } from '../src/save';
 
@@ -78,19 +79,22 @@ for (const layout of [
       await page.goto('./');
       await press('#newGame');
       const initial = await save();
-      const rock = await page.evaluate(async () => {
+      const rock = await page.evaluate(async depleted => {
         const modulePath = '/NewDawn/src/world.ts';
         const { World } = await import(modulePath);
         const world = new World(1847);
-        const rock = world.group.children.find((item: { userData: { resource?: string } }) => item.userData.resource === 'stone');
+        const rock = world.group.children.find((item: { userData: { resource?: string; resourceId?: string } }) =>
+          item.userData.resource === 'stone' && item.userData.resourceId && !depleted.includes(item.userData.resourceId));
         if (!rock) throw new Error('No natural stone in starter chunks');
         const result = { x: rock.position.x, z: rock.position.z, id: rock.userData.resourceId as string };
         world.dispose();
         return result;
-      });
+      }, initial.depleted ?? []);
       initial.player = { x: rock.x + 1, y: 1, z: rock.z };
       initial.npc = { x: rock.x + 20, z: rock.z + 20 };
       initial.vehicle = { x: rock.x + 30, z: rock.z + 30 };
+      if (initial.autonomousNpc) Object.assign(initial.autonomousNpc, { x: rock.x + 100, z: rock.z + 100 });
+      if (initial.secondSurvivor) Object.assign(initial.secondSurvivor, { x: rock.x + 100, z: rock.z + 100 });
       initial.planetPositions!.player = planetPositionToGeographic(initial.player.x, initial.player.z, 1);
       initial.planetPositions!.npc = planetPositionToGeographic(initial.npc.x, initial.npc.z, 1);
       initial.planetPositions!.vehicle = planetPositionToGeographic(initial.vehicle.x, initial.vehicle.z, 1);
@@ -116,8 +120,14 @@ for (const layout of [
       await expect.poll(async () => (await state(page)).authoredStone, { timeout: 30000 }).toBe(true);
       await closeHub();
       if (layout.touch) await press('[data-tool="build"]'); else await page.keyboard.press('b');
-      await expect(page.locator('#toast')).toHaveText('Move or put away the stone before building');
-      await expect(page.locator('#buildPanel')).toBeHidden();
+      await selectBuildItem(page, '[data-building="floor"]', layout.touch);
+      await expect(page.locator('#panelNotification')).toHaveText('Move or put away the stone before building');
+      await expect(page.locator('#buildPanel')).toBeVisible();
+      await press('#buildBack');
+      await press('[data-build-category="roads"]');
+      await press('[data-build-road]');
+      await expect(page.locator('#roadToolbar')).toBeVisible();
+      await press('#roadExit');
       await action('g', '#stoneSwap');
       await expect(page.locator('#toast')).toHaveText('Left hand holds the torch');
       await expect.poll(async () => (await state(page)).hand).toBe('right');

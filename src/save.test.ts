@@ -4,7 +4,7 @@ import { defaultAppearance } from './appearance';
 import { emptyMinerals } from './economy';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY } from './storage';
-import { newAutonomousNpc } from './autonomous-npc';
+import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor } from './autonomous-npc';
 
 function oldSave() {
   return {
@@ -17,6 +17,19 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('accepts legacy saves and bounded additional people without duplicate IDs', () => {
+    const save = oldSave();
+    const worker = newAdditionalWorker(save.seed, EXTRA_WORKERS[0], 4, 5);
+    expect(isSaveData(save)).toBe(true);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save, additionalWorkers: [worker] })))).toBe(true);
+    expect(isSaveData({ ...save, additionalWorkers: [worker, worker] })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [{ ...worker, health: -1 }] })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [worker], pendingAdditionalWorkers: ['kaisa'] })).toBe(true);
+    expect(isSaveData({ ...save, additionalWorkers: [worker], pendingAdditionalWorkers: ['sini'] })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [], pendingAdditionalWorkers: ['kaisa', 'kaisa'] })).toBe(false);
+    expect(isSaveData({ ...save, pendingAdditionalWorkers: ['kaisa'] })).toBe(false);
+    expect(isSaveData({ ...save, additionalWorkers: [], pendingAdditionalWorkers: ['unknown'] })).toBe(false);
+  });
   it('round-trips bounded lower and higher structure levels and pending roofs', () => {
     const base = { ...oldSave(), version: 13, appearance: defaultAppearance(), playerName: 'Survivor',
       npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 1, z: 5 }, treeHarvest: {}, depleted: [],
@@ -55,6 +68,23 @@ describe('saved worlds', () => {
     expect(isSaveData(save)).toBe(true);
     expect(isSaveData(JSON.parse(JSON.stringify({ ...save, autonomousNpc: npc })))).toBe(true);
     expect(isSaveData({ ...save, autonomousNpc: { ...npc, carrying: 5 } })).toBe(false);
+  });
+  it('round-trips both fixed identities without accepting a duplicate or corrupt second worker', () => {
+    const save = oldSave();
+    const aino = { ...newAutonomousNpc(save.seed, 3, 5), carrying: 2 as const, order: 'work' as const };
+    const leena = { ...newSecondSurvivor(save.seed, 4, 5), carrying: 2 as const, hunger: 37 };
+    const restored = JSON.parse(JSON.stringify({ ...save, autonomousNpc: aino, secondSurvivor: leena }));
+    expect(isSaveData(restored)).toBe(true);
+    expect(restored).toMatchObject({ autonomousNpc: aino, secondSurvivor: leena });
+    const combatSave = JSON.parse(JSON.stringify({ ...save, autonomousNpc: aino,
+      secondSurvivor: { ...leena, health: 0, grudgeSeconds: 100, activity: 'waiting' } }));
+    expect(isSaveData(combatSave)).toBe(true);
+    expect(combatSave.secondSurvivor).toMatchObject({ id: 'leena', appearanceSeed: leena.appearanceSeed, health: 0, carrying: 2 });
+    expect(isSaveData({ ...save, secondSurvivor: { ...leena, order: 'follow', activity: 'following', health: 75 } })).toBe(true);
+    expect(isSaveData({ ...save, autonomousNpc: aino, secondSurvivor: aino })).toBe(false);
+    expect(isSaveData({ ...save, autonomousNpc: leena, secondSurvivor: leena })).toBe(false);
+    expect(isSaveData({ ...save, secondSurvivor: { ...leena, carrying: 4 } })).toBe(false);
+    expect(isSaveData(save)).toBe(true);
   });
   it('retains physical stones without allowing an occupied hand or duplicate drops', () => {
     const save = { ...oldSave(), handledStones: { hand: 'right', dropped: [{ id: 'one', x: 2, y: 1, z: 3 }] } };

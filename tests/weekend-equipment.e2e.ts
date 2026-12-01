@@ -49,17 +49,20 @@ async function save(page: Page, touch = false) {
 }
 
 async function looseStone(page: Page, position: { x: number; z: number }) {
-  return page.evaluate(async position => {
+  const { depleted } = await readSave(page);
+  return page.evaluate(async ({ position, depleted }) => {
     const { World } = await import('/NewDawn/src/world.ts');
     const world = new World(1847);
     try {
-      const natural = world.group.children.filter(object => object.userData.resource);
+      const natural = world.group.children.filter(object => object.userData.resource
+        && !depleted.includes(object.userData.resourceId as string));
       const deposits = world.group.children.filter(object => object.userData.depositId);
       const locations = natural.map(object => ({ object, ...world.resourceLocation(object) }));
       const depositLocations = deposits.map(object => world.resourceLocation(object));
       const candidates = locations.filter(item => item.object.userData.resource === 'stone'
-        && locations.every(other => other.object === item.object || Math.hypot(other.x - item.x, other.z - item.z) > 2.4)
-        && depositLocations.every(other => Math.hypot(other.x - item.x, other.z - item.z) > 2.4));
+        && !depleted.includes(item.object.userData.resourceId as string)
+        && locations.every(other => other.object === item.object || Math.hypot(other.x - item.x, other.z - item.z) > 4.3)
+        && depositLocations.every(other => Math.hypot(other.x - item.x, other.z - item.z) > 4.3));
       candidates.sort((a, b) => Math.hypot(a.x - position.x, a.z - position.z)
         - Math.hypot(b.x - position.x, b.z - position.z));
       const candidate = candidates[0];
@@ -68,7 +71,7 @@ async function looseStone(page: Page, position: { x: number; z: number }) {
     } finally {
       world.dispose();
     }
-  }, position);
+  }, { position, depleted });
 }
 
 for (const viewport of [

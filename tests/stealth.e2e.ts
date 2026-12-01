@@ -9,6 +9,7 @@ type State = {
   pronePending: boolean;
   proneBlend: number;
   proneSlope: number;
+  crawlBlock: string | null;
   health: number;
   stones: number;
   characterVisual: { authored: boolean; animation: string | null; running: boolean };
@@ -36,13 +37,14 @@ async function state(page: Page) {
   return page.evaluate(() => (window as Window & { __newDawnState: () => State }).__newDawnState());
 }
 
-async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover' | 'prone' | 'slope' | 'ranged' | 'lit' | 'night' | null = null, nightDay?: number) {
+async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover' | 'prone' | 'crawl' | 'crawl-back' | 'slope' | 'ranged' | 'lit' | 'night' | null = null, nightDay?: number, clearCrawl = false) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.evaluate(async ({ withWall, nightDay }) => {
+  await page.evaluate(async ({ withWall, nightDay, clearCrawl }) => {
     const { World } = await import('/NewDawn/src/world.ts');
     const { movePlanetPosition } = await import('/NewDawn/src/planet.ts');
+    const { snapPiece } = await import('/NewDawn/src/construction.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('new-dawn', 1);
       request.onsuccess = () => resolve(request.result);
@@ -59,6 +61,18 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover'
     for (let x = -36; x <= 36 && !location; x += 2) for (let z = -36; z <= 36 && !location; z += 2) {
       const y = world.heightAt(x, z);
       if (y < 0.5) continue;
+      if (clearCrawl || withWall === 'crawl' || withWall === 'crawl-back') {
+        const bearings = withWall === 'crawl-back' ? [yaw * 180 / Math.PI, yaw * 180 / Math.PI + 180] : [yaw * 180 / Math.PI];
+        if (bearings.some(bearing => {
+          const end = movePlanetPosition({ x, z }, bearing, 4);
+          const collision = world.collisionObstacles({ from: { x, z }, to: end, radius: 0.5, limit: 64 });
+          return !collision.complete || collision.obstacles.length > 0
+            || [1, 2, 3, 4].some(distance => {
+              const point = movePlanetPosition({ x, z }, bearing, distance);
+              return Math.abs(world.heightAt(point.x, point.z) - y) > 0.2;
+            });
+        })) continue;
+      }
       if (withWall === 'night' && [-50, -25, 0, 25, 50].some(offset => {
         const point = movePlanetPosition({ x, z }, yaw * 180 / Math.PI + 180 + offset, 16);
         return world.heightAt(point.x, point.z) <= 0.3;
@@ -107,7 +121,13 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover'
     record.npc = { x: location.x + 30, z: location.z + 30 };
     record.vehicle = { x: location.x + 35, z: location.z + 35 };
     record.wildlife = [];
-    record.structures = withWall === 'sight' || withWall === 'corner' || withWall === 'cover'
+    const crawlWall = movePlanetPosition(location, yaw * 180 / Math.PI + (withWall === 'crawl-back' ? 180 : 0), 3.5);
+    const crawlWallRotation = Math.abs(Math.sin(yaw)) > Math.abs(Math.cos(yaw)) ? 1 : 0;
+    const crawlWallPosition = snapPiece('wall', crawlWall.x, crawlWall.z, crawlWallRotation);
+    record.structures = withWall === 'crawl' || withWall === 'crawl-back'
+      ? [{ id: 'crawl-wall', kind: 'wall', ...crawlWallPosition, y: location.y, level: 0,
+        rotation: crawlWallRotation, open: false }]
+      : withWall === 'sight' || withWall === 'corner' || withWall === 'cover'
       ? [{ id: 'stealth-wall', kind: 'wall', x: location.x, z: location.z + 1, y: location.y, level: 0, rotation: 0, open: false }]
       : withWall === 'prone'
         ? [{ id: 'prone-wall', kind: 'wall', x: location.x - 1, z: location.z - 2, y: location.y, level: 0, rotation: 1, open: false }]
@@ -126,7 +146,7 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover'
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-  }, { withWall: wall, nightDay });
+  }, { withWall: wall, nightDay, clearCrawl });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#menu')).toBeHidden();
@@ -425,6 +445,39 @@ test('samples gameplay frame timing with two active enemies', async ({ page }, t
   await page.screenshot({ path: testInfo.outputPath('two-enemies.png') });
 });
 
+test('samples crawl frame timing near the two survivors', async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareLevelGround(page, null, undefined, true);
+  await page.keyboard.press('v');
+  await page.keyboard.press('v');
+  await expect.poll(async () => (await state(page)).proneBlend).toBeGreaterThan(0.95);
+  const before = await state(page);
+  const relative = before.player.yaw - before.cameraAngle;
+  const input = { x: Math.sin(relative), y: Math.cos(relative) };
+  const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'd' : 'a' : input.y > 0 ? 's' : 'w';
+  await page.keyboard.down(key);
+  const timings = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
+    const frames: number[] = [];
+    let start = 0, previous = 0;
+    const sample = (now: number) => {
+      if (!start) start = previous = now;
+      else { frames.push(now - previous); previous = now; }
+      if (now - start < 5000) requestAnimationFrame(sample);
+      else {
+        const sorted = [...frames].sort((a, b) => a - b);
+        resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+          over50: frames.filter(frame => frame > 50).length });
+      }
+    };
+    requestAnimationFrame(sample);
+  }));
+  await page.keyboard.up(key);
+  const after = await state(page);
+  expect(planetDistanceMeters(before.player, after.player)).toBeGreaterThan(0.8);
+  console.log('Crawl frame sample:', JSON.stringify(timings));
+});
+
 test('losing sight behind a corner retains the last sighting instead of tracking the hidden player', async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -485,11 +538,13 @@ test('lies on a moderate slope and reloads safely', async ({ page }, testInfo) =
   await expect.poll(async () => Math.abs((await state(page)).cameraAngle - cameraAngle)).toBeGreaterThan(0.5);
   await page.waitForTimeout(1000);
   await page.screenshot({ path: testInfo.outputPath('slope-prone-side.png') });
-  for (const selector of ['[data-hub="terrain"]', '[data-hub="road"]', '[data-hub="paint"]', '#toolHubRemove']) {
+  for (const selector of ['[data-hub="terrain"]', '[data-hub="paint"]', '#toolHubRemove']) {
     await page.locator('#toolHubButton').click();
     await page.locator(selector).click();
     await expect(page.locator('#toast')).toHaveText('Stand up first');
   }
+  await page.locator('[data-tool="build"]').click();
+  await expect(page.locator('#toast')).toHaveText('Stand up first');
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -531,6 +586,203 @@ for (const layout of [
     } finally {
       await context.close();
     }
+  });
+
+  test(`${layout.name}: grounded double press lies down and crawls`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await prepareLevelGround(page, null, undefined, true);
+      await expect.poll(async () => (await state(page)).grounded).toBe(true);
+      const initialY = (await state(page)).player.y;
+      const jump = async () => layout.touch ? page.locator('#jumpButton').tap() : page.keyboard.press('v');
+      await jump();
+      expect((await state(page)).grounded).toBe(true);
+      await jump();
+      await expect.poll(async () => (await state(page)).prone).toBe(true);
+      const lying = await state(page);
+      expect(lying.grounded).toBe(true);
+      expect(Math.abs(lying.player.y - initialY)).toBeLessThan(0.05);
+      expect(lying.pronePending).toBe(false);
+      await page.waitForTimeout(300);
+      expect((await state(page)).grounded).toBe(true);
+      await expect.poll(async () => (await state(page)).proneBlend).toBeGreaterThan(0.95);
+      const before = await state(page);
+      const relative = before.player.yaw - before.cameraAngle;
+      const input = { x: Math.sin(relative), y: Math.cos(relative) };
+      if (layout.touch) {
+        const box = await page.locator('#joystick').boundingBox();
+        if (!box) throw new Error('Joystick is not visible');
+        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await context.newCDPSession(page);
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+            touchPoints: [{ x: center.x + input.x * 37, y: center.y + input.y * 37, id: 1 }] });
+          await page.waitForTimeout(300);
+          await page.screenshot({ path: testInfo.outputPath('crawl-moving-a.png') });
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: testInfo.outputPath('crawl-moving.png') });
+          await page.waitForTimeout(700);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally { await cdp.detach(); }
+      } else {
+        const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'd' : 'a' : input.y > 0 ? 's' : 'w';
+        await page.keyboard.down(key);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: testInfo.outputPath('crawl-moving-a.png') });
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: testInfo.outputPath('crawl-moving.png') });
+        await page.waitForTimeout(700);
+        await page.keyboard.up(key);
+      }
+      const after = await state(page);
+      const travelled = Math.hypot(after.player.x - before.player.x, after.player.z - before.player.z);
+      expect(travelled, `crawl blocker: ${after.crawlBlock}`).toBeGreaterThan(0.3);
+      expect(travelled).toBeLessThan(2);
+      expect(after.prone).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath('crawl.png') });
+      if (layout.touch) {
+        const box = await page.locator('#joystick').boundingBox();
+        if (!box) throw new Error('Joystick is not visible');
+        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await context.newCDPSession(page);
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+            touchPoints: [{ x: center.x - input.x * 37, y: center.y - input.y * 37, id: 1 }] });
+          await page.waitForTimeout(2500);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally { await cdp.detach(); }
+      } else {
+        const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'a' : 'd' : input.y > 0 ? 'w' : 's';
+        await page.keyboard.down(key);
+        await page.waitForTimeout(2500);
+        await page.keyboard.up(key);
+      }
+      const reversed = await state(page);
+      const back = (reversed.player.x - after.player.x) * (after.player.x - before.player.x)
+        + (reversed.player.z - after.player.z) * (after.player.z - before.player.z);
+      expect(back, `crawl reverse blocker: ${reversed.crawlBlock}`).toBeLessThan(-0.15);
+      expect(reversed.prone).toBe(true);
+      await jump();
+      await expect.poll(async () => (await state(page)).prone).toBe(false);
+      await jump();
+      await expect.poll(async () => (await state(page)).grounded).toBe(false);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test(`${layout.name}: crawling stops at a wall`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await prepareLevelGround(page, 'crawl');
+      const jump = async () => layout.touch ? page.locator('#jumpButton').tap() : page.keyboard.press('v');
+      await jump();
+      await jump();
+      await expect.poll(async () => (await state(page)).proneBlend).toBeGreaterThan(0.95);
+      const before = await state(page);
+      const relative = before.player.yaw - before.cameraAngle;
+      const input = { x: Math.sin(relative), y: Math.cos(relative) };
+      let blocked: State;
+      let after: State;
+      if (layout.touch) {
+        const box = await page.locator('#joystick').boundingBox();
+        if (!box) throw new Error('Joystick is not visible');
+        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await context.newCDPSession(page);
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+            touchPoints: [{ x: center.x + input.x * 37, y: center.y + input.y * 37, id: 1 }] });
+          await page.waitForTimeout(4500);
+          blocked = await state(page);
+          await page.waitForTimeout(1500);
+          after = await state(page);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally { await cdp.detach(); }
+      } else {
+        const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'd' : 'a' : input.y > 0 ? 's' : 'w';
+        await page.keyboard.down(key);
+        await page.waitForTimeout(4500);
+        blocked = await state(page);
+        await page.waitForTimeout(1500);
+        after = await state(page);
+        await page.keyboard.up(key);
+      }
+      const travelled = Math.hypot(after.player.x - before.player.x, after.player.z - before.player.z);
+      expect(travelled).toBeGreaterThan(0.3);
+      expect(travelled).toBeLessThan(1.7);
+      expect(planetDistanceMeters(blocked.player, after.player)).toBeLessThan(0.05);
+      expect(after.crawlBlock).toBeTruthy();
+      expect(after.prone).toBe(true);
+    } finally { await context.close(); }
+  });
+
+  test(`${layout.name}: backward crawling stops at a wall`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await prepareLevelGround(page, 'crawl-back');
+      const jump = async () => layout.touch ? page.locator('#jumpButton').tap() : page.keyboard.press('v');
+      await jump();
+      await jump();
+      await expect.poll(async () => (await state(page)).proneBlend).toBeGreaterThan(0.95);
+      const before = await state(page);
+      const relative = before.player.yaw - before.cameraAngle;
+      const input = { x: -Math.sin(relative), y: -Math.cos(relative) };
+      let blocked: State;
+      let after: State;
+      if (layout.touch) {
+        const box = await page.locator('#joystick').boundingBox();
+        if (!box) throw new Error('Joystick is not visible');
+        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await context.newCDPSession(page);
+        try {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+            touchPoints: [{ x: center.x + input.x * 37, y: center.y + input.y * 37, id: 1 }] });
+          await page.waitForTimeout(1000);
+          await page.screenshot({ path: testInfo.outputPath('backward-crawl-a.png') });
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: testInfo.outputPath('backward-crawl-b.png') });
+          await page.waitForTimeout(3600);
+          blocked = await state(page);
+          await page.waitForTimeout(1500);
+          after = await state(page);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally { await cdp.detach(); }
+      } else {
+        const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'd' : 'a' : input.y > 0 ? 's' : 'w';
+        await page.keyboard.down(key);
+        await page.waitForTimeout(1000);
+        await page.screenshot({ path: testInfo.outputPath('backward-crawl-a.png') });
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: testInfo.outputPath('backward-crawl-b.png') });
+        await page.waitForTimeout(3600);
+        blocked = await state(page);
+        await page.waitForTimeout(1500);
+        after = await state(page);
+        await page.keyboard.up(key);
+      }
+      const travelled = planetDistanceMeters(before.player, after.player);
+      expect(travelled).toBeGreaterThan(0.3);
+      expect(travelled).toBeLessThan(3.7);
+      expect(planetDistanceMeters(blocked.player, after.player)).toBeLessThan(0.05);
+      expect(after.crawlBlock).toBeTruthy();
+      expect(after.prone).toBe(true);
+    } finally { await context.close(); }
   });
 }
 

@@ -11,6 +11,7 @@ describe('enemy senses and search', () => {
     expect(canDetectPlayer(15, 0, 0, true, false)).toBe(true);
     expect(canDetectPlayer(10, 0, 1, false, true)).toBe(false);
     expect(hearingRange(0.5, false, false)).toBeLessThan(hearingRange(1, true, false));
+    expect(hearingRange(1, true, false, true)).toBeLessThan(hearingRange(1, false, false));
     expect(hearingRange(1, true, false)).toBeLessThan(hearingRange(0, false, true));
     expect(hearingRange(0, false, false)).toBe(0);
   });

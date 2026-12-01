@@ -3,13 +3,16 @@ import { advanceAlienAmbush, animateSmallAlien, createSmallAlien, selectAlienCov
 import { disposeCharacter } from './characters';
 
 describe('small alien ambush', () => {
-  it('chooses a visible nearby human, or a heard player, without switching to an unseen Aino', () => {
+  it('chooses the nearest visible human, or a heard player, without tracking unseen workers', () => {
     const player = { seen: true, heard: false, distance: 8 };
-    expect(selectAlienTarget('player', player, { seen: true, distance: 3 })).toBe('aino');
-    expect(selectAlienTarget('aino', player, { seen: true, distance: 10 })).toBe('player');
-    expect(selectAlienTarget('player', { ...player, seen: false }, { seen: false, distance: 1 })).toBe('player');
-    expect(selectAlienTarget('aino', { ...player, seen: false }, null)).toBe('aino');
-    expect(selectAlienTarget('aino', { ...player, seen: false, heard: true }, null)).toBe('player');
+    const aino = { id: 'aino' as const, seen: true, distance: 3 };
+    const leena = { id: 'leena' as const, seen: true, distance: 2 };
+    expect(selectAlienTarget('player', player, [aino, leena])).toBe('leena');
+    expect(selectAlienTarget('player', player, [aino, { ...leena, seen: false }])).toBe('aino');
+    expect(selectAlienTarget('aino', player, [{ ...aino, distance: 10 }])).toBe('player');
+    expect(selectAlienTarget('player', { ...player, seen: false }, [{ ...aino, seen: false, distance: 1 }])).toBe('player');
+    expect(selectAlienTarget('aino', { ...player, seen: false }, [])).toBe('aino');
+    expect(selectAlienTarget('aino', { ...player, seen: false, heard: true }, [])).toBe('player');
   });
 
   it('only chooses a usable concealed location and falls back when none exists', () => {

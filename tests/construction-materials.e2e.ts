@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -43,7 +44,7 @@ test('loads locally bundled house materials after an offline production reload',
   await page.locator('#continueGame').click();
   await expect(page.locator('#menu')).not.toHaveClass(/active/);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   let placed = false;
   for (const y of [0.55, 0.65, 0.75, 0.45, 0.8]) {
     for (const x of [0.5, 0.35, 0.65, 0.25, 0.75]) {

@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -385,7 +386,7 @@ test('normally harvests timber, pays for Storage, deposits and retrieves resourc
   const before = await readSave(page);
   expect(before.resources.wood).toBeGreaterThanOrEqual(6);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="storage"]').click();
+  await selectBuildItem(page, '[data-building="storage"]');
   const aim = await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     for (let y = 170; y < innerHeight - 90; y += 12) for (let x = 70; x < innerWidth - 60; x += 16) {

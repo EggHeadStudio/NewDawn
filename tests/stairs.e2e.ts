@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -81,7 +82,7 @@ test(`a survivor can open a hatch and use stairs between floors in ${layout.name
     };
   }));
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="hatch"]').click();
+  await selectBuildItem(page, '[data-building="hatch"]');
   await page.locator('#floorUp').click();
   const target = await page.evaluate(({ x: targetX, z: targetZ, touch }) => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;

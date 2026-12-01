@@ -10,6 +10,24 @@ export async function timberState(page: Page) {
   return page.evaluate(() => (window as Window & { __newDawnState: () => State }).__newDawnState());
 }
 
+export async function expectWorkerStoneDepletion(page: Page, save: { seed: number; depleted: string[] }, treeId: string) {
+  expect(new Set(save.depleted).size).toBe(save.depleted.length);
+  expect(save.depleted).toContain(treeId);
+  const extra = save.depleted.filter(id => id !== treeId);
+  const kinds = await page.evaluate(async ({ seed, ids }) => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(seed);
+    try {
+      return ids.map(id => {
+        const [x, z] = id.split(',').map(Number);
+        world.updateChunks(x, z, true);
+        return { id, kind: world.group.children.find(object => object.userData.resourceId === id)?.userData.resource };
+      });
+    } finally { world.dispose(); }
+  }, { seed: save.seed, ids: extra });
+  expect(kinds).toEqual(extra.map(id => ({ id, kind: 'stone' })));
+}
+
 export async function selectSaw(page: Page, touch = false) {
   if (touch) {
     await page.locator('#toolHubButton').tap();

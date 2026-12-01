@@ -7,7 +7,7 @@ import { collectTree, sawTree, timberAction, walkTo } from './timber-helpers';
 type Point = { id: string; x: number; z: number };
 type State = { player: { x: number; z: number }; terrainReady: boolean; characterVisual: { torch: boolean };
   trees: Array<Point & { authored: boolean }> };
-type Save = { resources: { wood: number; stone: number }; minerals: { coal: number }; mining?: Record<string, number>;
+type Save = { resources: { wood: number; stone: number }; minerals: { coal: number }; mining?: Record<string, number>; depleted: string[];
   tools: string[]; torch?: { crafted: boolean; equipped: boolean; lit: boolean } };
 
 async function state(page: Page) {
@@ -103,11 +103,15 @@ test('gathers materials and crafts a burning torch in an unassisted new game', a
 
   const usedStones = new Set<string>();
   for (let count = 0; count < 2; count++) {
-    const stone = nearest(candidates.stones.filter(item => !usedStones.has(item.id)), (await state(page)).player);
+    const stone = nearest(candidates.stones.filter(item => !usedStones.has(item.id)
+      && !materials.depleted.includes(item.id)), (await state(page)).player);
+    expect(stone, 'No remaining loose stone to gather').toBeDefined();
     usedStones.add(stone.id);
     await walkTo(page, stone);
     await timberAction(page);
     await expect(page.locator('#toast')).toHaveText('+2 stone');
+    materials = await save(page);
+    await page.locator('#resumeGame').click();
   }
   materials = await save(page);
   expect(materials.resources.wood).toBeGreaterThanOrEqual(4);

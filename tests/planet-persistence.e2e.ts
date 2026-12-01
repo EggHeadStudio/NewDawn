@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openRoadTool } from './build-menu';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PLANET_HEIGHT, PLANET_WIDTH, planetDistanceMeters } from '../src/planet';
@@ -150,7 +151,7 @@ test('roads and painted structures across the longitude seam survive travel and 
   await expect.poll(async () => (await snapshot()).roads).toEqual(before.roads);
   expect((await snapshot()).paint).toEqual(before.paint);
   await page.locator('#toolHubButton').tap();
-  await page.locator('[data-hub="road"]').tap();
+  await openRoadTool(page, true);
   for (const point of [{ x: 25, y: 380 }, { x: 25, y: 480 }, { x: 25, y: 570 }]) {
     await page.touchscreen.tap(point.x, point.y);
     if ((await page.locator('#roadStatus').innerText()).includes('road placed')) break;

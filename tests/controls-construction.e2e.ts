@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 
 type SavedWorld = {
@@ -45,11 +46,23 @@ test('mouse look locks only from a world click and releases for menus and constr
     await expect(page.locator('#controlsHint')).toContainText('MOUSE LOOK ACTIVE');
   };
   await lock();
+  await page.mouse.click(1000, 500, { button: 'right' });
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
+  await page.locator('#pauseButton').click({ button: 'right' });
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
+  await expect(page.locator('#pausePanel')).toBeHidden();
+  await page.mouse.click(1000, 500, { button: 'right' });
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement?.id)).toBe('game');
   await page.mouse.move(1100, 550, { steps: 4 });
   await page.keyboard.press('b');
   await expect(page.locator('#buildPanel')).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
+  await expect(page.locator('#placementToolbar')).toBeVisible();
+  await page.mouse.click(1000, 500, { button: 'right' });
+  await expect(page.locator('#placementToolbar')).toBeHidden();
+  await page.keyboard.press('b');
+  await selectBuildItem(page, '[data-building="floor"]');
   await expect(page.locator('#placementToolbar')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#placementToolbar')).toBeHidden();
@@ -108,7 +121,7 @@ test('makes glass in the furnace and installs it into a wall replacement', async
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="smelter"]').click();
+  await selectBuildItem(page, '[data-building="smelter"]');
   const findReady = async () => {
     for (const y of [495, 585, 675, 405, 720]) {
       for (const x of [720, 504, 936, 360, 1080]) {
@@ -160,19 +173,19 @@ test('makes glass in the furnace and installs it into a wall replacement', async
   expect(processed.minerals).toMatchObject({ sand: 0, coal: 0 });
   expect(processed.ingots.glass).toBe(1);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   const point = await findReady();
   await page.locator('#confirmBuild').click();
   await expect.poll(async () => (await readSave(page)).structures.length).toBe(1);
   await page.locator('#changeBuild').click();
-  await page.locator('[data-building="wall"]').click();
+  await selectBuildItem(page, '[data-building="wall"]');
   await page.mouse.move(point.x, point.y);
   await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
   await page.locator('#confirmBuild').click();
   await expect.poll(async () => (await readSave(page)).structures.length).toBe(2);
   const wall = (await readSave(page)).structures.find(piece => piece.kind === 'wall')!;
   await page.locator('#changeBuild').click();
-  await page.locator('[data-building="windowframe"]').click();
+  await selectBuildItem(page, '[data-building="windowframe"]');
   let replacementPoint: { x: number; y: number } | undefined;
   for (let y = Math.max(300, point.y - 160); y <= Math.min(780, point.y + 160); y += 15) {
     for (let x = Math.max(230, point.x - 160); x <= Math.min(1120, point.x + 160); x += 15) {
@@ -185,7 +198,7 @@ test('makes glass in the furnace and installs it into a wall replacement', async
   await page.locator('#confirmBuild').click();
   await expect.poll(async () => (await readSave(page)).structures.some(piece => piece.kind === 'windowframe')).toBe(true);
   await page.locator('#changeBuild').click();
-  await page.locator('[data-building="window"]').click();
+  await selectBuildItem(page, '[data-building="window"]');
   await page.mouse.move(replacementPoint!.x, replacementPoint!.y);
   await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
   await page.locator('#confirmBuild').click();
@@ -224,7 +237,7 @@ test('a window without glass is rejected without consuming wood', async ({ page 
   await page.reload();
   await page.locator('#continueGame').click();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="windowframe"]').click();
+  await selectBuildItem(page, '[data-building="windowframe"]');
   let target: { x: number; y: number } | undefined;
   for (const y of [495, 585, 675, 405, 720]) {
     for (const x of [720, 504, 936, 360, 1080]) {
@@ -238,7 +251,7 @@ test('a window without glass is rejected without consuming wood', async ({ page 
   await expect.poll(async () => (await readSave(page)).structures.length).toBe(1);
   const before = await readSave(page);
   await page.locator('#changeBuild').click();
-  await page.locator('[data-building="window"]').click();
+  await selectBuildItem(page, '[data-building="window"]');
   await page.mouse.move(target!.x, target!.y);
   await expect(page.locator('#placementStatus')).toHaveText('Need 1 glass');
   await page.locator('#confirmBuild').click();
@@ -318,7 +331,7 @@ test('places a floor and wall, then replaces the wall with a frame without dupli
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   let point: { x: number; y: number } | undefined;
   for (const y of [495, 585, 675, 405]) {
     for (const x of [720, 504, 936, 360, 1080]) {
@@ -332,7 +345,7 @@ test('places a floor and wall, then replaces the wall with a frame without dupli
   await expect.poll(async () => (await readSave(page)).structures.length).toBe(1);
   const floor = (await readSave(page)).structures[0];
   await page.locator('#changeBuild').click();
-  await page.locator('[data-building="wall"]').click();
+  await selectBuildItem(page, '[data-building="wall"]');
   await page.mouse.move(point!.x, point!.y);
   await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
   const coordinates = await page.locator('#placementCoordinates').innerText();
@@ -343,7 +356,7 @@ test('places a floor and wall, then replaces the wall with a frame without dupli
   const built = await readSave(page);
   const wall = built.structures.find(piece => piece.kind === 'wall')!;
   await page.locator('#changeBuild').click();
-  await page.locator('[data-building="doorframe"]').click();
+  await selectBuildItem(page, '[data-building="doorframe"]');
   let replacement = false;
   for (let y = Math.max(300, point!.y - 160); y <= Math.min(780, point!.y + 160); y += 15) {
     for (let x = Math.max(230, point!.x - 160); x <= Math.min(1120, point!.x + 160); x += 15) {

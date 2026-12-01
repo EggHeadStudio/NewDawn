@@ -33,8 +33,9 @@ async function writeSave(page: Page, save: SaveData) {
 for (const layout of [
   { name: 'desktop', width: 1440, height: 900, touch: false },
   { name: 'portrait', width: 390, height: 844, touch: true },
-]) for (const scenario of ['fight', 'death', 'wall'] as const) {
-  test(`Aino and a small alien respect damage and cover in ${layout.name}: ${scenario}`, async ({ browser }, testInfo) => {
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) for (const survivor of ['aino', 'leena'] as const) for (const scenario of ['fight', 'death', 'wall'] as const) {
+  test(`${survivor} and a small alien respect damage and cover in ${layout.name}: ${scenario}`, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -69,8 +70,10 @@ for (const layout of [
       saved.player = { x: site.x, y: site.playerY, z: site.z + 6 };
       saved.npc = { x: site.x + 30, z: site.z + 30 };
       saved.vehicle = { ...saved.vehicle, x: site.x + 35, z: site.z + 35 };
-      saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x, z: site.z - (scenario === 'wall' ? 1.2 : 0.6),
-        health: scenario === 'death' ? 10 : 100, carrying: 2, activity: 'waiting', order: 'stay' };
+      const combatState = { x: site.x, z: site.z - (scenario === 'wall' ? 1.2 : 0.6),
+        health: scenario === 'death' ? 10 : 100, carrying: 2 as const, activity: 'waiting' as const, order: 'stay' as const };
+      saved.autonomousNpc = { ...saved.autonomousNpc!, ...(survivor === 'aino' ? combatState : { x: site.x + 30, z: site.z + 30, order: 'stay' as const }) };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, ...(survivor === 'leena' ? combatState : { x: site.x + 30, z: site.z + 30, order: 'stay' as const }) };
       saved.calendar.minute = 720;
       saved.wildlife = [];
       saved.buildings = [];
@@ -81,45 +84,51 @@ for (const layout of [
       await writeSave(page, saved);
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect.poll(async () => page.evaluate(() => Boolean((window as unknown as {
-        __newDawnState(): { autonomousNpc: unknown };
-      }).__newDawnState().autonomousNpc))).toBe(true);
+      const key = survivor === 'aino' ? 'autonomousNpc' : 'secondSurvivor';
+      await expect.poll(async () => page.evaluate(key => Boolean((window as unknown as {
+        __newDawnState(): { autonomousNpc: unknown; secondSurvivor: unknown };
+      }).__newDawnState()[key]), key)).toBe(true);
       await page.evaluate(({ x, z, wall }) => {
         (window as unknown as { __newDawnSpawnEnemy(kind: string, x: number, z: number): void })
           .__newDawnSpawnEnemy('alien', x, z + (wall ? 1.2 : 0.6));
       }, { ...site, wall: scenario === 'wall' });
       const state = () => page.evaluate(() => (window as unknown as {
         __newDawnState(): { health: number; autonomousNpc: { health?: number; carrying: number; order?: string; grudgeSeconds?: number };
-          enemies: Array<{ kind: string; health: number; target: string }> };
+          secondSurvivor: { health?: number; carrying: number; order?: string; grudgeSeconds?: number };
+          enemies: Array<{ kind: string; health: number; target: string; awareness: { mode: string } }> };
       }).__newDawnState());
       if (scenario === 'wall') {
         await page.waitForTimeout(3000);
         const blocked = await state();
-        expect(blocked.autonomousNpc.health).toBe(100);
+        expect(blocked[key].health).toBe(100);
         expect(blocked.enemies.find(enemy => enemy.kind === 'alien')?.health).toBe(3);
       } else {
-        await expect.poll(async () => (await state()).autonomousNpc.health, { timeout: 12000 })
+        await expect.poll(async () => (await state())[key].health, { timeout: 12000 })
           .toBeLessThan(scenario === 'death' ? 1 : 100);
         const attacked = await state();
         expect(attacked.health).toBe(100);
-        expect(attacked.autonomousNpc).toMatchObject({ carrying: 2, order: 'stay' });
-        expect(attacked.autonomousNpc.grudgeSeconds ?? 0).toBe(0);
+        expect(attacked[key]).toMatchObject({ carrying: 2, order: 'stay' });
+        expect(attacked[key].grudgeSeconds ?? 0).toBe(0);
         if (scenario === 'fight') {
           expect(attacked.enemies.find(enemy => enemy.kind === 'alien')?.health).toBeLessThan(3);
           await page.screenshot({ path: testInfo.outputPath('aino-alien-fight.png') });
           await expect.poll(async () => (await state()).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 15000 }).toBe(false);
-          const survivor = (await state()).autonomousNpc;
-          expect(survivor.health).toBeGreaterThan(0);
-          await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(survivor.health);
+          const survivorState = (await state())[key];
+          expect(survivorState.health).toBeGreaterThan(0);
+          await expect.poll(async () => (await readSave(page))[key]?.health).toBe(survivorState.health);
           await page.reload();
           await page.locator('#continueGame').click();
-          await expect.poll(async () => (await state()).autonomousNpc?.health).toBe(survivor.health);
-          expect((await state()).autonomousNpc).toMatchObject({ carrying: 2, order: 'stay' });
+          await expect.poll(async () => (await state())[key]?.health).toBe(survivorState.health);
+          expect((await state())[key]).toMatchObject({ carrying: 2, order: 'stay' });
         } else {
-          await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(0);
+          await expect.poll(async () => {
+            const alien = (await state()).enemies.find(enemy => enemy.kind === 'alien');
+            return !alien || alien.target === 'player' || alien.awareness.mode !== 'chasing';
+          }, { timeout: 5000 }).toBe(true);
+          await expect.poll(async () => (await readSave(page))[key]?.health).toBe(0);
           await page.reload();
           await page.locator('#continueGame').click();
-          expect((await state()).autonomousNpc).toMatchObject({ health: 0, carrying: 2 });
+          await expect.poll(async () => (await state())[key]).toMatchObject({ health: 0, carrying: 2 });
         }
       }
     } finally { await context.close(); }
@@ -566,7 +575,8 @@ for (const layout of [
         const cdp = await page.context().newCDPSession(page);
         try {
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: center.x, y: center.y - 37, id: 1 }] });
+          const direction = layout.name === 'landscape' ? { x: center.x + 37, y: center.y } : { x: center.x, y: center.y - 37 };
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...direction, id: 1 }] });
           await page.waitForTimeout(1200);
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         } finally { await cdp.detach(); }
@@ -600,21 +610,22 @@ for (const layout of [
       const after = (await snapshot()).autonomousNpc;
       expect(Math.hypot(after.x - staying.x, after.z - staying.z)).toBeLessThan(0.05);
       expect((await readSave(page)).autonomousNpc).toMatchObject({ order: 'stay', carrying: 2 });
+      if (layout.name === 'landscape') {
+        await page.evaluate(() => localStorage.setItem('new-dawn-language', 'fi'));
+        await page.reload();
+        await page.locator('#continueGame').click();
+      }
       await interact();
+      if (layout.name === 'landscape') {
+        await expect(page.locator('#ainoTitle')).toHaveText('AINO · SELVIYTYJÄ');
+        await expect(page.locator('[data-aino-order="work"]')).toHaveText('TYÖSKENTELE ITSENÄISESTI');
+        await expect(page.locator('#closeAino')).toHaveAttribute('aria-label', 'Sulje Ainon valikko');
+      }
       await page.locator('[data-aino-order="work"]').click();
       await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('work');
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).autonomousNpc).toMatchObject({ order: 'work', carrying: 2 });
-      if (layout.name === 'landscape') {
-        await page.evaluate(() => localStorage.setItem('new-dawn-language', 'fi'));
-        await page.reload();
-        await page.locator('#continueGame').click();
-        await interact();
-        await expect(page.locator('#ainoTitle')).toHaveText('AINO · SELVIYTYJÄ');
-        await expect(page.locator('[data-aino-order="work"]')).toHaveText('TYÖSKENTELE ITSENÄISESTI');
-        await expect(page.locator('#closeAino')).toHaveAttribute('aria-label', 'Sulje Ainon valikko');
-      }
     });
 
     test('does not intercept a nearby storage interaction', async ({ page }) => {

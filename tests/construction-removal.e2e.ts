@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openRoadTool, selectBuildItem } from './build-menu';
 import { planetPositionToGeographic } from '../src/planet';
 import { emptyStock } from '../src/storage';
 import type { SaveData } from '../src/save';
@@ -60,6 +61,7 @@ async function writeSave(page: Page, save: SaveData) {
 }
 
 async function press(page: Page, layout: Layout, selector: string) {
+  if (selector.startsWith('[data-building=')) return selectBuildItem(page, selector, layout.touch);
   if (layout.touch) await page.locator(selector).tap();
   else await page.locator(selector).click();
 }
@@ -160,8 +162,8 @@ async function aimAndPlace(page: Page, layout: Layout, point: Point) {
   }
 }
 
-async function aimRemoval(page: Page, label: string, key: string, position: { x: number; y: number; z: number }) {
-  return page.evaluate(({ label, key, position }) => {
+async function aimRemoval(page: Page, label: string, key: string, position: { x: number; y: number; z: number }, touch = false) {
+  return page.evaluate(({ label, key, position, touch }) => {
     const debug = window as unknown as { __newDawnState(): Debug;
       __newDawnProject(p: { x: number; y: number; z: number }): Point };
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
@@ -172,6 +174,8 @@ async function aimRemoval(page: Page, label: string, key: string, position: { x:
         const x = center.x + dx, y = center.y + dy;
         if (x < 2 || x >= innerWidth - 2 || y < 2 || y >= innerHeight - 2
           || document.elementFromPoint(x, y) !== canvas) continue;
+        if (touch && [[-20, 0], [20, 0], [0, -20], [0, 20]].some(([ox, oy]) =>
+          document.elementFromPoint(x + ox, y + oy) !== canvas)) continue;
         canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
         if (document.querySelector('#removeTargetName')?.textContent !== label) continue;
         const target = debug.__newDawnState().removal.target;
@@ -179,7 +183,7 @@ async function aimRemoval(page: Page, label: string, key: string, position: { x:
       }
     }
     return null;
-  }, { label, key, position });
+  }, { label, key, position, touch });
 }
 
 async function enterRemoveFromHub(page: Page, layout: Layout) {
@@ -189,8 +193,8 @@ async function enterRemoveFromHub(page: Page, layout: Layout) {
   expect((await state(page)).removal.active).toBe(true);
 }
 
-async function aimPaint(page: Page, key: string, position: { x: number; y: number; z: number }) {
-  return page.evaluate(({ key, position }) => {
+async function aimPaint(page: Page, key: string, position: { x: number; y: number; z: number }, touch = false) {
+  return page.evaluate(({ key, position, touch }) => {
     const debug = window as unknown as { __newDawnState(): Debug;
       __newDawnProject(p: { x: number; y: number; z: number }): Point };
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
@@ -201,13 +205,15 @@ async function aimPaint(page: Page, key: string, position: { x: number; y: numbe
         const x = center.x + dx, y = center.y + dy;
         if (x < 2 || x >= innerWidth - 2 || y < 2 || y >= innerHeight - 2
           || document.elementFromPoint(x, y) !== canvas) continue;
+        if (touch && [[-20, 0], [20, 0], [0, -20], [0, 20]].some(([ox, oy]) =>
+          document.elementFromPoint(x + ox, y + oy) !== canvas)) continue;
         canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
         const target = debug.__newDawnState().paintTarget;
         if (target === key || (key.endsWith(':') && target?.startsWith(key))) return { x, y };
       }
     }
     return null;
-  }, { key, position });
+  }, { key, position, touch });
 }
 
 async function dragCamera(page: Page, layout: Layout, point: Point, button: 'left' | 'right' = 'right', dx = 45, dy = 20) {
@@ -421,18 +427,25 @@ for (const layout of layouts) {
         await press(page, layout, '#toolHubButton');
         await press(page, layout, '[data-hub="paint"]');
         await press(page, layout, '[data-paint="blue"]');
-        const paintPoint = await aimPaint(page, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z });
+        const paintPosition = { x: piece.x, y: piece.y + item.height, z: piece.z };
+        let paintPoint = await aimPaint(page, `piece:${piece.id}`, paintPosition, layout.touch);
+        for (const dx of [100, -200, 200, -100]) {
+          if (paintPoint) break;
+          await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
+          await page.waitForTimeout(500);
+          paintPoint = await aimPaint(page, `piece:${piece.id}`, paintPosition, layout.touch);
+        }
         expect(paintPoint).not.toBeNull();
         await tapAt(page, layout, paintPoint!);
         await expect.poll(async () => (await readSave(page)).paint?.find(value => value.pieceId === piece.id)?.wholeColor).toBe('#557d91');
         await press(page, layout, '#paintExit');
         await enterRemoveFromHub(page, layout);
-        let point = await aimRemoval(page, item.name, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z });
+        let point = await aimRemoval(page, item.name, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z }, layout.touch);
         for (const dx of [100, -200, 200, -100]) {
           if (point) break;
           await dragCamera(page, layout, { x: layout.width * 0.4, y: layout.height * 0.5 }, 'right', dx, 0);
           await page.waitForTimeout(500);
-          point = await aimRemoval(page, item.name, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z });
+          point = await aimRemoval(page, item.name, `piece:${piece.id}`, { x: piece.x, y: piece.y + item.height, z: piece.z }, layout.touch);
         }
         expect(point).not.toBeNull();
         await tapAt(page, layout, point!);
@@ -746,8 +759,7 @@ for (const layout of layouts) {
       await press(page, layout, '#resumeGame');
       await expect.poll(async () => (await state(page)).constructionStages.length).toBe(0);
       await press(page, layout, '#removeExit');
-      await press(page, layout, '#toolHubButton');
-      await press(page, layout, '[data-hub="road"]');
+      await openRoadTool(page, layout.touch);
       await press(page, layout, '[data-road="gravel"]');
       let placed = false;
       for (const y of [0.55, 0.65, 0.75, 0.45, 0.8]) {
@@ -813,8 +825,7 @@ for (const layout of layouts) {
       Object.assign(save.terrain, terrain);
       await writeSave(page, save);
       await reloadGame(page, layout);
-      await press(page, layout, '#toolHubButton');
-      await press(page, layout, '[data-hub="road"]');
+      await openRoadTool(page, layout.touch);
       await press(page, layout, '[data-road="paving"]');
       const point = await page.evaluate(({ x, z, y }) => {
         const debug = window as unknown as { __newDawnProject(p: { x: number; y: number; z: number }): Point };
@@ -831,8 +842,7 @@ for (const layout of layouts) {
         blocked.depleted = [...new Set([...blocked.depleted, ...nearbyTrees.map(tree => tree.id)])];
         await writeSave(page, blocked);
         await reloadGame(page, layout);
-        await press(page, layout, '#toolHubButton');
-        await press(page, layout, '[data-hub="road"]');
+        await openRoadTool(page, layout.touch);
         await press(page, layout, '[data-road="paving"]');
         await tapAt(page, layout, point);
       }

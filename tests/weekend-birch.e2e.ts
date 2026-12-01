@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import type * as THREE from 'three';
-import { collectTree, sawTree, walkTo, workTree } from './timber-helpers';
+import { collectTree, expectWorkerStoneDepletion, sawTree, walkTo, workTree } from './timber-helpers';
 
 type Tree = {
   id: string; x: number; z: number; species: string; variant?: string; falling: boolean;
@@ -11,7 +11,7 @@ type Tree = {
 };
 type State = { player: { x: number; z: number }; trees: Tree[];
   deposits: Array<{ x: number; z: number }> };
-type Save = { resources: { wood: number }; depleted: string[];
+type Save = { seed: number; resources: { wood: number }; depleted: string[];
   treeHarvest: Record<string, { phase: string; total: number; remaining: number }> };
 
 async function state(page: Page) {
@@ -110,7 +110,9 @@ for (const viewport of [
       }
       await collectTree(page, tree.id, viewport.touch);
       await save(page);
-      expect(await readSave(page)).toMatchObject({ resources: { wood: total }, depleted: [tree.id] });
+      const harvested = await readSave(page);
+      expect(harvested.resources.wood).toBe(total);
+      await expectWorkerStoneDepletion(page, harvested, tree.id);
       await page.reload();
       await page.locator('#continueGame').click();
       await expect(page.locator('#menu')).not.toHaveClass(/active/);

@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -60,10 +61,17 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
       world.updateChunks(site.x, site.z, true);
       data.version = 11;
       delete data.planetPositions;
-      delete data.autonomousNpc;
       data.player = { x: site.x + 3, y: site.y, z: site.z + 0.25 };
       data.npc = { x: site.x + 30, z: site.z + 30 };
       data.vehicle = { ...data.vehicle, x: site.x + 35, z: site.z + 35 };
+      if (!data.autonomousNpc || !data.secondSurvivor || data.pendingAdditionalWorkers?.length) {
+        throw new Error('Ladder fixture requires the initial survivors to have safe saved positions');
+      }
+      for (const [index, worker] of [data.autonomousNpc, data.secondSurvivor, ...(data.additionalWorkers ?? [])].entries()) {
+        worker.x = site.x + 100 + index * 3;
+        worker.z = site.z + 100;
+        worker.order = 'stay';
+      }
       data.wildlife = [];
       data.buildings = [];
       data.calendar.minute = 720;
@@ -93,6 +101,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     await page.locator('#continueGame').click();
     await page.locator('#pauseButton').click();
     await page.locator('#cameraFollow').uncheck();
+    if (!layout.touch) await page.locator('#legacyCamera').check();
     await page.locator('#resumeGame').click();
     const saved = () => page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
       const request = indexedDB.open('new-dawn', 1);
@@ -116,7 +125,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
       return null;
     }, { ...site, touch: layout.touch });
     await page.locator('[data-tool="build"]').click();
-    await page.locator('[data-building="hatch"]').click();
+    await selectBuildItem(page, '[data-building="hatch"]');
     await page.locator('#floorUp').click();
     for (let i = 0; i < rotation; i++) {
       if (layout.touch) await page.locator('#rotateBuild').tap();
@@ -133,7 +142,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
       .toMatchObject({ rotation, level: 1, open: false });
     expect((await saved()).resources.wood).toBe(13);
     await page.locator('#changeBuild').click();
-    await page.locator(`[data-building="${kind}"]`).click();
+    await selectBuildItem(page, `[data-building="${kind}"]`);
     await page.locator('#floorDown').click();
     target = await aimSite();
     expect(target, 'Could not aim at ladder cell').not.toBeNull();
@@ -178,7 +187,26 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
         if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         else for (const key of keys) await page.keyboard.up(key);
       }
-      throw new Error(`Could not walk to ladder: ${JSON.stringify((await state()).player)}`);
+      const current = await state();
+      const save = await saved();
+      const collision = await page.evaluate(async ({ current, target, save }) => {
+        const { floorSurface, floorBlocksMove, hatchBlocksBody, pieceBlocks } = await import('/NewDawn/src/construction.ts');
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(save.seed);
+        const dx = target.x - current.x, dz = target.z - current.z;
+        const length = Math.hypot(dx, dz);
+        const x = current.x + dx / length * 0.02, z = current.z + dz / length * 0.02;
+        const pieces = save.structures ?? [];
+        const y = floorSurface(pieces, x, z, current.y, world.heightAt(x, z));
+        const result = {
+          next: { x, y, z },
+          blockedPieces: pieces.filter(piece => pieceBlocks(piece, x, current.y, z) || hatchBlocksBody(piece, x, y, z)),
+          floorBlocked: floorBlocksMove(pieces, current, { x, y, z }, true),
+        };
+        world.dispose();
+        return result;
+      }, { current: current.player, target, save });
+      throw new Error(`Could not walk to ladder: ${JSON.stringify({ site, target, tolerance, player: current.player, collision })}`);
     };
     const jump = async () => layout.touch ? page.locator('#jumpButton').tap() : page.keyboard.press('v');
     const direction = async (up: boolean, ms: number, untilExit = false) => {
@@ -203,7 +231,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     };
     if (rotation === 1) {
       await walkTo(offset(site, 1.6, 1.5));
-      await walkTo(offset(site, 0.35, 1.5));
+      await walkTo(offset(site, 0.2, 1.5), 0.1);
     }
     await walkTo(offset(site, 0.35), 0.15);
     if (layout.touch) for (const selector of ['#jumpButton', '#actionA', '#actionB', '#weaponButton']) {
@@ -242,7 +270,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     const interact = async () => layout.touch ? page.locator('#actionB').tap() : page.keyboard.press('e');
     await interact();
     await expect(page.locator('#toast')).toHaveText('Hatch closed');
-    await walkTo(offset(site, -0.85), 0.1);
+    await walkTo(offset(site, -0.65), 0.06);
     await interact();
     await expect(page.locator('#toast')).toHaveText('Step clear of the hatch first');
     expect((await saved()).structures!.find(piece => piece.kind === 'hatch')?.open).toBe(false);
@@ -253,10 +281,41 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     await walkTo(offset(site, 2, 2));
     await walkTo(offset(site, 0, 2));
     await walkTo(offset(site, -2, 2));
-    await walkTo(offset(site, -2.35), 0.1);
-    await walkTo(offset(site, -1.45), 0.06);
-    const facing = (await state()).player.yaw;
-    expect(Math.sin(facing) * axes.x + Math.cos(facing) * axes.z).toBeGreaterThan(0.9);
+    if (!layout.touch) {
+      await page.locator('#pauseButton').click();
+      await page.locator('#legacyCamera').check();
+      await page.locator('#resumeGame').click();
+      const desiredCamera = Math.atan2(-axes.x, -axes.z);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const angle = (await state()).cameraAngle;
+        const difference = Math.atan2(Math.sin(angle - desiredCamera), Math.cos(angle - desiredCamera));
+        if (Math.abs(difference) < 0.02) break;
+        const dx = Math.max(-300, Math.min(300, difference / 0.006));
+        await page.mouse.move(layout.width / 2, layout.height / 2);
+        await page.mouse.down({ button: 'right' });
+        await page.mouse.move(layout.width / 2 + dx, layout.height / 2, { steps: 5 });
+        await page.mouse.up({ button: 'right' });
+      }
+    }
+    let facing: number;
+    if (!layout.touch) {
+      await walkTo(offset(site, -2.45), 0.08);
+      await page.keyboard.down('w');
+      await page.waitForTimeout(220);
+      await page.keyboard.up('w');
+      facing = (await state()).player.yaw;
+    } else {
+      facing = (await state()).player.yaw;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await walkTo(offset(site, -2.45), 0.15);
+        await walkTo(offset(site, -1.8), 0.22);
+        facing = (await state()).player.yaw;
+        if (Math.sin(facing) * axes.x + Math.cos(facing) * axes.z > 0.9) break;
+      }
+    }
+    const facingState = await state();
+    expect(Math.sin(facing) * axes.x + Math.cos(facing) * axes.z,
+      JSON.stringify({ site, axes, player: facingState.player, cameraAngle: facingState.cameraAngle })).toBeGreaterThan(0.9);
     await page.screenshot({ path: testInfo.outputPath('rotated-lid.png') });
     if (layout.touch) await page.locator('#weaponButton').tap();
     else await page.keyboard.press('c');
@@ -277,10 +336,12 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     expect((await state()).player.y).toBeLessThan(site.y + 2.4);
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
+    await expect(page.locator('#panelNotification')).toHaveText('World saved · reload returns to the ladder landing');
     await page.reload();
     await page.locator('#continueGame').click();
+    await expect(page.locator('#menu')).toBeHidden();
     expect((await state()).climbing).toBeNull();
-    expect((await state()).player.y).toBeGreaterThan(site.y + 2.5);
+    await expect.poll(async () => (await state()).player.y).toBeGreaterThan(site.y + 2.5);
     await jump();
     await expect.poll(async () => Boolean((await state()).climbing)).toBe(true);
     await direction(false, 5000, true);
@@ -363,7 +424,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
         await page.reload();
         await page.locator('#continueGame').click();
         await page.locator('[data-tool="build"]').click();
-        await page.locator('[data-building="woodLadder"]').click();
+        await selectBuildItem(page, '[data-building="woodLadder"]');
         const point = await page.evaluate(({ x: targetX, z: targetZ, touch }) => {
           const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
           for (let y = 110; y < innerHeight - 80; y += 5) for (let x = 10; x < innerWidth - 10; x += 5) {

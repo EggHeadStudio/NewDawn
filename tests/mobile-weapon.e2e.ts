@@ -32,6 +32,9 @@ type Fixture = {
   resources: { wood: number; stone: number };
   stones: number;
   selectedWeapon: string;
+  autonomousNpc?: { x: number; z: number; order?: string };
+  secondSurvivor?: { x: number; z: number; order?: string };
+  additionalWorkers?: Array<{ x: number; z: number; order?: string }>;
   structures: Array<{ id: string; kind: string; x: number; y: number; z: number; level: number; rotation: number; open: boolean }>;
 };
 
@@ -121,7 +124,9 @@ test.describe('stone obstruction', () => {
   test('a stone travels in local meters at high latitude', async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
-    await save(page);
+    await page.locator('#pauseButton').click();
+    await page.locator('#saveGame').click();
+    await expect(page.locator('#toast')).toHaveText('World saved');
     await page.evaluate(async () => {
       const { geographicToPlanetPosition } = await import('/NewDawn/src/planet.ts');
       const { World, terrainHeight } = await import('/NewDawn/src/world.ts');
@@ -170,7 +175,9 @@ test.describe('stone obstruction', () => {
     });
     await page.reload();
     await page.locator('#continueGame').click();
-    await expect(page.locator('#joystick')).toBeVisible();
+    await expect.poll(async () => (await state(page)).runtimeFrame.latitude, { timeout: 30000 }).toBeCloseTo(60, 2);
+    await expect.poll(async () => (await state(page)).stones).toBe(2);
+    await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Throw stone, 2 remaining');
     await page.keyboard.down('d');
     await page.waitForTimeout(500);
     await page.keyboard.up('d');
@@ -306,6 +313,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         record.player = { x, y: world.heightAt(x, z), z };
         record.npc = { x: x + 30, z: z + 30 };
         record.vehicle = { x: x + 35, z: z + 35 };
+        for (const worker of [record.autonomousNpc, record.secondSurvivor, ...(record.additionalWorkers ?? [])]) {
+          if (worker) { worker.x = x + 100; worker.z = z + 100; worker.order = 'stay'; }
+        }
         record.wildlife = [];
         record.resources.wood = 3;
         record.depleted = world.group.children.filter(object => object !== rock && object.userData.resourceId

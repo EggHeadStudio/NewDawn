@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openRoadTool } from './build-menu';
 
 test.use({ hasTouch: true, isMobile: true });
 
@@ -185,8 +186,11 @@ test('captures and checks mobile HUD gameplay and expanded panels', async ({ pag
     await page.locator('#closeBuild').click();
 
     for (const tool of ['terrain', 'road', 'paint']) {
-      await page.locator('#toolHubButton').click();
-      await page.locator(`[data-hub="${tool}"]`).click();
+      if (tool === 'road') await openRoadTool(page);
+      else {
+        await page.locator('#toolHubButton').click();
+        await page.locator(`[data-hub="${tool}"]`).click();
+      }
       const toolbar = page.locator(`#${tool}Toolbar`);
       await expect(toolbar).toBeVisible();
       await expect(page.locator('#toast')).toBeHidden();

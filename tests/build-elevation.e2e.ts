@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -91,7 +92,7 @@ for (const layout of [
       };
       const enterBuild = async () => {
         await page.locator('[data-tool="build"]').click();
-        await page.locator('[data-building="floor"]').click();
+        await selectBuildItem(page, '[data-building="floor"]');
         await page.locator('#floorDown').click();
         await expect(page.locator('#floorLevel')).toHaveText('LEVEL -1');
       };

@@ -1,7 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { AINO_GRUDGE_SECONDS, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAutonomousNpc, newAutonomousNpc, recruitAutonomousNpc } from './autonomous-npc';
+import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isSecondSurvivor, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc } from './autonomous-npc';
 
 describe('independent survivor state', () => {
+  it('validates bounded unique additional identities and preserves worker combat and cargo', () => {
+    const workers = EXTRA_WORKERS.map((definition, index) => newAdditionalWorker(1847, definition, index, 3));
+    workers[0].carrying = 2;
+    expect(recruitAutonomousNpc(workers[0])).toBe(true);
+    for (let i = 0; i < 4; i++) expect(hitAutonomousNpc(workers[0])).toBe(true);
+    const restored = JSON.parse(JSON.stringify(workers));
+    expect(isAdditionalPopulation(restored)).toBe(true);
+    expect(restored[0]).toMatchObject({ id: 'sini', health: 0, carrying: 2 });
+    expect(isAdditionalPopulation([workers[0], workers[0]])).toBe(false);
+    expect(isAdditionalPopulation([{ ...workers[0], name: 'Kaisa' }])).toBe(false);
+    expect(isAdditionalPopulation([{ ...workers[0], carrying: 9 }])).toBe(false);
+    expect(isAdditionalPopulation([...workers, workers[0]])).toBe(false);
+    expect(isAdditionalPopulation([])).toBe(true);
+  });
+  it('gives the second worker a distinct stable identity and conservatively validates her state', () => {
+    const aino = newAutonomousNpc(1847, 2, 3);
+    const leena = newSecondSurvivor(1847, 4, 5);
+    expect(leena.appearanceSeed).not.toBe(aino.appearanceSeed);
+    expect(isSecondSurvivor(JSON.parse(JSON.stringify(leena)))).toBe(true);
+    expect(isAutonomousNpc(leena)).toBe(false);
+    expect(isSecondSurvivor(aino)).toBe(false);
+    for (const invalid of [{ ...leena, carrying: 3 }, { ...leena, order: 'invalid' },
+      { ...leena, health: -1 }, { ...leena, grudgeSeconds: Infinity }]) expect(isSecondSurvivor(invalid)).toBe(false);
+    expect(isSecondSurvivor({ ...leena, order: 'follow', health: 75, grudgeSeconds: 30, activity: 'following' })).toBe(true);
+    leena.carrying = 2;
+    expect(chooseAutonomousActivity(leena, 720, false, true, true)).toBe('waiting');
+    expect(chooseAutonomousActivity(leena, 720, true, true, true)).toBe('delivering');
+    leena.carrying = 0;
+    leena.hunger = 10;
+    expect(chooseAutonomousActivity(leena, 720, true, true, true)).toBe('eating');
+    expect(chooseAutonomousActivity(leena, 720, true, false, true)).toBe('waiting');
+    leena.hunger = 80;
+    expect(chooseAutonomousActivity(leena, 60, true, false, true)).toBe('resting');
+  });
   it('prioritizes retained cargo, food, rest and only then gathering', () => {
     const npc = newAutonomousNpc(1847, 2, 3);
     expect(chooseAutonomousActivity(npc, 720, true, false, true)).toBe('gathering');
@@ -9,11 +43,49 @@ describe('independent survivor state', () => {
     npc.hunger = 30;
     expect(chooseAutonomousActivity(npc, 60, true, true, true)).toBe('eating');
     npc.carrying = 2;
-    expect(chooseAutonomousActivity(npc, 60, false, true, true)).toBe('waiting');
+    expect(chooseAutonomousActivity(npc, 60, false, true, true)).toBe('eating');
     expect(chooseAutonomousActivity(npc, 60, true, true, true)).toBe('delivering');
     npc.carrying = 0;
     npc.hunger = 10;
     expect(chooseAutonomousActivity(npc, 720, true, false, true)).toBe('waiting');
+  });
+
+  it('lets a hungry worker eat from a full store without losing undeliverable cargo', () => {
+    for (const npc of [newAutonomousNpc(1847, 2, 3), newSecondSurvivor(1847, 4, 5)]) {
+      npc.carrying = 2;
+      npc.hunger = 10;
+      expect(chooseAutonomousActivity(npc, 720, false, true, true)).toBe('eating');
+      expect(chooseAutonomousActivity(npc, 720, false, false, true)).toBe('waiting');
+      expect(chooseAutonomousActivity(npc, 720, true, true, true)).toBe('delivering');
+      expect(npc.carrying).toBe(2);
+    }
+  });
+
+  it('uses available water without losing cargo or inventing water', () => {
+    const npc = newAdditionalWorker(1847, EXTRA_WORKERS[0], 4, 5);
+    npc.thirst = 10;
+    npc.carrying = 2;
+    expect(chooseAutonomousActivity(npc, 720, false, false, true, true)).toBe('drinking');
+    expect(chooseAutonomousActivity(npc, 720, false, false, false)).toBe('scouting');
+    expect(chooseAutonomousActivity(npc, 720, true, false, true, true)).toBe('delivering');
+    expect(isAdditionalPopulation(JSON.parse(JSON.stringify([{ ...npc, activity: 'drinking' }])))).toBe(true);
+    expect(isAdditionalPopulation([{ ...npc, thirst: -1 }])).toBe(false);
+    expect(isAdditionalPopulation([{ ...npc, thirst: Infinity }])).toBe(false);
+  });
+
+  it('gathers without a store and explores with retained cargo, but waits when stores are full', () => {
+    for (const npc of [newAutonomousNpc(1847, 2, 3), newSecondSurvivor(1847, 4, 5)]) {
+      expect(chooseAutonomousActivity(npc, 720, false, false, false)).toBe('gathering');
+      expect(chooseAutonomousActivity(npc, 720, false, false, true)).toBe('waiting');
+      npc.carrying = 2;
+      expect(chooseAutonomousActivity(npc, 720, false, false, false)).toBe('scouting');
+      expect(chooseAutonomousActivity(npc, 720, false, false, true)).toBe('waiting');
+      expect(chooseAutonomousActivity(npc, 60, false, false, false)).toBe('waiting');
+      expect(chooseAutonomousActivity(npc, 720, true, false, true)).toBe('delivering');
+      npc.activity = 'scouting';
+      expect(npc.id === 'aino' ? isAutonomousNpc(JSON.parse(JSON.stringify(npc)))
+        : isSecondSurvivor(JSON.parse(JSON.stringify(npc)))).toBe(true);
+    }
   });
 
   it('rejects invalid saved identities, cargo, positions and needs', () => {
@@ -75,6 +147,26 @@ describe('independent survivor state', () => {
     npc.grudgeSeconds = 0;
     expect(recruitAutonomousNpc(npc)).toBe(true);
     expect(npc.health).toBe(75);
+  });
+
+  it('applies the same recruitment, attack and permanent death rules independently to Leena', () => {
+    const aino = newAutonomousNpc(1847, 2, 3);
+    const leena = newSecondSurvivor(1847, 4, 5);
+    leena.carrying = 2;
+    expect(recruitAutonomousNpc(leena)).toBe(true);
+    leena.order = 'follow';
+    expect(hitAutonomousNpc(leena)).toBe(true);
+    expect(leena).toMatchObject({ health: 75, carrying: 2, grudgeSeconds: AINO_GRUDGE_SECONDS });
+    expect(leena.order).toBeUndefined();
+    expect(recruitAutonomousNpc(leena)).toBe(false);
+    expect(aino.health).toBeUndefined();
+    for (let i = 0; i < 3; i++) expect(hitAutonomousNpc(leena)).toBe(true);
+    const loaded: unknown = JSON.parse(JSON.stringify(leena));
+    expect(isSecondSurvivor(loaded)).toBe(true);
+    if (!isSecondSurvivor(loaded)) throw new Error('Leena save rejected');
+    expect(loaded).toMatchObject({ health: 0, carrying: 2, id: 'leena' });
+    expect(hitAutonomousNpc(loaded)).toBe(false);
+    expect(recruitAutonomousNpc(loaded)).toBe(false);
   });
 
   it('preserves personal grudges and orders when a non-player damages Aino', () => {

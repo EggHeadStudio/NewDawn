@@ -9,7 +9,7 @@ import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCame
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave } from './save';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
-import { chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, newAutonomousNpc, recruitAutonomousNpc, type AutonomousNpcState, type AutonomousOrder } from './autonomous-npc';
+import { EXTRA_WORKERS, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, recruitAutonomousNpc, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -162,7 +162,7 @@ app.innerHTML = `
       <div id="resourceCounts" class="resource-counts"></div>
       <span id="packHud" class="pack-hud"></span>
     </div>
-    <div id="controlsHint">Click world for mouse look · WASD move · E interact · Space gather · B build</div>
+    <div id="controlsHint">Click or right-click world for mouse look · WASD move · E interact · Space gather · B build</div>
     <div id="joystick"><div id="stick"></div></div>
     <div class="mobile-actions" aria-label="Action pad">
       <button id="exitVehicle" class="hidden pad-exit" type="button" aria-label="Exit vehicle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21H4V3h8v18ZM8 12h.01M14 12h7m-3-3 3 3-3 3"/></svg></button>
@@ -174,12 +174,11 @@ app.innerHTML = `
     <div class="quickbar">
       <button id="toolHubButton" aria-label="Open tools, fists selected" aria-expanded="false" aria-controls="toolHub"><svg id="toolHubIcon" class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"></svg><small>Tools</small></button>
       <button data-tool="build" aria-label="Build structures">▦<small>Build</small></button>
-      <button id="roadTool" class="hidden" aria-label="Build roads">Road</button>
       <button id="terrainTool" class="hidden" aria-label="Terrain editing">Terrain</button>
       <button id="paintTool" class="hidden" aria-label="Paint surfaces">Paint</button>
     </div>
   </div>
-  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><p>Select a structure to start placing it.</p><div id="buildCatalog"></div></div>
+  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><p>Select a category, then a structure to start placing it.</p><button id="buildBack" class="secondary hidden" type="button">BACK</button><div id="buildCatalog"></div></div>
   <div id="placementToolbar" class="placement-toolbar hidden" aria-label="Building placement">
     <strong id="placementName"></strong><span id="placementStatus" role="status"></span><small id="placementCoordinates"></small>
     <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
@@ -229,7 +228,6 @@ app.innerHTML = `
       <button data-hub="saw" aria-pressed="false">${icon('saw')}<span>Saw</span></button>
       <button data-hub="pickaxe" aria-pressed="false">${icon('pickaxe')}<span>Pickaxe</span></button>
       <button data-hub="stones" aria-pressed="false">${icon('stones')}<span id="stoneHubCount">Stones 0</span></button>
-      <button data-hub="road">╬<span>Road</span></button>
       <button data-hub="terrain">◇<span>Terrain</span></button>
       <button data-hub="paint">◒<span>Paint</span></button>
       <button id="toolHubRemove" type="button" aria-label="Toggle removal mode" aria-pressed="false">✕<span>Remove</span></button>
@@ -256,7 +254,7 @@ app.innerHTML = `
     </div>
   </div>
   <div id="npcPanel" class="panel hidden"><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button><h2>TARU PAMPULA · SURVIVOR</h2><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
-  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button></div>
+  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button></div>
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
     <button id="closeCraft" class="close" aria-label="Close pack">×</button>
     <h2 id="packTitle">PACK &amp; CRAFTING</h2>
@@ -333,18 +331,19 @@ app.innerHTML = `
       <header><h2 id="controlsTitle">CONTROLS GUIDE</h2><button id="closeControls" type="button" aria-label="Close controls guide">×</button></header>
       <h3>Movement and camera</h3>
       <p>WASD or arrows move; hold Shift to run. On touch, move the joystick farther to run; release it to stop.</p>
-      <p>Click the world for mouse look, or right-drag to orbit. Use the wheel to zoom. On touch, drag the world to look and pinch to zoom.</p>
-      <p>V or Jump jumps immediately. Double-press to lie down after landing; press again to stand.</p>
+      <p>Click the world for mouse look. Right-click to show the cursor, then right-click the world to lock it again. In construction or legacy mode, right-drag to orbit. The browser may also release the cursor with Esc. Use the wheel to zoom. On touch, drag the world to look and pinch to zoom.</p>
+      <p>On the ground, double-press V or Jump quickly to lie down without jumping; move with WASD, arrows or the joystick to crawl quietly. Press again to stand. One press jumps after a short delay. A double-press in the air lies down after landing.</p>
       <h3>Water</h3>
       <p>Wade into deep water to swim. Double-press V or Jump while swimming to dive. Move forward and aim the camera up or down to change depth. Press V or Jump underwater to surface.</p>
       <p>Air lasts 30 active seconds underwater. When it runs out, health falls; surfacing restores air, not health.</p>
       <p>To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.</p>
       <h3>Actions and items</h3>
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
-      <p>Tools selects equipment and opens Pack, terrain, roads, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
+      <p>Inspect a survivor with E or B to see their fullness and hydration. Thirsty survivors can drink water from Storage; they use real stored water.</p>
+      <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
       <h3>Building and travel</h3>
-      <p>B or Build opens construction. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.</p>
+      <p>B or Build opens construction categories, including roads and paving. Choose a category and item; Back returns to the previous level. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.</p>
       <p>Place a wood hatch at the upper level above stairs. E or B opens and closes it from nearby.</p>
       <p>Rotate the ladder and hatch with R or Rotate so the hatch opens away from the ladder exit. Place a floor on the exit side. Open the hatch, stand at the ladder and press V or Jump. W/S or the joystick climbs; hold up to step onto the landing, then release before walking. Reload returns to the landing where you started.</p>
       <p>Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.</p>
@@ -480,12 +479,21 @@ npc.position.set(-4, world.heightAt(-4, 2), 2);
 scene.add(npc);
 let autonomousNpcState: AutonomousNpcState | null = null;
 let autonomousNpc: THREE.Group | null = null;
-let autonomousWorkTimer = 0;
-let autonomousBlockedTime = 0;
-let autonomousAttackCooldown = 0;
-let autonomousGrudgeSaveTimer = 0;
-let autonomousSenseTimer = 0;
-let autonomousThreat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null = null;
+let secondSurvivorState: SecondSurvivorState | null = null;
+let secondSurvivor: THREE.Group | null = null;
+let selectedWorker: WorkerState['id'] = 'aino';
+type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
+  senseTimer: number; threat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null;
+  scoutTarget: THREE.Vector3 | null; scoutSequence: number };
+function newWorkerRuntime(): WorkerRuntime {
+  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, senseTimer: 0, threat: null,
+    scoutTarget: null, scoutSequence: 0 };
+}
+let ainoRuntime = newWorkerRuntime();
+let secondRuntime = newWorkerRuntime();
+const population: Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> = [];
+let pendingAdditionalWorkers: AdditionalWorkerId[] = [];
+let additionalSpawnRetry = 0;
 
 const vehicle = createVehicle();
 vehicle.position.set(8, world.heightAt(8, 4), 4);
@@ -612,13 +620,15 @@ let playerRunning = false;
 let prone = false;
 let pronePending = false;
 let proneBlend = 0;
+let pendingGroundJump: number | null = null;
+let crawlBlock: string | null = null;
 let proneSlope = 0;
 let lastJumpPress = -Infinity;
 let waterContact = false;
 let rippleTimer = 0;
 let selectedWeapon: SelectedWeapon = 'fists';
 let stones = 0;
-let pendingMelee: { target: THREE.Group | AnimalState; kind: 'enemy' | 'animal' | 'aino'; damage: number; time: number } | null = null;
+let pendingMelee: { target: THREE.Group | AnimalState; kind: 'enemy' | 'animal' | 'worker'; damage: number; time: number } | null = null;
 let lastStoneImpact: { x: number; y: number; z: number; kind: string } | null = null;
 if (import.meta.env.DEV) {
   Object.defineProperty(window, '__newDawnState', {
@@ -627,7 +637,7 @@ if (import.meta.env.DEV) {
       vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
         yaw: vehicle.rotation.y, speed: vehicleSpeed, driving },
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
-      cameraAngle, grounded, prone, pronePending, proneBlend, proneSlope, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
+      cameraAngle, grounded, prone, pronePending, proneBlend, proneSlope, crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
       climbing: climbing ? { ...climbing } : null,
       stoneHandling: {
         hand: handledStones.hand,
@@ -654,7 +664,11 @@ if (import.meta.env.DEV) {
         bunBone: npc.getObjectByName('authored-character')?.getObjectByName('taru-high-bun')?.parent?.name ?? null,
         x: npc.position.x, z: npc.position.z,
       },
-      autonomousNpc: autonomousNpcState ? { ...autonomousNpcState, visible: autonomousNpc?.visible ?? false } : null,
+      autonomousNpc: autonomousNpcState ? { ...autonomousNpcState, visible: autonomousNpc?.visible ?? false,
+        authored: Boolean(autonomousNpc?.getObjectByName('authored-character')) } : null,
+      secondSurvivor: secondSurvivorState ? { ...secondSurvivorState, visible: secondSurvivor?.visible ?? false,
+        authored: Boolean(secondSurvivor?.getObjectByName('authored-character')) } : null,
+      population: workerEntries().map(({ state, actor }) => ({ ...state, visible: actor.visible })),
       cameraView: { pitch: cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
         groundClearance: cameraGlobalPosition.y - world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) },
       swimming, diving: { ...divingState, surfacing }, waterContact, waterEffects: waterEffects.activeCount,
@@ -1058,6 +1072,22 @@ function manualCamera() {
 function releasePointerLock() {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
+function requestMouseLook() {
+  try {
+    const request = canvas.requestPointerLock();
+    if (request) void request.catch(error => {
+      console.warn('Mouse look could not be activated', error);
+      pointerLockUnavailable = true;
+      updateCameraHint();
+      toast('Mouse look unavailable; use right-drag camera');
+    });
+  } catch (error) {
+    console.warn('Mouse look could not be activated', error);
+    pointerLockUnavailable = true;
+    updateCameraHint();
+    toast('Mouse look unavailable; use right-drag camera');
+  }
+}
 function updateCameraHint(action?: string) {
   const hint = document.querySelector('#controlsHint')!;
   if (climbing) {
@@ -1069,10 +1099,10 @@ function updateCameraHint(action?: string) {
     return;
   }
   const text = document.pointerLockElement === canvas
-    ? 'MOUSE LOOK ACTIVE · Esc releases cursor · WASD move · E interact · Space gather · B build'
+    ? 'MOUSE LOOK ACTIVE · Right-click releases cursor · WASD move · E interact · Space gather · B build'
     : legacyCamera || pointerLockUnavailable
       ? 'Right-drag camera · WASD move · E interact · Space gather · B build'
-      : 'Click world for mouse look · WASD move · E interact · Space gather · B build';
+      : 'Click or right-click world for mouse look · WASD move · E interact · Space gather · B build';
   const primary = text.replace('Space gather', `Space ${gatherHint}`);
   hint.textContent = action ? primary.replace('E interact', `E ${action}`) : primary;
 }
@@ -1125,24 +1155,15 @@ canvas.addEventListener('pointerdown', event => {
     }
     return;
   }
+  if (event.pointerType === 'mouse' && !buildMode && !legacyCamera && !pointerLockUnavailable
+    && (event.button === 0 || event.button === 2)) {
+    if (document.pointerLockElement === canvas) {
+      if (event.button === 2) releasePointerLock();
+    } else requestMouseLook();
+    return;
+  }
   if (event.pointerType === 'mouse' && event.button === 0) {
     if (buildGhost) leftClickStart = { x: event.clientX, y: event.clientY };
-    else if (!buildMode && !legacyCamera && !pointerLockUnavailable && document.pointerLockElement !== canvas) {
-      try {
-        const request = canvas.requestPointerLock();
-        if (request) void request.catch(error => {
-          console.warn('Mouse look could not be activated', error);
-          pointerLockUnavailable = true;
-          updateCameraHint();
-          toast('Mouse look unavailable; use right-drag camera');
-        });
-      } catch (error) {
-        console.warn('Mouse look could not be activated', error);
-        pointerLockUnavailable = true;
-        updateCameraHint();
-        toast('Mouse look unavailable; use right-drag camera');
-      }
-    }
     return;
   }
   if (event.pointerType === 'mouse' && event.button !== 2) return;
@@ -1594,6 +1615,8 @@ document.querySelector('#newGame')!.addEventListener('click', () => {
   resetWorld();
   initializeServiceStation();
   initializeAutonomousNpc();
+  initializeSecondSurvivor();
+  initializeAdditionalWorkers();
   rebaseWorld();
   startGame();
 });
@@ -1713,7 +1736,6 @@ document.querySelector('#inventoryButton')!.addEventListener('click', () => {
 });
 document.querySelector('#closeCraft')!.addEventListener('click', () => document.querySelector('#craftPanel')!.classList.add('hidden'));
 document.querySelector('#terrainTool')!.addEventListener('click', enterTerrainTool);
-document.querySelector('#roadTool')!.addEventListener('click', enterRoadTool);
 document.querySelector('#paintTool')!.addEventListener('click', enterPaintTool);
 document.querySelector('#terrainExit')!.addEventListener('click', exitToolModes);
 document.querySelector('#roadExit')!.addEventListener('click', exitToolModes);
@@ -1759,9 +1781,8 @@ function selectWeapon(weapon: SelectedWeapon) {
 }
 document.querySelectorAll<HTMLButtonElement>('[data-hub]').forEach(button => button.addEventListener('click', () => {
   const mode = button.dataset.hub!;
-  if (mode === 'road' || mode === 'terrain' || mode === 'paint') setToolHub(false);
-  if (mode === 'road') enterRoadTool();
-  else if (mode === 'terrain') enterTerrainTool();
+  if (mode === 'terrain' || mode === 'paint') setToolHub(false);
+  if (mode === 'terrain') enterTerrainTool();
   else if (mode === 'paint') enterPaintTool();
   else selectWeapon(mode as SelectedWeapon);
 }));
@@ -1926,17 +1947,40 @@ document.querySelectorAll<HTMLButtonElement>('[data-job]').forEach(button => but
 document.querySelector('#closeNpc')!.addEventListener('click', () => document.querySelector('#npcPanel')!.classList.add('hidden'));
 document.querySelector('#closeAino')!.addEventListener('click', () => document.querySelector('#ainoPanel')!.classList.add('hidden'));
 
+function workerEntries(): Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> {
+  return population;
+}
+
+function selectedWorkerEntry() {
+  return workerEntries().find(entry => entry.state.id === selectedWorker);
+}
+
+function nearestWorker() {
+  return workerEntries().map(entry => ({ entry, distance: worldDistance(entry.actor.position, player.position) }))
+    .filter(candidate => candidate.distance < 3)
+    .sort((a, b) => a.distance - b.distance)[0]?.entry;
+}
+
 function refreshAinoPanel() {
-  const state = autonomousNpcState;
+  const state = selectedWorkerEntry()?.state;
   if (!state) return;
+  const name = state.name;
   const messages = {
-    resting: 'Aino is resting', waiting: 'Aino is waiting', gathering: 'Aino is gathering stone',
-    delivering: 'Aino is carrying stone to storage', eating: 'Aino is looking for food', following: 'Aino is following you',
+    resting: `${name} is resting`, waiting: `${name} is waiting`, gathering: `${name} is gathering stone`, scouting: `${name} is exploring`,
+    delivering: `${name} is carrying stone to storage`, eating: `${name} is looking for food`,
+    drinking: `${name} is looking for water`, following: `${name} is following you`,
   } as const;
   const dead = (state.health ?? 100) <= 0;
   const angry = (state.grudgeSeconds ?? 0) > 0;
-  document.querySelector('#ainoStatus')!.textContent = dead ? 'Aino has died'
-    : angry ? 'Aino remembers your attack and refuses to join' : messages[state.activity];
+  document.querySelector('#ainoTitle')!.textContent = `${name.toUpperCase()} · SURVIVOR`;
+  document.querySelector('#closeAino')!.setAttribute('aria-label', `Close ${name} menu`);
+  document.querySelector('#ainoRecruit')!.textContent = `RECRUIT ${name.toUpperCase()}`;
+  document.querySelector('#ainoLoot')!.textContent = `TAKE ${name.toUpperCase()}'S STONE`;
+  document.querySelector('#ainoStatus')!.textContent = dead ? `${name} has died`
+    : angry ? `${name} remembers your attack and refuses to join` : messages[state.activity];
+  const details = document.querySelector('#workerDetails')!;
+  details.classList.remove('hidden');
+  details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying}`;
   (document.querySelector('#ainoRecruit') as HTMLButtonElement).disabled = dead || angry || state.order !== undefined;
   document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => {
     button.disabled = dead || angry || state.order === undefined;
@@ -1946,31 +1990,33 @@ function refreshAinoPanel() {
 }
 
 document.querySelector('#ainoRecruit')!.addEventListener('click', async () => {
-  if (!autonomousNpcState) return;
-  if (!recruitAutonomousNpc(autonomousNpcState)) {
-    toast((autonomousNpcState.grudgeSeconds ?? 0) > 0
-      ? 'Aino remembers your attack and refuses to join' : 'Aino is too hungry to join');
+  const state = selectedWorkerEntry()?.state;
+  if (!state) return;
+  if (!recruitAutonomousNpc(state)) {
+    toast((state.grudgeSeconds ?? 0) > 0
+      ? `${state.name} remembers your attack and refuses to join` : `${state.name} is too hungry to join`);
     return;
   }
   refreshAinoPanel();
-  if (await saveGame(false)) toast('Aino joined your settlement');
+  if (await saveGame(false)) toast(`${state.name} joined your settlement`);
 });
 document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => button.addEventListener('click', async () => {
-  if (!autonomousNpcState || autonomousNpcState.order === undefined || (autonomousNpcState.health ?? 100) <= 0
-    || (autonomousNpcState.grudgeSeconds ?? 0) > 0) return;
-  autonomousNpcState.order = button.dataset.ainoOrder as AutonomousOrder;
-  autonomousBlockedTime = 0;
+  const entry = selectedWorkerEntry();
+  if (!entry || entry.state.order === undefined || (entry.state.health ?? 100) <= 0
+    || (entry.state.grudgeSeconds ?? 0) > 0) return;
+  entry.state.order = button.dataset.ainoOrder as AutonomousOrder;
+  entry.runtime.blockedTime = 0;
   refreshAinoPanel();
   await saveGame(false);
 }));
 document.querySelector('#ainoLoot')!.addEventListener('click', async () => {
-  const state = autonomousNpcState;
+  const state = selectedWorkerEntry()?.state;
   if (!state || (state.health ?? 100) > 0 || !state.carrying || !packCanCollect(state.carrying)) return;
   resources.stone += state.carrying;
   state.carrying = 0;
   updateResources();
   refreshAinoPanel();
-  if (await saveGame(false)) toast("Aino's stone recovered");
+  if (await saveGame(false)) toast(`${state.name}'s stone recovered`);
 });
 
 function refreshNpcPanel() {
@@ -2021,15 +2067,71 @@ const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Resources>; 
   { kind: 'smelter', name: 'Smelter', cost: buildingCosts.smelter, icon: '♨' },
   { kind: 'torchpost', name: 'Wooden Torch Post', cost: buildingCosts.torchpost, icon: '♨' },
 ];
+const catalogPaths: Record<BuildKind, string> = {
+  floor: 'floors', stoneFloor: 'floors', hatch: 'floors',
+  wall: 'walls', stoneWall: 'walls', halfWall: 'walls', porchRailing: 'walls',
+  doorframe: 'doors', door: 'doors', windowframe: 'windows', window: 'windows',
+  roof: 'roofs', stairs: 'stairs', woodLadder: 'stairs', metalLadder: 'stairs',
+  woodFenceLow: 'fences/wood', woodFence: 'fences/wood',
+  metalFenceLow: 'fences/metal', metalFence: 'fences/metal',
+  stoneBarrierLow: 'fences/stone', stoneBarrier: 'fences/stone',
+  lamp: 'lights', torchpost: 'lights', shelter: 'facilities', storage: 'facilities',
+  smelter: 'facilities', generator: 'power', turbine: 'power', battery: 'power', cable: 'power',
+};
+const catalogCategories: Array<{ path: string; label: string }> = [
+  { path: 'floors', label: 'Floors' }, { path: 'walls', label: 'Walls' },
+  { path: 'windows', label: 'Windows' }, { path: 'doors', label: 'Doors' },
+  { path: 'roofs', label: 'Roofs' }, { path: 'stairs', label: 'Stairs and ladders' },
+  { path: 'fences', label: 'Fences and boundaries' }, { path: 'fences/wood', label: 'Wood' },
+  { path: 'fences/metal', label: 'Metal' }, { path: 'fences/stone', label: 'Stone' },
+  { path: 'lights', label: 'Lights' }, { path: 'facilities', label: 'Facilities' },
+  { path: 'power', label: 'Power' }, { path: 'roads', label: 'Roads and paving' },
+];
 const buildCatalog = document.querySelector('#buildCatalog')!;
+const buildBack = document.querySelector<HTMLButtonElement>('#buildBack')!;
+let catalogPath = '';
+function showCatalogPath(path: string, focus = false) {
+  catalogPath = path;
+  buildBack.classList.toggle('hidden', !path);
+  buildCatalog.querySelectorAll<HTMLButtonElement>('[data-build-category]').forEach(button => {
+    const category = button.dataset.buildCategory!;
+    const parent = category.includes('/') ? category.slice(0, category.lastIndexOf('/')) : '';
+    button.classList.toggle('hidden', parent !== path);
+  });
+  buildCatalog.querySelectorAll<HTMLButtonElement>('[data-menu-path]').forEach(button => {
+    button.classList.toggle('hidden', button.dataset.menuPath !== path);
+  });
+  document.querySelector('#buildPanel')!.scrollTop = 0;
+  if (focus) (buildCatalog.querySelector<HTMLButtonElement>('button:not(.hidden)') ?? buildBack).focus();
+}
+catalogCategories.forEach(category => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.buildCategory = category.path;
+  button.textContent = category.label;
+  button.addEventListener('click', () => showCatalogPath(category.path, true));
+  buildCatalog.append(button);
+});
 catalog.forEach(item => {
   const button = document.createElement('button');
+  button.type = 'button';
   button.dataset.building = item.kind;
+  button.dataset.menuPath = catalogPaths[item.kind];
   const iron = isPieceKind(item.kind) ? pieceIronCost(item.kind) : 0;
   button.innerHTML = `<span>${item.icon}</span><strong>${item.name}</strong><small>${item.cost.wood ? `${item.cost.wood} wood ` : ''}${item.cost.stone ? `${item.cost.stone} stone ` : ''}${item.kind === 'window' ? '1 glass' : ''}${iron ? `${iron} iron ingots` : ''}</small>`;
   button.addEventListener('click', () => selectBuild(item.kind));
   buildCatalog.append(button);
 });
+const roadEntry = document.createElement('button');
+roadEntry.type = 'button';
+roadEntry.dataset.menuPath = 'roads';
+roadEntry.dataset.buildRoad = '';
+roadEntry.textContent = 'Road and paving tool';
+roadEntry.addEventListener('click', () => { cancelBuild(); enterRoadTool(); });
+buildCatalog.append(roadEntry);
+buildBack.addEventListener('click', () => showCatalogPath(catalogPath.includes('/')
+  ? catalogPath.slice(0, catalogPath.lastIndexOf('/')) : '', true));
+showCatalogPath('');
 
 function resetWorld() {
   effects.reset();
@@ -2050,12 +2152,22 @@ function resetWorld() {
   }
   autonomousNpc = null;
   autonomousNpcState = null;
-  autonomousWorkTimer = 0;
-  autonomousBlockedTime = 0;
-  autonomousAttackCooldown = 0;
-  autonomousGrudgeSaveTimer = 0;
-  autonomousSenseTimer = 0;
-  autonomousThreat = null;
+  if (secondSurvivor) {
+    scene.remove(secondSurvivor);
+    disposeCharacter(secondSurvivor);
+  }
+  secondSurvivor = null;
+  secondSurvivorState = null;
+  for (const entry of population) {
+    if (entry.state.id === 'aino' || entry.state.id === 'leena') continue;
+    scene.remove(entry.actor);
+    disposeCharacter(entry.actor);
+  }
+  population.length = 0;
+  pendingAdditionalWorkers = [];
+  additionalSpawnRetry = 0;
+  ainoRuntime = newWorkerRuntime();
+  secondRuntime = newWorkerRuntime();
   disposeCharacter(player);
   disposeCharacter(npc);
   npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
@@ -2307,6 +2419,7 @@ function startGame() {
   document.querySelector('#survivorLabel')!.textContent = characterName;
   updateCameraHint();
   if (!autonomousNpcState) toast('No safe site found for Aino');
+  else if (!secondSurvivorState) toast('No safe site found for Leena');
   else if (!serviceStation) toast('No safe service station site found in this world');
   else if (onboarding.mode === 'guide' && !onboarding.gathered) toast('Gather a nearby resource to begin');
 }
@@ -2315,7 +2428,7 @@ function togglePause() {
   if (!gameStarted || updatePending) return;
   paused = !paused;
   if (paused) {
-    if ((autonomousNpcState?.grudgeSeconds ?? 0) > 0) void saveGame(false);
+    if (workerEntries().some(entry => (entry.state.grudgeSeconds ?? 0) > 0)) void saveGame(false);
     setToolHub(false);
     releasePointerLock();
     document.querySelector('#npcPanel')!.classList.add('hidden');
@@ -2329,6 +2442,7 @@ function togglePause() {
 }
 
 function clearMovement() {
+  pendingGroundJump = null;
   keys.clear();
   move.set(0, 0);
   if (stickPointer !== null && stickArea.hasPointerCapture(stickPointer)) stickArea.releasePointerCapture(stickPointer);
@@ -2367,6 +2481,7 @@ function startJump() {
   }
   if (!swimming && !prone && grounded && !buildMode && toolMode === 'normal' && tryMountLadder()) return;
   if (swimming) {
+    pendingGroundJump = null;
     if (divingState.diving) {
       surfacing = true;
       diveStartTime = 0;
@@ -2385,6 +2500,7 @@ function startJump() {
     return;
   }
   if (prone) {
+    pendingGroundJump = null;
     prone = false;
     pronePending = false;
     lastJumpPress = -Infinity;
@@ -2392,14 +2508,30 @@ function startJump() {
     return;
   }
   const now = performance.now();
-  if (now - lastJumpPress <= 400) {
-    lastJumpPress = -Infinity;
-    if (grounded) enterProne();
-    else pronePending = true;
+  if (pendingGroundJump !== null) {
+    if (grounded && now <= pendingGroundJump) {
+      pendingGroundJump = null;
+      lastJumpPress = -Infinity;
+      enterProne();
+      return;
+    }
+    commitGroundJump();
+  }
+  if (!grounded) {
+    if (now - lastJumpPress <= 400) {
+      lastJumpPress = -Infinity;
+      pronePending = true;
+    } else lastJumpPress = now;
     return;
   }
   lastJumpPress = now;
-  if (!grounded) return;
+  pendingGroundJump = now + 180;
+}
+
+function commitGroundJump() {
+  pendingGroundJump = null;
+  if (!gameStarted || gameplayBlocked() || driving || swimming || climbing || prone || !grounded) return;
+  lastJumpPress = performance.now();
   playerVerticalVelocity = 7.2;
   grounded = false;
   animationAction = 'attack';
@@ -2422,7 +2554,7 @@ function ladderPositionClear(point: LadderPoint, ladder: StructuralPiece) {
     && !buildingRecords.some(building => Math.hypot(point.x - building.x, point.z - building.z) < buildingRadius(building.kind) + 0.3)
     && !Boolean(stationCenter && serviceStationWall(point.x, point.z, stationCenter))
     && world.heightAt(point.x, point.z) <= point.y + 0.08
-    && ![npc, ...(autonomousNpc ? [autonomousNpc] : [])].some(actor =>
+    && ![npc, ...workerEntries().map(entry => entry.actor)].some(actor =>
       Math.hypot(actor.position.x - point.x, actor.position.z - point.z) < 0.65
       && Math.abs(actor.position.y - point.y) < 1.65);
 }
@@ -2506,39 +2638,41 @@ function advanceLadder(inputZ: number, dt: number) {
   return Math.abs(input);
 }
 
+function proneSurface(position: { x: number; y: number; z: number }, bearing: number) {
+  const end = movePlanetPosition(position, bearing, 2.1);
+  const endGround = world.heightAt(end.x, end.z);
+  const endFloor = floorSurface(structures, end.x, end.z, position.y, endGround);
+  const slope = (endFloor - position.y) / 2.1;
+  if (Math.abs(slope) > 0.45) return undefined;
+  for (let distance = 0.3; distance <= 2.1; distance += 0.3) {
+    const along = movePlanetPosition(position, bearing, distance);
+    for (const side of [-0.3, 0, 0.3]) {
+      const point = side === 0 ? along : movePlanetPosition(along, bearing + (side < 0 ? -90 : 90), Math.abs(side));
+      const ground = world.heightAt(point.x, point.z);
+      const expected = position.y + slope * distance;
+      const floor = floorSurface(structures, point.x, point.z, expected, ground);
+      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
+      if (Math.abs(floor - expected) > 0.15
+        || resolvePlanetActorMove(position.x, position.z, point.x, point.z,
+          floor, structures, buildingRecords, 0.2).blocked
+        || station && serviceStationWall(point.x, point.z, station, 0.2)) return undefined;
+    }
+  }
+  return Math.atan(slope);
+}
+
 function enterProne() {
   pronePending = false;
   if (driving || swimming || buildMode || toolMode !== 'normal' || gameplayBlocked()) {
     toast('Exit the current tool first');
     return;
   }
-  const bearing = THREE.MathUtils.radToDeg(player.rotation.y);
-  const end = movePlanetPosition(player.position, bearing, 2.1, playerGeographic);
-  const endGround = world.heightAt(end.x, end.z);
-  const endFloor = floorSurface(structures, end.x, end.z, player.position.y, endGround);
-  const slope = (endFloor - player.position.y) / 2.1;
-  if (Math.abs(slope) > 0.45) {
+  const slope = proneSurface(player.position, THREE.MathUtils.radToDeg(player.rotation.y));
+  if (slope === undefined) {
     toast('Not enough level space to lie down');
     return;
   }
-  for (let distance = 0.3; distance <= 2.1; distance += 0.3) {
-    const along = movePlanetPosition(player.position, bearing, distance, playerGeographic);
-    for (const side of [-0.3, 0, 0.3]) {
-      const point = side === 0 ? along : movePlanetPosition(along, bearing + (side < 0 ? -90 : 90), Math.abs(side));
-      const ground = world.heightAt(point.x, point.z);
-      const expected = player.position.y + slope * distance;
-      const floor = floorSurface(structures, point.x, point.z, expected, ground);
-      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
-      if (Math.abs(floor - expected) > 0.15
-        || resolvePlanetActorMove(player.position.x, player.position.z, point.x, point.z,
-          floor, structures, buildingRecords, 0.2).blocked
-        || station && serviceStationWall(point.x, point.z, station, 0.2)) {
-        toast('Not enough level space to lie down');
-        return;
-      }
-    }
-  }
-  proneSlope = Math.atan(slope);
+  proneSlope = slope;
   prone = true;
   previousInput.set(0, 0);
   setJumpLabel();
@@ -3149,7 +3283,6 @@ function toggleBuild() {
   if (!gameStarted || driving || gameplayBlocked() || climbing) return;
   if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) { cancelBuild(); return; }
-  if (handledStones.hand === 'right') { toast('Move or put away the stone before building'); return; }
   if (toolMode !== 'normal') exitToolModes();
   setToolHub(false);
   closeResourceDetails();
@@ -3169,6 +3302,7 @@ function toggleBuild() {
 function showBuildCatalog() {
   if (!buildMode || gameplayBlocked()) return;
   clearMovement();
+  showCatalogPath('');
   document.querySelector('#buildPanel')!.classList.remove('hidden');
   document.querySelector('#placementToolbar')!.classList.add('hidden');
   if (buildGhost) buildGhost.visible = false;
@@ -3386,6 +3520,7 @@ function retryPendingRoofs() {
 
 function selectBuild(kind: BuildKind) {
   if (!buildMode) return;
+  if (handledStones.hand === 'right') { toast('Move or put away the stone before building'); return; }
   buildKind = kind;
   manualBuildOrientation = false;
   removeGhost();
@@ -3500,7 +3635,7 @@ function placementIssue() {
       }
     }
     if (buildingRecords.some(other => Math.hypot(piece.x - other.x, piece.z - other.z) < buildingRadius(other.kind) + 1)) return 'Too close to another building';
-    if ([player, npc, ...(autonomousNpc ? [autonomousNpc] : [])].some(actor =>
+    if ([player, npc, ...workerEntries().map(entry => entry.actor)].some(actor =>
       pieceBlocks(piece, actor.position.x, actor.position.y, actor.position.z)
       || hatchBlocksBody(piece, actor.position.x, actor.position.y, actor.position.z)
       || (actor.position.y < piece.y - 0.05 && floorBlocksBody(piece, actor.position)))) return 'Move away from the character';
@@ -3516,7 +3651,7 @@ function placementIssue() {
   if (stationDistance(buildTarget) < STATION_RADIUS + footprint) return 'Too close to the service station';
   if (structures.some(piece => Math.hypot(piece.x - buildTarget.x, piece.z - buildTarget.z) < footprint + 1)) return 'Too close to another building';
   if (Math.hypot(buildTarget.x - npc.position.x, buildTarget.z - npc.position.z) < footprint + 0.6) return 'Move away from Taru';
-  if (autonomousNpc && planetDistanceMeters(buildTarget, autonomousNpc.position) < footprint + 0.6) return 'Move away from the character';
+  if (workerEntries().some(({ actor }) => planetDistanceMeters(buildTarget, actor.position) < footprint + 0.6)) return 'Move away from the character';
   if (Math.hypot(buildTarget.x - vehicle.position.x, buildTarget.z - vehicle.position.z) < footprint + 1.2) return 'Move away from the rover';
   if (world.findNearest(buildTarget.x, buildTarget.z, footprint + 0.45) || world.findNearestDeposit(buildTarget.x, buildTarget.z, footprint + 0.45)) return 'Clear nearby resources';
   const radius = footprint * 0.7;
@@ -3710,8 +3845,9 @@ function meleeAttack() {
     pendingMelee = { target: enemy, kind: 'enemy', damage: selectedWeapon === 'axe' ? 2 : selectedWeapon === 'stick' ? 1 : 1, time: 0.28 };
     return;
   }
-  if (hostileAinoInReach() && autonomousNpc) {
-    const target = autonomousNpc;
+  const hostile = hostileWorkerInReach();
+  if (hostile) {
+    const target = hostile.actor;
     if (rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
       target.position.x, target.position.y + 1, target.position.z, structures, buildingRecords)) {
       toast('Attack blocked');
@@ -3721,7 +3857,7 @@ function meleeAttack() {
     attackCooldown = 0.6;
     animationAction = 'attack';
     animationActionTime = 0.5;
-    pendingMelee = { target, kind: 'aino', damage: 1, time: 0.28 };
+    pendingMelee = { target, kind: 'worker', damage: 1, time: 0.28 };
     return;
   }
   const animal = wildlife.find(item => geographicDistanceMeters(
@@ -3744,9 +3880,9 @@ function meleeAttack() {
   animationActionTime = 0.5;
 }
 
-function hostileAinoInReach() {
-  return Boolean(autonomousNpc && autonomousNpcState && (autonomousNpcState.health ?? 100) > 0
-    && (autonomousNpcState.grudgeSeconds ?? 0) > 0 && worldDistance(autonomousNpc.position, player.position) < 2.8);
+function hostileWorkerInReach() {
+  return workerEntries().find(({ actor, state }) => (state.health ?? 100) > 0
+    && (state.grudgeSeconds ?? 0) > 0 && worldDistance(actor.position, player.position) < 2.8);
 }
 
 function nearestGatherTarget() {
@@ -3820,7 +3956,7 @@ function gather(includeCombat = true) {
   if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing) return;
   if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (includeCombat && (enemies.some(item => worldDistance(item.position, player.position) < 2.8)
-    || hostileAinoInReach()
+    || hostileWorkerInReach()
     || wildlife.some(item => geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), playerGeographic) < 2))) {
     meleeAttack();
     return;
@@ -4148,6 +4284,7 @@ function interact() {
     .filter(candidate => candidate.distance < 3.2).sort((a, b) => a.distance - b.distance)[0];
   const post = nearestPost();
   const stationRange = stationDistance(player.position);
+  const worker = nearestWorker();
   if (stationRange < 2.5 && stationRange <= Math.min(worldDistance(vehicle.position, player.position),
     worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity,
     storage?.distance ?? Infinity, door?.distance ?? Infinity)) {
@@ -4160,7 +4297,7 @@ function interact() {
   }
   if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity, storage?.distance ?? Infinity)) {
     if (door.piece.kind === 'hatch') {
-      if ([player, npc, ...(autonomousNpc ? [autonomousNpc] : [])].some(actor => door.piece.open
+      if ([player, npc, ...workerEntries().map(entry => entry.actor)].some(actor => door.piece.open
         ? hatchBlocksBody({ ...door.piece, open: false }, actor.position.x, actor.position.y, actor.position.z)
         : pieceBlocks({ ...door.piece, open: true }, actor.position.x, actor.position.y, actor.position.z))) {
         toast('Step clear of the hatch first');
@@ -4226,9 +4363,10 @@ function interact() {
     refreshNpcPanel();
     clearMovement();
     document.querySelector('#npcPanel')!.classList.remove('hidden');
-  } else if (autonomousNpcState && autonomousNpc && worldDistance(autonomousNpc.position, player.position) < 3) {
+  } else if (worker) {
     releasePointerLock();
     clearMovement();
+    selectedWorker = worker.state.id;
     refreshAinoPanel();
     document.querySelector('#ainoPanel')!.classList.remove('hidden');
     document.querySelector<HTMLButtonElement>('#closeAino')!.focus();
@@ -4955,19 +5093,19 @@ function spawnEnemy(kind: EnemyKind, x: number, z: number) {
   scene.add(enemy);
 }
 
-function hurtAino() {
-  if (!autonomousNpcState || !hitAutonomousNpc(autonomousNpcState)) return;
-  autonomousBlockedTime = 0;
-  autonomousAttackCooldown = 0;
-  autonomousGrudgeSaveTimer = 0;
-  toast((autonomousNpcState.health ?? 0) === 0 ? 'Aino has died' : 'Aino remembers your attack');
+function hurtWorker(entry: { state: WorkerState; runtime: WorkerRuntime }) {
+  if (!hitAutonomousNpc(entry.state)) return;
+  entry.runtime.blockedTime = 0;
+  entry.runtime.attackCooldown = 0;
+  entry.runtime.grudgeSaveTimer = 0;
+  toast((entry.state.health ?? 0) === 0 ? `${entry.state.name} has died` : `${entry.state.name} remembers your attack`);
   void saveGame(false);
 }
 
-function hurtAinoByAlien(damage: number) {
-  if (!autonomousNpcState || !damageAutonomousNpc(autonomousNpcState, damage)) return;
-  autonomousBlockedTime = 0;
-  toast((autonomousNpcState.health ?? 0) === 0 ? 'Aino has died' : 'An alien attacked Aino');
+function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }, damage: number) {
+  if (!damageAutonomousNpc(entry.state, damage)) return;
+  entry.runtime.blockedTime = 0;
+  toast((entry.state.health ?? 0) === 0 ? `${entry.state.name} has died` : `An alien attacked ${entry.state.name}`);
   void saveGame(false);
 }
 
@@ -4994,33 +5132,34 @@ function updateThrownStones(dt: number) {
     const naturalHit = Boolean(naturalIntersection);
     const obstructed = terrainHit || structureHit || naturalHit;
     let hitEnemy: THREE.Group | undefined;
-    let hitAino = false;
+    let hitWorker: ReturnType<typeof workerEntries>[number] | undefined;
     if (!obstructed) {
       const segment = new THREE.Line3(previous, projectile.mesh.position);
       let first = Infinity;
-      const candidates = [...enemies, ...(autonomousNpc && autonomousNpcState && (autonomousNpcState.health ?? 100) > 0
-        && autonomousNpc.visible ? [autonomousNpc] : [])];
+      const workers = workerEntries().filter(entry => (entry.state.health ?? 100) > 0 && entry.actor.visible);
+      const candidates = [...enemies, ...workers.map(entry => entry.actor)];
       for (const candidate of candidates) {
+        const worker = workers.find(entry => entry.actor === candidate);
         const center = candidate.position.clone().add(new THREE.Vector3(0, 1, 0));
         const horizontalLength = direction.x ** 2 + direction.z ** 2;
-        const t = candidate === autonomousNpc && horizontalLength > 0
+        const t = worker && horizontalLength > 0
           ? THREE.MathUtils.clamp(((center.x - previous.x) * direction.x + (center.z - previous.z) * direction.z) / horizontalLength, 0, 1)
           : segment.closestPointToPointParameter(center, true);
         const point = segment.at(t, new THREE.Vector3());
-        const hit = candidate === autonomousNpc
+        const hit = worker
           ? Math.hypot(point.x - center.x, point.z - center.z) < 0.45
             && point.y >= candidate.position.y + 0.1 && point.y <= candidate.position.y + 1.8
           : point.distanceToSquared(center) < 0.65 ** 2;
         if (!hit || t >= first) continue;
         first = t;
-        hitAino = candidate === autonomousNpc;
-        hitEnemy = hitAino ? undefined : candidate;
+        hitWorker = worker;
+        hitEnemy = worker ? undefined : candidate;
       }
     }
-    if (obstructed || hitEnemy || hitAino || projectile.remaining <= 0) {
+    if (obstructed || hitEnemy || hitWorker || projectile.remaining <= 0) {
       if (import.meta.env.DEV) {
         const { x, y, z } = projectile.mesh.position;
-        lastStoneImpact = { x, y, z, kind: terrainHit ? 'terrain' : structureHit ? 'structure' : naturalHit ? 'natural' : hitEnemy || hitAino ? 'enemy' : 'expired' };
+        lastStoneImpact = { x, y, z, kind: terrainHit ? 'terrain' : structureHit ? 'structure' : naturalHit ? 'natural' : hitEnemy || hitWorker ? 'enemy' : 'expired' };
       }
       if (hitEnemy) {
         hitEnemy.userData.health = (hitEnemy.userData.health as number) - 2;
@@ -5032,8 +5171,8 @@ function updateThrownStones(dt: number) {
         }
         toast('Stone hit!');
       }
-      if (hitAino) hurtAino();
-      if (hitEnemy || hitAino) effects.burst(projectile.mesh.position, 'damage');
+      if (hitWorker) hurtWorker(hitWorker);
+      if (hitEnemy || hitWorker) effects.burst(projectile.mesh.position, 'damage');
       else if (terrainHit) effects.burst(new THREE.Vector3(projectile.mesh.position.x, ground, projectile.mesh.position.z), 'soil');
       else if (structureHit) effects.burst(projectile.mesh.position, 'wood');
       else if (naturalIntersection) {
@@ -5093,10 +5232,10 @@ function projectWorldEntities() {
     return changed;
   };
   project(npc);
-  if (autonomousNpc && autonomousNpcState) {
-    project(autonomousNpc);
-    autonomousNpcState.x = autonomousNpc.position.x;
-    autonomousNpcState.z = autonomousNpc.position.z;
+  for (const { actor, state } of workerEntries()) {
+    project(actor);
+    state.x = actor.position.x;
+    state.z = actor.position.z;
   }
   if (!driving) project(vehicle);
   let powerLinesChanged = false;
@@ -5217,6 +5356,7 @@ function rebaseWorld() {
 }
 
 function updateGame(dt: number) {
+  if (pendingGroundJump !== null && performance.now() >= pendingGroundJump) commitGroundJump();
   updateRuntimeFrame();
   const deprivation = advanceNeeds(needs, dt);
   if (deprivation > 0) {
@@ -5252,13 +5392,15 @@ function updateGame(dt: number) {
             } else toast('Hit!');
           }
         }
-      } else if (pending.kind === 'aino') {
-        const actor = autonomousNpc;
-        if (actor && pending.target === actor && hostileAinoInReach()
+      } else if (pending.kind === 'worker') {
+        const entry = workerEntries().find(item => item.actor === pending.target);
+        const actor = entry?.actor;
+        if (entry && actor && (entry.state.health ?? 100) > 0 && (entry.state.grudgeSeconds ?? 0) > 0
+          && worldDistance(actor.position, player.position) < 2.8
           && !rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
             actor.position.x, actor.position.y + 1, actor.position.z, structures, buildingRecords)) {
           effects.burst(actor.position.clone().add(new THREE.Vector3(0, 1, 0)), 'damage');
-          hurtAino();
+          hurtWorker(entry);
         }
       } else {
         const animal = pending.target as AnimalState;
@@ -5354,7 +5496,8 @@ function updateGame(dt: number) {
   const length = Math.hypot(inputX, inputZ);
   playerRunning = !gameplayBlocked() && (keys.has('ShiftLeft') || keys.has('ShiftRight')
     || stickPointer !== null && move.length() >= 0.85);
-  const speed = swimming ? 2.4 : playerRunning ? 6.5 : 4;
+  if (prone) playerRunning = false;
+  const speed = swimming ? 2.4 : prone ? 0.9 : playerRunning ? 6.5 : 4;
   if (climbing) {
     actualMovement = advanceLadder(inputZ, dt);
     previousInput.set(0, 0);
@@ -5398,6 +5541,47 @@ function updateGame(dt: number) {
       cameraAngle = dampAngle(cameraAngle, THREE.MathUtils.degToRad(transportedHeading) + Math.PI, 2.2, dt);
     }
     previousInput.set(0, 0);
+  } else if (prone && proneBlend > 0.95 && length > 0.08) {
+    inputX /= Math.max(1, length);
+    inputZ /= Math.max(1, length);
+    const inputDirection = new THREE.Vector2(inputX, inputZ).normalize();
+    if (document.pointerLockElement === canvas || previousInput.lengthSq() === 0 || previousInput.distanceTo(inputDirection) > 0.35) {
+      movementBasis = cameraAngle;
+      previousInput.copy(inputDirection);
+    }
+    const direction = cameraRelativeMovement(inputX, inputZ, movementBasis);
+    const bearing = Math.atan2(direction.x, direction.y) * 180 / Math.PI;
+    const next = runtimeFrame.move(player.position, playerGeographic, bearing, speed * Math.min(1, length) * dt);
+    const nextY = floorSurface(structures, next.x, next.z, player.position.y, world.heightAt(next.x, next.z));
+    const backward = Math.cos(THREE.MathUtils.degToRad(bearing) - player.rotation.y) < -0.5;
+    const yaw = backward ? player.rotation.y : dampAngle(player.rotation.y, THREE.MathUtils.degToRad(bearing), 10, dt);
+    const oldCenter = movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 1);
+    const newCenter = movePlanetPosition(next, THREE.MathUtils.radToDeg(yaw), 1);
+    const slope = proneSurface({ x: next.x, y: nextY, z: next.z }, THREE.MathUtils.radToDeg(yaw));
+    crawlBlock = slope === undefined ? 'surface' : null;
+    if (slope !== undefined) {
+      const result = wildlifeCollision.moveBody({
+        body: { id: 'player', pose: { position: oldCenter, bottomY: player.position.y,
+          bearingDegrees: THREE.MathUtils.radToDeg(player.rotation.y) }, radius: 0.3, height: 0.5,
+          capsule: { halfLength: 0.75 } },
+        to: { position: newCenter, bottomY: nextY, bearingDegrees: THREE.MathUtils.radToDeg(yaw) }, dt,
+      });
+      if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
+      const clear = result.status === 'clear' || (result.status === 'separating'
+        && planetDistanceMeters(result.pose.position, newCenter) < 0.001
+        && Math.abs(THREE.MathUtils.degToRad(result.pose.bearingDegrees ?? 0) - yaw) < 0.001);
+      if (!clear) crawlBlock = `${result.status}:${result.blocker ?? result.reason ?? ''}`;
+      if (clear) {
+        const oldGeographic = playerGeographic;
+        player.position.set(next.x, nextY, next.z);
+        playerGeographic = { ...next.geographic, altitude: nextY };
+        player.rotation.y = yaw;
+        proneSlope = slope;
+        cameraAngle = transportCameraAngle(cameraAngle, oldGeographic, next.geographic);
+        movementBasis = transportCameraAngle(movementBasis, oldGeographic, next.geographic);
+        actualMovement = length;
+      }
+    }
   } else if (!prone && proneBlend < 0.05 && length > 0.08) {
     inputX /= Math.max(1, length);
     inputZ /= Math.max(1, length);
@@ -5567,7 +5751,11 @@ function updateGame(dt: number) {
 
   const elapsed = performance.now();
   updateNpc(dt);
-  updateAutonomousNpc(dt, lighting.daylight);
+  if (pendingAdditionalWorkers.length && (additionalSpawnRetry -= dt) <= 0) {
+    additionalSpawnRetry = 15;
+    if (spawnPendingAdditionalWorkers()) void saveGame(false);
+  }
+  for (const { actor, state, runtime } of workerEntries()) updateAutonomousNpc(dt, lighting.daylight, actor, state, runtime);
   updateWildlife(wildlife, dt, seed, {
     x: player.position.x, z: player.position.z, geographic: playerGeographic,
   }, (x, z) => world.heightAt(x, z), (damage, predator) => {
@@ -5632,7 +5820,7 @@ function updateGame(dt: number) {
     (building.kind === 'torchpost' && building.lit || building.kind === 'lamp' && building.powered)
     && planetDistanceMeters(building, player.position) < 6);
   const working = animationActionTime > 0 && ['chop', 'mine', 'saw', 'build', 'attack'].includes(animationAction);
-  const playerNoiseRange = hearingRange(actualMovement, playerRunning, working);
+  const playerNoiseRange = hearingRange(actualMovement, playerRunning, working, prone);
   const hasEnemySight = (enemy: THREE.Group, to = playerDetectionPoint()) => {
     const from = { x: enemy.position.x, y: enemy.position.y + (enemy.userData.enemyKind === 'alien' ? 0.75 : 1.45), z: enemy.position.z };
     const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, enemy.position.x, enemy.position.z);
@@ -5648,16 +5836,17 @@ function updateGame(dt: number) {
     enemy.userData.attackAnimation = Math.max(0, previousAttackAnimation - dt);
     enemy.userData.hurtAnimation = Math.max(0, (enemy.userData.hurtAnimation as number) - dt);
     const enemyDistance = worldDistance(enemy.position, player.position);
-    const ainoAlive = Boolean(autonomousNpc && autonomousNpcState && autonomousNpc.visible
-      && (autonomousNpcState.health ?? 100) > 0);
-    const ainoPoint = ainoAlive && autonomousNpc
-      ? { x: autonomousNpc.position.x, y: autonomousNpc.position.y + 0.9, z: autonomousNpc.position.z } : null;
+    const workers = workerEntries().filter(entry => entry.actor.visible && (entry.state.health ?? 100) > 0);
+    const pointFor = (entry: typeof workers[number]) =>
+      ({ x: entry.actor.position.x, y: entry.actor.position.y + 0.9, z: entry.actor.position.z });
     if (kind === 'alien' && previousAttackAnimation > ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY
       && enemy.userData.attackAnimation <= ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY) {
-      if (enemy.userData.attackTarget === 'aino') {
-        if (ainoPoint && autonomousNpc && worldDistance(enemy.position, autonomousNpc.position) <= profile.reach
-          && hasEnemySight(enemy, ainoPoint)) hurtAinoByAlien(profile.damage);
-      } else if (enemyDistance <= profile.reach && hasEnemySight(enemy)) damagePlayer(profile.damage, `${kind} hit you!`);
+      const attacked = workers.find(entry => entry.state.id === enemy.userData.attackTarget);
+      if (attacked && worldDistance(enemy.position, attacked.actor.position) <= profile.reach
+        && hasEnemySight(enemy, pointFor(attacked))) hurtWorkerByAlien(attacked, profile.damage);
+      else if (enemy.userData.attackTarget === 'player' && enemyDistance <= profile.reach && hasEnemySight(enemy)) {
+        damagePlayer(profile.damage, `${kind} hit you!`);
+      }
     }
     const awareness = enemy.userData.awareness as EnemyAwareness;
     let observation: { seen: boolean; heard: boolean; position: { x: number; z: number } } | null = null;
@@ -5670,17 +5859,19 @@ function updateGame(dt: number) {
       const ambush = enemy.userData.ambush as AlienAmbush | null;
       const playerSeen = seen && (!ambush || enemyDistance < 5);
       const heard = enemyDistance <= playerNoiseRange;
-      const ainoDistance = ainoPoint && autonomousNpc ? worldDistance(enemy.position, autonomousNpc.position) : Infinity;
-      const ainoSeen = kind === 'alien' && Boolean(ainoPoint && autonomousNpc
-        && (!ambush || ainoDistance < 5)
-        && canDetectPlayer(ainoDistance, THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, autonomousNpc.position))
-          - enemy.rotation.y, lighting.daylight, false, false) && hasEnemySight(enemy, ainoPoint));
+      const observedWorkers = workers.map(entry => {
+        const distance = worldDistance(enemy.position, entry.actor.position);
+        const seen = kind === 'alien' && (!ambush || distance < 5)
+          && canDetectPlayer(distance, THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, entry.actor.position))
+            - enemy.rotation.y, lighting.daylight, false, false) && hasEnemySight(enemy, pointFor(entry));
+        return { ...entry, id: entry.state.id, distance, seen };
+      });
       const target = kind === 'alien' ? selectAlienTarget(enemy.userData.targetKind as AlienTarget,
-        { seen: playerSeen, heard, distance: enemyDistance }, ainoPoint ? { seen: ainoSeen, distance: ainoDistance } : null) : 'player';
+        { seen: playerSeen, heard, distance: enemyDistance }, observedWorkers) : 'player';
       enemy.userData.targetKind = target;
-      observation = target === 'aino' && autonomousNpc
-        ? { seen: ainoSeen, heard: false, position: autonomousNpc.position }
-        : { seen: playerSeen, heard, position: player.position };
+      const observed = observedWorkers.find(entry => entry.id === target);
+      observation = target === 'player' ? { seen: playerSeen, heard, position: player.position }
+        : { seen: observed?.seen ?? false, heard: false, position: observed?.actor.position ?? enemy.position };
     }
     let ambush = enemy.userData.ambush as AlienAmbush | null;
     if (ambush && !advanceAlienAmbush(ambush, dt, planetDistanceMeters(enemy.position, ambush.cover),
@@ -5734,9 +5925,10 @@ function updateGame(dt: number) {
       const facing = ambush?.phase === 'waiting' ? planetBearingDegrees(enemy.position, ambush.watch) : bearing;
       enemy.rotation.y = dampAngle(enemy.rotation.y, THREE.MathUtils.degToRad(facing), 8, dt);
       const target = kind === 'alien' ? enemy.userData.targetKind as AlienTarget : 'player';
-      const targetPosition = target === 'aino' && ainoPoint && autonomousNpc ? autonomousNpc.position : target === 'player' ? player.position : null;
+      const targetedWorker = workers.find(entry => entry.state.id === target);
+      const targetPosition = target === 'player' ? player.position : targetedWorker?.actor.position ?? null;
       const targetDistance = targetPosition ? worldDistance(enemy.position, targetPosition) : Infinity;
-      const targetPoint = target === 'aino' ? ainoPoint : playerDetectionPoint();
+      const targetPoint = target === 'player' ? playerDetectionPoint() : targetedWorker ? pointFor(targetedWorker) : null;
       if (intent.attack && targetPosition && targetPoint && targetDistance <= profile.reach && canDetectPlayer(targetDistance,
         THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, targetPosition)) - enemy.rotation.y,
         lighting.daylight, target === 'player' && playerLit, target === 'player' && prone) && hasEnemySight(enemy, targetPoint)) {
@@ -5892,13 +6084,13 @@ function updateGame(dt: number) {
     const hatchNearby = nearestDoor?.piece.kind === 'hatch' && closestDoor < 2.5
       && closestDoor < Math.min(closestSmelter, closestStorage, closestStation, post?.distance ?? Infinity,
         worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
-    const ainoNearby = autonomousNpc && worldDistance(autonomousNpc.position, player.position) < 3
-      && worldDistance(npc.position, player.position) >= 3 && worldDistance(vehicle.position, player.position) >= 3.2
+    const workerNearby = nearestWorker();
+    const workerHint = workerNearby && worldDistance(npc.position, player.position) >= 3 && worldDistance(vehicle.position, player.position) >= 3.2
       && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5 && !post;
     const hint = climbing ? 'Climbing' : nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage'
-      : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : ainoNearby ? 'Aino' : 'Interact';
+      : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : workerHint ? workerNearby.state.name : 'Interact';
     document.querySelector('#actionB span')!.textContent = hint;
-    updateCameraHint(climbing || nearby || storageNearby || stationNearby || hatchNearby || ainoNearby ? hint : undefined);
+    updateCameraHint(climbing || nearby || storageNearby || stationNearby || hatchNearby || workerHint ? hint : undefined);
   }
   const restingInShelter = !driving && !swimming && grounded && !buildMode && toolMode === 'normal'
     && length <= 0.08 && actualMovement === 0 && animationActionTime <= 0 && enemyHitCooldown === 0
@@ -6120,26 +6312,30 @@ function updateNpc(dt: number) {
   Boolean(npcState.carrying) && npc.userData.workTimer === 0, npc.userData.workTimer as number);
 }
 
-function initializeAutonomousNpc(saved?: AutonomousNpcState) {
-  let state = saved ? { ...saved } : null;
-  if (!state) {
-    for (let radius = 4; radius <= 30 && !state; radius += 2) {
-      for (let angle = 0; angle < 360; angle += 30) {
-        const point = movePlanetPosition(player.position, angle, radius, playerGeographic);
-        const ground = world.heightAt(point.x, point.z);
-        if (ground <= 0.6 || Math.abs(world.heightAt(point.x + 0.8, point.z) - ground) > 0.5
-          || Math.abs(world.heightAt(point.x, point.z + 0.8) - ground) > 0.5
-          || planetDistanceMeters(point, npc.position) < 2 || planetDistanceMeters(point, vehicle.position) < 3
-          || stationDistance(point) < STATION_RADIUS + 1
-          || structures.some(piece => planetDistanceMeters(point, piece) < 2)
-          || resolvePlanetActorMove(point.x, point.z, point.x, point.z, ground, structures, buildingRecords).blocked) continue;
-        const obstacles = world.collisionObstacles({ from: point, to: point, radius: 0.45, limit: 64 });
-        if (!obstacles.complete || obstacles.obstacles.length) continue;
-        state = newAutonomousNpc(seed, point.x, point.z);
-        break;
-      }
+function findSurvivorSpawn(reserved: readonly { x: number; z: number }[] = []) {
+  for (let radius = 4; radius <= 30; radius += 2) {
+    for (let angle = 0; angle < 360; angle += 30) {
+      const point = movePlanetPosition(player.position, angle, radius, playerGeographic);
+      const ground = world.heightAt(point.x, point.z);
+      if (ground <= 0.6 || Math.abs(world.heightAt(point.x + 0.8, point.z) - ground) > 0.5
+        || Math.abs(world.heightAt(point.x, point.z + 0.8) - ground) > 0.5
+        || planetDistanceMeters(point, npc.position) < 2 || planetDistanceMeters(point, vehicle.position) < 3
+        || workerEntries().some(({ actor }) => planetDistanceMeters(point, actor.position) < 2)
+        || reserved.some(person => planetDistanceMeters(point, person) < 2)
+        || stationDistance(point) < STATION_RADIUS + 1
+        || structures.some(piece => planetDistanceMeters(point, piece) < 2)
+        || resolvePlanetActorMove(point.x, point.z, point.x, point.z, ground, structures, buildingRecords).blocked) continue;
+      const obstacles = world.collisionObstacles({ from: point, to: point, radius: 0.45, limit: 64 });
+      if (!obstacles.complete || obstacles.obstacles.length) continue;
+      return point;
     }
   }
+  return null;
+}
+
+function initializeAutonomousNpc(saved?: AutonomousNpcState, reserved: readonly { x: number; z: number }[] = []) {
+  const point = saved ? null : findSurvivorSpawn(reserved);
+  const state = saved ? { ...saved } : point ? newAutonomousNpc(seed, point.x, point.z) : null;
   if (!state) {
     console.warn('No safe initial site for Aino near the player');
     toast('No safe site found for Aino');
@@ -6152,14 +6348,77 @@ function initializeAutonomousNpc(saved?: AutonomousNpcState) {
   useAuthoredCharacter(autonomousNpc, look);
   autonomousNpc.position.set(state.x, world.heightAt(state.x, state.z), state.z);
   scene.add(autonomousNpc);
+  population.push({ actor: autonomousNpc, state, runtime: ainoRuntime });
 }
 
-function updateAutonomousNpc(dt: number, daylight: number) {
-  const actor = autonomousNpc;
-  const state = autonomousNpcState;
-  if (!actor || !state) return;
+function initializeSecondSurvivor(saved?: SecondSurvivorState, reserved: readonly { x: number; z: number }[] = []) {
+  const point = saved ? null : findSurvivorSpawn(reserved);
+  const state = saved ? { ...saved } : point ? newSecondSurvivor(seed, point.x, point.z) : null;
+  if (!state) {
+    console.warn('No safe initial site for Leena near the player');
+    toast('No safe site found for Leena');
+    return;
+  }
+  secondSurvivorState = state;
+  const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine', clothing: 'shirt',
+    hair: 'long', hairColor: 'red', hat: 'none', facialHair: 'none', outfit: 'ember' } satisfies CharacterAppearance;
+  secondSurvivor = createCharacter(look);
+  useAuthoredCharacter(secondSurvivor, look);
+  secondSurvivor.position.set(state.x, world.heightAt(state.x, state.z), state.z);
+  scene.add(secondSurvivor);
+  population.push({ actor: secondSurvivor, state, runtime: secondRuntime });
+}
+
+function initializeAdditionalWorkers(saved?: AdditionalWorkerState[], pending?: AdditionalWorkerId[]) {
+  if (saved) {
+    for (const state of saved) installAdditionalWorker({ ...state });
+    pendingAdditionalWorkers = [...(pending ?? [])];
+  } else {
+    pendingAdditionalWorkers = EXTRA_WORKERS.map(definition => definition.id);
+  }
+  spawnPendingAdditionalWorkers();
+  additionalSpawnRetry = 15;
+  if (pendingAdditionalWorkers.length) {
+    console.warn('No safe initial site for additional workers:', pendingAdditionalWorkers.join(', '));
+    toast('Some survivors are waiting for a safe site');
+  }
+}
+
+function spawnPendingAdditionalWorkers() {
+  let spawned = false;
+  for (const definition of EXTRA_WORKERS) {
+    if (!pendingAdditionalWorkers.includes(definition.id)) continue;
+    const point = findSurvivorSpawn();
+    if (!point) continue;
+    installAdditionalWorker(newAdditionalWorker(seed, definition, point.x, point.z));
+    pendingAdditionalWorkers = pendingAdditionalWorkers.filter(id => id !== definition.id);
+    spawned = true;
+  }
+  return spawned;
+}
+
+function installAdditionalWorker(state: AdditionalWorkerState) {
+  const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine',
+    facialHair: 'none', clothing: state.id === 'sini' ? 'jacket' : 'shirt',
+    outfit: state.id === 'sini' ? 'sage' : 'ember' } satisfies CharacterAppearance;
+  const actor = createCharacter(look);
+  useAuthoredCharacter(actor, look);
+  actor.position.set(state.x, world.heightAt(state.x, state.z), state.z);
+  scene.add(actor);
+  population.push({ actor, state, runtime: newWorkerRuntime() });
+}
+
+function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, state: WorkerState, runtime: WorkerRuntime) {
   const active = planetDistanceMeters(actor.position, player.position) < 60;
   actor.visible = active;
+  if ((state.health ?? 100) > 0 && (state.grudgeSeconds ?? 0) > 0) {
+    state.grudgeSeconds = Math.max(0, state.grudgeSeconds! - dt);
+    runtime.grudgeSaveTimer += dt;
+    if (state.grudgeSeconds === 0 || runtime.grudgeSaveTimer >= 5) {
+      runtime.grudgeSaveTimer = 0;
+      void saveGame(false);
+    }
+  }
   if (!active) return;
   const cargo = actor.getObjectByName('cargo');
   if (state.carrying && !cargo) {
@@ -6176,25 +6435,23 @@ function updateAutonomousNpc(dt: number, daylight: number) {
       world.heightAt(actor.position.x + dx * distance, actor.position.z + dz * distance))) + 0.1;
     return;
   }
-  if ((state.grudgeSeconds ?? 0) > 0) {
-    state.grudgeSeconds = Math.max(0, state.grudgeSeconds! - dt);
-    autonomousGrudgeSaveTimer += dt;
-    if (state.grudgeSeconds === 0 || autonomousGrudgeSaveTimer >= 5) {
-      autonomousGrudgeSaveTimer = 0;
-      void saveGame(false);
-    }
-  }
   state.hunger = Math.max(0, state.hunger - dt / 90);
-  autonomousWorkTimer = Math.max(0, autonomousWorkTimer - dt);
-  autonomousAttackCooldown = Math.max(0, autonomousAttackCooldown - dt);
+  state.thirst = Math.max(0, (state.thirst ?? 100) - dt / 60);
+  runtime.workTimer = Math.max(0, runtime.workTimer - dt);
+  runtime.attackCooldown = Math.max(0, runtime.attackCooldown - dt);
   const storages = buildingRecords.filter(record => record.kind === 'storage');
   const closest = (items: BuildingRecord[]) => items.sort((a, b) =>
     planetDistanceMeters(a, actor.position) - planetDistanceMeters(b, actor.position))[0];
   const cargoStorage = closest(storages.filter(record => stockRoom(record.contents ?? emptyStock(), STORAGE_CAPACITY) >= 2));
   const foodStorage = closest(storages.filter(record => (record.contents?.food ?? 0) >= 1));
-  state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage), Boolean(foodStorage), Boolean(cargoStorage));
+  const waterStorage = closest(storages.filter(record => (record.contents?.water ?? 0) >= 1));
+  const stationWater = serviceStation && (serviceStation.suppliesWater > 0
+    || (serviceStation.part === 'installed' && serviceStation.water > 0)) ? serviceStation : null;
+  state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage), Boolean(foodStorage), storages.length > 0,
+    Boolean(waterStorage || stationWater));
   let destination: THREE.Vector3 | undefined;
-  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' ? foodStorage : undefined;
+  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' ? foodStorage
+    : state.activity === 'drinking' ? waterStorage : undefined;
   const visible = (target: { x: number; y: number; z: number }, excluded?: BuildingRecord) => {
     const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, actor.position.x, actor.position.z);
     const stationY = station ? world.heightAt(station.x, station.z) : 0;
@@ -6204,26 +6461,26 @@ function updateAutonomousNpc(dt: number, daylight: number) {
       (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
   };
   const angry = (state.grudgeSeconds ?? 0) > 0;
-  autonomousSenseTimer -= dt;
-  if (autonomousSenseTimer <= 0) {
-    autonomousSenseTimer = 0.2;
+  runtime.senseTimer -= dt;
+  if (runtime.senseTimer <= 0) {
+    runtime.senseTimer = 0.2;
     const alien = enemies.filter(enemy => enemy.userData.enemyKind === 'alien'
       && worldDistance(actor.position, enemy.position) < 8
       && canDetectPlayer(worldDistance(actor.position, enemy.position),
         THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, enemy.position)) - actor.rotation.y,
         daylight, false, false) && visible(enemy.position))
       .sort((a, b) => worldDistance(actor.position, a.position) - worldDistance(actor.position, b.position))[0];
-    autonomousThreat = alien ? { actor: alien, lastSeen: alien.position.clone() } : null;
+    runtime.threat = alien ? { actor: alien, lastSeen: alien.position.clone() } : null;
   }
-  if (autonomousThreat && !enemies.includes(autonomousThreat.actor)) autonomousThreat = null;
-  if (autonomousThreat) {
+  if (runtime.threat && !enemies.includes(runtime.threat.actor)) runtime.threat = null;
+  if (runtime.threat) {
     state.activity = 'waiting';
-    const { actor: alien, lastSeen } = autonomousThreat;
+    const { actor: alien, lastSeen } = runtime.threat;
     const distance = worldDistance(actor.position, lastSeen);
     if (distance > 1.4) destination = lastSeen;
-    else if (autonomousAttackCooldown === 0 && worldDistance(actor.position, alien.position) <= 1.4 && visible(alien.position)) {
+    else if (runtime.attackCooldown === 0 && worldDistance(actor.position, alien.position) <= 1.4 && visible(alien.position)) {
       actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, alien.position));
-      autonomousAttackCooldown = 2;
+      runtime.attackCooldown = 2;
       alien.userData.health = (alien.userData.health as number) - 1;
       alien.userData.hurtAnimation = 0.35;
       effects.burst(alien.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 'damage');
@@ -6231,7 +6488,7 @@ function updateAutonomousNpc(dt: number, daylight: number) {
         scene.remove(alien);
         disposeCharacter(alien);
         enemies.splice(enemies.indexOf(alien), 1);
-        autonomousThreat = null;
+        runtime.threat = null;
       }
     }
   } else if (angry) {
@@ -6239,12 +6496,22 @@ function updateAutonomousNpc(dt: number, daylight: number) {
     const distance = planetDistanceMeters(actor.position, player.position);
     if (!driving && distance < 8 && visible(player.position)) {
       if (distance > 1.5) destination = player.position;
-      else if (autonomousAttackCooldown === 0) {
+      else if (runtime.attackCooldown === 0) {
         actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, player.position));
-        autonomousAttackCooldown = 2;
-        damagePlayer(8, 'Aino is defending herself');
+        runtime.attackCooldown = 2;
+        damagePlayer(8, `${state.name} is defending herself`);
         void saveGame(false);
       }
+    }
+  } else if (state.activity === 'drinking' && !waterStorage && stationWater) {
+    destination = new THREE.Vector3(stationWater.x, world.heightAt(stationWater.x, stationWater.z), stationWater.z);
+    if (planetDistanceMeters(actor.position, stationWater) < 2.5 && visible(destination) && runtime.workTimer === 0) {
+      if (stationWater.suppliesWater > 0) stationWater.suppliesWater--;
+      else stationWater.water--;
+      state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
+      runtime.workTimer = 1;
+      destination = undefined;
+      void saveGame(false);
     }
   } else if (storage) {
     destination = new THREE.Vector3(storage.x, storage.y, storage.z);
@@ -6254,10 +6521,15 @@ function updateAutonomousNpc(dt: number, daylight: number) {
         contents.stone += state.carrying;
         state.carrying = 0;
         void saveGame(false);
-      } else if (state.activity === 'eating' && contents.food >= 1 && autonomousWorkTimer === 0) {
+      } else if (state.activity === 'eating' && contents.food >= 1 && runtime.workTimer === 0) {
         contents.food -= 1;
         state.hunger = Math.min(100, state.hunger + 30);
-        autonomousWorkTimer = 1;
+        runtime.workTimer = 1;
+        void saveGame(false);
+      } else if (state.activity === 'drinking' && contents.water >= 1 && runtime.workTimer === 0) {
+        contents.water -= 1;
+        state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
+        runtime.workTimer = 1;
         void saveGame(false);
       }
       destination = undefined;
@@ -6268,19 +6540,30 @@ function updateAutonomousNpc(dt: number, daylight: number) {
     const target = world.findNearest(actor.position.x, actor.position.z, 40, 'stone');
     if (target) {
       destination = world.resourcePosition(target);
-      if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && autonomousWorkTimer === 0) {
+      if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && runtime.workTimer === 0) {
         const found = world.gatherNearest(actor.position.x, actor.position.z, 1.4, 'stone');
         if (found) {
           state.carrying = 2;
-          autonomousWorkTimer = 1;
+          runtime.workTimer = 1;
           destination = undefined;
           void saveGame(false);
         }
       }
-    } else state.activity = 'waiting';
+    } else state.activity = storages.length === 0 ? 'scouting' : 'waiting';
+  }
+  if (!destination && state.activity === 'scouting' && !runtime.threat && !angry) {
+    if (!runtime.scoutTarget || planetDistanceMeters(actor.position, runtime.scoutTarget) < 0.6) {
+      const bearing = seededNoise(state.appearanceSeed, runtime.scoutSequence++, seed) * 360;
+      const point = planetDistanceMeters(actor.position, player.position) > 20
+        ? player.position : movePlanetPosition(actor.position, bearing, 5);
+      runtime.scoutTarget = new THREE.Vector3(point.x, world.heightAt(point.x, point.z), point.z);
+    }
+    destination = runtime.scoutTarget;
+  } else if (state.activity !== 'scouting') {
+    runtime.scoutTarget = null;
   }
   let movement = 0;
-  if (destination && autonomousBlockedTime < 2) {
+  if (destination && runtime.blockedTime < 2) {
     const bearing = planetBearingDegrees(actor.position, destination);
     const geographic = planetPositionToGeographic(actor.position.x, actor.position.z, actor.position.y);
     const next = runtimeFrame.move(actor.position, geographic, bearing, Math.min(1.4 * dt, planetDistanceMeters(actor.position, destination)));
@@ -6305,16 +6588,19 @@ function updateAutonomousNpc(dt: number, daylight: number) {
       state.x = actor.position.x;
       state.z = actor.position.z;
       actor.rotation.y = dampAngle(actor.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
-      autonomousBlockedTime = 0;
+      runtime.blockedTime = 0;
       movement = 1;
-    } else autonomousBlockedTime += dt;
+    } else runtime.blockedTime += dt;
   } else if (destination) {
     state.activity = 'waiting';
-    autonomousBlockedTime += dt;
-    if (autonomousBlockedTime >= 7) autonomousBlockedTime = 0;
-  } else autonomousBlockedTime = 0;
-  animateCharacter(actor, dt, movement, false, autonomousAttackCooldown > 1.55 ? 'attack' : undefined,
-    Boolean(state.carrying), autonomousAttackCooldown - 1.55);
+    runtime.blockedTime += dt;
+    if (runtime.blockedTime >= 7) {
+      runtime.blockedTime = 0;
+      runtime.scoutTarget = null;
+    }
+  } else runtime.blockedTime = 0;
+  animateCharacter(actor, dt, movement, false, runtime.attackCooldown > 1.55 ? 'attack' : undefined,
+    Boolean(state.carrying), runtime.attackCooldown - 1.55);
 }
 
 function animateCharacter(character: THREE.Group, dt: number, movement: number, running = false, action?: typeof animationAction, carrying = false, actionTime = animationActionTime) {
@@ -6565,6 +6851,10 @@ async function saveGame(notify: boolean) {
       },
       npc: { x: npc.position.x, z: npc.position.z },
       ...(autonomousNpcState ? { autonomousNpc: { ...autonomousNpcState } } : {}),
+      ...(secondSurvivorState ? { secondSurvivor: { ...secondSurvivorState } } : {}),
+      additionalWorkers: workerEntries().filter(entry => entry.state.id === 'sini' || entry.state.id === 'kaisa')
+        .map(entry => ({ ...entry.state } as AdditionalWorkerState)),
+      pendingAdditionalWorkers: [...pendingAdditionalWorkers],
       diving: { ...divingState },
       resources,
       buildings: buildingRecords,
@@ -6880,7 +7170,11 @@ async function loadGame() {
         }
       }
       initializeServiceStation(save.serviceStation);
-      initializeAutonomousNpc(save.autonomousNpc);
+      initializeAutonomousNpc(save.autonomousNpc, [
+        ...(save.additionalWorkers ?? []), ...(save.secondSurvivor ? [save.secondSurvivor] : []),
+      ]);
+      initializeSecondSurvivor(save.secondSurvivor, save.additionalWorkers);
+      initializeAdditionalWorkers(save.additionalWorkers, save.pendingAdditionalWorkers);
       vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
       vehicleGeographic.altitude = vehicle.position.y;
       roverSteeringYaw = 0;

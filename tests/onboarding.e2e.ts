@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -100,7 +101,7 @@ test('guided introduction follows real gathering, construction and Mira interact
   await expect(page.locator('#objectiveText')).toContainText('modular floor');
   await page.locator('#closeCraft').click();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="floor"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
   const point = await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const status = document.querySelector('#placementStatus')!;

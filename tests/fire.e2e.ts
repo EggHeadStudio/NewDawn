@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -160,7 +161,7 @@ test('places a torch post and lights, extinguishes and reloads it', async ({ pag
   await page.locator('#closeCraft').click();
   const start = await worldRecord(page);
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="torchpost"]').click();
+  await selectBuildItem(page, '[data-building="torchpost"]');
   await page.waitForTimeout(1000);
   const point = await page.evaluate(player => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
@@ -282,7 +283,7 @@ for (const viewport of [
       await page.locator('#cameraFollow').uncheck();
       await page.locator('#resumeGame').tap();
       await page.locator('[data-tool="build"]').tap();
-      await page.locator('[data-building="torchpost"]').tap();
+      await selectBuildItem(page, '[data-building="torchpost"]', true);
       let found = false;
       for (const y of [0.45, 0.55, 0.65, 0.35, 0.75]) {
         for (const x of [0.5, 0.35, 0.65, 0.25, 0.75]) {

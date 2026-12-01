@@ -17,9 +17,10 @@ export function canDetectPlayer(distance: number, facingDifference: number, dayl
   return distance <= range && (distance < 2 || Math.cos(facingDifference) >= 0.35);
 }
 
-export function hearingRange(movement: number, running: boolean, working: boolean) {
+export function hearingRange(movement: number, running: boolean, working: boolean, prone = false) {
   if (working) return 16;
   if (movement <= 0.08) return 0;
+  if (prone) return 2;
   return running ? 12 : 5;
 }
 

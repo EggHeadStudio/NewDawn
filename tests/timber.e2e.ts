@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
-import { sawTree, selectSaw, timberAction, walkTo, workTree } from './timber-helpers';
+import { expectWorkerStoneDepletion, sawTree, selectSaw, timberAction, walkTo, workTree } from './timber-helpers';
 
 type Tree = {
   id: string; x: number; z: number; authored: boolean; species: string;
@@ -18,7 +18,7 @@ type State = {
   rendering: { calls: number; triangles: number; geometries: number; textures: number };
 };
 type Save = {
-  version: number; selectedWeapon: string; resources: { wood: number };
+  seed: number; version: number; selectedWeapon: string; resources: { wood: number };
   depleted: string[]; treeHarvest: Record<string, NonNullable<Tree['harvest']>>;
 };
 
@@ -244,9 +244,11 @@ test('upgrades a version 12 save with a backup and an available starter saw', as
   expect((await state(page)).trees.some(item => item.id === tree.id)).toBe(false);
   await selectSaw(page);
   await save(page);
-  expect(await readSave(page)).toMatchObject({
-    version: 13, selectedWeapon: 'saw', resources: { wood: 17 }, depleted: [tree.id], treeHarvest: {},
+  const migrated = await readSave(page);
+  expect(migrated).toMatchObject({
+    version: 13, selectedWeapon: 'saw', resources: { wood: 17 }, treeHarvest: {},
   });
+  await expectWorkerStoneDepletion(page, migrated, tree.id);
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#menu')).not.toHaveClass(/active/);

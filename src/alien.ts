@@ -3,14 +3,16 @@ import { movePlanetPosition, planetDistanceMeters } from './planet';
 
 type Point = { x: number; z: number };
 export type AlienAmbush = { phase: 'seeking' | 'waiting'; cover: Point; watch: Point; remaining: number };
-export type AlienTarget = 'player' | 'aino';
+export type AlienTarget = 'player' | 'aino' | 'leena' | 'sini' | 'kaisa';
 export const ALIEN_ATTACK_DURATION = 0.6;
 export const ALIEN_ATTACK_IMPACT_DELAY = 0.12;
 
 export function selectAlienTarget(current: AlienTarget,
   player: { seen: boolean; heard: boolean; distance: number },
-  aino: { seen: boolean; distance: number } | null): AlienTarget {
-  if (aino?.seen && (!player.seen || aino.distance < player.distance)) return 'aino';
+  workers: readonly { id: Exclude<AlienTarget, 'player'>; seen: boolean; distance: number }[]): AlienTarget {
+  const nearest = workers.filter(worker => worker.seen).reduce<(typeof workers)[number] | undefined>(
+    (best, worker) => !best || worker.distance < best.distance ? worker : best, undefined);
+  if (nearest && (!player.seen || nearest.distance < player.distance)) return nearest.id;
   if (player.seen || player.heard) return 'player';
   return current;
 }

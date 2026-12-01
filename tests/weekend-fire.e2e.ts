@@ -1,3 +1,4 @@
+import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -217,7 +218,7 @@ test('places and lights a real torch post, then restores it', async ({ page }, t
   await craftAndLight(page, false);
   const player = (await state(page)).player;
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="torchpost"]').click();
+  await selectBuildItem(page, '[data-building="torchpost"]');
   const point = await page.evaluate(player => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const status = document.querySelector('#placementStatus')!;

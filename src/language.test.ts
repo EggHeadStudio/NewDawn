@@ -50,3 +50,24 @@ it('translates Aino retaliation and cargo recovery', () => {
     .toBe('Aino muistaa hyökkäyksesi eikä suostu liittymään');
   expect(translate("TAKE AINO'S STONE", 'fi')).toBe('OTA AINON KIVET');
 });
+
+it('translates Leena activity and retained cargo without changing their values', () => {
+  expect(translate('Leena · delivering · fullness 37 · stone 2', 'fi'))
+    .toBe('Leena · kuljettaa kiveä · kylläisyys 37 · kivi 2');
+  expect(translate('Leena · waiting · fullness 10 · stone 0', 'en'))
+    .toBe('Leena · waiting · fullness 10 · stone 0');
+  expect(translate('No safe site found for Leena', 'fi')).toBe('Leenalle ei löytynyt turvallista paikkaa');
+  expect(translate('Some survivors are waiting for a safe site', 'fi')).toBe('Osa selviytyjistä odottaa turvallista paikkaa');
+});
+
+it('translates additional worker interactions while retaining their names and quantities', () => {
+  expect(translate('Sini · delivering · fullness 37 · stone 2', 'fi'))
+    .toBe('Sini · kuljettaa kiveä · kylläisyys 37 · kivi 2');
+  expect(translate('Sini · drinking · fullness 37 · hydration 15 · stone 2', 'fi'))
+    .toBe('Sini · juo · kylläisyys 37 · nesteytys 15 · kivi 2');
+  expect(translate('Inspect a survivor with E or B to see their fullness and hydration. Thirsty survivors can drink water from Storage; they use real stored water.', 'fi'))
+    .toContain('nesteytyksen');
+  expect(translate("TAKE KAISA'S STONE", 'fi')).toBe('OTA KAISAN KIVET');
+  expect(translate('Sini remembers your attack and refuses to join', 'fi'))
+    .toBe('Sini muistaa hyökkäyksesi eikä suostu liittymään');
+});

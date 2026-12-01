@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openRoadTool } from './build-menu';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -30,7 +31,7 @@ test.describe('mobile physics controls', () => {
   await expect(page.locator('#jumpButton')).toBeVisible();
   await page.locator('#toolHubButton').tap();
   await expect(page.locator('#toolHub')).toBeVisible();
-  await page.locator('[data-hub="road"]').tap();
+  await openRoadTool(page, true);
   await expect(page.locator('#roadToolbar')).toBeVisible();
   const folder = join('art-review', 'batch-005b');
   await mkdir(folder, { recursive: true });

@@ -1,3 +1,4 @@
+import { selectBuildItem, revealBuildItem } from './build-menu';
 import { test, expect, type Page } from '@playwright/test';
 import { collectTree, sawTree, walkTo } from './timber-helpers';
 
@@ -163,7 +164,7 @@ for (const viewport of viewports) {
 
       await page.locator('[data-tool="build"]').click();
       await expect(page.locator('#buildPanel')).toBeVisible();
-      await page.locator('[data-building="shelter"]').click();
+      await selectBuildItem(page, '[data-building="shelter"]');
       await expect(page.locator('#buildPanel')).toBeHidden();
       await expect(page.locator('#placementToolbar')).toBeVisible();
       await expect(page.locator('#placementName')).toContainText('Shelter');
@@ -175,7 +176,7 @@ for (const viewport of viewports) {
       }
       await page.locator('#changeBuild').click();
       await expect(page.locator('#buildPanel')).toBeVisible();
-      await page.locator('[data-building="shelter"]').click();
+      await selectBuildItem(page, '[data-building="shelter"]');
       expect((await readSave(page)).buildings).toHaveLength(0);
       const toolbar = await page.locator('#placementToolbar').boundingBox();
       expect(toolbar).not.toBeNull();
@@ -222,7 +223,7 @@ for (const viewport of viewports) {
       await expect(page.locator('[data-tool="build"]')).toBeVisible();
       if (!viewport.touch) {
         await page.locator('[data-tool="build"]').click();
-        await page.locator('[data-building="lamp"]').click();
+        await selectBuildItem(page, '[data-building="lamp"]');
         await page.keyboard.press('Escape');
         await expect(page.locator('#placementToolbar')).toBeHidden();
       }
@@ -246,7 +247,7 @@ test('keyboard selection and Space place a building', async ({ page }) => {
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.keyboard.press('b');
-  await page.locator('[data-building="shelter"]').focus();
+  await (await revealBuildItem(page, '[data-building="shelter"]')).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#buildPanel')).toBeHidden();
   let valid = false;
@@ -272,7 +273,7 @@ test('the placement ghost is actually rendered in the world', async ({ page }) =
   await page.reload();
   await page.locator('#continueGame').click();
   await page.locator('[data-tool="build"]').click();
-  await page.locator('[data-building="shelter"]').click();
+  await selectBuildItem(page, '[data-building="shelter"]');
   let valid = false;
   for (const y of [230, 270, 310, 190]) {
     for (const x of [420, 300, 540, 220, 620]) {
@@ -319,7 +320,7 @@ test.describe('touch camera gestures', () => {
     await page.locator('#newGame').click();
     await save(page);
     await page.locator('[data-tool="build"]').tap();
-    await page.locator('[data-building="shelter"]').tap();
+    await selectBuildItem(page, '[data-building="shelter"]', true);
     const before = Number(await page.locator('#cameraDistance').inputValue());
     const cdp = await page.context().newCDPSession(page);
     const first = { x: 250, y: 190, id: 1 };

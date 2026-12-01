@@ -126,6 +126,7 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 #buildCatalog button span { display: block; font-size: 24px; color: #d9b56b; }
 #buildCatalog button strong, #buildCatalog button small { display: block; }
 #buildCatalog button small { margin-top: 4px; color: #aabca7; }
+#buildBack { min-height: 44px; margin-bottom: 8px; }
 .placement-toolbar { position: fixed; z-index: 12; top: calc(max(16px, env(safe-area-inset-top)) + 56px); right: max(10px, env(safe-area-inset-right)); width: min(250px, calc(100vw - 20px)); max-height: calc(100dvh - 85px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 9px 10px; border: 1px solid rgba(232,239,218,.3); border-radius: 12px; background: rgba(10,38,40,.88); box-shadow: 0 5px 20px rgba(0,0,0,.2); }
 .placement-toolbar strong, .placement-toolbar span { display: block; font-size: 12px; }
 .placement-toolbar span { margin-top: 3px; color: #a6ffce; }
@@ -367,4 +368,23 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
   body.large-controls .panel.pack-panel { max-height: calc(100dvh - 24px); }
   body.large-controls #pausePanel { top: max(12px, env(safe-area-inset-top)); max-height: calc(100dvh - 24px); }
   .remove-toolbar { top: calc(max(16px, env(safe-area-inset-top)) + 44px); padding: 5px 8px; }
+}
+
+@media (pointer: coarse), (max-width: 800px) {
+  #buildPanel, body.large-controls #buildPanel {
+    top: max(12px, env(safe-area-inset-top)); left: 50%; right: auto;
+    width: min(560px, calc(100vw - 24px));
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)));
+    transform: translateX(-50%);
+  }
+}
+@media (orientation: portrait) and (max-width: 600px) and (pointer: coarse) {
+  #buildPanel, body.large-controls #buildPanel {
+    top: calc(max(16px, env(safe-area-inset-top)) + 214px);
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - 214px - max(12px, env(safe-area-inset-bottom)) - 216px);
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  #buildPanel, body.large-controls #buildPanel { width: min(480px, calc(100vw - 440px)); }
+  #buildCatalog { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

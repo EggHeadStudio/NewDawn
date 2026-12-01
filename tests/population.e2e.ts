@@ -1,0 +1,482 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { SaveData } from '../src/save';
+import { emptyStock } from '../src/storage';
+
+async function readSave(page: Page): Promise<SaveData> {
+  return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const get = db.transaction('saves').objectStore('saves').get('primary');
+      get.onerror = () => reject(get.error);
+      get.onsuccess = () => { db.close(); resolve(get.result); };
+    };
+  }));
+}
+
+async function writeSave(page: Page, save: SaveData) {
+  await page.evaluate(data => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('saves', 'readwrite');
+      tx.objectStore('saves').put(data, 'primary');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), save);
+}
+
+type Person = { id: string; x: number; z: number; carrying: number; activity: string; order?: string;
+  grudgeSeconds?: number; visible: boolean };
+const layouts = [
+  { name: 'desktop', width: 1440, height: 900, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+];
+
+for (const layout of layouts) {
+  test(`natural population performance sample: ${layout.name}`, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await expect.poll(async () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { population: Person[] };
+      }).__newDawnState().population.length)).toBe(4);
+      const sample = await page.evaluate(() => new Promise<{
+        fps: number; p95: number; over50: number; people: number; animals: number;
+      }>(resolve => {
+        const state = (window as unknown as { __newDawnState(): {
+          population: Person[]; wildlife: unknown[];
+        } }).__newDawnState();
+        const frames: number[] = [];
+        let start = 0, previous = 0;
+        const tick = (now: number) => {
+          if (!start) start = now;
+          if (previous) frames.push(now - previous);
+          previous = now;
+          if (now - start < 5000) { requestAnimationFrame(tick); return; }
+          const sorted = [...frames].sort((a, b) => a - b);
+          resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+            over50: frames.filter(time => time > 50).length, people: state.population.length, animals: state.wildlife.length });
+        };
+        requestAnimationFrame(tick);
+      }));
+      console.log(`${layout.name} natural sample: ${JSON.stringify(sample)}`);
+      await testInfo.attach('natural-performance', { body: JSON.stringify(sample), contentType: 'application/json' });
+      await page.screenshot({ path: testInfo.outputPath('natural-performance.png') });
+    } finally { await context.close(); }
+  });
+
+  test(`natural population, reload and legacy migration: ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(120000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    const population = () => page.evaluate(() => (window as unknown as {
+      __newDawnState(): { population: Person[] };
+    }).__newDawnState().population);
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await expect.poll(async () => (await population()).length).toBe(4);
+      const start = await population();
+      expect(start.map(p => p.id)).toEqual(['aino', 'leena', 'sini', 'kaisa']);
+      await expect.poll(async () => {
+        const now = await population();
+        return Math.max(...now.slice(2).map((p, i) => Math.hypot(p.x - start[i + 2].x, p.z - start[i + 2].z)));
+      }, { timeout: 20000 }).toBeGreaterThan(0.5);
+      await page.screenshot({ path: testInfo.outputPath('natural-population.png') });
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      expect(saved.additionalWorkers?.map(p => p.id)).toEqual(['sini', 'kaisa']);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).length).toBe(4);
+      const loaded = await population();
+      for (const person of saved.additionalWorkers!) {
+        const current = loaded.find(p => p.id === person.id)!;
+        expect(Math.hypot(current.x - person.x, current.z - person.z)).toBeLessThan(0.5);
+        expect(current.carrying).toBe(person.carrying);
+      }
+
+      // An older save can have Leena but no Aino; her saved position must be reserved before Aino spawns.
+      const missingAino = structuredClone(saved);
+      delete missingAino.autonomousNpc;
+      missingAino.secondSurvivor = { ...missingAino.secondSurvivor!, x: saved.player.x + 100,
+        z: saved.player.z + 100, order: 'stay' };
+      missingAino.calendar.minute = 60;
+      await writeSave(page, missingAino);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).some(p => p.id === 'aino')).toBe(true);
+      const spawn = (await population()).find(p => p.id === 'aino')!;
+      missingAino.secondSurvivor = { ...missingAino.secondSurvivor!, x: spawn.x, z: spawn.z };
+      await writeSave(page, missingAino);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => {
+        const people = await population();
+        const aino = people.find(p => p.id === 'aino');
+        const leena = people.find(p => p.id === 'leena');
+        return aino && leena ? Math.hypot(aino.x - leena.x, aino.z - leena.z) : 0;
+      }).toBeGreaterThanOrEqual(1.99);
+
+      const waiting = structuredClone(saved);
+      waiting.additionalWorkers = waiting.additionalWorkers!.filter(p => p.id !== 'kaisa');
+      waiting.pendingAdditionalWorkers = ['kaisa'];
+      const sea = await page.evaluate(async seed => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { movePlanetPosition, planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(seed);
+        for (let x = -19000000; x <= 19000000; x += 1000000) for (let z = -9000000; z <= 9000000; z += 1000000) {
+          if (world.heightAt(x, z) > -1) continue;
+          const center = { x, z }, geographic = planetPositionToGeographic(x, z);
+          let water = true;
+          for (let radius = 4; radius <= 30 && water; radius += 2) for (let angle = 0; angle < 360; angle += 30) {
+            const point = movePlanetPosition(center, angle, radius, geographic);
+            if (world.heightAt(point.x, point.z) > 0.6) { water = false; break; }
+          }
+          if (water) {
+            const y = world.heightAt(x, z);
+            world.dispose();
+            return { x, z, y, geographic: planetPositionToGeographic(x, z, y) };
+          }
+        }
+        world.dispose();
+        throw new Error('No sea site found for the blocked spawn test');
+      }, waiting.seed);
+      waiting.player = { x: sea.x, z: sea.z, y: sea.y };
+      waiting.planetPositions!.player = sea.geographic;
+      await writeSave(page, waiting);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).length).toBe(3);
+      await page.waitForTimeout(16000);
+      expect((await population()).some(p => p.id === 'kaisa')).toBe(false);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const blocked = await readSave(page);
+      expect(blocked.pendingAdditionalWorkers).toEqual(['kaisa']);
+      expect(blocked.additionalWorkers!.some(p => p.id === 'kaisa')).toBe(false);
+      blocked.player = saved.player;
+      blocked.planetPositions!.player = saved.planetPositions!.player;
+      await writeSave(page, blocked);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).filter(p => p.id === 'kaisa').length).toBe(1);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const arrived = await readSave(page);
+      expect(arrived.pendingAdditionalWorkers).toEqual([]);
+      expect(arrived.additionalWorkers!.filter(p => p.id === 'kaisa')).toHaveLength(1);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).filter(p => p.id === 'kaisa').length).toBe(1);
+
+      // Simulate an existing pre-population save, preserving both original people.
+      delete saved.additionalWorkers;
+      delete saved.pendingAdditionalWorkers;
+      saved.autonomousNpc!.carrying = 2;
+      saved.autonomousNpc!.health = 75;
+      saved.autonomousNpc!.order = 'stay';
+      saved.secondSurvivor!.health = 0;
+      saved.secondSurvivor!.carrying = 2;
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).length).toBe(4);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const migrated = await readSave(page);
+      expect(migrated.autonomousNpc).toMatchObject({ carrying: 2, health: 75, order: 'stay' });
+      expect(migrated.secondSurvivor).toMatchObject({ carrying: 2, health: 0 });
+      expect(migrated.additionalWorkers?.map(p => p.id)).toEqual(['sini', 'kaisa']);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).map(p => p.id)).toEqual(['aino', 'leena', 'sini', 'kaisa']);
+      const distant = await readSave(page);
+      distant.additionalWorkers = distant.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, x: distant.player.x + 100, z: distant.player.z, carrying: 2, order: 'stay', health: 75,
+          grudgeSeconds: 100 }
+        : worker);
+      await writeSave(page, distant);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).find(p => p.id === 'sini')?.visible).toBe(false);
+      const away = (await population()).find(p => p.id === 'sini')!;
+      await page.waitForTimeout(1000);
+      const later = (await population()).find(p => p.id === 'sini')!;
+      expect(later).toMatchObject({ x: away.x, z: away.z, carrying: 2 });
+      expect(later.grudgeSeconds!).toBeLessThan(away.grudgeSeconds!);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const returned = await readSave(page);
+      expect(returned.additionalWorkers!.find(p => p.id === 'sini')!.grudgeSeconds!).toBeLessThan(100);
+      const location = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(data.seed);
+        const y = world.heightAt(data.x, data.z);
+        world.dispose();
+        return { y, geographic: planetPositionToGeographic(data.x, data.z, y) };
+      }, { seed: returned.seed, x: away.x, z: away.z });
+      returned.player = { x: away.x, z: away.z, y: location.y };
+      returned.planetPositions!.player = location.geographic;
+      await writeSave(page, returned);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).find(p => p.id === 'sini')?.visible).toBe(true);
+      expect((await population()).find(p => p.id === 'sini')).toMatchObject({ carrying: 2, order: 'stay', health: 75 });
+      expect((await population()).filter(p => p.id === 'sini')).toHaveLength(1);
+    } finally { await context.close(); }
+  });
+
+  test(`additional worker gathers, delivers and accepts an order: ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(120000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const save = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(data.seed);
+        world.updateChunks(data.player.x, data.player.z, true);
+        world.restoreDepleted(data.depleted ?? []);
+        const stones = world.group.children.filter(o => o.userData.resource === 'stone');
+        for (const stone of stones) {
+          const p = world.resourcePosition(stone);
+          if (Math.hypot(p.x - data.player.x, p.z - data.player.z) > 25) continue;
+          for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 4) {
+            const dx = Math.cos(angle), dz = Math.sin(angle);
+            const x = p.x + dx * 1.15, z = p.z + dz * 1.15;
+            const sx = p.x + dx * 8, sz = p.z + dz * 8;
+            const y = world.heightAt(x, z), sy = world.heightAt(sx, sz);
+            const query = world.collisionObstacles({ from: { x, z }, to: { x: sx, z: sz }, radius: 0.35, limit: 64 });
+            if (y <= 0.6 || sy <= 0.6 || Math.abs(y - sy) > 0.5 || !query.complete || query.obstacles.length
+              || Math.hypot(x - data.player.x, z - data.player.z) < 3
+              || Math.hypot(x - data.vehicle.x, z - data.vehicle.z) < 4
+              || (data.serviceStation && Math.hypot(sx - data.serviceStation.x, sz - data.serviceStation.z) < 12)) continue;
+            const result = { x, z, sx, sz, sy, stone: stone.userData.resourceId as string,
+              otherStones: stones.filter(other => other !== stone).map(other => other.userData.resourceId as string) };
+            world.dispose();
+            return result;
+          }
+        }
+        world.dispose();
+        throw new Error('No safe natural stone test site');
+      }, save);
+      save.autonomousNpc = { ...save.autonomousNpc!, order: 'stay', carrying: 0 };
+      save.secondSurvivor = { ...save.secondSurvivor!, order: 'stay', carrying: 0 };
+      save.additionalWorkers = save.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, x: site.x, z: site.z, hunger: 100, carrying: 0, activity: 'waiting' }
+        : { ...worker, order: 'stay', carrying: 0 });
+      save.calendar.minute = 720;
+      save.wildlife = [];
+      save.buildings = [{ kind: 'storage', x: site.sx, y: site.sy, z: site.sz, rotation: 0, contents: emptyStock() }];
+      save.depleted = [...new Set([...(save.depleted ?? []), ...site.otherStones])];
+      await writeSave(page, save);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.carrying,
+        { timeout: 15000 }).toBe(2);
+      const carrying = await readSave(page);
+      expect(carrying.depleted?.filter(id => id === site.stone)).toHaveLength(1);
+      expect(carrying.buildings[0].contents?.stone).toBe(0);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await readSave(page)).buildings[0].contents?.stone, { timeout: 35000 }).toBe(2);
+      const delivered = await readSave(page);
+      expect(delivered.additionalWorkers?.find(p => p.id === 'sini')?.carrying).toBe(0);
+      expect(delivered.depleted?.filter(id => id === site.stone)).toHaveLength(1);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).buildings[0].contents?.stone).toBe(2);
+      expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.carrying).toBe(0);
+
+      // Reposition a saved worker for an unambiguous real E/B interaction.
+      const interaction = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(data.seed);
+        world.updateChunks(data.player.x, data.player.z, true);
+        for (let dx = -20; dx <= 20; dx += 2) for (let dz = -20; dz <= 20; dz += 2) {
+          const x = data.player.x + dx, z = data.player.z + dz, y = world.heightAt(x, z);
+          const target = { x: x + 1.8, z };
+          const query = world.collisionObstacles({ from: { x, z }, to: target, radius: 0.5, limit: 64 });
+          if (y <= 1 || Math.abs(y - world.heightAt(target.x, target.z)) > 0.3 || !query.complete || query.obstacles.length
+            || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 15)) continue;
+          world.dispose();
+          return { x, y, z, target, geographic: planetPositionToGeographic(x, z, y) };
+        }
+        world.dispose();
+        throw new Error('No clear interaction site');
+      }, delivered);
+      delivered.player = { x: interaction.x, y: interaction.y, z: interaction.z };
+      delivered.planetPositions!.player = interaction.geographic;
+      delivered.npc = { x: interaction.x + 30, z: interaction.z + 30 };
+      delivered.vehicle = { ...delivered.vehicle, x: interaction.x + 40, z: interaction.z + 40 };
+      const positions = await page.evaluate(async data => {
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        return { npc: planetPositionToGeographic(data.npc.x, data.npc.z),
+          vehicle: planetPositionToGeographic(data.vehicle.x, data.vehicle.z) };
+      }, delivered);
+      delivered.planetPositions!.npc = positions.npc;
+      delivered.planetPositions!.vehicle = positions.vehicle;
+      delivered.autonomousNpc = { ...delivered.autonomousNpc!, x: interaction.x + 20, z: interaction.z + 20, order: 'stay' };
+      delivered.secondSurvivor = { ...delivered.secondSurvivor!, x: interaction.x + 22, z: interaction.z + 22, order: 'stay' };
+      delivered.additionalWorkers = delivered.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, ...interaction.target, hunger: 100, order: undefined, activity: 'waiting' }
+        : { ...worker, x: interaction.x + 24, z: interaction.z + 24, order: 'stay' });
+      delivered.buildings = [];
+      delivered.structures = [];
+      await writeSave(page, delivered);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect(page.locator('#actionB span')).toHaveText('Sini');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoTitle')).toHaveText('SINI · SURVIVOR');
+      await page.locator('#ainoRecruit').click();
+      await page.locator('[data-aino-order="follow"]').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.order).toBe('follow');
+      await page.locator('[data-aino-order="work"]').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.order).toBe('work');
+      await page.locator('[data-aino-order="stay"]').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.order).toBe('stay');
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.order).toBe('stay');
+      // Controlled combat fixture; cargo is set explicitly, rather than claimed as naturally gathered.
+      const combat = await readSave(page);
+      const target = await page.evaluate(async () => {
+        const { movePlanetPosition } = await import('/NewDawn/src/planet.ts');
+        const state = (window as unknown as { __newDawnState(): { player: { x: number; z: number; yaw: number } } }).__newDawnState();
+        return movePlanetPosition(state.player, state.player.yaw * 180 / Math.PI, 3);
+      });
+      combat.additionalWorkers = combat.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, x: target.x, z: target.z, carrying: 2, order: 'stay', health: 100 } : worker);
+      combat.stones = 10;
+      combat.selectedWeapon = 'stones';
+      combat.resources.stone = 0;
+      await writeSave(page, combat);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const throwStone = async () => {
+        if (layout.touch) await page.locator('#weaponButton').tap(); else await page.keyboard.press('c');
+      };
+      await page.waitForTimeout(1000);
+      await throwStone();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.health).toBe(75);
+      expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.order).toBeUndefined();
+      for (const health of [50, 25, 0]) {
+        await page.waitForTimeout(700);
+        await throwStone();
+        await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.health).toBe(health);
+      }
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')).toMatchObject({ health: 0, carrying: 2 });
+      await expect(page.locator('#actionB span')).toHaveText('Sini');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoStatus')).toHaveText('Sini has died');
+      await page.locator('#ainoLoot').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.carrying).toBe(0);
+      expect((await readSave(page)).resources.stone).toBe(2);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')).toMatchObject({ health: 0, carrying: 0 });
+      expect((await readSave(page)).resources.stone).toBe(2);
+    } finally { await context.close(); }
+  });
+
+  test(`additional worker cannot deliver through a wall: ${layout.name}`, async ({ browser }) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const saved = await readSave(page);
+      const site = await page.evaluate(async data => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(data.seed);
+        world.updateChunks(data.player.x, data.player.z, true);
+        for (let dx = -20; dx <= 20; dx += 2) for (let dz = -20; dz <= 20; dz += 2) {
+          const x = Math.round((data.player.x + dx) / 2) * 2;
+          const z = Math.round((data.player.z + dz - 1) / 2) * 2 + 1;
+          const y = world.heightAt(x, z);
+          if (y <= 1 || Math.hypot(x - data.vehicle.x, z - data.vehicle.z) < 10
+            || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 14)) continue;
+          if ([-5, -3, 0, 3].some(offset => Math.abs(world.heightAt(x, z + offset) - y) > 0.3)) continue;
+          const query = world.collisionObstacles({ from: { x, z: z - 3 }, to: { x, z: z + 3 }, radius: 0.5, limit: 64 });
+          if (!query.complete || query.obstacles.length) continue;
+          const playerY = world.heightAt(x, z - 5);
+          const storageY = world.heightAt(x, z - 3);
+          const result = { x, y, z, playerY, storageY, player: planetPositionToGeographic(x, z - 5, playerY) };
+          world.dispose();
+          return result;
+        }
+        world.dispose();
+        throw new Error('No safe wall fixture site');
+      }, saved);
+      saved.player = { x: site.x, y: site.playerY, z: site.z - 5 };
+      saved.planetPositions!.player = site.player;
+      saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x + 30, z: site.z + 30, order: 'stay' };
+      saved.secondSurvivor = { ...saved.secondSurvivor!, x: site.x + 32, z: site.z + 32, order: 'stay' };
+      saved.additionalWorkers = saved.additionalWorkers!.map(worker => worker.id === 'sini'
+        ? { ...worker, x: site.x, z: site.z + 3, hunger: 100, carrying: 2, activity: 'waiting' }
+        : { ...worker, x: site.x + 34, z: site.z + 34, order: 'stay' });
+      saved.calendar.minute = 720;
+      saved.wildlife = [];
+      saved.buildings = [{ kind: 'storage', x: site.x, y: site.storageY, z: site.z - 3, rotation: 0, contents: emptyStock() }];
+      saved.structures = Array.from({ length: 11 }, (_, i) => ({
+        id: `wall-${i}`, kind: 'wall' as const, x: site.x + (i - 5) * 2, z: site.z, y: site.y, level: 0, rotation: 0 as const, open: false,
+      }));
+      await writeSave(page, saved);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => page.evaluate(() => (window as unknown as {
+        __newDawnState(): { population: Person[] };
+      }).__newDawnState().population.some(person => person.id === 'sini'))).toBe(true);
+      const sini = async () => (await page.evaluate(() => (window as unknown as {
+        __newDawnState(): { population: Person[] };
+      }).__newDawnState().population)).find(person => person.id === 'sini')!;
+      await expect.poll(async () => site.z + 3 - (await sini()).z, { timeout: 10000 }).toBeGreaterThan(0.5);
+      for (let i = 0; i < 10; i++) {
+        await page.waitForTimeout(500);
+        expect((await sini()).z).toBeGreaterThan(site.z + 0.1);
+      }
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      const blocked = await readSave(page);
+      expect(blocked.additionalWorkers?.find(worker => worker.id === 'sini')?.carrying).toBe(2);
+      expect(blocked.buildings[0].contents?.stone).toBe(0);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      expect((await readSave(page)).additionalWorkers?.find(worker => worker.id === 'sini')?.carrying).toBe(2);
+    } finally { await context.close(); }
+  });
+}
