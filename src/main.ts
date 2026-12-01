@@ -5,9 +5,12 @@ import type { GameContext } from './game/context';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { AtlasRenderer } from './systems/atlas/renderer';
+import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
+import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createTouchActions, installJoystick } from './systems/input/touch';
 import { refreshStorageVisual } from './systems/storage/visual';
+import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { renderGameLayout } from './systems/ui/layout';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
@@ -31,18 +34,16 @@ import { chooseNpcActivity, type NpcJob, type NpcState } from './systems/npc/tar
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
 import { EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
-import { areConnected, updatePower, type PowerNode } from './power';
+import { updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
 import { nightThreatFor, seasonForDay, weatherForDay } from './calendar';
 import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
 import { CharacterPreview } from './character-preview';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
-import { animateAnimal, createAnimal, disposeAnimal, updateBirdFlightHeight } from './animal-assets';
 import { installLanguageSelection } from './language';
-import { attachAuthoredAnimal, updateAuthoredAnimal } from './authored-animal';
 import { disposeCharacter } from './characters';
 import { attachAuthoredCharacter, setAuthoredBackpackVisible, updateAuthoredCharacter, visibleCharacterTool } from './authored-character';
-import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, stepEnemyProjectile, type EnemyKind } from './enemies';
+import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, type EnemyKind } from './enemies';
 import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, selectAlienTarget, type AlienAmbush, type AlienTarget } from './alien';
 import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
 import { ShelterIndex } from './shelter';
@@ -294,7 +295,6 @@ scene.add(constructionStages.group);
 const powerLines = new THREE.Group();
 scene.add(powerLines);
 const enemies: THREE.Group[] = [];
-const enemyProjectiles: { mesh: THREE.Mesh; motion: PlanetaryProjectile; remaining: number; damage: number }[] = [];
 const thrownStones: { mesh: THREE.Mesh; motion: PlanetaryProjectile; remaining: number }[] = [];
 const stoneGeometry = new THREE.IcosahedronGeometry(0.09, 1);
 const stoneMaterial = new THREE.MeshStandardMaterial({ color: '#cfd4ca', roughness: 0.9 });
@@ -324,11 +324,26 @@ stoneTargetMarker.rotation.x = -Math.PI / 2;
 stoneTargetMarker.visible = false;
 scene.add(stoneTargetMarker);
 const stoneRay = new THREE.Raycaster();
-const projectileGeometry = new THREE.IcosahedronGeometry(0.13, 1);
-const projectileMaterial = new THREE.MeshStandardMaterial({ color: '#cf9bee', emissive: '#854db3', emissiveIntensity: 1.5 });
+const { enemyProjectiles, spawnEnemyProjectile, updateEnemyProjectiles, clearEnemyProjectiles } = createEnemyProjectiles({
+  scene,
+  runtimeFrame,
+  get world() { return world; },
+  get serviceStation() { return serviceStation; },
+  structures,
+  buildingRecords,
+  effects,
+  updateRuntimeFrame,
+  playerDetectionPoint,
+  damagePlayer,
+});
 let wildlife: AnimalState[] = [];
-const animalModels = new Map<string, THREE.Group>();
-const previousAnimalPositions = new Map<string, GeographicPosition>();
+const { animalModels, removeAnimal, resetWildlife, updateAnimalModels } = createWildlifePresentation({
+  scene,
+  get world() { return world; },
+  get playerGeographic() { return playerGeographic; },
+  get wildlife() { return wildlife; },
+  set wildlife(value) { wildlife = value; },
+});
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
 let health = 100;
 let attackCooldown = 0;
@@ -2109,8 +2124,7 @@ function resetWorld() {
   updatePowerLines();
   enemies.forEach(enemy => { scene.remove(enemy); disposeCharacter(enemy); });
   enemies.length = 0;
-  enemyProjectiles.forEach(projectile => scene.remove(projectile.mesh));
-  enemyProjectiles.length = 0;
+  clearEnemyProjectiles();
   thrownStones.forEach(projectile => scene.remove(projectile.mesh));
   thrownStones.length = 0;
   lastStoneImpact = null;
@@ -4893,20 +4907,6 @@ function damagePlayer(damage: number, message: string) {
   updateResources();
 }
 
-function spawnEnemyProjectile(enemy: THREE.Group, damage: number) {
-  if (enemyProjectiles.length >= 12) return;
-  updateRuntimeFrame();
-  const mesh = new THREE.Mesh(projectileGeometry, projectileMaterial);
-  mesh.position.copy(enemy.position).add(new THREE.Vector3(0, 1.3, 0));
-  const origin = runtimeFrame.tangent.toLocal(enemy.position);
-  const point = playerDetectionPoint();
-  const target = runtimeFrame.tangent.toLocal(point);
-  const velocity = new THREE.Vector3(target.x - origin.x, point.y - mesh.position.y, target.z - origin.z)
-    .normalize().multiplyScalar(5);
-  enemyProjectiles.push({ mesh, motion: new PlanetaryProjectile(mesh.position, velocity, runtimeFrame.tangent, 0), remaining: 3, damage });
-  scene.add(mesh);
-}
-
 function alienNaturalSiteClear(point: { x: number; z: number }) {
   const result = world.collisionObstacles({ from: point, to: point, radius: 0.35, limit: 64 });
   if (!result.complete) {
@@ -5050,37 +5050,6 @@ function updateThrownStones(dt: number) {
       }
       scene.remove(projectile.mesh);
       thrownStones.splice(i, 1);
-    }
-  }
-}
-
-function updateEnemyProjectiles(dt: number) {
-  if (!enemyProjectiles.length) return;
-  const playerTarget = playerDetectionPoint();
-  for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
-    const projectile = enemyProjectiles[i];
-    const point = projectile.mesh.position;
-    const previous = point.clone();
-    let impact: 'soil' | 'wood' | null = null;
-    const result = stepEnemyProjectile(point, projectile.motion, projectile.remaining, dt,
-      new THREE.Vector3(playerTarget.x, playerTarget.y, playerTarget.z), position => {
-        if (position.y < world.heightAt(position.x, position.z)) { impact = 'soil'; return true; }
-        const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, position.x, position.z);
-        if (station && planetDistanceMeters(station, position) < 5
-          && position.y >= world.heightAt(station.x, station.z)
-          && position.y <= world.heightAt(station.x, station.z) + 2.6
-          && serviceStationWall(position.x, position.z, station, 0.06)) { impact = 'wood'; return true; }
-        if (rayIsObstructed(previous.x, previous.y, previous.z,
-          position.x, position.y, position.z, structures, buildingRecords)) { impact = 'wood'; return true; }
-        return false;
-      });
-    projectile.remaining = result.remaining;
-    if (result.finished) {
-      if (result.hit) damagePlayer(projectile.damage, 'A necromancer struck you!');
-      if (result.hit) effects.burst(point, 'damage');
-      else if (impact) effects.burst(point, impact);
-      scene.remove(projectile.mesh);
-      enemyProjectiles.splice(i, 1);
     }
   }
 }
@@ -6014,81 +5983,8 @@ function updateGame(dt: number) {
   if (autoSaveTimer > 60) { autoSaveTimer = 0; saveGame(false); }
 }
 
-function removeAnimal(id: string) {
-  const model = animalModels.get(id);
-  if (!model) return;
-  scene.remove(model);
-  disposeAnimal(model);
-  animalModels.delete(id);
-  previousAnimalPositions.delete(id);
-}
-
-function resetWildlife(states: AnimalState[]) {
-  for (const id of [...animalModels.keys()]) removeAnimal(id);
-  wildlife = states.map(animal => ({ ...animal }));
-  for (const animal of wildlife) {
-    const model = createAnimal(animal.species, Number(animal.id.split('-')[1]));
-    attachAuthoredAnimal(model, animal.species, Number(animal.id.split('-')[1]));
-    model.rotation.y = animal.heading;
-    animalModels.set(animal.id, model);
-    scene.add(model);
-  }
-  updateAnimalModels(performance.now(), 0);
-}
-
-function updateAnimalModels(time: number, dt: number) {
-  const live = new Set(wildlife.map(animal => animal.id));
-  for (const id of animalModels.keys()) if (!live.has(id)) removeAnimal(id);
-  for (const animal of wildlife) {
-    const model = animalModels.get(animal.id);
-    if (!model) continue;
-    const flying = animal.species === 'bird' && animal.behavior === 'fly';
-    let flightHeight = 0;
-    if (animal.species === 'bird') {
-      const previous = typeof model.userData.flightHeight === 'number' ? model.userData.flightHeight : flying ? 2.5 : 0;
-      flightHeight = updateBirdFlightHeight(previous, flying, dt);
-      model.userData.flightHeight = flightHeight;
-    }
-    const flightMotion = animal.species === 'bird' && (flying || flightHeight > 0.2);
-    const bob = Math.sin(time * 0.002) * 0.3 * Math.min(1, flightHeight / 2.5);
-    model.position.set(animal.x, world.heightAt(animal.x, animal.z) + flightHeight + bob, animal.z);
-    model.rotation.y = dampAngle(model.rotation.y, animal.heading, 8, dt);
-    let authored = false;
-    if (model.userData.authoredAnimal) {
-      const current = animal.geographic ?? planetPositionToGeographic(animal.x, animal.z);
-      const previous = previousAnimalPositions.get(animal.id);
-      const speed = previous && dt > 0 ? geographicDistanceMeters(previous, current) / dt : 0;
-      previousAnimalPositions.set(animal.id, current);
-      authored = updateAuthoredAnimal(model, dt, speed, flightMotion ? 'fly' : animal.behavior,
-        geographicDistanceMeters(playerGeographic, current) < 50);
-    }
-    if (!authored) animateAnimal(model, animal.species, animal.species === 'bird' ? flightMotion : animal.behavior !== 'rest', time,
-      animal.species === 'snake' ? (x, z) => world.heightAt(x, z) : undefined);
-  }
-}
-
 function updatePowerLines() {
-  for (const child of [...powerLines.children]) {
-    powerLines.remove(child);
-    if (child instanceof THREE.Line) {
-      child.geometry.dispose();
-      if (child.material instanceof THREE.Material) child.material.dispose();
-    }
-  }
-  for (let i = 0; i < buildingRecords.length; i++) {
-    for (let j = i + 1; j < buildingRecords.length; j++) {
-      const a = buildingRecords[i];
-      const b = buildingRecords[j];
-      if (!areConnected(a, b)) continue;
-      const neighbor = nearestPlanetPosition(b.x, b.z, a.x, a.z);
-      const geometry = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(), new THREE.Vector3(neighbor.x - a.x, b.y - a.y, neighbor.z - a.z),
-      ]);
-      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: '#e9c271' }));
-      line.position.set(a.x, a.y + 0.95, a.z);
-      powerLines.add(line);
-    }
-  }
+  refreshPowerLines(powerLines, buildingRecords);
 }
 
 function npcDeliveryAmount(): number {
