@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { Group, PerspectiveCamera, Scene } from 'three';
+import type { SaveData } from '../save';
+import { World } from '../world';
+import type { GameContext } from './context';
+import { GameSystemRegistry, type GameSystem } from './system';
+
+function fixture() {
+  const world = new World(1847);
+  const context: GameContext = {
+    scene: new Scene(),
+    camera: new PerspectiveCamera(),
+    player: new Group(),
+    world,
+    save: { save: async () => true, load: async () => true },
+    ui: { root: { querySelector: () => null }, toast() {} },
+    events: new EventTarget(),
+    entities: { vehicle: new Group(), driving: false, buildings: [], enemies: [], wildlife: [] },
+  };
+  const snapshot: SaveData = {
+    version: 1, seed: 1847, outfit: 'ember',
+    player: { x: 0, z: 5 }, npc: { x: -4, z: 2 }, vehicle: { x: 8, z: 4 },
+    resources: { wood: 3, stone: 2, food: 3, water: 3 },
+    buildings: [], terrain: {}, calendar: { minute: 360, day: 1 },
+  };
+  return { context, snapshot, world };
+}
+
+describe('game system registry', () => {
+  it('runs lifecycle hooks in registration order and disposes in reverse', () => {
+    const { context, snapshot, world } = fixture();
+    try {
+      const calls: string[] = [];
+      const system = (id: string): GameSystem => ({
+        id,
+        init: ctx => { expect(ctx).toBe(context); calls.push(`${id}:init`); },
+        update: (ctx, dt) => { expect(ctx).toBe(context); calls.push(`${id}:update:${dt}`); },
+        onSave: (ctx, save) => { expect(ctx).toBe(context); expect(save).toBe(snapshot); calls.push(`${id}:save`); },
+        onLoad: (ctx, save) => { expect(ctx).toBe(context); expect(save).toBe(snapshot); calls.push(`${id}:load`); },
+        dispose: ctx => { expect(ctx).toBe(context); calls.push(`${id}:dispose`); },
+      });
+      const registry = new GameSystemRegistry(context);
+      registry.register(system('first'));
+      registry.register(system('second'));
+      registry.init();
+      registry.update(0.05);
+      registry.onSave(snapshot);
+      registry.onLoad(snapshot);
+      registry.dispose();
+      expect(calls).toEqual([
+        'first:init', 'second:init', 'first:update:0.05', 'second:update:0.05',
+        'first:save', 'second:save', 'first:load', 'second:load', 'second:dispose', 'first:dispose',
+      ]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('rejects duplicate systems and lifecycle calls in the wrong state', () => {
+    const { context, world } = fixture();
+    try {
+      const registry = new GameSystemRegistry(context);
+      const system: GameSystem = { id: 'map', init() {}, update() {} };
+      expect(() => registry.update(1)).toThrow('Game systems are not running');
+      registry.register(system);
+      expect(() => registry.register(system)).toThrow('Duplicate system: map');
+      registry.init();
+      expect(() => registry.init()).toThrow('Cannot initialize systems twice');
+      expect(() => registry.register({ ...system, id: 'other' })).toThrow('Cannot register systems after initialization');
+      registry.dispose();
+      expect(() => registry.update(1)).toThrow('Game systems are not running');
+    } finally {
+      world.dispose();
+    }
+  });
+});

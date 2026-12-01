@@ -1,16 +1,23 @@
 import * as THREE from 'three';
 import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
+import type { GameContext } from './game/context';
+import { GameSystemRegistry } from './game/system';
+import { minimapSystem } from './systems/atlas/minimap';
+import { AtlasRenderer } from './systems/atlas/renderer';
+import { renderGameLayout } from './systems/ui/layout';
+import { installControlsGuide } from './systems/ui/panels/controls-guide';
+import { icon, icons, type IconName } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn, seededNoise } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { TREE_WORK_REACH } from './tree-harvest';
-import { atlasBiomeAtCell, atlasBiomeColors } from './atlas';
-import { ATLAS_TILE_SIZE, AtlasDetailCache, atlasPointAt, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from './atlas-detail';
+import { atlasPointAt } from './atlas-detail';
 import { AtlasGesture } from './atlas-gesture';
 import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
+import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
 import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
@@ -89,301 +96,13 @@ function isTorchPost(record: BuildingRecord): record is TorchPostRecord {
 type BuildKind = BuildingKind | PieceKind;
 type SelectedWeapon = HandTool;
 
-const icons = {
-  fists: '<path d="M5 11V8a2 2 0 0 1 4 0V6a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v2a2 2 0 0 1 3 2v4c0 3-2 5-5 5h-3c-3 0-5-2-6-4l-2-3a2 2 0 0 1 1-2Z"/><path d="M9 8v4m4-5v5m4-3v3"/>',
-  stick: '<path d="m6 20 8-15c1-2 4-2 5 0s-1 4-2 5L9 21Z"/><path d="m7 16 3 2m-4 0 3 2"/>',
-  axe: '<path d="m5 21 9-15 2 1L7 22Z"/><path d="M13 8 11 4c3 0 5-1 6-3 0 3 1 5 4 7l-4 3Z"/>',
-  saw: '<path d="M3 16 15 4l5 2-1 5L7 21l-4-1Z"/><path d="m8 18 2 1m1-4 2 1m1-4 2 1m1-4 2 1M3 16l4 4"/>',
-  stones: '<path d="m4 10 3-5 7-2 6 4 1 7-4 6-8 1-5-4Z"/><path d="m7 5 3 5-6 2m6-2 7 1 3-4m-3 4v9"/>',
-  pickaxe: '<path d="M5 21 15 7m-2-2c3-2 6-1 8 2-3-1-5-1-7 1-2-1-4-1-7 0 1-2 3-3 6-3Z"/>',
-  torch: '<path d="m9 12 2 9h2l2-9m-6 0h6M12 3c1 3 4 3 4 6a4 4 0 0 1-8 0c0-2 1-3 2-4 0 2 1 2 2 3 1-2 0-3 0-5Z"/>',
-  pack: '<rect x="5" y="6" width="14" height="16" rx="3"/><path d="M9 6V4a3 3 0 0 1 6 0v2M5 13h14M9 13v4h6v-4"/>',
-  wood: '<path d="m5 8 10-4 4 2v10l-10 4-4-2Z"/><path d="M9 20V10l10-4M5 8l4 2m4 2v5"/>',
-  stone: '<path d="m3 14 4-8 8-2 6 7-3 8-10 1Z"/><path d="m7 6 3 6-7 2m7-2 7 1 4-2"/>',
-  food: '<path d="M4 13h16c0 5-3 8-8 8s-8-3-8-8Zm3 0c0-4 2-6 5-7 3 1 5 3 5 7M12 6V3"/>',
-  water: '<path d="M12 3S6 10 6 15a6 6 0 0 0 12 0c0-5-6-12-6-12Zm-3 13c.3 1.4 1.3 2 2.5 2"/>',
-  mineral: '<path d="m4 15 3-8 6-3 7 5 1 7-5 4H8Z"/><path d="m7 7 4 4-3 9m3-9 9-2m-9 2 5 9"/>',
-  ingot: '<path d="m6 8 2-4h8l2 4 3 10H3L6 8Zm0 0h12M3 18h18"/>',
-  glass: '<path d="M7 3h10l-1 7-4 3-4-3-1-7Zm5 10v7m-4 1h8"/>',
-  flame: '<path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 1-5 3-7 0 3 1 4 2 5 2-3 0-5 0-8Z"/>',
-} as const;
-type IconName = keyof typeof icons;
-const icon = (name: IconName) => `<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
-
 function isPieceKind(kind: BuildKind): kind is PieceKind {
   return Object.hasOwn(pieceCosts, kind);
 }
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML = `
-  <canvas id="game"></canvas>
-  <div id="menu" class="screen active">
-    <div class="menu-vignette"></div>
-    <div class="brand"><span>EggHeadStudio</span><h1><img class="brand-logo" src="${import.meta.env.BASE_URL}assets/branding/newdawn-logo.png" width="1024" height="341" alt="NEW DAWN" /></h1></div>
-    <div class="menu-card">
-      <h2>BEGIN A WORLD</h2>
-      <label>World name <input id="worldName" value="Pinehaven"/></label>
-      <label>World seed <input id="worldSeed" type="number" value="1847"/></label>
-      <label>Character name <input id="playerName" maxlength="24" value="Survivor" autocomplete="off"/></label>
-      <label>Introduction <select id="introductionChoice"><option value="guide">Guided introduction</option><option value="free">Free exploration</option></select></label>
-      <label>Outfit
-        <div id="outfits" class="outfits"><button data-outfit="ember" class="selected">Ember</button><button data-outfit="sage">Sage</button><button data-outfit="azure">Azure</button></div>
-      </label>
-      <button id="customizeCharacter" class="secondary">CUSTOMIZE CHARACTER</button>
-      <button id="newGame" class="primary">NEW WORLD</button>
-      <button id="continueGame" class="secondary">CONTINUE</button>
-      <button id="exportSave" class="secondary">EXPORT SAVE</button>
-      <button id="importSave" class="secondary">IMPORT SAVE</button>
-      <button id="menuControls" class="secondary" type="button">CONTROLS GUIDE</button>
-      <input id="importSaveFile" class="hidden" type="file" accept=".json,application/json" aria-label="Choose a save file" />
-      <button id="installGame" class="secondary hidden">INSTALL GAME</button>
-      <p id="iosInstallHint" class="hidden">On iPhone or iPad, use Share → Add to Home Screen for the best full-screen experience.</p>
-    </div>
-    <div id="characterPanel" class="character-panel hidden" role="dialog" aria-modal="true" aria-labelledby="characterTitle">
-      <div class="character-card">
-        <div class="character-preview-wrap">
-          <h2 id="characterTitle">YOUR SURVIVOR</h2>
-          <canvas id="characterPreview" aria-label="3D character preview. Drag to rotate."></canvas>
-          <div class="preview-controls"><button id="previewLeft" type="button" aria-label="Rotate character left">←</button><span>DRAG TO ROTATE</span><button id="previewRight" type="button" aria-label="Rotate character right">→</button></div>
-        </div>
-        <div class="character-options"><h3>APPEARANCE</h3><div id="appearanceFields"></div><button id="finishCharacter" class="primary" type="button">DONE</button></div>
-      </div>
-    </div>
-  </div>
-  <div id="hud" class="hidden">
-    <div class="topbar">
-      <div class="vitals"><div id="healthVital" class="vital"><span>♥</span><div><i id="healthBar"></i></div></div><div id="airVital" class="vital air-vital hidden" role="status" aria-label="Breath"><span id="airLabel">Air</span><div><i id="airBar"></i></div><strong id="airSeconds"></strong></div><div class="vital stamina"><span>◆</span><div><i id="staminaBar"></i></div></div><div id="needsHud" class="needs-hud" aria-label="Hunger and thirst"></div></div>
-      <div class="time-card"><strong id="timeText">06:00</strong><span id="seasonText">SPRING · DAY 1</span></div>
-      <button id="pauseButton" class="icon-button" aria-label="Pause game">Ⅱ</button>
-    </div>
-    <canvas id="minimap" width="180" height="180" role="button" tabindex="0" aria-label="Open world atlas"></canvas>
-    <div id="objective" class="objective"><span id="survivorLabel">FIRST STEPS</span><strong id="objectiveText">Gather wood and stone</strong></div>
-    <div id="vehicleIndicator" class="vehicle-indicator hidden" aria-live="off">SPEED 0.0</div>
-    <div id="shelterStatus" class="shelter-status hidden" aria-live="polite"></div>
-    <div id="restStatus" class="rest-status hidden" role="status"></div>
-    <div id="resources" class="resources">
-      <button id="resourceToggle" class="resource-toggle" type="button" aria-expanded="false" aria-controls="resourceCounts" aria-label="Show all resource counts">
-        <span aria-hidden="true">▣</span><span id="resourceSummary"></span><span class="resource-chevron" aria-hidden="true">⌃</span>
-      </button>
-      <div id="resourceCounts" class="resource-counts"></div>
-      <span id="packHud" class="pack-hud"></span>
-    </div>
-    <div id="controlsHint">Click or right-click world for mouse look · WASD move · E interact · Space gather · B build</div>
-    <div id="joystick"><div id="stick"></div></div>
-    <div class="mobile-actions" aria-label="Action pad">
-      <button id="exitVehicle" class="hidden pad-exit" type="button" aria-label="Exit vehicle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21H4V3h8v18ZM8 12h.01M14 12h7m-3-3 3 3-3 3"/></svg></button>
-      <button id="jumpButton" class="pad-jump" aria-label="Jump"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-6 6 6-6 6 6"/></svg><span>Jump</span></button>
-      <button id="actionA" class="pad-a" aria-label="Primary action"><strong>A</strong><span>Gather</span></button>
-      <button id="actionB" class="pad-b" aria-label="Interact"><strong>B</strong><span>Interact</span></button>
-      <button id="weaponButton" class="pad-weapon" aria-label="Attack with fists"><svg id="weaponIcon" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="weaponLabel">Fists</span><b id="weaponAmmo" class="hidden"></b></button>
-    </div>
-    <div class="quickbar">
-      <button id="toolHubButton" aria-label="Open tools, fists selected" aria-expanded="false" aria-controls="toolHub"><svg id="toolHubIcon" class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"></svg><small>Tools</small></button>
-      <button data-tool="build" aria-label="Build structures">▦<small>Build</small></button>
-      <button id="terrainTool" class="hidden" aria-label="Terrain editing">Terrain</button>
-      <button id="paintTool" class="hidden" aria-label="Paint surfaces">Paint</button>
-    </div>
-  </div>
-  <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><p>Select a category, then a structure to start placing it.</p><button id="buildBack" class="secondary hidden" type="button">BACK</button><div id="buildCatalog"></div></div>
-  <div id="placementToolbar" class="placement-toolbar hidden" aria-label="Building placement">
-    <header><strong id="placementName"></strong><button id="cancelBuild" type="button" aria-label="Cancel building placement">×</button></header><span id="placementStatus" role="status"></span><small id="placementCoordinates"></small>
-    <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
-    <details id="roofControls" class="hidden"><summary>ROOF STYLE</summary><div class="roof-controls"><label>Roof <select id="roofStyle" aria-label="Automatic roof style"><option value="flat">Flat</option><option value="gable" selected>Gable</option><option value="single">Single slope</option></select></label><label>Axis <select id="roofAxis" aria-label="Roof slope axis"><option value="auto">Auto</option><option value="x">East–west</option><option value="z">North–south</option></select></label><button id="applyRoof" type="button">APPLY TO AIMED ROOM</button><small>Reshape complete auto roof: 0 wood, no refund.</small><button id="tileRoof" type="button">TILE AIMED ROOF · 2 CLAY / 1 COAL</button></div></details>
-    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="confirmBuild" type="button">PLACE</button></div>
-    <small class="placement-hint">Point at ground · Click to place · Right-drag to orbit</small>
-  </div>
-  <div id="removeToolbar" class="remove-toolbar hidden" aria-label="Removal tool">
-    <header><strong>REMOVE MODE</strong><button id="removeExit" type="button" aria-label="Exit removal mode">EXIT</button></header>
-    <span id="removeTargetName">Aim at your construction</span>
-    <small id="removeStatus" role="status" aria-live="polite">Click or tap to remove · Drag to orbit</small>
-  </div>
-  <div id="terrainToolbar" class="tool-toolbar hidden" aria-label="Terrain tools">
-    <strong>TERRAIN</strong>
-    <div class="tool-actions">
-      <button data-terrain="lower" class="selected">DIG</button><button data-terrain="raise">RAISE</button>
-      <button data-terrain="flatten">FLATTEN</button><button data-terrain="smooth">SMOOTH</button>
-      <button data-terrain="slope">SLOPE</button>
-    </div>
-    <label>Brush <input id="terrainBrush" type="range" min="1" max="8" step="1" value="3"></label>
-    <small id="terrainStatus">Drag or tap ground to edit</small>
-    <button id="terrainUndo" class="secondary">UNDO</button><button id="terrainExit" class="secondary">EXIT TOOL</button>
-  </div>
-  <div id="paintToolbar" class="tool-toolbar hidden" aria-label="Building paint">
-    <strong>PAINT</strong>
-    <button id="paintPalette" class="secondary" type="button" aria-expanded="true">COLORS</button>
-    <div class="paint-presets">
-      ${Object.entries(paintColors).map(([key, preset]) => `<button data-paint="${key}" style="--paint:${preset.color}" title="${preset.label}" aria-label="${preset.label}"></button>`).join('')}
-      <button id="paintErase" title="Restore original color" aria-label="Restore original color">ORIGINAL</button>
-    </div>
-    <small id="paintStatus">Select a color, then click or tap an object</small>
-    <button id="paintUndo" class="secondary">UNDO</button><button id="paintExit" class="secondary">EXIT TOOL</button>
-  </div>
-  <div id="roadToolbar" class="tool-toolbar hidden" aria-label="Road construction">
-    <strong>ROAD</strong>
-    <div class="tool-actions"><button data-road="dirt" class="selected">DIRT</button><button data-road="gravel">GRAVEL · 2 STONE</button><button data-road="stone">STONE · 4 STONE</button><button data-road="paving">PAVING · 4 STONE</button></div>
-    <small id="roadStatus">Aim at the ground and click or tap to grade and place</small>
-    <button id="roadExit" class="secondary">EXIT TOOL</button>
-  </div>
-  <div id="toolHub" class="tool-hub hidden" role="dialog" aria-label="Tool hub">
-    <header><strong>TOOL HUB</strong><button id="closeToolHub" aria-label="Close tool hub">×</button></header>
-    <div class="tool-hub-grid">
-      <button id="inventoryButton" aria-label="Open pack and crafting">${icon('pack')}<span>Pack</span></button>
-      <button data-hub="fists" aria-pressed="false">${icon('fists')}<span>Fists</span></button>
-      <button data-hub="stick" aria-pressed="false">${icon('stick')}<span>Stick</span></button>
-      <button data-hub="axe" aria-pressed="false">${icon('axe')}<span>Axe</span></button>
-      <button data-hub="saw" aria-pressed="false">${icon('saw')}<span>Saw</span></button>
-      <button data-hub="pickaxe" aria-pressed="false">${icon('pickaxe')}<span>Pickaxe</span></button>
-      <button data-hub="stones" aria-pressed="false">${icon('stones')}<span id="stoneHubCount">Stones 0</span></button>
-      <button data-hub="terrain">◇<span>Terrain</span></button>
-      <button data-hub="paint">◒<span>Paint</span></button>
-      <button id="residenceButton" type="button" aria-label="Inspect home">⌂<span>Home</span></button>
-      <button id="toolHubRemove" type="button" aria-label="Toggle removal mode" aria-pressed="false">✕<span>Remove</span></button>
-      <button id="stonePick" type="button" aria-label="Pick up nearby stone">⬡<span>Pick stone</span></button>
-      <button id="stoneSwap" type="button" aria-label="Switch stone hand">↔<span>Swap hand</span></button>
-      <button id="stonePack" type="button" aria-label="Move stone between hand and pack">▣<span>Hand / Pack</span></button>
-      <button id="stoneDrop" type="button" aria-label="Drop held stone">↓<span>Drop stone</span></button>
-    </div>
-    <p id="stoneHandlingStatus" role="status" aria-live="polite"></p>
-  </div>
-  <div id="atlasPanel" class="atlas-panel hidden" role="dialog" aria-modal="true" aria-labelledby="atlasTitle">
-    <header><div><span>EXPEDITION RECORD</span><h2 id="atlasTitle">WORLD ATLAS</h2></div><button id="closeAtlas" class="close" aria-label="Close world atlas">×</button></header>
-    <div class="atlas-layout">
-      <aside class="atlas-controls">
-        <label>Scale <select id="atlasLevel"><option value="world">World</option><option value="continent">Continent</option><option value="region">Region</option><option value="local">Local</option></select></label>
-        <div class="atlas-buttons"><button id="atlasZoomOut" aria-label="Zoom out">−</button><span id="atlasZoom">4×</span><button id="atlasZoomIn" aria-label="Zoom in">+</button></div>
-        <p id="atlasDestination"><span>Select a destination on the map.</span> <output></output></p>
-        <button id="atlasTeleport" class="secondary" disabled>TRAVEL TO SELECTION</button>
-        <button id="atlasReturn" class="secondary" disabled>RETURN TO PREVIOUS PLACE</button>
-        <div id="atlasTeleportConfirm" class="hidden" role="group" aria-label="Confirm map travel">
-          <p>Travel to this location?</p>
-          <button id="confirmTeleport" class="secondary">CONFIRM TRAVEL</button>
-          <button id="cancelTeleport" class="secondary">CANCEL</button>
-        </div>
-        <p class="atlas-layers">Old World layer: historical places and borders are not yet mapped or explorable. New World settlements and borders appear only when simulated.</p>
-        <label>Marker name <input id="atlasMarkerName" maxlength="32" value="Camp"></label>
-        <button id="atlasAddMarker" class="secondary">ADD MARKER</button>
-        <button id="atlasMeasure" class="secondary">MEASURE ROUTE</button>
-        <div id="atlasCoordinates" class="atlas-coordinates"></div>
-        <div id="atlasMarkerList" class="atlas-marker-list" data-no-translate></div>
-      </aside>
-      <canvas id="atlasCanvas" width="920" height="620" aria-label="Interactive world atlas"></canvas>
-    </div>
-  </div>
-  <div id="npcPanel" class="panel hidden"><div class="panel-header"><h2>TARU PAMPULA · SURVIVOR</h2><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button></div><p id="npcStatus">A friendly survivor.</p><p id="npcTrust"></p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
-  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><p id="workerTrust"></p><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button><p id="workerPersonality" class="hidden"></p></div>
-  <div id="residencePanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="residenceTitle">
-    <div class="panel-header"><h2 id="residenceTitle">HOME</h2><button id="closeResidence" class="close" aria-label="Close home">×</button></div>
-    <p id="residenceStatus"></p><p id="residenceSecurity"></p>
-    <button id="claimResidence" class="primary hidden">CLAIM HOME</button>
-    <p id="residenceOccupants"></p><div id="residenceGifts"></div>
-  </div>
-  <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
-    <div class="panel-header"><h2 id="packTitle">PACK &amp; CRAFTING</h2>
-      <button id="closeCraft" class="close" aria-label="Close pack">×</button></div>
-    <p id="packCapacity"></p><progress id="packFill" max="${PACK_CAPACITY}" value="0" aria-label="Pack capacity"></progress>
-    <h3>SURVIVAL</h3>
-    <p id="needsStatus"></p>
-    <div class="pack-grid">
-      <button id="eatFood" class="pack-action" aria-label="Eat food">${icon('food')}<strong>Eat</strong></button>
-      <button id="drinkWater" class="pack-action" aria-label="Drink water">${icon('water')}<strong>Drink</strong></button>
-      <button id="distillWater" class="pack-action" aria-label="Distil water at the shore using one wood">${icon('water')}<strong>Distil</strong><small>1 wood · shore</small></button>
-    </div>
-    <p>Your starter saw is in Tools. Select it to fell trees and saw trunks; gather the cut wood separately. Craft and select a pickaxe in Tools to mine hard deposits.</p>
-    <h3>CRAFT</h3>
-    <div class="pack-grid">
-      <button data-craft="axe" class="pack-action" aria-label="Craft axe, 3 wood and 2 stone">${icon('axe')}<strong>Axe</strong><small>${icon('wood')} 3 ${icon('stone')} 2</small></button>
-      <button data-craft="pickaxe" class="pack-action" aria-label="Craft pickaxe, 2 wood and 3 stone">${icon('pickaxe')}<strong>Pickaxe</strong><small>${icon('wood')} 2 ${icon('stone')} 3</small></button>
-      <button id="craftTorch" class="pack-action" aria-label="Craft torch, 2 wood and 1 coal">${icon('torch')}<strong>Torch</strong><small>${icon('wood')} 2 ${icon('mineral')} 1</small></button>
-    </div>
-    <p id="toolStatus" aria-live="polite"></p>
-    <h3>EQUIPMENT</h3>
-    <div class="pack-grid">
-      <button id="equipBackpack" class="pack-action" aria-label="Wear backpack" aria-pressed="true">${icon('pack')}<strong>Backpack</strong><small>Worn</small></button>
-      <button id="equipTorch" class="pack-action" aria-pressed="false">${icon('torch')}<strong>Equip</strong><small>Torch</small></button>
-      <button id="igniteTorch" class="pack-action" aria-pressed="false">${icon('flame')}<strong>Ignite</strong><small>Torch</small></button>
-    </div>
-    <p id="backpackStatus" aria-live="polite"></p>
-    <p id="torchStatus" aria-live="polite"></p>
-    <h3>RESOURCES</h3><div id="basicInventory" class="pack-grid pack-items"></div>
-    <h3>MINERALS &amp; MATERIALS</h3><div id="mineralInventory" class="pack-grid pack-items"></div>
-  </div>
-  <div id="storagePanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="storageTitle">
-    <div class="panel-header"><h2 id="storageTitle">STORAGE</h2>
-      <button id="closeStorage" class="close" aria-label="Close storage">×</button></div>
-    <p id="storageCapacity"></p><progress id="storageFill" max="${STORAGE_CAPACITY}" value="0" aria-label="Storage capacity"></progress>
-    <p id="storagePackCapacity"></p>
-    <button id="depositAll" class="secondary">DEPOSIT ALL THAT FITS</button>
-    <button id="takeAll" class="secondary">TAKE ALL THAT FITS</button>
-    <p>Deposit → storage · Take → Pack · one unit per press</p>
-    <div id="storageItems"></div>
-  </div>
-  <div id="stationPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="stationTitle">
-    <div class="station-header"><h2 id="stationTitle">OLD SERVICE STATION</h2>
-      <button id="closeStation" class="close" aria-label="Close service station">×</button></div>
-    <p id="stationStatus"></p>
-    <button id="stationPart" class="secondary">TAKE REPAIR PART</button>
-    <button id="stationFood" class="secondary">TAKE FOOD</button>
-    <button id="stationSuppliesWater" class="secondary">TAKE WATER SUPPLY</button>
-    <button id="stationRepair" class="secondary">REPAIR WATER POINT · 4 WOOD + 2 STONE</button>
-    <button id="stationWater" class="secondary">DRAW WATER</button>
-    <details><summary>READ THE CREW'S NOTE</summary><p>The last crew closed the water valve before leaving. The forest returned before they did.</p></details>
-  </div>
-  <div id="smelterPanel" class="panel hidden"><div class="panel-header"><h2>SMELTER &amp; FURNACE</h2><button id="closeSmelter" class="close" aria-label="Close smelter">×</button></div><p id="smelterStatus"></p><button data-smelt="ironOre" class="secondary">IRON INGOT · 2 IRON ORE + 1 COAL</button><button data-smelt="copperOre" class="secondary">COPPER INGOT · 2 COPPER ORE + 1 COAL</button><button data-smelt="sand" class="secondary">GLASS · 2 SAND + 1 COAL</button><button id="forgePickaxe" class="secondary">IRON PICKAXE · 2 IRON + 2 WOOD</button><p>Close this panel to let production run. The iron pickaxe doubles mineral yield.</p></div>
-  <div id="pausePanel" class="panel hidden"><div class="panel-header"><h2>PAUSED</h2><button id="closePause" class="close" type="button" aria-label="Close pause menu">×</button></div>
-    <label class="setting">Auto follow <input id="cameraFollow" type="checkbox" checked></label>
-    <label class="setting">Camera distance <input id="cameraDistance" type="range" min="5" max="24" step="1" value="12"></label>
-    <label class="setting">Rotation speed <input id="cameraSpeed" type="range" min="0.3" max="2" step="0.1" value="1"></label>
-    <label class="setting">Smoothing <input id="cameraSmoothing" type="range" min="2" max="12" step="1" value="5"></label>
-    <label class="setting">Mouse sensitivity <input id="mouseSensitivity" type="range" min="0.3" max="2" step="0.1" value="1"></label>
-    <label class="setting">Invert vertical look <input id="invertMouse" type="checkbox"></label>
-    <label class="setting">Legacy right-drag <input id="legacyCamera" type="checkbox"></label>
-    <label class="setting">Game speed <input id="gameSpeed" type="range" min="0.5" max="8" step="0.1" value="2.2"></label>
-    <label class="setting">Terrain distance <input id="renderDistance" type="range" min="1" max="3" step="1" value="1"></label>
-    <label class="setting">Fog start <input id="fogStart" type="range" min="12" max="160" step="2" value="42"></label>
-    <label class="setting">Fog end <input id="fogEnd" type="range" min="24" max="220" step="2" value="92"></label>
-    <label class="setting">Quality <select id="graphicsQuality"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
-    <label class="setting">Mobile button size <select id="buttonSize"><option value="normal">Normal</option><option value="large">Large</option></select></label>
-    <button id="showPerformance" class="secondary" type="button">SHOW PERFORMANCE MONITOR</button>
-    <button id="pauseControls" class="secondary" type="button">CONTROLS GUIDE</button>
-    <button id="skipIntroduction" class="secondary">SKIP INTRODUCTION</button><button id="restartIntroduction" class="secondary">RESTART INTRODUCTION</button>
-    <p>Game version: ${__APP_VERSION__}<br><a href="${import.meta.env.BASE_URL}assets/environment/sky/moon-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Moon texture: Solar System Scope (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/animals/red-squirrel-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Squirrel model: vinish.dev (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/animals/gray-wolf-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Wolf model: vinish.dev (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/animals/grizzly-bear-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Bear model: vinish.dev (CC BY 4.0)</a><br><a href="${import.meta.env.BASE_URL}assets/environment/trees/vinish-trees-LICENSE.txt" target="_blank" rel="noopener" style="color:inherit">Palm model: vinish.dev (CC BY 4.0)</a></p><button id="exitFullscreen" class="secondary">EXIT FULLSCREEN</button>
-    <button id="resumeGame" class="primary">RESUME</button><button id="saveGame" class="secondary">SAVE WORLD</button><button id="returnMenu" class="secondary">MAIN MENU</button></div>
-  <div id="controlsGuide" class="controls-guide hidden" role="dialog" aria-modal="true" aria-labelledby="controlsTitle">
-    <div class="controls-guide-card">
-      <header><h2 id="controlsTitle">CONTROLS GUIDE</h2><button id="closeControls" type="button" aria-label="Close controls guide">×</button></header>
-      <h3>Movement and camera</h3>
-      <p>WASD or arrows move; hold Shift to run. On touch, move the joystick farther to run; release it to stop.</p>
-      <p>Click the world for mouse look. Right-click to show the cursor, then right-click the world to lock it again. In construction or legacy mode, right-drag to orbit. The browser may also release the cursor with Esc. Use the wheel to zoom. On touch, drag the world to look and pinch to zoom.</p>
-      <p>On the ground, double-press V or Jump quickly to lie down without jumping; move with WASD, arrows or the joystick to crawl quietly. Press again to stand. One press jumps after a short delay. A double-press in the air lies down after landing.</p>
-      <h3>Water</h3>
-      <p>Wade into deep water to swim. Double-press V or Jump while swimming to dive. Move forward and aim the camera up or down to change depth. Press V or Jump underwater to surface.</p>
-      <p>Air lasts 30 active seconds underwater. When it runs out, health falls; surfacing restores air, not health.</p>
-      <p>To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.</p>
-      <h3>Actions and items</h3>
-      <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
-      <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
-      <p>Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.</p>
-      <p>Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.</p>
-      <p>Inside a complete home, use Tools → Home to inspect or claim it. You can give your home to a living, non-hostile survivor inside; their trust rises. Open doors and hatches leave a home exposed.</p>
-      <p>Storage holds up to 2400 resource units. Its visible supplies reflect its contents; survivors can bring gathered materials when there is room.</p>
-      <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
-      <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
-      <h3>Building and travel</h3>
-      <p>B or Build opens construction categories, including roads and paving. Choose a category and item; Back returns to the previous level. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.</p>
-      <p>Place a wood hatch at the upper level above stairs. E or B opens and closes it from nearby.</p>
-      <p>Rotate the ladder and hatch with R or Rotate so the hatch opens away from the ladder exit. Place a floor on the exit side. Open the hatch, stand at the ladder and press V or Jump. W/S or the joystick climbs; hold up to step onto the landing, then release before walking. Reload returns to the landing where you started.</p>
-      <p>Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.</p>
-      <p>M or the minimap opens the atlas. E / B enters the rover. Drive with WASD / arrows or joystick; on touch hold A to accelerate and B to brake or reverse. E or the exit button leaves when stopped.</p>
-      <p>In the atlas, drag to move and use the wheel, zoom buttons or a two-finger pinch to zoom. Select a point and confirm travel; Return goes back to the previous place. Unsafe or unavailable destinations are refused.</p>
-    </div>
-  </div>
-  <div id="updatePanel" class="update-panel hidden" role="dialog" aria-labelledby="updateTitle"><strong id="updateTitle">New Dawn Update Available</strong><p>Save your world and restart to play the new version.</p><div><button id="applyUpdate" class="primary">UPDATE NOW</button><button id="laterUpdate" class="secondary">LATER</button></div></div>
-  <div id="performanceMonitor" class="performance-monitor hidden" role="region" aria-label="Performance monitor">
-    <strong>PERFORMANCE MONITOR</strong><pre id="performanceData"></pre>
-    <div><button id="startBenchmark" type="button">START 30s TEST</button><button id="copyPerformance" type="button">COPY REPORT</button><button id="hidePerformance" type="button">HIDE</button></div>
-  </div>
-  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-`;
+app.innerHTML = renderGameLayout();
+const controlsGuide = installControlsGuide(app);
 
 installLanguageSelection(app, message => toast(message));
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
@@ -1043,11 +762,7 @@ addEventListener('resize', onResize);
 onResize();
 
 addEventListener('keydown', event => {
-  if (!document.querySelector('#controlsGuide')!.classList.contains('hidden')) {
-    if (event.code === 'Escape') { event.preventDefault(); closeControlsGuide(); }
-    if (event.code === 'Tab') { event.preventDefault(); document.querySelector<HTMLButtonElement>('#closeControls')!.focus(); }
-    return;
-  }
+  if (controlsGuide.handleKey(event)) return;
   if (event.code === 'Escape' && gameStarted) {
     if (document.pointerLockElement === canvas) {
       event.preventDefault();
@@ -1687,20 +1402,6 @@ document.querySelector('#exitFullscreen')!.addEventListener('click', () => {
   if (document.fullscreenElement) void document.exitFullscreen().catch(error => console.warn('Could not exit fullscreen', error));
 });
 document.querySelector('#pauseButton')!.addEventListener('click', togglePause);
-let controlsGuideOpener: HTMLButtonElement | null = null;
-function closeControlsGuide() {
-  document.querySelector('#controlsGuide')!.classList.add('hidden');
-  controlsGuideOpener?.focus();
-  controlsGuideOpener = null;
-}
-for (const selector of ['#menuControls', '#pauseControls']) {
-  document.querySelector<HTMLButtonElement>(selector)!.addEventListener('click', event => {
-    controlsGuideOpener = event.currentTarget as HTMLButtonElement;
-    document.querySelector('#controlsGuide')!.classList.remove('hidden');
-    document.querySelector<HTMLButtonElement>('#closeControls')!.focus();
-  });
-}
-document.querySelector('#closeControls')!.addEventListener('click', closeControlsGuide);
 document.querySelector('#closePause')!.addEventListener('click', togglePause);
 document.querySelector('#resumeGame')!.addEventListener('click', togglePause);
 document.querySelector('#saveGame')!.addEventListener('click', () => saveGame(true));
@@ -5048,7 +4749,7 @@ function showMap() {
   closeResourceDetails();
   setToolHub(false);
   releasePointerLock();
-  atlasDetailCache.clear();
+  atlasRenderer.clear();
   atlasGesture.reset();
   atlasDestination = null;
   updateAtlasDestination();
@@ -5065,16 +4766,20 @@ function atlasPosition() {
   return { ...playerGeographic, altitude: world.heightAt(player.position.x, player.position.z) };
 }
 
-const atlasRaster = document.createElement('canvas');
-atlasRaster.width = 360;
-atlasRaster.height = 180;
-let atlasRasterSeed: number | undefined;
-const atlasDetailCache = new AtlasDetailCache();
-const atlasTileImages = new WeakMap<AtlasTile, { canvas: HTMLCanvasElement; completed: number }>();
-let atlasFrame: number | null = null;
 let atlasDestination: { latitude: number; longitude: number } | null = null;
 let atlasTravelPending = false;
 let atlasTravelChoice: 'selection' | 'return' | null = null;
+const atlasRenderer = new AtlasRenderer({
+  state: atlasState,
+  get seed() { return seed; },
+  get world() { return world; },
+  get day() { return day; },
+  get destination() { return atlasDestination; },
+  atlasZoom,
+  atlasPosition,
+  visibleAtlasMarkers,
+  toast,
+});
 
 function atlasZoom() {
   return atlasState.detailZoom ?? atlasState.zoom;
@@ -5282,174 +4987,10 @@ async function travelFromAtlas() {
   }
 }
 
-function atlasImage() {
-  if (atlasRasterSeed === seed) return atlasRaster;
-  const context = atlasRaster.getContext('2d')!;
-  const image = context.createImageData(atlasRaster.width, atlasRaster.height);
-  for (let latitude = -90; latitude < 90; latitude++) {
-    for (let longitude = -180; longitude < 180; longitude++) {
-      const color = Number.parseInt(atlasBiomeColors[atlasBiomeAtCell(latitude, longitude, seed)].slice(1), 16);
-      const index = ((89 - latitude) * atlasRaster.width + longitude + 180) * 4;
-      image.data[index] = color >> 16;
-      image.data[index + 1] = (color >> 8) & 255;
-      image.data[index + 2] = color & 255;
-      image.data[index + 3] = 255;
-    }
-  }
-  context.putImageData(image, 0, 0);
-  atlasRasterSeed = seed;
-  return atlasRaster;
-}
-
 function drawAtlas() {
-  if (atlasFrame === null) atlasFrame = requestAnimationFrame(renderAtlas);
+  atlasRenderer.draw();
 }
 
-function renderAtlas() {
-  atlasFrame = null;
-  if (document.querySelector('#atlasPanel')!.classList.contains('hidden')) return;
-  const canvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
-  const ctx = canvas.getContext('2d')!;
-  const width = canvas.width;
-  const height = canvas.height;
-  ctx.clearRect(0, 0, width, height);
-  const ocean = ctx.createLinearGradient(0, 0, 0, height);
-  ocean.addColorStop(0, '#91aaa0');
-  ocean.addColorStop(1, '#557f7a');
-  ctx.fillStyle = ocean;
-  ctx.fillRect(0, 0, width, height);
-
-  const zoom = atlasZoom();
-  const viewWidth = 360 / zoom;
-  const viewHeight = 180 / zoom;
-  const project = (latitude: number, longitude: number) => ({
-    x: ((((longitude - atlasState.centerLongitude + 180) % 360 + 360) % 360 - 180) / viewWidth + 0.5) * width,
-    y: ((atlasState.centerLatitude + viewHeight / 2 - latitude) / viewHeight) * height,
-  });
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  const west = atlasState.centerLongitude - viewWidth / 2;
-  const east = atlasState.centerLongitude + viewWidth / 2;
-  const north = Math.min(90, atlasState.centerLatitude + viewHeight / 2);
-  const south = Math.max(-90, atlasState.centerLatitude - viewHeight / 2);
-  for (const shift of [-360, 0, 360]) {
-    const left = Math.max(west, -180 + shift);
-    const right = Math.min(east, 180 + shift);
-    if (left >= right || south >= north) continue;
-    ctx.drawImage(atlasImage(), left + 180 - shift, 90 - north, right - left, north - south,
-      (left - west) / viewWidth * width, (atlasState.centerLatitude + viewHeight / 2 - north) / viewHeight * height,
-      (right - left) / viewWidth * width, (north - south) / viewHeight * height);
-  }
-
-  let budget = 512;
-  let incomplete = false;
-  try {
-    for (const placement of visibleAtlasTiles(atlasState.centerLatitude, atlasState.centerLongitude, zoom)) {
-      const tile = atlasDetailCache.get(placement.level, placement.x, placement.y, seed);
-      if (tile.completed < ATLAS_TILE_SIZE ** 2) {
-        if (budget > 0) budget -= sampleAtlasTile(tile, seed, budget, (x, z) => world.heightAt(x, z));
-        if (tile.completed < ATLAS_TILE_SIZE ** 2) incomplete = true;
-      }
-      if (!tile.completed) continue;
-      let image = atlasTileImages.get(tile);
-      if (!image) {
-        const tileCanvas = document.createElement('canvas');
-        tileCanvas.width = tileCanvas.height = ATLAS_TILE_SIZE;
-        image = { canvas: tileCanvas, completed: 0 };
-        atlasTileImages.set(tile, image);
-      }
-      if (image.completed !== tile.completed) {
-        const tileContext = image.canvas.getContext('2d')!;
-        const pixels = tileContext.createImageData(ATLAS_TILE_SIZE, ATLAS_TILE_SIZE);
-        pixels.data.set(tile.pixels);
-        tileContext.putImageData(pixels, 0, 0);
-        image.completed = tile.completed;
-      }
-      ctx.drawImage(image.canvas, placement.left * width, placement.top * height,
-        placement.width * width + 0.5, placement.height * height + 0.5);
-    }
-  } catch (error) {
-    console.error('Could not sample atlas terrain', error);
-    toast('Map terrain is unavailable');
-    incomplete = false;
-  }
-  canvas.setAttribute('aria-busy', String(incomplete));
-  ctx.restore();
-
-  ctx.save();
-  ctx.globalAlpha = 0.18;
-  ctx.strokeStyle = '#4e5f54';
-  ctx.lineWidth = 1;
-  for (let lon = -180; lon <= 180; lon += 30) {
-    const a = project(-90, lon);
-    const b = project(90, lon);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-  }
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const y = project(lat, 0).y;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  const position = atlasPosition();
-  const player = project(position.latitude, position.longitude);
-  ctx.fillStyle = '#f1cf70';
-  ctx.strokeStyle = '#263b36';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(player.x, player.y - 11);
-  ctx.lineTo(player.x - 7, player.y + 8);
-  ctx.lineTo(player.x + 7, player.y + 8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#263b36';
-  ctx.font = '700 11px Georgia';
-  for (const marker of visibleAtlasMarkers()) {
-    const point = project(marker.latitude, marker.longitude);
-    if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) continue;
-    ctx.beginPath();
-    ctx.arc(point.x, point.y, 6, 0, Math.PI * 2);
-    ctx.fillStyle = marker.kind === 'settlement' ? '#b95e48' : '#263b36';
-    ctx.fill();
-    ctx.fillStyle = '#263b36';
-    ctx.fillText(marker.name, point.x + 9, point.y + 3);
-  }
-
-  if (atlasDestination) {
-    const point = project(atlasDestination.latitude, atlasDestination.longitude);
-    if (point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height) {
-      ctx.strokeStyle = '#b93b2e';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
-      ctx.moveTo(point.x - 14, point.y);
-      ctx.lineTo(point.x + 14, point.y);
-      ctx.moveTo(point.x, point.y - 14);
-      ctx.lineTo(point.x, point.y + 14);
-      ctx.stroke();
-    }
-  }
-
-  ctx.fillStyle = '#263b36';
-  ctx.font = '700 12px monospace';
-  ctx.fillText(`${position.latitude.toFixed(3)}°, ${position.longitude.toFixed(3)}°`, 12, height - 14);
-  const levelSeason = seasonsForLatitude(position.latitude, day);
-  ctx.fillText(`${climateZone(position.latitude, position.altitude, 800, 0.5, seed)} · ${levelSeason.toUpperCase()}`, 12, height - 34);
-
-  document.querySelector('#atlasZoom')!.textContent = `${zoom < 10 ? Math.round(zoom * 10) / 10 : Math.round(zoom)}×`;
-  document.querySelector('#atlasCoordinates')!.innerHTML =
-    `LAT ${position.latitude.toFixed(4)}°<br>LON ${position.longitude.toFixed(4)}°<br>REGION ${regionIdForCoordinates(position.latitude, position.longitude)}`;
-  if (incomplete) drawAtlas();
-}
 
 function refreshAtlasMarkers() {
   const list = document.querySelector('#atlasMarkerList')!;
@@ -5635,6 +5176,25 @@ function animate(now: number) {
     ].filter(Boolean).join('\n');
   }
 }
+const gameContext: GameContext = {
+  scene,
+  camera,
+  get player() { return player; },
+  get world() { return world; },
+  save: { save: saveGame, load: loadGame },
+  ui: { root: app, toast },
+  events: new EventTarget(),
+  entities: {
+    vehicle,
+    get driving() { return driving; },
+    buildings,
+    enemies,
+    get wildlife() { return wildlife; },
+  },
+};
+const gameSystems = new GameSystemRegistry(gameContext);
+gameSystems.register(minimapSystem);
+gameSystems.init();
 requestAnimationFrame(animate);
 
 function rescuePlayer() {
@@ -6802,7 +6362,7 @@ function updateGame(dt: number) {
     indicator.textContent = restMessage;
     indicator.classList.toggle('hidden', !restMessage);
   }
-  drawMinimap();
+  gameSystems.update(dt);
   autoSaveTimer += dt;
   if (autoSaveTimer > 60) { autoSaveTimer = 0; saveGame(false); }
 }
@@ -7523,68 +7083,6 @@ function animateCharacter(character: THREE.Group, dt: number, movement: number, 
   if (torso) torso.scale.y = 1 + Math.sin(performance.now() * 0.002) * 0.012;
 }
 
-function drawMinimap() {
-  const map = document.querySelector<HTMLCanvasElement>('#minimap')!;
-  const ctx = map.getContext('2d')!;
-  const scale = 1.7;
-  ctx.clearRect(0, 0, map.width, map.height);
-  ctx.fillStyle = '#78a96a';
-  ctx.fillRect(0, 0, map.width, map.height);
-  for (let y = -45; y < 45; y += 4) {
-    for (let x = -45; x < 45; x += 4) {
-      const wx = player.position.x + x;
-      const wz = player.position.z - y;
-      const h = world.heightAt(wx, wz);
-      ctx.fillStyle = h < 0 ? '#4e9daa' : h > 4.4 ? '#7d8580' : '#72a85d';
-      ctx.fillRect(map.width / 2 + x * scale - 3, map.height / 2 + y * scale - 3, 7, 7);
-    }
-  }
-  ctx.fillStyle = '#f4ce68';
-  ctx.beginPath();
-  ctx.arc(map.width / 2, map.height / 2, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f3f5e8';
-  ctx.save();
-  ctx.translate(map.width / 2, map.height / 2);
-  const heading = driving ? vehicle.rotation.y + Math.PI / 2 : player.rotation.y;
-  ctx.rotate(heading);
-  ctx.beginPath();
-  ctx.moveTo(0, -15);
-  ctx.lineTo(-5, -4);
-  ctx.lineTo(5, -4);
-  ctx.closePath();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#263d35';
-  ctx.stroke();
-  ctx.fill();
-  ctx.restore();
-  buildings.forEach(building => {
-    ctx.fillStyle = '#bf6c45';
-    ctx.fillRect(map.width / 2 + (building.position.x - player.position.x) * scale, map.height / 2 - (building.position.z - player.position.z) * scale, 5, 5);
-  });
-  enemies.forEach(enemy => {
-    ctx.fillStyle = '#b84d55';
-    ctx.fillRect(map.width / 2 + (enemy.position.x - player.position.x) * scale, map.height / 2 - (enemy.position.z - player.position.z) * scale, 4, 4);
-  });
-  wildlife.forEach(animal => {
-    ctx.fillStyle = animal.species === 'wolf' ? '#9a5962' : '#f2e4a5';
-    ctx.fillRect(map.width / 2 + (animal.x - player.position.x) * scale, map.height / 2 - (animal.z - player.position.z) * scale, 3, 3);
-  });
-  ctx.font = 'bold 12px system-ui';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#263d35';
-  ctx.strokeText('N', map.width / 2, 20);
-  ctx.fillStyle = '#f3f5e8';
-  ctx.fillText('N', map.width / 2, 20);
-  ctx.strokeStyle = '#dfeada';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(map.width / 2, map.height / 2, 82, 0, Math.PI * 2);
-  ctx.stroke();
-}
-
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
@@ -7752,6 +7250,7 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
       calendar: { minute: gameMinutes, day, speed: gameSpeed },
       vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
     });
+    gameSystems.onSave(snapshot);
     amendSnapshot?.(snapshot);
     if (!isSaveData(snapshot)) throw new Error('Invalid world state; the previous save was retained');
     const fingerprint = diveSaveFingerprint(snapshot);
@@ -7802,126 +7301,9 @@ async function loadGame() {
       console.error('Could not restore diving state after page exit', error);
       toast('Could not restore diving state after page exit');
     }
-      if (!saved.axeRequiresCrafting) {
-        const backupDb = await openDatabase();
-        try {
-          const backupTx = backupDb.transaction('saves', 'readwrite');
-          const store = backupTx.objectStore('saves');
-          const existing = store.get('pre-equipment-backup');
-          existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-equipment-backup'); };
-          await new Promise<void>((resolve, reject) => {
-            backupTx.oncomplete = () => resolve();
-            backupTx.onerror = () => reject(backupTx.error);
-            backupTx.onabort = () => reject(backupTx.error ?? new Error('Equipment backup transaction aborted'));
-          });
-        } finally {
-          backupDb.close();
-        }
-      }
-      if (saved.version < 6) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-planet-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-planet-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Legacy backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 7) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-construction-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-construction-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Construction backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 8) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-economy-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-economy-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Economy backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 9) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-glass-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-glass-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Glass backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 10) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-engineering-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-engineering-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Engineering backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 11) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-planet-engine-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-planet-engine-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Planet engine backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 12) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-geographic-movement-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-geographic-movement-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Geographic movement backup transaction aborted'));
-        });
-        backupDb.close();
-      }
-      if (saved.version < 13) {
-        const backupDb = await openDatabase();
-        const backupTx = backupDb.transaction('saves', 'readwrite');
-        const store = backupTx.objectStore('saves');
-        const existing = store.get('pre-timber-backup');
-        existing.onsuccess = () => { if (!existing.result) store.put(saved, 'pre-timber-backup'); };
-        await new Promise<void>((resolve, reject) => {
-          backupTx.oncomplete = () => resolve();
-          backupTx.onerror = () => reject(backupTx.error);
-          backupTx.onabort = () => reject(backupTx.error ?? new Error('Timber backup transaction aborted'));
-        });
-        backupDb.close();
-      }
+    if (!saved.axeRequiresCrafting || saved.version < 13) {
+      await backupLegacySave(saved, openDatabase);
+    }
       const save = saved;
       seed = save.seed;
       outfit = save.outfit;
@@ -8051,6 +7433,7 @@ async function loadGame() {
       updateRoverVisual(0, 0, 0, true);
       updatePowerLines();
       rebaseWorld();
+      gameSystems.onLoad(save);
       startGame();
       if (vacated) void saveGame(false);
       updateResources();

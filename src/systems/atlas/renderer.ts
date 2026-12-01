@@ -1,0 +1,205 @@
+import { atlasBiomeAtCell, atlasBiomeColors } from '../../atlas';
+import { ATLAS_TILE_SIZE, AtlasDetailCache, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from '../../atlas-detail';
+import { climateZone, regionIdForCoordinates, seasonsForLatitude, type AtlasState, type GeographicPosition, type MapMarker } from '../../geography';
+import type { World } from '../../world';
+
+interface AtlasRenderSource {
+  readonly state: AtlasState;
+  readonly seed: number;
+  readonly world: World;
+  readonly day: number;
+  readonly destination: { latitude: number; longitude: number } | null;
+  atlasZoom(): number;
+  atlasPosition(): GeographicPosition;
+  visibleAtlasMarkers(): MapMarker[];
+  toast(message: string): void;
+}
+
+export class AtlasRenderer {
+  private readonly raster = document.createElement('canvas');
+  private rasterSeed: number | undefined;
+  private readonly detailCache = new AtlasDetailCache();
+  private readonly tileImages = new WeakMap<AtlasTile, { canvas: HTMLCanvasElement; completed: number }>();
+  private frame: number | null = null;
+
+  constructor(private readonly source: AtlasRenderSource) {
+    this.raster.width = 360;
+    this.raster.height = 180;
+  }
+
+  clear() {
+    this.detailCache.clear();
+  }
+
+  draw() {
+    if (this.frame === null) this.frame = requestAnimationFrame(this.render);
+  }
+
+  private atlasImage() {
+    const seed = this.source.seed;
+    if (this.rasterSeed === seed) return this.raster;
+    const context = this.raster.getContext('2d')!;
+    const image = context.createImageData(this.raster.width, this.raster.height);
+    for (let latitude = -90; latitude < 90; latitude++) {
+      for (let longitude = -180; longitude < 180; longitude++) {
+        const color = Number.parseInt(atlasBiomeColors[atlasBiomeAtCell(latitude, longitude, seed)].slice(1), 16);
+        const index = ((89 - latitude) * this.raster.width + longitude + 180) * 4;
+        image.data[index] = color >> 16;
+        image.data[index + 1] = (color >> 8) & 255;
+        image.data[index + 2] = color & 255;
+        image.data[index + 3] = 255;
+      }
+    }
+    context.putImageData(image, 0, 0);
+    this.rasterSeed = seed;
+    return this.raster;
+  }
+
+  private readonly render = () => {
+    const { state: atlasState, seed, world, day, destination: atlasDestination,
+      atlasZoom, atlasPosition, visibleAtlasMarkers, toast } = this.source;
+    this.frame = null;
+    if (document.querySelector('#atlasPanel')!.classList.contains('hidden')) return;
+    const canvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+    const ocean = ctx.createLinearGradient(0, 0, 0, height);
+    ocean.addColorStop(0, '#91aaa0');
+    ocean.addColorStop(1, '#557f7a');
+    ctx.fillStyle = ocean;
+    ctx.fillRect(0, 0, width, height);
+
+    const zoom = atlasZoom();
+    const viewWidth = 360 / zoom;
+    const viewHeight = 180 / zoom;
+    const project = (latitude: number, longitude: number) => ({
+      x: ((((longitude - atlasState.centerLongitude + 180) % 360 + 360) % 360 - 180) / viewWidth + 0.5) * width,
+      y: ((atlasState.centerLatitude + viewHeight / 2 - latitude) / viewHeight) * height,
+    });
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    const west = atlasState.centerLongitude - viewWidth / 2;
+    const east = atlasState.centerLongitude + viewWidth / 2;
+    const north = Math.min(90, atlasState.centerLatitude + viewHeight / 2);
+    const south = Math.max(-90, atlasState.centerLatitude - viewHeight / 2);
+    for (const shift of [-360, 0, 360]) {
+      const left = Math.max(west, -180 + shift);
+      const right = Math.min(east, 180 + shift);
+      if (left >= right || south >= north) continue;
+      ctx.drawImage(this.atlasImage(), left + 180 - shift, 90 - north, right - left, north - south,
+        (left - west) / viewWidth * width, (atlasState.centerLatitude + viewHeight / 2 - north) / viewHeight * height,
+        (right - left) / viewWidth * width, (north - south) / viewHeight * height);
+    }
+
+    let budget = 512;
+    let incomplete = false;
+    try {
+      for (const placement of visibleAtlasTiles(atlasState.centerLatitude, atlasState.centerLongitude, zoom)) {
+        const tile = this.detailCache.get(placement.level, placement.x, placement.y, seed);
+        if (tile.completed < ATLAS_TILE_SIZE ** 2) {
+          if (budget > 0) budget -= sampleAtlasTile(tile, seed, budget, (x, z) => world.heightAt(x, z));
+          if (tile.completed < ATLAS_TILE_SIZE ** 2) incomplete = true;
+        }
+        if (!tile.completed) continue;
+        let image = this.tileImages.get(tile);
+        if (!image) {
+          const tileCanvas = document.createElement('canvas');
+          tileCanvas.width = tileCanvas.height = ATLAS_TILE_SIZE;
+          image = { canvas: tileCanvas, completed: 0 };
+          this.tileImages.set(tile, image);
+        }
+        if (image.completed !== tile.completed) {
+          const tileContext = image.canvas.getContext('2d')!;
+          const pixels = tileContext.createImageData(ATLAS_TILE_SIZE, ATLAS_TILE_SIZE);
+          pixels.data.set(tile.pixels);
+          tileContext.putImageData(pixels, 0, 0);
+          image.completed = tile.completed;
+        }
+        ctx.drawImage(image.canvas, placement.left * width, placement.top * height,
+          placement.width * width + 0.5, placement.height * height + 0.5);
+      }
+    } catch (error) {
+      console.error('Could not sample atlas terrain', error);
+      toast('Map terrain is unavailable');
+      incomplete = false;
+    }
+    canvas.setAttribute('aria-busy', String(incomplete));
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = 0.18;
+    ctx.strokeStyle = '#4e5f54';
+    ctx.lineWidth = 1;
+    for (let lon = -180; lon <= 180; lon += 30) {
+      const a = project(-90, lon);
+      const b = project(90, lon);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const y = project(lat, 0).y;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const position = atlasPosition();
+    const player = project(position.latitude, position.longitude);
+    ctx.fillStyle = '#f1cf70';
+    ctx.strokeStyle = '#263b36';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(player.x, player.y - 11);
+    ctx.lineTo(player.x - 7, player.y + 8);
+    ctx.lineTo(player.x + 7, player.y + 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#263b36';
+    ctx.font = '700 11px Georgia';
+    for (const marker of visibleAtlasMarkers()) {
+      const point = project(marker.latitude, marker.longitude);
+      if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) continue;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = marker.kind === 'settlement' ? '#b95e48' : '#263b36';
+      ctx.fill();
+      ctx.fillStyle = '#263b36';
+      ctx.fillText(marker.name, point.x + 9, point.y + 3);
+    }
+
+    if (atlasDestination) {
+      const point = project(atlasDestination.latitude, atlasDestination.longitude);
+      if (point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height) {
+        ctx.strokeStyle = '#b93b2e';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+        ctx.moveTo(point.x - 14, point.y);
+        ctx.lineTo(point.x + 14, point.y);
+        ctx.moveTo(point.x, point.y - 14);
+        ctx.lineTo(point.x, point.y + 14);
+        ctx.stroke();
+      }
+    }
+
+    ctx.fillStyle = '#263b36';
+    ctx.font = '700 12px monospace';
+    ctx.fillText(`${position.latitude.toFixed(3)}°, ${position.longitude.toFixed(3)}°`, 12, height - 14);
+    const levelSeason = seasonsForLatitude(position.latitude, day);
+    ctx.fillText(`${climateZone(position.latitude, position.altitude, 800, 0.5, seed)} · ${levelSeason.toUpperCase()}`, 12, height - 34);
+
+    document.querySelector('#atlasZoom')!.textContent = `${zoom < 10 ? Math.round(zoom * 10) / 10 : Math.round(zoom)}×`;
+    document.querySelector('#atlasCoordinates')!.innerHTML =
+      `LAT ${position.latitude.toFixed(4)}°<br>LON ${position.longitude.toFixed(4)}°<br>REGION ${regionIdForCoordinates(position.latitude, position.longitude)}`;
+    if (incomplete) this.draw();
+  };
+}

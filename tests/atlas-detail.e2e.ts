@@ -51,3 +51,77 @@ test('local Atlas resolves distinct real terrain inside one old coarse map cell'
   await expect(page.locator('#atlasCanvas')).toHaveAttribute('aria-busy', 'false', { timeout: 90000 });
   if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('local-terrain-atlas.png') });
 });
+
+test('minimap follows the restored player and terrain after a world reset', { tag: ['@atlas', '@save'] }, async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+
+  const samples = await page.evaluate(async () => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+    return new Promise<Array<{ x: number; y: number }>>((resolve, reject) => {
+      const request = indexedDB.open('new-dawn', 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction('saves', 'readwrite');
+        const store = tx.objectStore('saves');
+        const get = store.get('primary');
+        let samples: Array<{ x: number; y: number }> = [];
+        get.onsuccess = () => {
+          const save = get.result;
+          const world = new World(save.seed);
+          try {
+            let destination: { x: number; z: number; y: number } | undefined;
+            for (let x = -48; x <= 48 && !destination; x += 4) {
+              for (let z = -48; z <= 48 && !destination; z += 4) {
+                const y = world.heightAt(x, z);
+                if (Math.hypot(x, z - 5) > 20 && y > 0.8 && y < 4) destination = { x, z, y };
+              }
+            }
+            if (!destination) throw new Error('No safe distant minimap test destination');
+            save.player = destination;
+            save.planetPositions.player = planetPositionToGeographic(destination.x, destination.z, destination.y);
+            for (const x of [-29, -21, 15, 23, 31]) {
+              for (const y of [-29, -21, 15, 23, 31]) {
+                if (Math.hypot(x, y) < 23 || Math.hypot(x, y) > 42) continue;
+                const wx = destination.x + x;
+                const wz = destination.z - y;
+                const height = world.heightAt(wx, wz);
+                if (height <= -3 || height >= 4.4) continue;
+                for (const dx of [0, 1]) for (const dz of [0, 1]) {
+                  save.terrain[`${Math.floor(wx) + dx},${Math.floor(wz) + dz}`] = 8;
+                }
+                samples.push({ x: Math.floor(90 + x * 1.7), y: Math.floor(90 + y * 1.7) });
+              }
+            }
+            if (samples.length < 4) throw new Error('Not enough suitable minimap terrain samples');
+            store.put(save, 'primary');
+          } catch (error) {
+            tx.abort();
+            reject(error);
+          } finally {
+            world.dispose();
+          }
+        };
+        tx.oncomplete = () => { db.close(); resolve(samples); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+        tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Save edit aborted')); };
+      };
+    });
+  });
+
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#pauseButton')).toBeVisible();
+  await expect.poll(() => page.locator('#minimap').evaluate((element, points) => {
+    const context = (element as HTMLCanvasElement).getContext('2d')!;
+    return points.filter(point => {
+      const [r, g, b] = context.getImageData(point.x, point.y, 1, 1).data;
+      return r === 125 && g === 133 && b === 128;
+    }).length;
+  }, samples)).toBe(samples.length);
+});

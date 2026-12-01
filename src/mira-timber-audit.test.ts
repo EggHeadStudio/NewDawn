@@ -20,6 +20,7 @@ import {
 } from './planet';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
+import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { vacateDeadOwner } from './residence-ownership';
 import { diveSaveFingerprint, recoverDiveVitals } from './diving';
 import { treeYield } from './tree-harvest';
@@ -74,6 +75,7 @@ function fixture(requiredRemainder?: 1 | 2) {
   let releaseOpen: (() => void) | undefined;
   let openGate: Promise<void> | undefined;
   let failNextOpen = false;
+  let abortNextTransaction = false;
 
   // An in-memory IndexedDB-shaped transaction; saves are committed asynchronously
   // and a delayed open can hold the production save queue.
@@ -82,7 +84,10 @@ function fixture(requiredRemainder?: 1 | 2) {
     if (failNextOpen) { failNextOpen = false; throw new Error('Simulated storage failure'); }
     return {
       transaction() {
+        const abort = abortNextTransaction;
+        abortNextTransaction = false;
         let pending = 0;
+        let aborted = false;
         const tx: any = {
           oncomplete: undefined,
           onerror: undefined,
@@ -99,6 +104,7 @@ function fixture(requiredRemainder?: 1 | 2) {
               get(key: string) {
                 const request: any = { result: undefined, onsuccess: undefined };
                 schedule(() => {
+                  if (abort) { aborted = true; tx.onabort?.(); return; }
                   request.result = records.get(key);
                   request.onsuccess?.();
                 });
@@ -112,7 +118,7 @@ function fixture(requiredRemainder?: 1 | 2) {
           queueMicrotask(() => {
             action();
             pending--;
-            queueMicrotask(() => { if (pending === 0) tx.oncomplete?.(); });
+            queueMicrotask(() => { if (pending === 0 && !aborted) tx.oncomplete?.(); });
           });
         }
         return tx;
@@ -156,7 +162,8 @@ function fixture(requiredRemainder?: 1 | 2) {
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: Promise.resolve(), residenceSaveBarrier: null, lastSavedDiveFingerprint: null, pendingDiveFingerprints: new Set<string>(),
     DIVE_RECOVERY_KEY: 'test-dive-recovery', sessionStorage: { getItem: () => null, removeItem: () => {} },
-    diveSaveFingerprint, recoverDiveVitals, openDatabase,
+    diveSaveFingerprint, recoverDiveVitals, openDatabase, backupLegacySave,
+    gameSystems: { onSave() {}, onLoad() {} },
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
@@ -222,6 +229,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     holdSaves() { openGate = new Promise<void>(resolve => { releaseOpen = resolve; }); },
     releaseSaves() { releaseOpen?.(); openGate = undefined; },
     failNextSave() { failNextOpen = true; },
+    abortNextBackup() { abortNextTransaction = true; },
     dispose() { ctx.world.dispose(); },
   };
 }
@@ -583,6 +591,66 @@ describe('Mira timber conservation audit', () => {
       expect(ctx.npcState.carrying).toBeNull();
       expect(ctx.world.depletedSnapshot()).toContain(id);
       expect(f.errors).toEqual([]);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it('continues loading a current save before queued microtasks when no backup is needed', async () => {
+    const f = fixture();
+    const { ctx } = f;
+    try {
+      expect(await ctx.saveGame(false)).toBe(true);
+      const previousWorld = ctx.world;
+      let worldAfterRecovery: World | undefined;
+      ctx.sessionStorage.removeItem = () => queueMicrotask(() => { worldAfterRecovery = ctx.world; });
+
+      expect(await ctx.loadGame()).toBe(true);
+
+      expect(ctx.world).not.toBe(previousWorld);
+      expect(worldAfterRecovery).toBe(ctx.world);
+      expect([...f.records.keys()]).toEqual(['primary']);
+      expect(f.errors).toEqual([]);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it.each([
+    { name: 'equipment open', legacyAxe: true, fault: 'open', message: 'Simulated storage failure' },
+    { name: 'equipment abort', legacyAxe: true, fault: 'abort', message: 'Equipment backup transaction aborted' },
+    { name: 'timber open', legacyAxe: false, fault: 'open', message: 'Simulated storage failure' },
+    { name: 'timber abort', legacyAxe: false, fault: 'abort', message: 'Timber backup transaction aborted' },
+  ])('leaves the world and primary save untouched on $name failure', async ({ legacyAxe, fault, message }) => {
+    const f = fixture();
+    const { ctx } = f;
+    try {
+      expect(await ctx.saveGame(false)).toBe(true);
+      const legacy = structuredClone(f.records.get('primary'))!;
+      legacy.version = 12;
+      legacy.selectedWeapon = 'fists';
+      delete legacy.treeHarvest;
+      if (legacyAxe) delete legacy.axeRequiresCrafting;
+      expect(isSaveData(legacy)).toBe(true);
+      f.records.set('primary', legacy);
+      const previousWorld = ctx.world;
+      const previousPlayer = ctx.player;
+      const previousResources = structuredClone(ctx.resources);
+      const previousWrites = f.primaryWrites.length;
+
+      if (fault === 'open') f.failNextSave();
+      else f.abortNextBackup();
+      expect(await ctx.loadGame()).toBe(false);
+
+      expect(ctx.world).toBe(previousWorld);
+      expect(ctx.player).toBe(previousPlayer);
+      expect(ctx.resources).toEqual(previousResources);
+      expect(ctx.gameStarted).toBe(true);
+      expect(f.records.get('primary')).toEqual(legacy);
+      expect([...f.records.keys()]).toEqual(['primary']);
+      expect(f.primaryWrites).toHaveLength(previousWrites);
+      expect(f.errors).toEqual([expect.stringContaining(`Could not load world Error: ${message}`)]);
+      expect(f.toastMessages).toEqual(['Could not load local save']);
     } finally {
       f.dispose();
     }
