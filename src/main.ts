@@ -10,6 +10,8 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { refreshStorageVisual } from './systems/storage/visual';
 import { renderGameLayout } from './systems/ui/layout';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
+import { installSmelterPanel } from './systems/ui/panels/smelter';
+import { installStationPanel } from './systems/ui/panels/station';
 import { installStoragePanel } from './systems/ui/panels/storage';
 import { createToastNotifier } from './systems/ui/panels/toast';
 import { icon, icons, type IconName } from './systems/ui/icons';
@@ -22,9 +24,12 @@ import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
+import { openDatabase, readSaveRecord } from './systems/save/database';
+import { exportSave, importSave } from './systems/save/import-export';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './systems/npc/taru';
-import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
+import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
+import { EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -59,17 +64,17 @@ import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTile
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
+import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
 import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages, type StageTarget } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
-import { advanceSmelting, startSmelting, type SmeltableOre, type SmeltingJob } from './smelting';
+import { advanceSmelting, type SmeltingJob } from './smelting';
 import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
-import { advanceNeeds, advanceRest, consume, createShorelineCache, distillWater, initialNeeds } from './survival';
-import { createServiceStation, findServiceSite, repairStation, STATION_RADIUS, takeStationPart, takeStationSupply, type ServiceStation } from './service-station';
+import { advanceNeeds, advanceRest, consume, distillWater, initialNeeds } from './survival';
+import { createServiceStation, findServiceSite, STATION_RADIUS, type ServiceStation } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
 import { celestialState, Sky } from './sky';
@@ -233,14 +238,6 @@ let autonomousNpc: THREE.Group | null = null;
 let secondSurvivorState: SecondSurvivorState | null = null;
 let secondSurvivor: THREE.Group | null = null;
 let selectedWorker: WorkerState['id'] = 'aino';
-type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
-  corpseSupportTimer: number;
-  senseTimer: number; threat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null;
-  scoutTarget: THREE.Vector3 | null; scoutSequence: number };
-function newWorkerRuntime(): WorkerRuntime {
-  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, corpseSupportTimer: 0, senseTimer: 0, threat: null,
-    scoutTarget: null, scoutSequence: 0 };
-}
 let ainoRuntime = newWorkerRuntime();
 let secondRuntime = newWorkerRuntime();
 const population: Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> = [];
@@ -280,7 +277,6 @@ let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: 
 const mineralInventory = emptyMinerals();
 const ingots = { iron: 0, copper: 0, glass: 0 };
 let ironPickaxe = false;
-let activeSmelter: BuildingRecord | null = null;
 const tools: Tool[] = [];
 const torch: TorchState = { crafted: false, equipped: false, lit: false };
 let visiblePostLights: TorchPostRecord[] = [];
@@ -779,9 +775,9 @@ addEventListener('keydown', event => {
     if (!document.querySelector('#pausePanel')!.classList.contains('hidden')) togglePause();
     else if (!document.querySelector('#buildPanel')!.classList.contains('hidden') || buildMode) cancelBuild();
     else if (!document.querySelector('#craftPanel')!.classList.contains('hidden')) document.querySelector('#craftPanel')!.classList.add('hidden');
-    else if (!document.querySelector('#smelterPanel')!.classList.contains('hidden')) document.querySelector('#smelterPanel')!.classList.add('hidden');
+    else if (!document.querySelector('#smelterPanel')!.classList.contains('hidden')) smelterPanel.close();
     else if (!document.querySelector('#storagePanel')!.classList.contains('hidden')) closeStorage();
-    else if (!document.querySelector('#stationPanel')!.classList.contains('hidden')) closeStation();
+    else if (!document.querySelector('#stationPanel')!.classList.contains('hidden')) stationPanel.close();
     else if (!document.querySelector('#npcPanel')!.classList.contains('hidden')) document.querySelector('#npcPanel')!.classList.add('hidden');
     else if (!document.querySelector('#ainoPanel')!.classList.contains('hidden')) document.querySelector('#ainoPanel')!.classList.add('hidden');
     else if (!document.querySelector('#residencePanel')!.classList.contains('hidden')) document.querySelector('#residencePanel')!.classList.add('hidden');
@@ -1273,13 +1269,13 @@ document.querySelector('#newGame')!.addEventListener('click', () => {
   startGame();
 });
 document.querySelector('#continueGame')!.addEventListener('click', () => { enterImmersiveMode(); void loadGame(); });
-document.querySelector('#exportSave')!.addEventListener('click', () => { void exportSave(); });
+document.querySelector('#exportSave')!.addEventListener('click', () => { void exportSave(toast); });
 document.querySelector('#importSave')!.addEventListener('click', () => document.querySelector<HTMLInputElement>('#importSaveFile')!.click());
 document.querySelector<HTMLInputElement>('#importSaveFile')!.addEventListener('change', event => {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
-  if (file) void importSave(file);
+  if (file) void importSave(file, toast, clearDiveRecovery);
 });
 document.querySelector('#exitFullscreen')!.addEventListener('click', () => {
   if (document.fullscreenElement) void document.exitFullscreen().catch(error => console.warn('Could not exit fullscreen', error));
@@ -1560,35 +1556,16 @@ document.querySelector('#igniteTorch')!.addEventListener('click', () => {
   toast(torch.lit ? 'Torch lit' : 'Torch extinguished');
   void saveGame(false);
 });
-function refreshSmelter() {
-  const job = activeSmelter?.smelting;
-  document.querySelector('#smelterStatus')!.textContent = job
-    ? `Processing ${job.ore}: ${Math.ceil(job.remaining)} seconds remaining.`
-    : `Ready. Iron: ${ingots.iron} · Copper: ${ingots.copper} · Glass: ${ingots.glass}`;
-}
-document.querySelector('#closeSmelter')!.addEventListener('click', () => document.querySelector('#smelterPanel')!.classList.add('hidden'));
-document.querySelectorAll<HTMLButtonElement>('[data-smelt]').forEach(button => button.addEventListener('click', () => {
-  if (!activeSmelter) return;
-  if (activeSmelter.smelting) { toast('Smelter is busy'); return; }
-  const job = startSmelting(mineralInventory, activeSmelter.smelting, button.dataset.smelt as SmeltableOre);
-  if (!job) { toast('Need 2 material and 1 coal'); return; }
-  activeSmelter.smelting = job;
-  updateResources();
-  refreshSmelter();
-  toast('Smelting started');
-  void saveGame(false);
-}));
-document.querySelector('#forgePickaxe')!.addEventListener('click', () => {
-  if (ironPickaxe) { toast('Iron pickaxe already forged'); return; }
-  if (!tools.includes('pickaxe')) { toast('Craft a basic pickaxe first'); return; }
-  if (ingots.iron < 2 || resources.wood < 2) { toast('Need 2 iron ingots and 2 wood'); return; }
-  ingots.iron -= 2;
-  resources.wood -= 2;
-  ironPickaxe = true;
-  updateResources();
-  refreshSmelter();
-  toast('Iron pickaxe forged');
-  void saveGame(false);
+const smelterPanel = installSmelterPanel<BuildingRecord>({
+  minerals: mineralInventory,
+  ingots,
+  resources,
+  tools,
+  ironPickaxe: () => ironPickaxe,
+  setIronPickaxe: () => { ironPickaxe = true; },
+  updateResources,
+  toast,
+  save: () => { void saveGame(false); },
 });
 document.querySelector('#npcRecruit')!.addEventListener('click', async () => {
   npcState.recruited = true;
@@ -2155,13 +2132,13 @@ function resetWorld() {
     disposeServiceStationModel(stationModel);
     stationModel = null;
   }
-  closeStation();
+  stationPanel.close();
   Object.assign(mineralInventory, emptyMinerals());
   Object.assign(ingots, { iron: 0, copper: 0, glass: 0 });
   ironPickaxe = false;
-  activeSmelter = null;
+  smelterPanel.clear();
   closeStorage();
-  document.querySelector('#smelterPanel')!.classList.add('hidden');
+  smelterPanel.close();
   closeStorage();
   tools.length = 0;
   Object.assign(torch, { crafted: false, equipped: false, lit: false });
@@ -2355,8 +2332,8 @@ function togglePause() {
     document.querySelector('#ainoPanel')!.classList.add('hidden');
     document.querySelector('#residencePanel')!.classList.add('hidden');
     document.querySelector('#craftPanel')!.classList.add('hidden');
-    document.querySelector('#smelterPanel')!.classList.add('hidden');
-    closeStation();
+    smelterPanel.close();
+    stationPanel.close();
   }
   clearMovement();
   document.querySelector('#pausePanel')!.classList.toggle('hidden', !paused);
@@ -3320,7 +3297,7 @@ function dismantleTarget(target: RemovalTarget) {
   const plan = planBuildingRemoval(target.record, packRoom());
   if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
   if (storagePanel.isActive(target.record)) closeStorage();
-  if (activeSmelter === target.record) activeSmelter = null;
+  if (smelterPanel.isActive(target.record)) smelterPanel.clear();
   buildings.splice(index, 1);
   buildingRecords.splice(index, 1);
   visiblePostLights = visiblePostLights.filter(post => post !== target.record);
@@ -4164,9 +4141,7 @@ function interact() {
     storage?.distance ?? Infinity, door?.distance ?? Infinity)) {
     releasePointerLock();
     clearMovement();
-    refreshStation();
-    document.querySelector('#stationPanel')!.classList.remove('hidden');
-    document.querySelector<HTMLButtonElement>('#closeStation')!.focus();
+    stationPanel.open();
     return;
   }
   if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity, storage?.distance ?? Infinity)) {
@@ -4212,10 +4187,9 @@ function interact() {
     storagePanel.open(storage.record);
   } else if (smelter && smelter.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position))) {
     releasePointerLock();
-    activeSmelter = smelter.record;
-    refreshSmelter();
+    smelterPanel.select(smelter.record);
     clearMovement();
-    document.querySelector('#smelterPanel')!.classList.remove('hidden');
+    smelterPanel.show();
   } else if (worldDistance(vehicle.position, player.position) < 3.2) {
     pronePending = false;
     lastJumpPress = -Infinity;
@@ -4364,7 +4338,29 @@ function nearWaterAt({ x, z }: { x: number; z: number }) {
   return [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
     .some(([dx, dz]) => world.heightAt(x + dx, z + dz) <= 0);
 }
-const storageNearWater = createShorelineCache<BuildingRecord>(nearWaterAt);
+const { updateAutonomousNpc } = createAutonomousNpcRuntime({
+  get world() { return world; },
+  get player() { return player; },
+  vehicle,
+  get seed() { return seed; },
+  get gameMinutes() { return gameMinutes; },
+  get driving() { return driving; },
+  get serviceStation() { return serviceStation; },
+  buildingRecords,
+  structures,
+  enemies,
+  scene,
+  effects,
+  runtimeFrame,
+  wildlifeCollision,
+  nearWaterAt,
+  worldDistance,
+  workerSurface,
+  reportCollisionUnavailable,
+  damagePlayer,
+  saveGame,
+  animateCharacter,
+});
 document.querySelector('#distillWater')!.addEventListener('click', () => {
   const nearWater = nearWaterAt(player.position);
   if (!distillWater(resources, nearWater)) {
@@ -4376,59 +4372,13 @@ document.querySelector('#distillWater')!.addEventListener('click', () => {
   void saveGame(false);
 });
 
-function closeStation() {
-  document.querySelector('#stationPanel')!.classList.add('hidden');
-}
-
-function refreshStation() {
-  if (!serviceStation) return;
-  const station = serviceStation;
-  const repair = station.part === 'installed' ? 'Water point repaired' : station.part === 'carried'
-    ? 'Repair part carried · bring 4 wood and 2 stone' : 'Find the repair part · bring 4 wood and 2 stone';
-  document.querySelector('#stationStatus')!.textContent =
-    `${repair}. Food ${station.food} · Water supply ${station.suppliesWater} · Pump water ${station.water}`;
-  document.querySelector<HTMLButtonElement>('#stationPart')!.disabled = station.part !== 'available';
-  document.querySelector<HTMLButtonElement>('#stationFood')!.disabled = station.food === 0;
-  document.querySelector<HTMLButtonElement>('#stationSuppliesWater')!.disabled = station.suppliesWater === 0;
-  document.querySelector<HTMLButtonElement>('#stationRepair')!.disabled = station.part === 'installed';
-  document.querySelector<HTMLButtonElement>('#stationWater')!.disabled = station.part !== 'installed' || station.water === 0;
-}
-
-document.querySelector('#closeStation')!.addEventListener('click', closeStation);
-document.querySelector('#stationPart')!.addEventListener('click', () => {
-  if (!serviceStation) return;
-  const result = takeStationPart(serviceStation, packRoom());
-  if (result !== 'taken') { toast(result === 'full' ? 'Pack full · The repair part stays here' : 'Repair part already taken'); return; }
-  updateResources();
-  refreshStation();
-  toast('Repair part taken');
-  void saveGame(false);
-});
-for (const [selector, kind] of [['#stationFood', 'food'], ['#stationSuppliesWater', 'suppliesWater'], ['#stationWater', 'water']] as const) {
-  document.querySelector(selector)!.addEventListener('click', () => {
-    if (!serviceStation) return;
-    const result = takeStationSupply(serviceStation, resources, kind, packRoom());
-    if (result !== 'taken') {
-      toast(result === 'full' ? 'Pack full · Supplies stay here' : result === 'broken' ? 'Repair the water point first' : 'No supplies left');
-      return;
-    }
-    updateResources();
-    refreshStation();
-    toast(kind === 'food' ? 'Food taken' : 'Water taken');
-    void saveGame(false);
-  });
-}
-document.querySelector('#stationRepair')!.addEventListener('click', () => {
-  if (!serviceStation) return;
-  const result = repairStation(serviceStation, resources);
-  if (result !== 'repaired') {
-    toast(result === 'part' ? 'Find the repair part first' : result === 'materials' ? 'Need 4 wood and 2 stone' : 'Water point already repaired');
-    return;
-  }
-  updateResources();
-  refreshStation();
-  toast('Water point repaired');
-  void saveGame(false);
+const stationPanel = installStationPanel({
+  station: () => serviceStation,
+  resources,
+  packRoom,
+  updateResources,
+  toast,
+  save: () => { void saveGame(false); },
 });
 
 function closeResourceDetails() {
@@ -6399,316 +6349,6 @@ function updateWorkerReplacements(dt: number) {
   void saveGame(false);
 }
 
-function useWorkerStorage(state: WorkerState, runtime: WorkerRuntime, storage: BuildingRecord, position: THREE.Vector3) {
-  const contents = storage.contents ??= emptyStock();
-  if (state.activity === 'delivering' && state.carrying && stockRoom(contents, STORAGE_CAPACITY) >= state.carrying) {
-    contents.stone += state.carrying;
-    state.carrying = 0;
-    void saveGame(false);
-  } else if (state.activity === 'eating' && contents.food >= 1 && runtime.workTimer === 0) {
-    contents.food -= 1;
-    state.hunger = Math.min(100, state.hunger + 30);
-    runtime.workTimer = 1;
-    void saveGame(false);
-  } else if (state.activity === 'drinking' && runtime.workTimer === 0
-    && (contents.water >= 1 || distillWater(contents, nearWaterAt(position)))) {
-    contents.water -= 1;
-    state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
-    runtime.workTimer = 1;
-    void saveGame(false);
-  }
-}
-
-function useWorkerStationWater(state: WorkerState, runtime: WorkerRuntime, station: ServiceStation) {
-  if (runtime.workTimer !== 0) return false;
-  if (station.suppliesWater > 0) station.suppliesWater--;
-  else if (station.part === 'installed' && station.water > 0) station.water--;
-  else return false;
-  state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
-  runtime.workTimer = 1;
-  void saveGame(false);
-  return true;
-}
-
-function useWorkerOwnFood(state: WorkerState, runtime: WorkerRuntime) {
-  if (!state.inventory?.food || runtime.workTimer !== 0) return false;
-  state.inventory.food--;
-  state.hunger = Math.min(100, state.hunger + 30);
-  runtime.workTimer = 1;
-  void saveGame(false);
-  return true;
-}
-
-function useWorkerOwnWater(state: WorkerState, runtime: WorkerRuntime) {
-  if (!state.inventory?.water || runtime.workTimer !== 0) return false;
-  state.inventory.water--;
-  state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
-  runtime.workTimer = 1;
-  void saveGame(false);
-  return true;
-}
-
-function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, state: WorkerState, runtime: WorkerRuntime) {
-  const active = planetDistanceMeters(actor.position, player.position) < 60;
-  actor.visible = active;
-  advanceAutonomousNeeds(state, dt);
-  if ((state.health ?? 100) > 0 && (state.grudgeSeconds ?? 0) > 0) {
-    state.grudgeSeconds = Math.max(0, state.grudgeSeconds! - dt);
-    runtime.grudgeSaveTimer += dt;
-    if (state.grudgeSeconds === 0 || runtime.grudgeSaveTimer >= 5) {
-      runtime.grudgeSaveTimer = 0;
-      void saveGame(false);
-    }
-  }
-  if (active) {
-    const cargo = actor.getObjectByName('cargo');
-    if (state.carrying && !cargo) {
-      const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3), new THREE.MeshStandardMaterial({ color: '#777d77' }));
-      parcel.position.set(0, 1.05, 0.45);
-      parcel.name = 'cargo';
-      actor.add(parcel);
-    } else if (!state.carrying && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
-  }
-  if ((state.health ?? 100) <= 0) {
-    if (!active) return;
-    actor.rotation.order = 'YXZ';
-    actor.rotation.x = -Math.PI / 2;
-    runtime.corpseSupportTimer = Math.max(0, runtime.corpseSupportTimer - dt);
-    if (runtime.corpseSupportTimer > 0) return;
-    runtime.corpseSupportTimer = 0.5;
-    const dx = Math.sin(actor.rotation.y), dz = Math.cos(actor.rotation.y);
-    actor.position.y = Math.max(...[0, 0.6, 1.2, 1.8].map(distance => {
-      const x = actor.position.x + dx * distance, z = actor.position.z + dz * distance;
-      return floorSurface(structures, x, z, actor.position.y, world.heightAt(x, z));
-    })) + 0.1;
-    state.y = actor.position.y;
-    return;
-  }
-  runtime.workTimer = Math.max(0, runtime.workTimer - dt);
-  runtime.attackCooldown = Math.max(0, runtime.attackCooldown - dt);
-  if (!active && (state.grudgeSeconds ?? 0) > 0) {
-    state.activity = 'waiting';
-    return;
-  }
-  if (!active && !(state.inventory?.food && state.hunger < 60) && !(state.inventory?.water && (state.thirst ?? 100) < 60)
-    && !buildingRecords.some(record => record.kind === 'storage'
-    && planetDistanceMeters(actor.position, record) < 2.5)
-    && !(serviceStation && planetDistanceMeters(actor.position, serviceStation) < 2.5)) return;
-  const storages = buildingRecords.filter(record => record.kind === 'storage');
-  const closest = (items: BuildingRecord[]) => items.sort((a, b) =>
-    planetDistanceMeters(a, actor.position) - planetDistanceMeters(b, actor.position))[0];
-  const cargoStorage = closest(storages.filter(record => stockRoom(record.contents ?? emptyStock(), STORAGE_CAPACITY) >= 2));
-  const foodStorage = closest(storages.filter(record => (record.contents?.food ?? 0) >= 1));
-  const waterStorages = storages.filter(record => (record.contents?.water ?? 0) >= 1
-    || ((state.thirst ?? 100) < 60 && (record.contents?.wood ?? 0) >= 1 && storageNearWater(record, performance.now())));
-  let waterStorage = closest([...waterStorages]);
-  const wildFood = active && state.hunger < 60 && !(state.inventory?.food)
-    ? world.findNearest(actor.position.x, actor.position.z, 40, 'food') : undefined;
-  const useWildFood = Boolean(wildFood && (!foodStorage
-    || planetDistanceMeters(actor.position, world.resourcePosition(wildFood)) < planetDistanceMeters(actor.position, foodStorage)));
-  const stationWater = serviceStation && (serviceStation.suppliesWater > 0
-    || (serviceStation.part === 'installed' && serviceStation.water > 0)) ? serviceStation : null;
-  let useStationWater = Boolean(stationWater && (!waterStorage
-    || planetDistanceMeters(actor.position, stationWater) < planetDistanceMeters(actor.position, waterStorage)));
-  state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage),
-    Boolean(state.inventory?.food || foodStorage || wildFood), storages.length > 0,
-    Boolean(state.inventory?.water || waterStorage || stationWater));
-  let destination: THREE.Vector3 | undefined;
-  const visible = (target: { x: number; y: number; z: number }, excluded?: BuildingRecord) => {
-    const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, actor.position.x, actor.position.z);
-    const stationY = station ? world.heightAt(station.x, station.z) : 0;
-    return !enemySightBlocked({ x: actor.position.x, y: actor.position.y + 0.9, z: actor.position.z },
-      { x: target.x, y: target.y + 0.9, z: target.z }, structures, buildingRecords.filter(record => record !== excluded),
-      (x, z) => world.heightAt(x, z),
-      (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
-  };
-  if (state.activity === 'drinking' && !state.inventory?.water) {
-    const preferred = useStationWater ? stationWater : waterStorage;
-    const nearbyAlternatives = waterStorages.filter(record => record !== preferred
-      && planetDistanceMeters(actor.position, record) < 2.5);
-    const alternateStation = !useStationWater && stationWater
-      && planetDistanceMeters(actor.position, stationWater) < 2.5 ? stationWater : null;
-    if (preferred && planetDistanceMeters(actor.position, preferred) < 2.5
-      && (nearbyAlternatives.length || alternateStation)) {
-      let onShore: boolean | undefined;
-      const usableStorage = (record: BuildingRecord) => ((record.contents?.water ?? 0) >= 1
-        || (onShore ??= nearWaterAt(actor.position))) && visible(record, record);
-      const stationTarget = (station: ServiceStation) =>
-        ({ x: station.x, y: world.heightAt(station.x, station.z), z: station.z });
-      const preferredUsable = useStationWater && stationWater
-        ? visible(stationTarget(stationWater))
-        : waterStorage && usableStorage(waterStorage);
-      if (!preferredUsable) {
-        const alternative = closest(nearbyAlternatives.filter(usableStorage));
-        const stationUsable = alternateStation && visible(stationTarget(alternateStation));
-        if (alternative || stationUsable) {
-          useStationWater = Boolean(alternateStation && stationUsable && (!alternative
-            || planetDistanceMeters(actor.position, alternateStation) < planetDistanceMeters(actor.position, alternative)));
-          waterStorage = alternative;
-        }
-      }
-    }
-  }
-  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' && !useWildFood ? foodStorage
-    : state.activity === 'drinking' && !useStationWater ? waterStorage : undefined;
-  const angry = (state.grudgeSeconds ?? 0) > 0;
-  if (!active) {
-    if (state.activity === 'eating' && (state.inventory?.food ?? 0) > 0) {
-      useWorkerOwnFood(state, runtime);
-    } else if (state.activity === 'drinking' && (state.inventory?.water ?? 0) > 0) {
-      useWorkerOwnWater(state, runtime);
-    } else if (state.activity === 'drinking' && useStationWater && stationWater
-      && planetDistanceMeters(actor.position, stationWater) < 2.5) {
-      const target = { x: stationWater.x, y: world.heightAt(stationWater.x, stationWater.z), z: stationWater.z };
-      if (visible(target)) useWorkerStationWater(state, runtime, stationWater);
-    } else if (storage && planetDistanceMeters(actor.position, storage) < 2.5 && visible(storage, storage)) {
-      useWorkerStorage(state, runtime, storage, actor.position);
-    }
-    return;
-  }
-  runtime.senseTimer -= dt;
-  if (runtime.senseTimer <= 0) {
-    runtime.senseTimer = 0.2;
-    const alien = enemies.filter(enemy => enemy.userData.enemyKind === 'alien'
-      && worldDistance(actor.position, enemy.position) < 8
-      && canDetectPlayer(worldDistance(actor.position, enemy.position),
-        THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, enemy.position)) - actor.rotation.y,
-        daylight, false, false) && visible(enemy.position))
-      .sort((a, b) => worldDistance(actor.position, a.position) - worldDistance(actor.position, b.position))[0];
-    runtime.threat = alien ? { actor: alien, lastSeen: alien.position.clone() } : null;
-  }
-  if (runtime.threat && !enemies.includes(runtime.threat.actor)) runtime.threat = null;
-  if (runtime.threat) {
-    state.activity = 'waiting';
-    const { actor: alien, lastSeen } = runtime.threat;
-    const distance = worldDistance(actor.position, lastSeen);
-    if (distance > 1.4) destination = lastSeen;
-    else if (runtime.attackCooldown === 0 && worldDistance(actor.position, alien.position) <= 1.4 && visible(alien.position)) {
-      actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, alien.position));
-      runtime.attackCooldown = 2;
-      alien.userData.health = (alien.userData.health as number) - 1;
-      alien.userData.hurtAnimation = 0.35;
-      effects.burst(alien.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 'damage');
-      if (alien.userData.health <= 0) {
-        scene.remove(alien);
-        disposeCharacter(alien);
-        enemies.splice(enemies.indexOf(alien), 1);
-        runtime.threat = null;
-      }
-    }
-  } else if (angry) {
-    state.activity = 'waiting';
-    const distance = planetDistanceMeters(actor.position, player.position);
-    if (!driving && distance < 8 && visible(player.position)) {
-      if (distance > 1.5) destination = player.position;
-      else if (runtime.attackCooldown === 0) {
-        actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, player.position));
-        runtime.attackCooldown = 2;
-        const fixedFemale = !workerIdentity(state)
-          && (state.id === 'aino' || state.id === 'leena' || state.id === 'sini' || state.id === 'kaisa');
-        damagePlayer(8, `${workerDisplayName(state)} is defending ${fixedFemale ? 'herself' : 'themself'}`);
-        void saveGame(false);
-      }
-    }
-  } else if (state.activity === 'drinking' && (state.inventory?.water ?? 0) > 0) {
-    useWorkerOwnWater(state, runtime);
-  } else if (state.activity === 'drinking' && useStationWater && stationWater) {
-    destination = new THREE.Vector3(stationWater.x, world.heightAt(stationWater.x, stationWater.z), stationWater.z);
-    if (planetDistanceMeters(actor.position, stationWater) < 2.5 && visible(destination) && runtime.workTimer === 0) {
-      useWorkerStationWater(state, runtime, stationWater);
-      destination = undefined;
-    }
-  } else if (state.activity === 'eating' && (state.inventory?.food ?? 0) > 0) {
-    useWorkerOwnFood(state, runtime);
-  } else if (storage) {
-    destination = new THREE.Vector3(storage.x, storage.y, storage.z);
-    if (planetDistanceMeters(actor.position, storage) < 2.5 && visible(destination, storage)
-      && (state.activity !== 'drinking' || (storage.contents?.water ?? 0) >= 1 || nearWaterAt(actor.position))) {
-      useWorkerStorage(state, runtime, storage, actor.position);
-      destination = undefined;
-    }
-  } else if (state.activity === 'eating' && wildFood && useWildFood) {
-    destination = world.resourcePosition(wildFood);
-    if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && runtime.workTimer === 0) {
-      const found = world.gatherNearest(actor.position.x, actor.position.z, 1.4, 'food');
-      if (found) {
-        state.inventory ??= { food: 0 };
-        state.inventory.food = 1;
-        state.hunger = Math.min(100, state.hunger + 30);
-        runtime.workTimer = 1;
-        destination = undefined;
-        void saveGame(false);
-      }
-    }
-  } else if (state.activity === 'following' && planetDistanceMeters(actor.position, player.position) > 2.2) {
-    destination = player.position;
-  } else if (state.activity === 'gathering') {
-    const target = world.findNearest(actor.position.x, actor.position.z, 40, 'stone');
-    if (target) {
-      destination = world.resourcePosition(target);
-      if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && runtime.workTimer === 0) {
-        const found = world.gatherNearest(actor.position.x, actor.position.z, 1.4, 'stone');
-        if (found) {
-          state.carrying = 2;
-          runtime.workTimer = 1;
-          destination = undefined;
-          void saveGame(false);
-        }
-      }
-    } else state.activity = storages.length === 0 ? 'scouting' : 'waiting';
-  }
-  if (!destination && state.activity === 'scouting' && !runtime.threat && !angry) {
-    if (!runtime.scoutTarget || planetDistanceMeters(actor.position, runtime.scoutTarget) < 0.6) {
-      const bearing = seededNoise(state.appearanceSeed, runtime.scoutSequence++, seed) * 360;
-      const point = planetDistanceMeters(actor.position, player.position) > 20
-        ? player.position : movePlanetPosition(actor.position, bearing, 5);
-      runtime.scoutTarget = new THREE.Vector3(point.x, world.heightAt(point.x, point.z), point.z);
-    }
-    destination = runtime.scoutTarget;
-  } else if (state.activity !== 'scouting') {
-    runtime.scoutTarget = null;
-  }
-  let movement = 0;
-  if (destination && runtime.blockedTime < 2) {
-    const bearing = planetBearingDegrees(actor.position, destination);
-    const geographic = planetPositionToGeographic(actor.position.x, actor.position.z, actor.position.y);
-    const next = runtimeFrame.move(actor.position, geographic, bearing, Math.min(1.4 * dt, planetDistanceMeters(actor.position, destination)));
-    const body = { id: state.id, pose: { position: { x: actor.position.x, z: actor.position.z, geographic }, bottomY: actor.position.y },
-      radius: 0.35, height: 1.8 };
-    const result = wildlifeCollision.moveBody({ body, to: { position: next, bottomY: workerSurface(next.x, next.z, actor.position.y) },
-      dt, detour: true, canOccupy: point => {
-        const ground = world.heightAt(point.x, point.z);
-        const surface = workerSurface(point.x, point.z, actor.position.y, ground);
-        const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
-        return ground > 0.1 && Math.abs(surface - actor.position.y) < 0.5
-          && planetDistanceMeters(point, vehicle.position) > 2
-          && !workerFloorBlocksMove(structures, actor.position, { x: point.x, y: surface, z: point.z })
-          && !(station && serviceStationWall(point.x, point.z, station, 0.35));
-      } });
-    if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
-    if (result.travelledM > 0.001) {
-      actor.position.x = result.pose.position.x;
-      actor.position.z = result.pose.position.z;
-      actor.position.y = workerSurface(actor.position.x, actor.position.z, actor.position.y);
-      state.x = actor.position.x;
-      state.y = actor.position.y;
-      state.z = actor.position.z;
-      actor.rotation.y = dampAngle(actor.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
-      runtime.blockedTime = 0;
-      movement = 1;
-    } else runtime.blockedTime += dt;
-  } else if (destination) {
-    state.activity = 'waiting';
-    runtime.blockedTime += dt;
-    if (runtime.blockedTime >= 7) {
-      runtime.blockedTime = 0;
-      runtime.scoutTarget = null;
-    }
-  } else runtime.blockedTime = 0;
-  animateCharacter(actor, dt, movement, false, runtime.attackCooldown > 1.55 ? 'attack' : undefined,
-    Boolean(state.carrying), runtime.attackCooldown - 1.55);
-}
-
 function animateCharacter(character: THREE.Group, dt: number, movement: number, running = false, action?: typeof animationAction, carrying = false, actionTime = animationActionTime) {
   const attackTool = character === player ? selectedWeapon === 'axe' ? 'chop' : selectedWeapon === 'stick' ? 'stick'
     : selectedWeapon === 'saw' ? 'saw' : selectedWeapon === 'pickaxe' ? 'mine' : null : character.userData.enemy ? 'weapon' : null;
@@ -6778,75 +6418,6 @@ function animateCharacter(character: THREE.Group, dt: number, movement: number, 
     }
   }
   if (torso) torso.scale.y = 1 + Math.sin(performance.now() * 0.002) * 0.012;
-}
-
-function openDatabase() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('new-dawn', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('saves');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function readSaveRecord(key: string) {
-  const db = await openDatabase();
-  try {
-    const request = db.transaction('saves', 'readonly').objectStore('saves').get(key);
-    return await new Promise<unknown>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
-async function exportSave() {
-  try {
-    const saved = await readSaveRecord('primary');
-    if (!saved) { toast('No saved world found'); return; }
-    if (!isSaveData(saved)) { toast('Save is invalid or from an unsupported version'); return; }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'new-dawn-save.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Save exported');
-  } catch (error) {
-    console.error('Could not export world', error);
-    toast('Could not export world. Check browser storage.');
-  }
-}
-
-async function importSave(file: File) {
-  try {
-    if (file.size > 5 * 1024 * 1024) { toast('Save file is too large'); return; }
-    const saved: unknown = JSON.parse(await file.text());
-    if (!isSaveData(saved)) { toast('Save is invalid or from an unsupported version'); return; }
-    const existing = await readSaveRecord('primary');
-    if (existing && !window.confirm('Replace the current saved world? A backup will be kept in this browser.')) return;
-    const db = await openDatabase();
-    try {
-      const tx = db.transaction('saves', 'readwrite');
-      const store = tx.objectStore('saves');
-      if (existing) store.put(existing, 'pre-import-backup');
-      store.put(saved, 'primary');
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error ?? new Error('Import transaction aborted'));
-      });
-    } finally {
-      db.close();
-    }
-    clearDiveRecovery();
-    toast('Save imported. Select Continue.');
-  } catch (error) {
-    console.error('Could not import world', error);
-    toast('Could not import world. Check the file and browser storage.');
-  }
 }
 
 let saveQueue: Promise<void> = Promise.resolve();
