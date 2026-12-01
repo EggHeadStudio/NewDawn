@@ -152,6 +152,10 @@ describe('independent survivor state', () => {
     for (const inventory of [{ food: -1 }, { food: 3 }, { food: 0.5 }, { food: Infinity }, {}, null]) {
       expect(isAdditionalPopulation([{ ...worker, inventory }])).toBe(false);
     }
+    expect(isAdditionalPopulation([{ ...worker, inventory: { food: 1, water: 2 } }])).toBe(true);
+    for (const water of [-1, 3, 0.5, Infinity, null]) {
+      expect(isAdditionalPopulation([{ ...worker, inventory: { food: 1, water } }])).toBe(false);
+    }
   });
 
   it('gathers without a store and explores with retained cargo, but waits when stores are full', () => {

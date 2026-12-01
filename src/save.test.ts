@@ -29,6 +29,9 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, autonomousNpc: { ...parent, health: 100 } })).toBe(false);
     expect(isSaveData({ ...save, additionalWorkers: [{ ...successor, inventory: { food: 1 } }] })).toBe(true);
     expect(isSaveData({ ...save, additionalWorkers: [{ ...successor, inventory: { food: -1 } }] })).toBe(false);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save,
+      additionalWorkers: [{ ...successor, inventory: { food: 1, water: 2 } }] })))).toBe(true);
+    expect(isSaveData({ ...save, additionalWorkers: [{ ...successor, inventory: { food: 1, water: 3 } }] })).toBe(false);
   });
   it('accepts legacy saves and bounded additional people without duplicate IDs', () => {
     const save = oldSave();

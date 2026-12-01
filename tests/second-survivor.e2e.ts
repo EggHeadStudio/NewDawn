@@ -604,7 +604,7 @@ for (const layout of [
       inspect.player = { x: clearSite.x, y: clearSite.y, z: clearSite.z };
       inspect.planetPositions!.player = clearSite.geographic;
       inspect.secondSurvivor = { ...inspect.secondSurvivor!, x: inspect.player.x + 1.5, z: inspect.player.z,
-        activity: 'waiting', hunger: 10, inventory: { food: 0 } };
+        activity: 'waiting', hunger: 10, health: 75, inventory: { food: 0 } };
       inspect.autonomousNpc = { ...inspect.autonomousNpc!, x: inspect.player.x - 3.3, z: inspect.player.z,
         activity: 'resting', hunger: 100, order: 'stay' };
       inspect.npc = { x: inspect.player.x + 35, z: inspect.player.z + 35 };
@@ -633,6 +633,7 @@ for (const layout of [
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await expect(page.locator('#ainoStatus')).toHaveText('Leena is waiting');
       await expect(page.locator('#workerDetails')).toHaveText(/Leena · waiting · fullness \d+ · hydration \d+ · stone \d+/);
+      await expect(page.locator('#workerDetails')).toContainText('health 75');
       await page.locator('#closeAino').click();
       await page.locator('#pauseButton').click();
       await page.locator('#pausePanel [data-language]').selectOption('fi');
@@ -640,6 +641,8 @@ for (const layout of [
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await expect(page.locator('#ainoStatus')).toHaveText('Leena odottaa');
       await expect(page.locator('#workerDetails')).toHaveText(/Leena · odottaa · kylläisyys \d+ · nesteytys \d+ · kivi \d+/);
+      await expect(page.locator('#workerDetails')).toContainText('terveys 75');
+      await expect(page.locator('#ainoGiveWater')).toHaveText('ANNA VETTÄ');
       await page.screenshot({ path: testInfo.outputPath('leena-needs-fi.png') });
       await expect(page.locator('#ainoTitle')).toHaveText('LEENA · SELVIYTYJÄ');
       await page.locator('#closeAino').click();

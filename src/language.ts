@@ -188,6 +188,11 @@ const text: Record<string, string> = {
     'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi kylläisyyden ja nesteytyksen. Janoiset selviytyjät voivat juoda varastosta oikeaa varastoitua vettä.',
   'Inspect a survivor with E or B to see their fullness, hydration and carried food. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage; they use real stored water or station supplies.':
     'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi kylläisyyden, nesteytyksen ja mukana olevan ruoan. Nälkäiset selviytyjät voivat kerätä ja syödä lähellä olevia marjapensaita. Janoiset selviytyjät voivat juoda varastosta oikeaa varastoitua vettä tai käyttää aseman vesivaroja.',
+  'Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.':
+    'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi terveyden, kylläisyyden, nesteytyksen ja mukana olevat tarvikkeet. Anna repustasi vettä, jota selviytyjä voi kantaa ja juoda. Nälkäiset selviytyjät voivat kerätä ja syödä lähellä olevia marjapensaita. Janoiset selviytyjät voivat juoda varastosta tai aseman vesivaroista oikeaa vettä. Rannalla he voivat tislata vettä varaston puulla.',
+  'GIVE WATER': 'ANNA VETTÄ', 'TAKE WATER': 'OTA VETTÄ',
+  'Water given to survivor': 'Vettä annettu selviytyjälle',
+  'Survivor water recovered': 'Selviytyjän vesi otettu',
   'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa', 'Aino is exploring': 'Aino tutkii ympäristöä',
   'Aino is gathering stone': 'Aino kerää kiveä', 'Aino is carrying stone to storage': 'Aino kuljettaa kiveä varastoon',
   'Aino is looking for food': 'Aino etsii ruokaa', 'Aino is looking for water': 'Aino etsii vettä',
@@ -328,11 +333,11 @@ export function translate(message: string, language: Language): string {
   if (buildCost) return message.replace(value, `${buildCost[1]} ${{ wood: 'puuta', stone: 'kiveä', glass: 'lasia', 'iron ingots': 'rautaharkkoa' }[buildCost[2]]}`);
   const needs = /^Fullness (\d+)% · Hydration (\d+)%$/.exec(value);
   if (needs) return message.replace(value, `Kylläisyys ${needs[1]} % · Nesteytys ${needs[2]} %`);
-  const worker = /^(Aino|Leena) · (resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness (\d+) · hydration (\d+) · stone (\d+)(?: · food (\d+))?$/.exec(value);
+  const worker = /^(Aino|Leena) · (resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness (\d+) · hydration (\d+) · stone (\d+)(?: · food (\d+))?(?: · water (\d+))?(?: · health (\d+))?$/.exec(value);
   if (worker) {
     const activity: Record<string, string> = { resting: 'lepää', waiting: 'odottaa', gathering: 'kerää kiveä',
       delivering: 'kuljettaa kiveä', eating: 'syö', drinking: 'juo', scouting: 'tutkii ympäristöä', following: 'seuraa sinua' };
-    return message.replace(value, `${worker[1]} · ${activity[worker[2]]} · kylläisyys ${worker[3]} · nesteytys ${worker[4]} · kivi ${worker[5]}${worker[6] === undefined ? '' : ` · ruoka ${worker[6]}`}`);
+    return message.replace(value, `${worker[1]} · ${activity[worker[2]]} · kylläisyys ${worker[3]} · nesteytys ${worker[4]} · kivi ${worker[5]}${worker[6] === undefined ? '' : ` · ruoka ${worker[6]}`}${worker[7] === undefined ? '' : ` · vesi ${worker[7]}`}${worker[8] === undefined ? '' : ` · terveys ${worker[8]}`}`);
   }
   const leena = /^Leena · (resting|waiting|gathering|delivering|eating|scouting|following) · fullness (\d+) · stone (\d+)$/.exec(value);
   if (leena) {

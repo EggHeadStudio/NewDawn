@@ -84,4 +84,9 @@ it('translates additional worker interactions while retaining their names and qu
   expect(translate("TAKE WANDERER 1'S FOOD", 'fi')).toBe('OTA VAELTAJAN 1 RUOKA');
   expect(translate('Wanderer 1 · eating · fullness 37 · hydration 15 · stone 2 · food 1', 'fi'))
     .toBe('Vaeltaja 1 · syö · kylläisyys 37 · nesteytys 15 · kivi 2 · ruoka 1');
+  expect(translate('Wanderer 1 · eating · fullness 37 · hydration 15 · stone 2 · food 1 · health 25', 'fi'))
+    .toBe('Vaeltaja 1 · syö · kylläisyys 37 · nesteytys 15 · kivi 2 · ruoka 1 · terveys 25');
+  expect(translate('Wanderer 1 · drinking · fullness 37 · hydration 15 · stone 2 · food 1 · water 2 · health 25', 'fi'))
+    .toBe('Vaeltaja 1 · juo · kylläisyys 37 · nesteytys 15 · kivi 2 · ruoka 1 · vesi 2 · terveys 25');
+  expect(translate('GIVE WATER', 'fi')).toBe('ANNA VETTÄ');
 });

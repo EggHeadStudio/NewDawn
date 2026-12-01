@@ -50,7 +50,7 @@ import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemo
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, startSmelting, type SmeltableOre, type SmeltingJob } from './smelting';
 import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, depositAll, emptyStock, packStock, stockKeys, stockRoom, stockTotal, takeAll, transferStock, type ResourceStock, type StockKey } from './storage';
-import { advanceNeeds, advanceRest, consume, distillWater, initialNeeds } from './survival';
+import { advanceNeeds, advanceRest, consume, createShorelineCache, distillWater, initialNeeds } from './survival';
 import { createServiceStation, findServiceSite, repairStation, STATION_RADIUS, takeStationPart, takeStationSupply, type ServiceStation } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
@@ -254,7 +254,7 @@ app.innerHTML = `
     </div>
   </div>
   <div id="npcPanel" class="panel hidden"><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button><h2>TARU PAMPULA · SURVIVOR</h2><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
-  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button></div>
+  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button></div>
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
     <button id="closeCraft" class="close" aria-label="Close pack">×</button>
     <h2 id="packTitle">PACK &amp; CRAFTING</h2>
@@ -339,7 +339,7 @@ app.innerHTML = `
       <p>To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.</p>
       <h3>Actions and items</h3>
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
-      <p>Inspect a survivor with E or B to see their fullness, hydration and carried food. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage; they use real stored water or station supplies.</p>
+      <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
       <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
       <h3>Building and travel</h3>
@@ -1983,7 +1983,7 @@ function refreshAinoPanel() {
     : angry ? `${name} remembers your attack and refuses to join` : messages[state.activity];
   const details = document.querySelector('#workerDetails')!;
   details.classList.remove('hidden');
-  details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0}`;
+  details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0} · water ${state.inventory?.water ?? 0} · health ${Math.round(state.health ?? 100)}`;
   (document.querySelector('#ainoRecruit') as HTMLButtonElement).disabled = dead || angry || state.order !== undefined;
   document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => {
     button.disabled = dead || angry || state.order === undefined;
@@ -1991,6 +1991,10 @@ function refreshAinoPanel() {
   });
   document.querySelector('#ainoLoot')!.classList.toggle('hidden', !dead || state.carrying === 0);
   document.querySelector('#ainoLootFood')!.classList.toggle('hidden', !dead || !state.inventory?.food);
+  document.querySelector('#ainoLootWater')!.classList.toggle('hidden', !dead || !state.inventory?.water);
+  const giveWater = document.querySelector<HTMLButtonElement>('#ainoGiveWater')!;
+  giveWater.classList.toggle('hidden', dead);
+  giveWater.disabled = angry || resources.water < 1 || (state.inventory?.water ?? 0) >= 2;
 }
 
 document.querySelector('#ainoRecruit')!.addEventListener('click', async () => {
@@ -2031,6 +2035,27 @@ document.querySelector('#ainoLootFood')!.addEventListener('click', async () => {
   updateResources();
   refreshAinoPanel();
   if (await saveGame(false)) toast(`${state.name}'s food recovered`);
+});
+document.querySelector('#ainoGiveWater')!.addEventListener('click', async () => {
+  const state = selectedWorkerEntry()?.state;
+  if (!state || (state.health ?? 100) <= 0 || (state.grudgeSeconds ?? 0) > 0
+    || resources.water < 1 || (state.inventory?.water ?? 0) >= 2) return;
+  resources.water--;
+  state.inventory ??= { food: 0 };
+  state.inventory.water = (state.inventory.water ?? 0) + 1;
+  updateResources();
+  refreshAinoPanel();
+  if (await saveGame(false)) toast('Water given to survivor');
+});
+document.querySelector('#ainoLootWater')!.addEventListener('click', async () => {
+  const state = selectedWorkerEntry()?.state;
+  const water = state?.inventory?.water ?? 0;
+  if (!state || (state.health ?? 100) > 0 || !water || !packCanCollect(water)) return;
+  resources.water += water;
+  state.inventory!.water = 0;
+  updateResources();
+  refreshAinoPanel();
+  if (await saveGame(false)) toast('Survivor water recovered');
 });
 
 function refreshNpcPanel() {
@@ -4551,10 +4576,13 @@ for (const [selector, kind] of [['#eatFood', 'food'], ['#drinkWater', 'water']] 
     void saveGame(false);
   });
 }
-document.querySelector('#distillWater')!.addEventListener('click', () => {
-  const { x, z } = player.position;
-  const nearWater = [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
+function nearWaterAt({ x, z }: { x: number; z: number }) {
+  return [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
     .some(([dx, dz]) => world.heightAt(x + dx, z + dz) <= 0);
+}
+const storageNearWater = createShorelineCache<BuildingRecord>(nearWaterAt);
+document.querySelector('#distillWater')!.addEventListener('click', () => {
+  const nearWater = nearWaterAt(player.position);
   if (!distillWater(resources, nearWater)) {
     toast(nearWater ? 'Need 1 wood to distil water' : 'Move close to water to distil');
     return;
@@ -6469,7 +6497,7 @@ function updateWorkerReplacements(dt: number) {
   void saveGame(false);
 }
 
-function useWorkerStorage(state: WorkerState, runtime: WorkerRuntime, storage: BuildingRecord) {
+function useWorkerStorage(state: WorkerState, runtime: WorkerRuntime, storage: BuildingRecord, position: THREE.Vector3) {
   const contents = storage.contents ??= emptyStock();
   if (state.activity === 'delivering' && state.carrying && stockRoom(contents, STORAGE_CAPACITY) >= state.carrying) {
     contents.stone += state.carrying;
@@ -6480,7 +6508,8 @@ function useWorkerStorage(state: WorkerState, runtime: WorkerRuntime, storage: B
     state.hunger = Math.min(100, state.hunger + 30);
     runtime.workTimer = 1;
     void saveGame(false);
-  } else if (state.activity === 'drinking' && contents.water >= 1 && runtime.workTimer === 0) {
+  } else if (state.activity === 'drinking' && runtime.workTimer === 0
+    && (contents.water >= 1 || distillWater(contents, nearWaterAt(position)))) {
     contents.water -= 1;
     state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
     runtime.workTimer = 1;
@@ -6503,6 +6532,15 @@ function useWorkerOwnFood(state: WorkerState, runtime: WorkerRuntime) {
   if (!state.inventory?.food || runtime.workTimer !== 0) return false;
   state.inventory.food--;
   state.hunger = Math.min(100, state.hunger + 30);
+  runtime.workTimer = 1;
+  void saveGame(false);
+  return true;
+}
+
+function useWorkerOwnWater(state: WorkerState, runtime: WorkerRuntime) {
+  if (!state.inventory?.water || runtime.workTimer !== 0) return false;
+  state.inventory.water--;
+  state.thirst = Math.min(100, (state.thirst ?? 100) + 30);
   runtime.workTimer = 1;
   void saveGame(false);
   return true;
@@ -6544,7 +6582,8 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     state.activity = 'waiting';
     return;
   }
-  if (!active && !(state.inventory?.food && state.hunger < 60) && !buildingRecords.some(record => record.kind === 'storage'
+  if (!active && !(state.inventory?.food && state.hunger < 60) && !(state.inventory?.water && (state.thirst ?? 100) < 60)
+    && !buildingRecords.some(record => record.kind === 'storage'
     && planetDistanceMeters(actor.position, record) < 2.5)
     && !(serviceStation && planetDistanceMeters(actor.position, serviceStation) < 2.5)) return;
   const storages = buildingRecords.filter(record => record.kind === 'storage');
@@ -6552,19 +6591,21 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     planetDistanceMeters(a, actor.position) - planetDistanceMeters(b, actor.position))[0];
   const cargoStorage = closest(storages.filter(record => stockRoom(record.contents ?? emptyStock(), STORAGE_CAPACITY) >= 2));
   const foodStorage = closest(storages.filter(record => (record.contents?.food ?? 0) >= 1));
-  const waterStorage = closest(storages.filter(record => (record.contents?.water ?? 0) >= 1));
+  const waterStorages = storages.filter(record => (record.contents?.water ?? 0) >= 1
+    || ((state.thirst ?? 100) < 60 && (record.contents?.wood ?? 0) >= 1 && storageNearWater(record, performance.now())));
+  let waterStorage = closest([...waterStorages]);
   const wildFood = active && state.hunger < 60 && !(state.inventory?.food)
     ? world.findNearest(actor.position.x, actor.position.z, 40, 'food') : undefined;
   const useWildFood = Boolean(wildFood && (!foodStorage
     || planetDistanceMeters(actor.position, world.resourcePosition(wildFood)) < planetDistanceMeters(actor.position, foodStorage)));
   const stationWater = serviceStation && (serviceStation.suppliesWater > 0
     || (serviceStation.part === 'installed' && serviceStation.water > 0)) ? serviceStation : null;
+  let useStationWater = Boolean(stationWater && (!waterStorage
+    || planetDistanceMeters(actor.position, stationWater) < planetDistanceMeters(actor.position, waterStorage)));
   state.activity = chooseAutonomousActivity(state, gameMinutes, Boolean(cargoStorage),
     Boolean(state.inventory?.food || foodStorage || wildFood), storages.length > 0,
-    Boolean(waterStorage || stationWater));
+    Boolean(state.inventory?.water || waterStorage || stationWater));
   let destination: THREE.Vector3 | undefined;
-  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' && !useWildFood ? foodStorage
-    : state.activity === 'drinking' ? waterStorage : undefined;
   const visible = (target: { x: number; y: number; z: number }, excluded?: BuildingRecord) => {
     const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, actor.position.x, actor.position.z);
     const stationY = station ? world.heightAt(station.x, station.z) : 0;
@@ -6573,16 +6614,47 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       (x, z) => world.heightAt(x, z),
       (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
   };
+  if (state.activity === 'drinking' && !state.inventory?.water) {
+    const preferred = useStationWater ? stationWater : waterStorage;
+    const nearbyAlternatives = waterStorages.filter(record => record !== preferred
+      && planetDistanceMeters(actor.position, record) < 2.5);
+    const alternateStation = !useStationWater && stationWater
+      && planetDistanceMeters(actor.position, stationWater) < 2.5 ? stationWater : null;
+    if (preferred && planetDistanceMeters(actor.position, preferred) < 2.5
+      && (nearbyAlternatives.length || alternateStation)) {
+      let onShore: boolean | undefined;
+      const usableStorage = (record: BuildingRecord) => ((record.contents?.water ?? 0) >= 1
+        || (onShore ??= nearWaterAt(actor.position))) && visible(record, record);
+      const stationTarget = (station: ServiceStation) =>
+        ({ x: station.x, y: world.heightAt(station.x, station.z), z: station.z });
+      const preferredUsable = useStationWater && stationWater
+        ? visible(stationTarget(stationWater))
+        : waterStorage && usableStorage(waterStorage);
+      if (!preferredUsable) {
+        const alternative = closest(nearbyAlternatives.filter(usableStorage));
+        const stationUsable = alternateStation && visible(stationTarget(alternateStation));
+        if (alternative || stationUsable) {
+          useStationWater = Boolean(alternateStation && stationUsable && (!alternative
+            || planetDistanceMeters(actor.position, alternateStation) < planetDistanceMeters(actor.position, alternative)));
+          waterStorage = alternative;
+        }
+      }
+    }
+  }
+  const storage = state.activity === 'delivering' ? cargoStorage : state.activity === 'eating' && !useWildFood ? foodStorage
+    : state.activity === 'drinking' && !useStationWater ? waterStorage : undefined;
   const angry = (state.grudgeSeconds ?? 0) > 0;
   if (!active) {
     if (state.activity === 'eating' && (state.inventory?.food ?? 0) > 0) {
       useWorkerOwnFood(state, runtime);
-    } else if (state.activity === 'drinking' && !waterStorage && stationWater
+    } else if (state.activity === 'drinking' && (state.inventory?.water ?? 0) > 0) {
+      useWorkerOwnWater(state, runtime);
+    } else if (state.activity === 'drinking' && useStationWater && stationWater
       && planetDistanceMeters(actor.position, stationWater) < 2.5) {
       const target = { x: stationWater.x, y: world.heightAt(stationWater.x, stationWater.z), z: stationWater.z };
       if (visible(target)) useWorkerStationWater(state, runtime, stationWater);
     } else if (storage && planetDistanceMeters(actor.position, storage) < 2.5 && visible(storage, storage)) {
-      useWorkerStorage(state, runtime, storage);
+      useWorkerStorage(state, runtime, storage, actor.position);
     }
     return;
   }
@@ -6629,7 +6701,9 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
         void saveGame(false);
       }
     }
-  } else if (state.activity === 'drinking' && !waterStorage && stationWater) {
+  } else if (state.activity === 'drinking' && (state.inventory?.water ?? 0) > 0) {
+    useWorkerOwnWater(state, runtime);
+  } else if (state.activity === 'drinking' && useStationWater && stationWater) {
     destination = new THREE.Vector3(stationWater.x, world.heightAt(stationWater.x, stationWater.z), stationWater.z);
     if (planetDistanceMeters(actor.position, stationWater) < 2.5 && visible(destination) && runtime.workTimer === 0) {
       useWorkerStationWater(state, runtime, stationWater);
@@ -6639,8 +6713,9 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     useWorkerOwnFood(state, runtime);
   } else if (storage) {
     destination = new THREE.Vector3(storage.x, storage.y, storage.z);
-    if (planetDistanceMeters(actor.position, storage) < 2.5 && visible(destination, storage)) {
-      useWorkerStorage(state, runtime, storage);
+    if (planetDistanceMeters(actor.position, storage) < 2.5 && visible(destination, storage)
+      && (state.activity !== 'drinking' || (storage.contents?.water ?? 0) >= 1 || nearWaterAt(actor.position))) {
+      useWorkerStorage(state, runtime, storage, actor.position);
       destination = undefined;
     }
   } else if (state.activity === 'eating' && wildFood && useWildFood) {
@@ -6648,7 +6723,8 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
     if (planetDistanceMeters(actor.position, destination) < 1.35 && visible(destination) && runtime.workTimer === 0) {
       const found = world.gatherNearest(actor.position.x, actor.position.z, 1.4, 'food');
       if (found) {
-        state.inventory = { food: 1 };
+        state.inventory ??= { food: 0 };
+        state.inventory.food = 1;
         state.hunger = Math.min(100, state.hunger + 30);
         runtime.workTimer = 1;
         destination = undefined;

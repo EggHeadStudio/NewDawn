@@ -18,6 +18,8 @@ for (const layout of [
       await expect(guide).toContainText('Vapauta kursori oikealla painikkeella');
       await expect(guide).toContainText('Janoiset selviytyjät voivat juoda varastosta');
       await expect(guide).toContainText('Nälkäiset selviytyjät voivat kerätä ja syödä');
+      await expect(guide).toContainText('Anna repustasi vettä');
+      await expect(guide).toContainText('Rannalla he voivat tislata vettä varaston puulla');
       const card = guide.locator('.controls-guide-card');
       const dimensions = await card.evaluate(element => ({
         scroll: element.scrollHeight, client: element.clientHeight,
@@ -44,6 +46,8 @@ for (const layout of [
       await expect(guide).toContainText('Right-click to show the cursor');
       await expect(guide).toContainText('Thirsty survivors can drink water from Storage');
       await expect(guide).toContainText('Hungry survivors can gather and eat nearby berry bushes');
+      await expect(guide).toContainText('Give water from your Pack');
+      await expect(guide).toContainText('At the shore they can distil water using Storage wood');
     });
   });
 }

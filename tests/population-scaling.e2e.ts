@@ -54,6 +54,95 @@ const layouts = [
 ];
 
 for (const layout of layouts) {
+  test(`personal water transfer, distant drinking and recovery: ${layout.name}`, async ({ browser }, testInfo) => {
+    test.setTimeout(120000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      const fixture = await saveWorld(page);
+      fixture.resources.water = 3;
+      fixture.buildings = [];
+      fixture.wildlife = [];
+      fixture.autonomousNpc = { ...fixture.autonomousNpc!, x: fixture.player.x + 100, order: 'stay' };
+      fixture.secondSurvivor = { ...fixture.secondSurvivor!, x: fixture.player.x + 105, order: 'stay' };
+      fixture.additionalWorkers = fixture.additionalWorkers!.map(person => person.id === 'elias'
+        ? { ...person, x: fixture.player.x + 1.5, z: fixture.player.z, hunger: 100, thirst: 100,
+          carrying: 2, inventory: { food: 1 }, order: 'stay' }
+        : { ...person, x: fixture.player.x + 110, z: fixture.player.z, hunger: 100, thirst: 100, order: 'stay' });
+      await writeSave(page, fixture);
+      await continueWorld(page);
+      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await expect(page.locator('#ainoGiveWater')).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: testInfo.outputPath('give-water.png') });
+      await page.locator('#ainoGiveWater').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water).toBe(1);
+      await page.locator('#ainoGiveWater').click();
+      await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water).toBe(2);
+      await expect(page.locator('#ainoGiveWater')).toBeDisabled();
+      const gifted = await readSave(page);
+      expect(gifted.resources.water).toBe(1);
+      expect(gifted.additionalWorkers!.find(p => p.id === 'elias')).toMatchObject({
+        carrying: 2, inventory: { food: 1, water: 2 },
+      });
+
+      await page.locator('#closeAino').click();
+      const distant = await saveWorld(page);
+      const worker = distant.additionalWorkers!.find(p => p.id === 'elias')!;
+      worker.x = distant.player.x + 100;
+      worker.z = distant.player.z;
+      worker.thirst = 10;
+      await writeSave(page, distant);
+      await continueWorld(page);
+      await expect.poll(async () => (await people(page)).find(p => p.id === 'elias')?.visible).toBe(false);
+      await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water,
+        { timeout: 15000 }).toBe(0);
+      const drunk = await readSave(page);
+      expect(drunk.resources.water).toBe(1);
+      expect(drunk.additionalWorkers!.find(p => p.id === 'elias')).toMatchObject({
+        carrying: 2, inventory: { food: 1, water: 0 },
+      });
+      expect(drunk.additionalWorkers!.find(p => p.id === 'elias')!.thirst!).toBeGreaterThan(69);
+      await continueWorld(page);
+      expect((await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water).toBe(0);
+
+      const corpse = await saveWorld(page);
+      const deceased = corpse.additionalWorkers!.find(p => p.id === 'elias')!;
+      deceased.x = corpse.player.x + 1.5;
+      deceased.z = corpse.player.z;
+      deceased.health = 0;
+      deceased.inventory = { food: 1, water: 2 };
+      corpse.resources.wood = 120;
+      await writeSave(page, corpse);
+      await continueWorld(page);
+      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await page.locator('#ainoLootWater').click();
+      await expect(page.locator('#panelNotification')).toContainText('Pack full');
+      await page.locator('#closeAino').click();
+      const full = await saveWorld(page);
+      expect(full.resources.water).toBe(1);
+      expect(full.additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water).toBe(2);
+      full.resources.wood = 0;
+      await writeSave(page, full);
+      await continueWorld(page);
+      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
+      await page.locator('#ainoLootWater').click();
+      await expect.poll(async () => (await readSave(page)).resources.water).toBe(3);
+      const recovered = await readSave(page);
+      expect(recovered.additionalWorkers!.find(p => p.id === 'elias')).toMatchObject({
+        health: 0, carrying: 2, inventory: { food: 1, water: 0 },
+      });
+      await continueWorld(page);
+      expect((await readSave(page)).resources.water).toBe(3);
+      expect((await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water).toBe(0);
+    } finally { await context.close(); }
+  });
+
   test(`scaled natural people, interaction, conservation and reload: ${layout.name}`, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },

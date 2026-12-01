@@ -81,3 +81,14 @@ export function distillWater(inventory: Inventory, nearWater: boolean): boolean 
   inventory.water += 1;
   return true;
 }
+
+export function createShorelineCache<T extends object>(sample: (site: T) => boolean) {
+  const entries = new WeakMap<T, { near: boolean; expires: number }>();
+  return (site: T, now: number) => {
+    const cached = entries.get(site);
+    if (cached && cached.expires > now) return cached.near;
+    const near = sample(site);
+    entries.set(site, { near, expires: now + 2000 });
+    return near;
+  };
+}

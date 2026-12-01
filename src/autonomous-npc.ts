@@ -10,6 +10,7 @@ export interface ReplacementState {
 
 export interface WorkerInventory {
   food: number;
+  water?: number;
 }
 
 export const MAX_WANDERERS = 62;
@@ -173,7 +174,10 @@ function isWorker(value: unknown, id: string, name: string): boolean {
     && (npc.thirst === undefined || (typeof npc.thirst === 'number' && Number.isFinite(npc.thirst) && npc.thirst >= 0 && npc.thirst <= 100))
     && (npc.inventory === undefined || (typeof npc.inventory === 'object' && npc.inventory !== null
       && !Array.isArray(npc.inventory) && Number.isInteger((npc.inventory as WorkerInventory).food)
-      && (npc.inventory as WorkerInventory).food >= 0 && (npc.inventory as WorkerInventory).food <= 2))
+      && (npc.inventory as WorkerInventory).food >= 0 && (npc.inventory as WorkerInventory).food <= 2
+      && ((npc.inventory as WorkerInventory).water === undefined
+        || (Number.isInteger((npc.inventory as WorkerInventory).water)
+          && (npc.inventory as WorkerInventory).water! >= 0 && (npc.inventory as WorkerInventory).water! <= 2))))
     && ['resting', 'waiting', 'gathering', 'delivering', 'eating', 'drinking', 'following', 'scouting'].includes(String(npc.activity))
     && (npc.order === undefined || npc.order === 'follow' || npc.order === 'stay' || npc.order === 'work')
     && (npc.health === undefined || (typeof npc.health === 'number' && Number.isFinite(npc.health) && npc.health >= 0 && npc.health <= 100))

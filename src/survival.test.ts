@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advanceNeeds, advanceRest, consume, distillWater, initialNeeds, isHealingCredit, isNeeds } from './survival';
+import { advanceNeeds, advanceRest, consume, createShorelineCache, distillWater, initialNeeds, isHealingCredit, isNeeds } from './survival';
 
 describe('survival needs', () => {
   it('decreases only for supplied gameplay time and damages gradually after depletion', () => {
@@ -26,6 +26,23 @@ describe('survival needs', () => {
     expect(stock).toEqual({ wood: 0, stone: 0, food: 0, water: 1 });
     expect(consume(needs, stock, 'water')).toBe(false);
     expect(stock.water).toBe(1);
+  });
+
+  it('shares shoreline samples per site and refreshes after terrain changes', () => {
+    const shore = { near: true };
+    const inland = { near: false };
+    let samples = 0;
+    const cached = createShorelineCache((site: typeof shore) => { samples++; return site.near; });
+    expect(cached(shore, 0)).toBe(true);
+    expect(cached(inland, 0)).toBe(false);
+    shore.near = false;
+    inland.near = true;
+    expect(cached(shore, 1999)).toBe(true);
+    expect(cached(inland, 1999)).toBe(false);
+    expect(samples).toBe(2);
+    expect(cached(shore, 2000)).toBe(false);
+    expect(cached(inland, 2000)).toBe(true);
+    expect(samples).toBe(4);
   });
 
   it('rests in a safe shelter, paying for bounded gradual recovery without duplicating supplies', () => {
