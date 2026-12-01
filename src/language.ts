@@ -14,6 +14,24 @@ const text: Record<string, string> = {
   'EXPORT SAVE': 'VIE TALLENNUS', 'IMPORT SAVE': 'TUO TALLENNUS', 'INSTALL GAME': 'ASENNA PELI',
   'Choose a save file': 'Valitse tallennustiedosto', PAUSED: 'TAUKO', RESUME: 'JATKA',
   'CONTROLS GUIDE': 'OHJAUSOPAS', 'Close controls guide': 'Sulje ohjausopas',
+  'Close pause menu': 'Sulje taukovalikko', 'Cancel building placement': 'Peru rakennuksen sijoitus',
+  'EXPEDITION RECORD': 'RETKIPÄIVÄKIRJA', 'WORLD ATLAS': 'MAAILMANATLAS', 'Close world atlas': 'Sulje maailmanatlas',
+  Scale: 'Mittakaava', World: 'Maailma', Continent: 'Manner', Region: 'Alue', Local: 'Paikallinen',
+  'Zoom out': 'Loitonna', 'Zoom in': 'Lähennä', 'Interactive world atlas': 'Vuorovaikutteinen maailmanatlas',
+  'Select a destination on the map.': 'Valitse määränpää kartalta.',
+  'TRAVEL TO SELECTION': 'SIIRRY VALITTUUN PAIKKAAN', 'RETURN TO PREVIOUS PLACE': 'PALAA EDELLISEEN PAIKKAAN',
+  'Confirm map travel': 'Vahvista karttasiirtymä', 'Travel to this location?': 'Siirry tähän paikkaan?',
+  'CONFIRM TRAVEL': 'VAHVISTA SIIRTYMINEN', CANCEL: 'PERUUTA',
+  'Old World layer: historical places and borders are not yet mapped or explorable. New World settlements and borders appear only when simulated.':
+    'Vanhan maailman taso: historiallisia paikkoja ja rajoja ei ole vielä kartoitettu tai toteutettu. Uuden maailman kylät ja rajat näytetään vain todellisen simulaation perusteella.',
+  'Marker name': 'Merkin nimi', 'ADD MARKER': 'LISÄÄ MERKKI', 'MEASURE ROUTE': 'MITTAA REITTI',
+  'Map terrain is unavailable': 'Karttamaasto ei ole käytettävissä',
+  'Exit the vehicle, ladder or tool before map travel': 'Poistu ajoneuvosta, tikkailta tai työkalusta ennen karttasiirtymää',
+  'Map travel unavailable: collision data could not be verified': 'Karttasiirtymä ei onnistu: törmäystietoja ei voitu varmistaa',
+  'No safe landing found near the selected point': 'Valitun kohdan läheltä ei löytynyt turvallista paikkaa',
+  'Map travel failed; the previous location was retained': 'Karttasiirtymä epäonnistui; aiempi sijainti säilyi',
+  'Map travel was saved; reload to restore the destination': 'Karttasiirtymä tallennettiin; lataa peli avataksesi määränpään',
+  'Map travel complete': 'Karttasiirtymä valmis',
   'Movement and camera': 'Liikkuminen ja kamera', Water: 'Vesi',
   'Actions and items': 'Toiminnot ja esineet', 'Building and travel': 'Rakentaminen ja matkustaminen',
   'WASD or arrows move; hold Shift to run. On touch, move the joystick farther to run; release it to stop.':
@@ -67,6 +85,8 @@ const text: Record<string, string> = {
     'Työkalut → Pura käynnistää jatkuvan purkutilan. Osoita omaa rakennelmaa ja klikkaa tai napauta; Poistu, Escape tai kosketuksen B sulkee purkutilan.',
   'M or the minimap opens the atlas. E / B enters the rover. Drive with WASD / arrows or joystick; on touch hold A to accelerate and B to brake or reverse. E or the exit button leaves when stopped.':
     'M tai pienoiskartta avaa atlaksen. E / B nousee roveriin. Aja WASD:llä / nuolilla tai ohjaustikulla; kosketuksella pidä A pohjassa kiihdyttääksesi ja B jarruttaaksesi tai peruuttaaksesi. E tai poistumispainike poistuu pysähtyneestä autosta.',
+  'In the atlas, drag to move and use the wheel, zoom buttons or a two-finger pinch to zoom. Select a point and confirm travel; Return goes back to the previous place. Unsafe or unavailable destinations are refused.':
+    'Siirrä atlasta raahaamalla ja lähennä rullalla, zoomauspainikkeilla tai kahden sormen eleellä. Valitse paikka ja vahvista siirtyminen; Paluu vie edelliseen paikkaan. Turvattomat ja tuntemattomat kohteet hylätään.',
   'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
   Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
@@ -191,6 +211,10 @@ const text: Record<string, string> = {
   'Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.':
     'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi terveyden, kylläisyyden, nesteytyksen ja mukana olevat tarvikkeet. Anna repustasi vettä, jota selviytyjä voi kantaa ja juoda. Nälkäiset selviytyjät voivat kerätä ja syödä lähellä olevia marjapensaita. Janoiset selviytyjät voivat juoda varastosta tai aseman vesivaroista oikeaa vettä. Rannalla he voivat tislata vettä varaston puulla.',
   'GIVE WATER': 'ANNA VETTÄ', 'TAKE WATER': 'OTA VETTÄ',
+  'Prepared: normally seeks food and water below 60': 'Ennakoiva: etsii yleensä ruokaa ja vettä alle 60:n',
+  'Patient: normally seeks food and water below 50': 'Kärsivällinen: etsii yleensä ruokaa ja vettä alle 50:n',
+  'Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.':
+    'Uusilla luoduilla selviytyjillä on yksilölliset nimet, ulkonäkö ja tarpeiden tärkeysjärjestys. Nykyiset selviytyjät säilyttävät tallennetut identiteettinsä.',
   'Water given to survivor': 'Vettä annettu selviytyjälle',
   'Survivor water recovered': 'Selviytyjän vesi otettu',
   'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa', 'Aino is exploring': 'Aino tutkii ympäristöä',
@@ -321,6 +345,30 @@ export function translate(message: string, language: Language): string {
         .replaceAll('Leena', name).replaceAll('LEENA', name.toUpperCase());
     }
   }
+  const closeWorker = /^Close (\p{L}[\p{L}\p{M}'-]{0,23}) menu$/u.exec(message);
+  if (closeWorker && closeWorker[1] !== 'Aino' && closeWorker[1] !== 'Leena') return `Sulje valikko (${closeWorker[1]})`;
+  const takeWorker = /^TAKE (\p{L}[\p{L}\p{M}'-]{0,23})'S (STONE|FOOD)$/u.exec(message);
+  if (takeWorker && takeWorker[1] !== 'AINO' && takeWorker[1] !== 'LEENA') {
+    return `OTA ${takeWorker[2] === 'STONE' ? 'KIVET' : 'RUOKA'} · ${takeWorker[1]}`;
+  }
+  const recoveredWorker = /^(\p{L}[\p{L}\p{M}'-]{0,23})'s (stone|food) recovered$/u.exec(message);
+  if (recoveredWorker && recoveredWorker[1] !== 'Aino' && recoveredWorker[1] !== 'Leena') {
+    return `${recoveredWorker[1]}: ${recoveredWorker[2] === 'stone' ? 'kivet' : 'ruoka'} otettu`;
+  }
+  const attackedWorker = /^An alien attacked (\p{L}[\p{L}\p{M}'-]{0,23})$/u.exec(message);
+  if (attackedWorker && attackedWorker[1] !== 'Aino' && attackedWorker[1] !== 'Leena') {
+    return `Alien hyökkäsi: ${attackedWorker[1]}`;
+  }
+  const generatedWorker = /^(\p{L}[\p{L}\p{M}'-]{0,23}) · (?:resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness /u.exec(message)
+    ?? /^(\p{L}[\p{L}\p{M}'-]{0,23}) (?:is resting|is waiting|is exploring|is gathering stone|is carrying stone to storage|is looking for food|is looking for water|is following you|is too hungry to join|joined your settlement|remembers your attack(?: and refuses to join)?|is defending (?:themself|herself)|has died)$/u.exec(message)
+    ?? /^(\p{L}[\p{L}\p{M}'-]{0,23}) · SURVIVOR$/u.exec(message)
+    ?? /^RECRUIT (\p{L}[\p{L}\p{M}'-]{0,23})$/u.exec(message);
+  if (generatedWorker && !['Aino', 'Leena', 'AINO', 'LEENA'].includes(generatedWorker[1])) {
+    const name = generatedWorker[1];
+    const proxy = name === name.toUpperCase() ? 'LEENA' : 'Leena';
+    return translate(message.replace(name, proxy).replace('defending themself', 'defending herself'), language)
+      .replaceAll(proxy, name);
+  }
   const value = message.trim();
   const placement = /^(.+) · ((?:\d+ (?:wood|stone|glass|iron ingots))(?: \/ \d+ (?:wood|stone|glass|iron ingots))*)$/.exec(value);
   if (placement) {
@@ -381,7 +429,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildPanel, #placementName, #placementStatus, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildPanel, #placementToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #atlasPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];
@@ -400,10 +448,14 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
       select.append(option);
     }
     label.append(select);
-    host.prepend(label);
+    if (host.id === 'pausePanel') host.querySelector('.panel-header')!.after(label);
+    else host.prepend(label);
     selectors.push(select);
   }
-  const inScope = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(scope);
+  const inScope = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement;
+    return !element?.closest('[data-no-translate]') && element?.closest(scope);
+  };
   const update = (node: Node) => {
     if (node instanceof Text && inScope(node)) {
       const current = node.data, previous = originals.get(node);

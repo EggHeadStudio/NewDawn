@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
+import { isWandererId } from './autonomous-npc';
 import { dampAngle } from './camera';
 import { floorSurface, pieceBlocks } from './construction';
 import { emptyMinerals } from './economy';
@@ -142,7 +143,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     structures: [], roads: [], surfacePaint: [], pendingRoofs: new Map(),
     autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
-    npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null, autonomousNpc: null, secondSurvivorState: null, secondSurvivor: null, population: [], pendingAdditionalWorkers: [],
+    npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null, autonomousNpc: null, secondSurvivorState: null, secondSurvivor: null, population: [], pendingAdditionalWorkers: [], seededFounders: false,
     divingState: { diving: false, air: 30 }, WATER_LEVEL: -0.08, SURFACE_SWIM_Y: -0.26,
     health: 100, needs: initialNeeds(), rest: { stillSeconds: 0, healingCredit: 0 }, serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
@@ -154,7 +155,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     DIVE_RECOVERY_KEY: 'test-dive-recovery', sessionStorage: { getItem: () => null, removeItem: () => {} },
     diveSaveFingerprint, recoverDiveVitals, openDatabase,
     readSaveRecord: async (key: string) => records.get(key),
-    isSaveData, toolsFromSave, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
+    isSaveData, toolsFromSave, isWandererId, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
@@ -195,6 +196,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.roads.length = 0;
     ctx.surfacePaint.length = 0;
     ctx.pendingRoofs.clear();
+    ctx.seededFounders = false;
     ctx.tools.length = 0;
     ctx.handledStones.hand = null;
     ctx.handledStones.dropped.length = 0;

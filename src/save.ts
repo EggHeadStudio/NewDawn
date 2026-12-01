@@ -11,7 +11,7 @@ import type { RoofAxis, RoofRequest } from './roof';
 import { isTorchState, type TorchState } from './fire';
 import { isSurfacePaint, type SurfacePaint } from './paint';
 import type { RoadSegment } from './roads';
-import { geographicDistanceMeters, isAtlasState, type AtlasState, type GeographicPosition } from './geography';
+import { geographicDistanceMeters, isAtlasState, isGeographicPosition, type AtlasState, type GeographicPosition } from './geography';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { isOnboardingState, type OnboardingState } from './onboarding';
 import { isTreeHarvestRecord, type TreeHarvestRecord } from './tree-harvest';
@@ -62,6 +62,7 @@ export interface SaveData {
   additionalWorkers?: AdditionalWorkerState[];
   pendingAdditionalWorkers?: AdditionalWorkerId[];
   expandedPopulation?: true;
+  seededFounders?: true;
   diving?: DivingState;
   health?: number;
   needs?: Needs;
@@ -88,14 +89,6 @@ function isNumber(value: unknown): value is number {
 function isPosition(value: unknown, limit: number): value is Record<string, unknown> & { x: number; z: number } {
   return isObject(value) && isNumber(value.x) && isNumber(value.z)
     && Math.abs(value.x) <= limit && Math.abs(value.z) <= limit;
-}
-
-function isGeographicPosition(value: unknown): value is GeographicPosition {
-  return isObject(value) && value.planetId === 'new-dawn-earth'
-    && isNumber(value.latitude) && value.latitude >= -90 && value.latitude <= 90
-    && isNumber(value.longitude) && value.longitude >= -180 && value.longitude < 180
-    && isNumber(value.altitude) && Math.abs(value.altitude) <= 10000
-    && typeof value.regionId === 'string' && value.regionId.length > 0 && value.regionId.length <= 64;
 }
 
 function matchesProjectedPosition(value: GeographicPosition, position: unknown) {
@@ -247,6 +240,7 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.expandedPopulation !== undefined && (value.expandedPopulation !== true
     || !isAdditionalPopulation(value.additionalWorkers)
     || !isPendingAdditionalWorkers(value.pendingAdditionalWorkers, value.additionalWorkers))) return false;
+  if (value.seededFounders !== undefined && value.seededFounders !== true) return false;
   if (!isReplacementLineage(value.autonomousNpc, value.secondSurvivor, value.additionalWorkers ?? [])) return false;
   if (value.diving !== undefined && !isDivingState(value.diving)) return false;
   if (value.tools !== undefined && (!Array.isArray(value.tools) || !value.tools.every(tool => tool === 'axe' || tool === 'pickaxe'))) return false;

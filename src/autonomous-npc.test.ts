@@ -1,7 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isReplacementLineage, isSecondSurvivor, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc } from './autonomous-npc';
+import { EXTRA_WORKERS, AINO_GRUDGE_SECONDS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isAdditionalPopulation, isAutonomousNpc, isReplacementLineage, isSecondSurvivor, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName } from './autonomous-npc';
 
 describe('independent survivor state', () => {
+  it('keeps legacy names while versioned identities affect real food and water decisions', () => {
+    const legacy = newAdditionalWorker(1847, EXTRA_WORKERS[0], 0, 0);
+    const generated = EXTRA_WORKERS.map((definition, index) => newAdditionalWorker(1847, definition, index, 0, true));
+    const prepared = generated.find(person => person.generatedIdentity?.personality === 'prepared')!;
+    const patient = generated.find(person => person.generatedIdentity?.personality === 'patient')!;
+    expect(workerDisplayName(legacy)).toBe('Sini');
+    expect(generated[0].name).toBe('Sini');
+    expect(workerDisplayName(generated[0])).not.toBe('Sini');
+    expect(isAdditionalPopulation(JSON.parse(JSON.stringify(generated)))).toBe(true);
+    expect(isAdditionalPopulation([{ ...generated[0], name: 'Other' }])).toBe(false);
+    expect(isAdditionalPopulation([{ ...generated[0], generatedIdentity: { ...generated[0].generatedIdentity, version: 2 } }])).toBe(false);
+    for (const person of [legacy, prepared, patient]) {
+      person.hunger = 55;
+      person.thirst = 100;
+      person.order = 'stay';
+    }
+    expect(chooseAutonomousActivity(legacy, 720, false, true, false, false)).toBe('eating');
+    expect(chooseAutonomousActivity(prepared, 720, false, true, false, false)).toBe('eating');
+    expect(chooseAutonomousActivity(patient, 720, false, true, false, false)).toBe('resting');
+    for (const person of [prepared, patient]) { person.hunger = 100; person.thirst = 55; }
+    expect(chooseAutonomousActivity(prepared, 720, false, false, false, true)).toBe('drinking');
+    expect(chooseAutonomousActivity(patient, 720, false, false, false, true)).toBe('resting');
+    patient.thirst = 30;
+    expect(chooseAutonomousActivity(patient, 720, false, false, false, true)).toBe('drinking');
+  });
+
   it('migrates only new founders once, retaining legacy partial lists and pending sites', () => {
     const all = EXTRA_WORKERS.map(item => item.id);
     const sini = newAdditionalWorker(1847, EXTRA_WORKERS[0], 4, 5);

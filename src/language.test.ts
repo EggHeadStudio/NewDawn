@@ -68,6 +68,17 @@ it('translates scaled founders without changing their identity or needs', () => 
   }
 });
 
+it('translates generated survivor messages without changing international names', () => {
+  expect(translate('Élodie · drinking · fullness 37 · hydration 15 · stone 2', 'fi'))
+    .toBe('Élodie · juo · kylläisyys 37 · nesteytys 15 · kivi 2');
+  expect(translate('ÉLODIE · SURVIVOR', 'fi')).toBe('ÉLODIE · SELVIYTYJÄ');
+  expect(translate('Close Élodie menu', 'fi')).toBe('Sulje valikko (Élodie)');
+  expect(translate("TAKE ÉLODIE'S STONE", 'fi')).toBe('OTA KIVET · ÉLODIE');
+  expect(translate('Élodie is defending themself', 'fi')).toBe('Élodie puolustautuu');
+  expect(translate('An alien attacked Élodie', 'fi')).toBe('Alien hyökkäsi: Élodie');
+  expect(translate('Élodie found Water', 'fi')).toBe('Élodie found Water');
+});
+
 it('translates additional worker interactions while retaining their names and quantities', () => {
   expect(translate('Sini · delivering · fullness 37 · stone 2', 'fi'))
     .toBe('Sini · kuljettaa kiveä · kylläisyys 37 · kivi 2');

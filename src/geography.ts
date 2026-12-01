@@ -1,5 +1,6 @@
 export const EARTH_RADIUS_METERS = 6_371_000;
 export const EQUATORIAL_CIRCUMFERENCE_METERS = 2 * Math.PI * EARTH_RADIUS_METERS;
+export const MAX_ATLAS_ZOOM = 262144;
 
 export interface GeographicPosition {
   planetId: 'new-dawn-earth';
@@ -33,6 +34,21 @@ export interface AtlasState {
   centerLatitude: number;
   centerLongitude: number;
   level: 'world' | 'continent' | 'region' | 'local';
+  detailZoom?: number;
+  returnPosition?: GeographicPosition;
+}
+
+export function isGeographicPosition(value: unknown): value is GeographicPosition {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const position = value as Record<string, unknown>;
+  return position.planetId === 'new-dawn-earth'
+    && typeof position.latitude === 'number' && Number.isFinite(position.latitude)
+    && position.latitude >= -90 && position.latitude <= 90
+    && typeof position.longitude === 'number' && Number.isFinite(position.longitude)
+    && position.longitude >= -180 && position.longitude < 180
+    && typeof position.altitude === 'number' && Number.isFinite(position.altitude)
+    && Math.abs(position.altitude) <= 10000
+    && typeof position.regionId === 'string' && position.regionId.length > 0 && position.regionId.length <= 64;
 }
 
 export function normalizeLatitude(latitude: number) {
@@ -277,5 +293,8 @@ export function isAtlasState(value: unknown): value is AtlasState {
         && typeof m.kind === 'string' && ['home', 'landmark', 'settlement'].includes(m.kind);
     })
     && typeof state.zoom === 'number' && state.zoom >= 1 && state.zoom <= 12
-    && typeof state.centerLatitude === 'number' && typeof state.centerLongitude === 'number';
+    && typeof state.centerLatitude === 'number' && typeof state.centerLongitude === 'number'
+    && (state.detailZoom === undefined || (typeof state.detailZoom === 'number'
+      && Number.isFinite(state.detailZoom) && state.detailZoom >= 1 && state.detailZoom <= MAX_ATLAS_ZOOM))
+    && (state.returnPosition === undefined || isGeographicPosition(state.returnPosition));
 }

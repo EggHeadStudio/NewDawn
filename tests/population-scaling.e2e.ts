@@ -72,9 +72,10 @@ for (const layout of layouts) {
         ? { ...person, x: fixture.player.x + 1.5, z: fixture.player.z, hunger: 100, thirst: 100,
           carrying: 2, inventory: { food: 1 }, order: 'stay' }
         : { ...person, x: fixture.player.x + 110, z: fixture.player.z, hunger: 100, thirst: 100, order: 'stay' });
+      const name = fixture.additionalWorkers.find(person => person.id === 'elias')!.generatedIdentity!.displayName;
       await writeSave(page, fixture);
       await continueWorld(page);
-      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await expect(page.locator('#ainoGiveWater')).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: testInfo.outputPath('give-water.png') });
@@ -118,7 +119,7 @@ for (const layout of layouts) {
       corpse.resources.wood = 120;
       await writeSave(page, corpse);
       await continueWorld(page);
-      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await page.locator('#ainoLootWater').click();
       await expect(page.locator('#panelNotification')).toContainText('Pack full');
@@ -129,7 +130,7 @@ for (const layout of layouts) {
       full.resources.wood = 0;
       await writeSave(page, full);
       await continueWorld(page);
-      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await page.locator('#ainoLootWater').click();
       await expect.poll(async () => (await readSave(page)).resources.water).toBe(3);
@@ -203,11 +204,12 @@ for (const layout of layouts) {
       interaction.additionalWorkers = interaction.additionalWorkers!.map(person => person.id === 'elias'
         ? { ...person, x: interaction.player.x + 1.5, z: interaction.player.z, hunger: 100, thirst: 100, order: undefined }
         : { ...person, x: interaction.player.x + 110, z: interaction.player.z, order: 'stay' });
+      const name = interaction.additionalWorkers.find(person => person.id === 'elias')!.generatedIdentity!.displayName;
       await writeSave(page, interaction);
       await continueWorld(page);
-      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
-      await expect(page.locator('#ainoTitle')).toHaveText('ELIAS · SURVIVOR');
+      await expect(page.locator('#ainoTitle')).toHaveText(`${name.toUpperCase()} · SURVIVOR`);
       await page.locator('#ainoRecruit').click();
       await page.locator('[data-aino-order="stay"]').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.order).toBe('stay');
@@ -259,7 +261,9 @@ for (const layout of layouts) {
       const original = await saveWorld(page);
       const legacy = structuredClone(original);
       delete legacy.expandedPopulation;
+      delete legacy.seededFounders;
       legacy.additionalWorkers = legacy.additionalWorkers!.filter(p => p.id === 'sini');
+      for (const worker of legacy.additionalWorkers) delete worker.generatedIdentity;
       legacy.pendingAdditionalWorkers = ['kaisa'];
       legacy.autonomousNpc = { ...legacy.autonomousNpc!, health: 0, carrying: 2, replacement: { remaining: 0 } };
       const sea = await page.evaluate(async seed => {
@@ -337,14 +341,15 @@ for (const layout of layouts) {
       saved.additionalWorkers = saved.additionalWorkers!.map(person => person.id === 'elias'
         ? { ...person, x: saved.player.x + 1.5, z: saved.player.z, hunger: 100, thirst: 100, order: undefined }
         : { ...person, x: saved.player.x + 110, z: saved.player.z, order: 'stay' });
+      const name = saved.additionalWorkers.find(person => person.id === 'elias')!.generatedIdentity!.displayName;
       await writeSave(page, saved);
       await page.evaluate(() => localStorage.setItem('new-dawn-language', 'fi'));
       await continueWorld(page);
-      await expect(page.locator('#actionB span')).toHaveText('Elias');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
-      await expect(page.locator('#ainoTitle')).toHaveText('ELIAS · SELVIYTYJÄ');
-      await expect(page.locator('#closeAino')).toHaveAttribute('aria-label', 'Sulje Eliaksen valikko');
-      await expect(page.locator('#ainoRecruit')).toHaveText('REKRYTOI ELIAS');
+      await expect(page.locator('#ainoTitle')).toHaveText(`${name.toUpperCase()} · SELVIYTYJÄ`);
+      await expect(page.locator('#closeAino')).toHaveAttribute('aria-label', `Sulje valikko (${name})`);
+      await expect(page.locator('#ainoRecruit')).toHaveText(`REKRYTOI ${name.toUpperCase()}`);
       await page.locator('#ainoRecruit').click();
       await page.locator('[data-aino-order="stay"]').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.order).toBe('stay');

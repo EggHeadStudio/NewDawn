@@ -385,12 +385,13 @@ for (const layout of layouts) {
       interaction.additionalWorkers = interaction.additionalWorkers!.map(worker => worker.id === 'wanderer-1'
         ? { ...worker, x: interaction.player.x + 1.5, z: interaction.player.z, hunger: 100, thirst: 100 }
         : { ...worker, x: interaction.player.x + 120, z: interaction.player.z, order: 'stay' });
+      const name = interaction.additionalWorkers.find(worker => worker.id === 'wanderer-1')!.generatedIdentity!.displayName;
       await writeSave(page, interaction);
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect(page.locator('#actionB span')).toHaveText('Wanderer 1');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
-      await expect(page.locator('#ainoTitle')).toHaveText('WANDERER 1 · SURVIVOR');
+      await expect(page.locator('#ainoTitle')).toHaveText(`${name.toUpperCase()} · SURVIVOR`);
       await page.locator('#ainoRecruit').click();
       await page.locator('[data-aino-order="stay"]').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(worker => worker.id === 'wanderer-1')?.order).toBe('stay');
@@ -634,14 +635,15 @@ for (const layout of layouts) {
       delivered.additionalWorkers = delivered.additionalWorkers!.map(worker => worker.id === 'sini'
         ? { ...worker, ...interaction.target, hunger: 100, order: undefined, activity: 'waiting' }
         : { ...worker, x: interaction.x + 24, z: interaction.z + 24, order: 'stay' });
+      const name = delivered.additionalWorkers.find(worker => worker.id === 'sini')!.generatedIdentity!.displayName;
       delivered.buildings = [];
       delivered.structures = [];
       await writeSave(page, delivered);
       await page.reload();
       await page.locator('#continueGame').click();
-      await expect(page.locator('#actionB span')).toHaveText('Sini');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
-      await expect(page.locator('#ainoTitle')).toHaveText('SINI · SURVIVOR');
+      await expect(page.locator('#ainoTitle')).toHaveText(`${name.toUpperCase()} · SURVIVOR`);
       await page.locator('#ainoRecruit').click();
       await page.locator('[data-aino-order="follow"]').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.order).toBe('follow');
@@ -682,9 +684,9 @@ for (const layout of layouts) {
       await page.reload();
       await page.locator('#continueGame').click();
       expect((await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')).toMatchObject({ health: 0, carrying: 2 });
-      await expect(page.locator('#actionB span')).toHaveText('Sini');
+      await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
-      await expect(page.locator('#ainoStatus')).toHaveText('Sini has died');
+      await expect(page.locator('#ainoStatus')).toHaveText(`${name} has died`);
       await page.locator('#ainoLoot').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers?.find(p => p.id === 'sini')?.carrying).toBe(0);
       expect((await readSave(page)).resources.stone).toBe(2);

@@ -353,15 +353,28 @@ test.describe('touch camera gestures', () => {
     await page.waitForTimeout(300);
     expect(Number(await page.locator('#cameraDistance').inputValue())).toBeLessThan(before);
     await expect(page.locator('#placementToolbar')).toBeVisible();
-    let foundUnaffordable = false;
-    for (const y of [210, 250, 290, 170]) {
-      for (const x of [400, 300, 500, 200]) {
-        await page.touchscreen.tap(x, y);
-        if (await page.locator('#placementStatus').innerText() === 'Not enough resources') { foundUnaffordable = true; break; }
+    const targets = await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+      const candidates: Array<{ x: number; y: number }> = [];
+      const seen = new Set<string>();
+      for (let y = 8; y < innerHeight - 55; y += 8) for (let x = 8; x < innerWidth - 8; x += 8) {
+        if (document.elementFromPoint(x, y) !== canvas || document.elementFromPoint(x, y + 55) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+        const grid = document.querySelector('#placementCoordinates')?.textContent ?? '';
+        if (document.querySelector('#placementStatus')?.textContent === 'Not enough resources' && !seen.has(grid)) {
+          seen.add(grid);
+          candidates.push({ x, y: y + 55 });
+        }
       }
-      if (foundUnaffordable) break;
+      return candidates;
+    });
+    let foundUnaffordable = false;
+    for (const target of targets) {
+      await page.touchscreen.tap(target.x, target.y);
+      if (await page.locator('#placementStatus').innerText() === 'Not enough resources') { foundUnaffordable = true; break; }
     }
-    expect(foundUnaffordable).toBeTruthy();
+    expect(foundUnaffordable, 'A visible, otherwise valid building site is required').toBe(true);
+    await expect(page.locator('#placementStatus')).toHaveText('Not enough resources');
     await page.locator('#actionA').tap();
     await expect(page.locator('#toast')).toHaveText('Not enough resources');
     expect((await readSave(page)).buildings).toHaveLength(0);

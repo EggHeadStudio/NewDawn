@@ -1,4 +1,5 @@
 import { PLANET_WIDTH } from './planet';
+import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorkerIdentity } from './worker-identity';
 
 export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';
@@ -54,9 +55,18 @@ export type WorkerId = 'aino' | 'leena' | AdditionalWorkerId;
 export interface AdditionalWorkerState extends Omit<AutonomousNpcState, 'id' | 'name'> {
   id: AdditionalWorkerId;
   name: string;
+  generatedIdentity?: GeneratedWorkerIdentity;
   replacementOf?: WorkerId;
 }
 export type WorkerState = AutonomousNpcState | SecondSurvivorState | AdditionalWorkerState;
+
+export function workerIdentity(state: WorkerState): GeneratedWorkerIdentity | undefined {
+  return 'generatedIdentity' in state ? state.generatedIdentity : undefined;
+}
+
+export function workerDisplayName(state: WorkerState): string {
+  return workerIdentity(state)?.displayName ?? state.name;
+}
 
 // Existing partial lists are intentional: only the six new founders are added on migration.
 export function pendingFounders(saved?: readonly AdditionalWorkerState[], pending: readonly AdditionalWorkerId[] = [],
@@ -68,16 +78,21 @@ export function pendingFounders(saved?: readonly AdditionalWorkerState[], pendin
     && !saved?.some(worker => worker.id === definition.id)).map(definition => definition.id);
 }
 
-export function newAdditionalWorker(seed: number, definition: typeof EXTRA_WORKERS[number], x: number, z: number): AdditionalWorkerState {
-  return { id: definition.id, name: definition.name, appearanceSeed: ((seed >>> 0) + definition.seedOffset) >>> 0,
+export function newAdditionalWorker(seed: number, definition: typeof EXTRA_WORKERS[number], x: number, z: number,
+  generated = false): AdditionalWorkerState {
+  const state: AdditionalWorkerState = { id: definition.id, name: definition.name, appearanceSeed: ((seed >>> 0) + definition.seedOffset) >>> 0,
     x, z, hunger: 100, carrying: 0, activity: 'resting' };
+  if (generated) state.generatedIdentity = generatedWorkerIdentity(seed, state.appearanceSeed,
+    EXTRA_WORKERS.findIndex(worker => worker.id === definition.id));
+  return state;
 }
 
 export function newWanderer(seed: number, index: number, replacementOf: WorkerId, x: number, z: number):
   AdditionalWorkerState & { id: WandererId; replacementOf: WorkerId } {
   if (!Number.isInteger(index) || index < 1 || index > MAX_WANDERERS) throw new RangeError('Invalid wanderer index');
-  return { id: `wanderer-${index}`, name: `Wanderer ${index}`,
-    appearanceSeed: ((seed >>> 0) + Math.imul(index, 2654435761)) >>> 0,
+  const appearanceSeed = ((seed >>> 0) + Math.imul(index, 2654435761)) >>> 0;
+  return { id: `wanderer-${index}`, name: `Wanderer ${index}`, appearanceSeed,
+    generatedIdentity: generatedWorkerIdentity(seed, appearanceSeed, EXTRA_WORKERS.length + index - 1),
     replacementOf, x, z, hunger: 100, thirst: 100, carrying: 0, activity: 'resting' };
 }
 
@@ -103,7 +118,8 @@ export function isAdditionalPopulation(value: unknown): value is AdditionalWorke
     const index = isWandererId(worker?.id) ? Number(worker.id.slice(9)) : null;
     const id = definition?.id ?? (index === null ? null : `wanderer-${index}`);
     const name = definition?.name ?? (index === null ? null : `Wanderer ${index}`);
-    if (!id || !name || ids.has(id) || !isWorker(worker, id, name)) return false;
+    if (!id || !name || ids.has(id) || !isWorker(worker, id, name)
+      || (worker.generatedIdentity !== undefined && !isGeneratedWorkerIdentity(worker.generatedIdentity))) return false;
     if (definition ? worker.replacementOf !== undefined
       : !(worker.replacementOf === 'aino' || worker.replacementOf === 'leena'
         || EXTRA_WORKERS.some(item => item.id === worker.replacementOf) || isWandererId(worker.replacementOf))) return false;
@@ -227,12 +243,13 @@ export function damageAutonomousNpc(state: WorkerState, damage: number) {
 
 export function chooseAutonomousActivity(state: WorkerState, minute: number,
   hasCargoStorage: boolean, hasFood: boolean, hasStorage: boolean, hasWater = false): AutonomousActivity {
-  const thirsty = (state.thirst ?? 100) < 60 && hasWater;
-  const hungry = state.hunger < 60 && hasFood;
+  const threshold = workerIdentity(state)?.personality === 'patient' ? 50 : 60;
+  const thirsty = (state.thirst ?? 100) < threshold && hasWater;
+  const hungry = state.hunger < threshold && hasFood;
   const drinkFirst = thirsty && (!hungry || (state.thirst ?? 100) <= state.hunger);
   if (state.order === 'follow' || state.order === 'stay') {
     if (drinkFirst) return 'drinking';
-    if (state.hunger < 60 && hasFood) return 'eating';
+    if (hungry) return 'eating';
     if (thirsty) return 'drinking';
     if (state.hunger < 20) return 'waiting';
     return state.order === 'follow' ? 'following' : 'resting';
@@ -240,12 +257,12 @@ export function chooseAutonomousActivity(state: WorkerState, minute: number,
   if (state.carrying) {
     if (hasCargoStorage) return 'delivering';
     if (drinkFirst) return 'drinking';
-    if (state.hunger < 60 && hasFood) return 'eating';
+    if (hungry) return 'eating';
     if (thirsty) return 'drinking';
     return !hasStorage && minute >= 360 && minute < 1320 && state.hunger >= 20 ? 'scouting' : 'waiting';
   }
   if (drinkFirst) return 'drinking';
-  if (state.hunger < 60 && hasFood) return 'eating';
+  if (hungry) return 'eating';
   if (thirsty) return 'drinking';
   if (minute < 360 || minute >= 1320) return 'resting';
   if (state.hunger < 20 || (hasStorage && !hasCargoStorage)) return 'waiting';

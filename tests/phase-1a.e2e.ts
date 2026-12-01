@@ -28,7 +28,12 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await page.locator('#inventoryButton').tap();
       await expect(page.locator('#basicInventory')).toContainText('food 3');
       if (viewport.width > viewport.height) {
-        expect((await page.locator('#craftPanel').boundingBox())!.height).toBeGreaterThan(250);
+        const panel = page.locator('#craftPanel');
+        const height = (await panel.boundingBox())!.height;
+        expect(height).toBeGreaterThan(200);
+        expect(height).toBeLessThanOrEqual(viewport.height * 0.6 + 0.5);
+        expect(await panel.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+        await expect(page.locator('#closeCraft')).toBeVisible();
       }
       await page.screenshot({ path: testInfo.outputPath('pack-large.png') });
       await page.locator('#closeCraft').tap();

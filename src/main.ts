@@ -5,11 +5,14 @@ import { World, biomeAt, safeSpawn, seededNoise } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { TREE_WORK_REACH } from './tree-harvest';
 import { atlasBiomeAtCell, atlasBiomeColors } from './atlas';
+import { ATLAS_TILE_SIZE, AtlasDetailCache, atlasPointAt, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from './atlas-detail';
+import { AtlasGesture } from './atlas-gesture';
+import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave } from './save';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
-import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
+import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { areConnected, updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -36,8 +39,8 @@ import { connectionLayout, pavingBoundary, pavingBounds, roadCosts, roadSlots, t
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import { availableStoneHand, MAX_DROPPED_STONES, type HandledStones } from './handled-stones';
-import { climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForCoordinates,
-  geographicBearing, moveGeographic, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
+import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForCoordinates,
+  geographicBearing, moveGeographic, normalizeLongitude, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
@@ -180,10 +183,10 @@ app.innerHTML = `
   </div>
   <div id="buildPanel" class="panel hidden" role="dialog" aria-labelledby="buildTitle"><button id="closeBuild" class="close" aria-label="Close build menu">×</button><h2 id="buildTitle">CHOOSE A BUILDING</h2><p>Select a category, then a structure to start placing it.</p><button id="buildBack" class="secondary hidden" type="button">BACK</button><div id="buildCatalog"></div></div>
   <div id="placementToolbar" class="placement-toolbar hidden" aria-label="Building placement">
-    <strong id="placementName"></strong><span id="placementStatus" role="status"></span><small id="placementCoordinates"></small>
+    <header><strong id="placementName"></strong><button id="cancelBuild" type="button" aria-label="Cancel building placement">×</button></header><span id="placementStatus" role="status"></span><small id="placementCoordinates"></small>
     <div id="floorControls" class="floor-controls hidden"><button id="floorDown" type="button" aria-label="Lower building level">−</button><span id="floorLevel">LEVEL 0</span><button id="floorUp" type="button" aria-label="Raise building level">+</button><button id="autoOrient" class="hidden" type="button">AUTO EDGE</button><label><input id="autoRoof" type="checkbox" checked> Auto roof</label></div>
     <details id="roofControls" class="hidden"><summary>ROOF STYLE</summary><div class="roof-controls"><label>Roof <select id="roofStyle" aria-label="Automatic roof style"><option value="flat">Flat</option><option value="gable" selected>Gable</option><option value="single">Single slope</option></select></label><label>Axis <select id="roofAxis" aria-label="Roof slope axis"><option value="auto">Auto</option><option value="x">East–west</option><option value="z">North–south</option></select></label><button id="applyRoof" type="button">APPLY TO AIMED ROOM</button><small>Reshape complete auto roof: 0 wood, no refund.</small><button id="tileRoof" type="button">TILE AIMED ROOF · 2 CLAY / 1 COAL</button></div></details>
-    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="confirmBuild" type="button">PLACE</button><button id="cancelBuild" type="button">CANCEL</button></div>
+    <div class="placement-buttons"><button id="rotateBuild" type="button">ROTATE <kbd>R</kbd></button><button id="changeBuild" type="button">CHANGE</button><button id="confirmBuild" type="button">PLACE</button></div>
     <small class="placement-hint">Point at ground · Click to place · Right-drag to orbit</small>
   </div>
   <div id="removeToolbar" class="remove-toolbar hidden" aria-label="Removal tool">
@@ -244,20 +247,29 @@ app.innerHTML = `
       <aside class="atlas-controls">
         <label>Scale <select id="atlasLevel"><option value="world">World</option><option value="continent">Continent</option><option value="region">Region</option><option value="local">Local</option></select></label>
         <div class="atlas-buttons"><button id="atlasZoomOut" aria-label="Zoom out">−</button><span id="atlasZoom">4×</span><button id="atlasZoomIn" aria-label="Zoom in">+</button></div>
+        <p id="atlasDestination"><span>Select a destination on the map.</span> <output></output></p>
+        <button id="atlasTeleport" class="secondary" disabled>TRAVEL TO SELECTION</button>
+        <button id="atlasReturn" class="secondary" disabled>RETURN TO PREVIOUS PLACE</button>
+        <div id="atlasTeleportConfirm" class="hidden" role="group" aria-label="Confirm map travel">
+          <p>Travel to this location?</p>
+          <button id="confirmTeleport" class="secondary">CONFIRM TRAVEL</button>
+          <button id="cancelTeleport" class="secondary">CANCEL</button>
+        </div>
+        <p class="atlas-layers">Old World layer: historical places and borders are not yet mapped or explorable. New World settlements and borders appear only when simulated.</p>
         <label>Marker name <input id="atlasMarkerName" maxlength="32" value="Camp"></label>
         <button id="atlasAddMarker" class="secondary">ADD MARKER</button>
         <button id="atlasMeasure" class="secondary">MEASURE ROUTE</button>
         <div id="atlasCoordinates" class="atlas-coordinates"></div>
-        <div id="atlasMarkerList" class="atlas-marker-list"></div>
+        <div id="atlasMarkerList" class="atlas-marker-list" data-no-translate></div>
       </aside>
       <canvas id="atlasCanvas" width="920" height="620" aria-label="Interactive world atlas"></canvas>
     </div>
   </div>
-  <div id="npcPanel" class="panel hidden"><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button><h2>TARU PAMPULA · SURVIVOR</h2><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
-  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button></div>
+  <div id="npcPanel" class="panel hidden"><div class="panel-header"><h2>TARU PAMPULA · SURVIVOR</h2><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button></div><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
+  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button><p id="workerPersonality" class="hidden"></p></div>
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
-    <button id="closeCraft" class="close" aria-label="Close pack">×</button>
-    <h2 id="packTitle">PACK &amp; CRAFTING</h2>
+    <div class="panel-header"><h2 id="packTitle">PACK &amp; CRAFTING</h2>
+      <button id="closeCraft" class="close" aria-label="Close pack">×</button></div>
     <p id="packCapacity"></p><progress id="packFill" max="${PACK_CAPACITY}" value="0" aria-label="Pack capacity"></progress>
     <h3>SURVIVAL</h3>
     <p id="needsStatus"></p>
@@ -286,8 +298,8 @@ app.innerHTML = `
     <h3>MINERALS &amp; MATERIALS</h3><div id="mineralInventory" class="pack-grid pack-items"></div>
   </div>
   <div id="storagePanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="storageTitle">
-    <button id="closeStorage" class="close" aria-label="Close storage">×</button>
-    <h2 id="storageTitle">STORAGE</h2>
+    <div class="panel-header"><h2 id="storageTitle">STORAGE</h2>
+      <button id="closeStorage" class="close" aria-label="Close storage">×</button></div>
     <p id="storageCapacity"></p><progress id="storageFill" max="${STORAGE_CAPACITY}" value="0" aria-label="Storage capacity"></progress>
     <p id="storagePackCapacity"></p>
     <button id="depositAll" class="secondary">DEPOSIT ALL THAT FITS</button>
@@ -306,8 +318,8 @@ app.innerHTML = `
     <button id="stationWater" class="secondary">DRAW WATER</button>
     <details><summary>READ THE CREW'S NOTE</summary><p>The last crew closed the water valve before leaving. The forest returned before they did.</p></details>
   </div>
-  <div id="smelterPanel" class="panel hidden"><button id="closeSmelter" class="close" aria-label="Close smelter">×</button><h2>SMELTER &amp; FURNACE</h2><p id="smelterStatus"></p><button data-smelt="ironOre" class="secondary">IRON INGOT · 2 IRON ORE + 1 COAL</button><button data-smelt="copperOre" class="secondary">COPPER INGOT · 2 COPPER ORE + 1 COAL</button><button data-smelt="sand" class="secondary">GLASS · 2 SAND + 1 COAL</button><button id="forgePickaxe" class="secondary">IRON PICKAXE · 2 IRON + 2 WOOD</button><p>Close this panel to let production run. The iron pickaxe doubles mineral yield.</p></div>
-  <div id="pausePanel" class="panel hidden"><h2>PAUSED</h2>
+  <div id="smelterPanel" class="panel hidden"><div class="panel-header"><h2>SMELTER &amp; FURNACE</h2><button id="closeSmelter" class="close" aria-label="Close smelter">×</button></div><p id="smelterStatus"></p><button data-smelt="ironOre" class="secondary">IRON INGOT · 2 IRON ORE + 1 COAL</button><button data-smelt="copperOre" class="secondary">COPPER INGOT · 2 COPPER ORE + 1 COAL</button><button data-smelt="sand" class="secondary">GLASS · 2 SAND + 1 COAL</button><button id="forgePickaxe" class="secondary">IRON PICKAXE · 2 IRON + 2 WOOD</button><p>Close this panel to let production run. The iron pickaxe doubles mineral yield.</p></div>
+  <div id="pausePanel" class="panel hidden"><div class="panel-header"><h2>PAUSED</h2><button id="closePause" class="close" type="button" aria-label="Close pause menu">×</button></div>
     <label class="setting">Auto follow <input id="cameraFollow" type="checkbox" checked></label>
     <label class="setting">Camera distance <input id="cameraDistance" type="range" min="5" max="24" step="1" value="12"></label>
     <label class="setting">Rotation speed <input id="cameraSpeed" type="range" min="0.3" max="2" step="0.1" value="1"></label>
@@ -340,6 +352,7 @@ app.innerHTML = `
       <h3>Actions and items</h3>
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
       <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
+      <p>Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.</p>
       <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
       <h3>Building and travel</h3>
@@ -348,6 +361,7 @@ app.innerHTML = `
       <p>Rotate the ladder and hatch with R or Rotate so the hatch opens away from the ladder exit. Place a floor on the exit side. Open the hatch, stand at the ladder and press V or Jump. W/S or the joystick climbs; hold up to step onto the landing, then release before walking. Reload returns to the landing where you started.</p>
       <p>Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.</p>
       <p>M or the minimap opens the atlas. E / B enters the rover. Drive with WASD / arrows or joystick; on touch hold A to accelerate and B to brake or reverse. E or the exit button leaves when stopped.</p>
+      <p>In the atlas, drag to move and use the wheel, zoom buttons or a two-finger pinch to zoom. Select a point and confirm travel; Return goes back to the previous place. Unsafe or unavailable destinations are refused.</p>
     </div>
   </div>
   <div id="updatePanel" class="update-panel hidden" role="dialog" aria-labelledby="updateTitle"><strong id="updateTitle">New Dawn Update Available</strong><p>Save your world and restart to play the new version.</p><div><button id="applyUpdate" class="primary">UPDATE NOW</button><button id="laterUpdate" class="secondary">LATER</button></div></div>
@@ -493,6 +507,7 @@ let ainoRuntime = newWorkerRuntime();
 let secondRuntime = newWorkerRuntime();
 const population: Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> = [];
 let pendingAdditionalWorkers: AdditionalWorkerId[] = [];
+let seededFounders = false;
 let additionalSpawnRetry = 0;
 let replacementRetry = 0;
 let replacementSaveTimer = 0;
@@ -672,6 +687,7 @@ if (import.meta.env.DEV) {
         authored: Boolean(secondSurvivor?.getObjectByName('authored-character')) } : null,
       population: workerEntries().map(({ state, actor }) => ({ ...state, visible: actor.visible })),
       cameraView: { pitch: cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
+        distanceToPlayer: cameraGlobalPosition.distanceTo(player.position),
         groundClearance: cameraGlobalPosition.y - world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) },
       swimming, diving: { ...divingState, surfacing }, waterContact, waterEffects: waterEffects.activeCount,
       footprints: footprints.activeCount,
@@ -1615,6 +1631,7 @@ document.querySelector('#newGame')!.addEventListener('click', () => {
   onboarding = { mode: (document.querySelector('#introductionChoice') as HTMLSelectElement).value === 'free' ? 'free' : 'guide',
     gathered: false, openedPack: false };
   resetWorld();
+  seededFounders = true;
   initializeServiceStation();
   initializeAutonomousNpc();
   initializeSecondSurvivor();
@@ -1649,6 +1666,7 @@ for (const selector of ['#menuControls', '#pauseControls']) {
   });
 }
 document.querySelector('#closeControls')!.addEventListener('click', closeControlsGuide);
+document.querySelector('#closePause')!.addEventListener('click', togglePause);
 document.querySelector('#resumeGame')!.addEventListener('click', togglePause);
 document.querySelector('#saveGame')!.addEventListener('click', () => saveGame(true));
 document.querySelector('#skipIntroduction')!.addEventListener('click', async () => {
@@ -1666,16 +1684,16 @@ document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#closeAtlas')!.addEventListener('click', closeAtlas);
 document.querySelector('#atlasAddMarker')!.addEventListener('click', addAtlasMarker);
 document.querySelector('#atlasZoomIn')!.addEventListener('click', () => {
-  atlasState.zoom = Math.min(12, atlasState.zoom * 2);
+  setAtlasZoom(atlasZoom() * 2);
   drawAtlas();
 });
 document.querySelector('#atlasZoomOut')!.addEventListener('click', () => {
-  atlasState.zoom = Math.max(1, atlasState.zoom / 2);
+  setAtlasZoom(atlasZoom() / 2);
   drawAtlas();
 });
 document.querySelector('#atlasLevel')!.addEventListener('change', event => {
   atlasState.level = (event.target as HTMLSelectElement).value as AtlasState['level'];
-  atlasState.zoom = atlasState.level === 'world' ? 1 : atlasState.level === 'continent' ? 2 : atlasState.level === 'region' ? 4 : 8;
+  setAtlasZoom(atlasState.level === 'world' ? 1 : atlasState.level === 'continent' ? 16 : atlasState.level === 'region' ? 1024 : MAX_ATLAS_ZOOM);
   (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
   drawAtlas();
 });
@@ -1692,30 +1710,48 @@ document.querySelector('#atlasMeasure')!.addEventListener('click', () => {
     atlasMeasureStart = null;
   }
 });
+document.querySelector('#atlasTeleport')!.addEventListener('click', () => confirmAtlasTravel('selection'));
+document.querySelector('#atlasReturn')!.addEventListener('click', () => confirmAtlasTravel('return'));
+document.querySelector('#cancelTeleport')!.addEventListener('click', () => {
+  atlasTravelChoice = null;
+  document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
+});
+document.querySelector('#confirmTeleport')!.addEventListener('click', () => { void travelFromAtlas(); });
 const atlasCanvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
-let atlasDrag: { x: number; y: number } | null = null;
+const atlasGesture = new AtlasGesture();
 atlasCanvas.addEventListener('pointerdown', event => {
-  atlasDrag = { x: event.clientX, y: event.clientY };
+  if (atlasTravelPending || event.button !== 0) return;
+  atlasGesture.start(event.pointerId, event.clientX, event.clientY);
   atlasCanvas.setPointerCapture(event.pointerId);
 });
 atlasCanvas.addEventListener('pointermove', event => {
-  if (!atlasDrag) return;
-  const dx = event.clientX - atlasDrag.x;
-  const dy = event.clientY - atlasDrag.y;
+  if (atlasTravelPending) return;
+  const update = atlasGesture.move(event.pointerId, event.clientX, event.clientY);
+  if (!update) return;
   const rect = atlasCanvas.getBoundingClientRect();
-  const longitudeSpan = 360 / atlasState.zoom;
-  const latitudeSpan = 180 / atlasState.zoom;
-  atlasState.centerLongitude -= dx / rect.width * longitudeSpan;
-  atlasState.centerLatitude += dy / rect.height * latitudeSpan;
-  atlasState.centerLongitude = ((atlasState.centerLongitude + 180) % 360 + 360) % 360 - 180;
-  atlasState.centerLatitude = Math.max(-90, Math.min(90, atlasState.centerLatitude));
-  atlasDrag = { x: event.clientX, y: event.clientY };
+  if (update.kind === 'pan') {
+    atlasState.centerLongitude = normalizeLongitude(atlasState.centerLongitude - update.dx / rect.width * 360 / atlasZoom());
+    atlasState.centerLatitude = THREE.MathUtils.clamp(atlasState.centerLatitude + update.dy / rect.height * 180 / atlasZoom(), -90, 90);
+  } else if (update.kind === 'pinch') {
+    zoomAtlasAt(update.scale, update.from.x, update.from.y, update.to.x, update.to.y);
+  }
   drawAtlas();
 });
-atlasCanvas.addEventListener('pointerup', () => { atlasDrag = null; });
+function endAtlasPointer(event: PointerEvent) {
+  const update = atlasGesture.end(event.pointerId, event.type !== 'pointerup');
+  if (update?.kind !== 'select' || atlasTravelPending) return;
+  const rect = atlasCanvas.getBoundingClientRect();
+  atlasDestination = atlasPointAt(atlasState.centerLatitude, atlasState.centerLongitude, atlasZoom(),
+    (update.point.x - rect.left) / rect.width, (update.point.y - rect.top) / rect.height);
+  updateAtlasDestination();
+  drawAtlas();
+}
+atlasCanvas.addEventListener('pointerup', endAtlasPointer);
+atlasCanvas.addEventListener('pointercancel', endAtlasPointer);
 atlasCanvas.addEventListener('wheel', event => {
   event.preventDefault();
-  atlasState.zoom = Math.max(1, Math.min(12, atlasState.zoom * (event.deltaY < 0 ? 2 : 0.5)));
+  if (atlasTravelPending) return;
+  zoomAtlasAt(event.deltaY < 0 ? 2 : 0.5, event.clientX, event.clientY, event.clientX, event.clientY);
   drawAtlas();
 }, { passive: false });
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
@@ -1966,7 +2002,7 @@ function nearestWorker() {
 function refreshAinoPanel() {
   const state = selectedWorkerEntry()?.state;
   if (!state) return;
-  const name = state.name;
+  const name = workerDisplayName(state);
   const messages = {
     resting: `${name} is resting`, waiting: `${name} is waiting`, gathering: `${name} is gathering stone`, scouting: `${name} is exploring`,
     delivering: `${name} is carrying stone to storage`, eating: `${name} is looking for food`,
@@ -1984,6 +2020,11 @@ function refreshAinoPanel() {
   const details = document.querySelector('#workerDetails')!;
   details.classList.remove('hidden');
   details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0} · water ${state.inventory?.water ?? 0} · health ${Math.round(state.health ?? 100)}`;
+  const personality = workerIdentity(state)?.personality;
+  const description = document.querySelector('#workerPersonality')!;
+  description.classList.toggle('hidden', !personality);
+  description.textContent = personality === 'prepared' ? 'Prepared: normally seeks food and water below 60'
+    : personality === 'patient' ? 'Patient: normally seeks food and water below 50' : '';
   (document.querySelector('#ainoRecruit') as HTMLButtonElement).disabled = dead || angry || state.order !== undefined;
   document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => {
     button.disabled = dead || angry || state.order === undefined;
@@ -2000,13 +2041,14 @@ function refreshAinoPanel() {
 document.querySelector('#ainoRecruit')!.addEventListener('click', async () => {
   const state = selectedWorkerEntry()?.state;
   if (!state) return;
+  const name = workerDisplayName(state);
   if (!recruitAutonomousNpc(state)) {
     toast((state.grudgeSeconds ?? 0) > 0
-      ? `${state.name} remembers your attack and refuses to join` : `${state.name} is too hungry to join`);
+      ? `${name} remembers your attack and refuses to join` : `${name} is too hungry to join`);
     return;
   }
   refreshAinoPanel();
-  if (await saveGame(false)) toast(`${state.name} joined your settlement`);
+  if (await saveGame(false)) toast(`${name} joined your settlement`);
 });
 document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => button.addEventListener('click', async () => {
   const entry = selectedWorkerEntry();
@@ -2024,7 +2066,7 @@ document.querySelector('#ainoLoot')!.addEventListener('click', async () => {
   state.carrying = 0;
   updateResources();
   refreshAinoPanel();
-  if (await saveGame(false)) toast(`${state.name}'s stone recovered`);
+  if (await saveGame(false)) toast(`${workerDisplayName(state)}'s stone recovered`);
 });
 document.querySelector('#ainoLootFood')!.addEventListener('click', async () => {
   const state = selectedWorkerEntry()?.state;
@@ -2034,7 +2076,7 @@ document.querySelector('#ainoLootFood')!.addEventListener('click', async () => {
   state.inventory!.food = 0;
   updateResources();
   refreshAinoPanel();
-  if (await saveGame(false)) toast(`${state.name}'s food recovered`);
+  if (await saveGame(false)) toast(`${workerDisplayName(state)}'s food recovered`);
 });
 document.querySelector('#ainoGiveWater')!.addEventListener('click', async () => {
   const state = selectedWorkerEntry()?.state;
@@ -2204,6 +2246,7 @@ function resetWorld() {
   }
   population.length = 0;
   pendingAdditionalWorkers = [];
+  seededFounders = false;
   additionalSpawnRetry = 0;
   replacementRetry = 0;
   replacementSaveTimer = 0;
@@ -2241,6 +2284,8 @@ function resetWorld() {
   atlasState.centerLatitude = 0;
   atlasState.centerLongitude = 0;
   atlasState.level = 'world';
+  delete atlasState.detailZoom;
+  delete atlasState.returnPosition;
   refreshRoads();
   refreshConstruction();
   autoRoof = true;
@@ -4719,6 +4764,12 @@ function showMap() {
   closeResourceDetails();
   setToolHub(false);
   releasePointerLock();
+  atlasDetailCache.clear();
+  atlasGesture.reset();
+  atlasDestination = null;
+  updateAtlasDestination();
+  (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
+  refreshAtlasMarkers();
   const tile = hierarchicalTileId(playerGeographic.latitude, playerGeographic.longitude, 4);
   if (!atlasState.explored.includes(tile)) atlasState.explored.push(tile);
   document.querySelector('#atlasPanel')!.classList.remove('hidden');
@@ -4734,6 +4785,218 @@ const atlasRaster = document.createElement('canvas');
 atlasRaster.width = 360;
 atlasRaster.height = 180;
 let atlasRasterSeed: number | undefined;
+const atlasDetailCache = new AtlasDetailCache();
+const atlasTileImages = new WeakMap<AtlasTile, { canvas: HTMLCanvasElement; completed: number }>();
+let atlasFrame: number | null = null;
+let atlasDestination: { latitude: number; longitude: number } | null = null;
+let atlasTravelPending = false;
+let atlasTravelChoice: 'selection' | 'return' | null = null;
+
+function atlasZoom() {
+  return atlasState.detailZoom ?? atlasState.zoom;
+}
+
+function setAtlasZoom(value: number) {
+  const zoom = THREE.MathUtils.clamp(value, 1, MAX_ATLAS_ZOOM);
+  atlasState.detailZoom = zoom;
+  atlasState.zoom = Math.min(12, zoom);
+}
+
+function zoomAtlasAt(scale: number, fromX: number, fromY: number, toX: number, toY: number) {
+  if (!Number.isFinite(scale) || scale <= 0) return;
+  const rect = atlasCanvas.getBoundingClientRect();
+  const anchor = atlasPointAt(atlasState.centerLatitude, atlasState.centerLongitude, atlasZoom(),
+    (fromX - rect.left) / rect.width, (fromY - rect.top) / rect.height);
+  setAtlasZoom(atlasZoom() * scale);
+  if (!anchor) return;
+  atlasState.centerLongitude = normalizeLongitude(anchor.longitude - ((toX - rect.left) / rect.width - 0.5) * 360 / atlasZoom());
+  atlasState.centerLatitude = THREE.MathUtils.clamp(anchor.latitude - (0.5 - (toY - rect.top) / rect.height) * 180 / atlasZoom(), -90, 90);
+}
+
+function updateAtlasDestination() {
+  const container = document.querySelector<HTMLElement>('#atlasDestination')!;
+  const output = container.querySelector('output')!;
+  if (atlasDestination) {
+    container.dataset.latitude = String(atlasDestination.latitude);
+    container.dataset.longitude = String(atlasDestination.longitude);
+    output.textContent = `${atlasDestination.latitude.toFixed(5)}°, ${atlasDestination.longitude.toFixed(5)}°`;
+  } else {
+    delete container.dataset.latitude;
+    delete container.dataset.longitude;
+    output.textContent = '';
+  }
+  (document.querySelector('#atlasTeleport') as HTMLButtonElement).disabled = !atlasDestination || atlasTravelPending;
+  (document.querySelector('#atlasReturn') as HTMLButtonElement).disabled = !atlasState.returnPosition || atlasTravelPending;
+}
+
+function confirmAtlasTravel(choice: 'selection' | 'return') {
+  if (atlasTravelPending || (choice === 'selection' ? !atlasDestination : !atlasState.returnPosition)) return;
+  if (driving || climbing || buildMode || toolMode !== 'normal') {
+    toast('Exit the vehicle, ladder or tool before map travel');
+    return;
+  }
+  atlasTravelChoice = choice;
+  document.querySelector('#atlasTeleportConfirm')!.classList.remove('hidden');
+  document.querySelector<HTMLElement>('#confirmTeleport')!.focus();
+}
+
+function atlasLandingProbe(destination: GeographicPosition, returning: boolean) {
+  const nearbyPieces = structures.filter(piece =>
+    geographicDistanceMeters(destination, planetPositionToGeographic(piece.x, piece.z)) <= 15);
+  return (position: GeographicPosition): LandingProbe => {
+    const raw = geographicToPlanetPosition(position.latitude, position.longitude);
+    const point = nearestPlanetPosition(raw.x, raw.z, player.position.x, player.position.z);
+    const ground = world.heightAt(point.x, point.z);
+    if (!Number.isFinite(ground)) return { status: 'unavailable' };
+    const projectedPieces = nearbyPieces.map(piece => {
+      const projected = nearestPlanetPosition(piece.x, piece.z, point.x, point.z);
+      let rotation = piece.rotation;
+      if (planetCoordinates(piece.x, piece.z).reflected !== planetCoordinates(projected.x, projected.z).reflected
+        && (piece.kind === 'stairs' || piece.kind === 'hatch' || isLadder(piece.kind))) {
+        if (rotation === 0) rotation = 2;
+        else if (rotation === 2) rotation = 0;
+      }
+      return { ...piece, ...projected, rotation };
+    });
+    const referenceY = returning ? destination.altitude : ground;
+    const support = floorSurface(projectedPieces, point.x, point.z, referenceY, ground);
+    const elevatedReturn = returning && support > ground + 0.1 && Math.abs(support - destination.altitude) < 0.35;
+    const water = !elevatedReturn && ground < WATER_LEVEL - 1.2;
+    const altitude = water ? SURFACE_SWIM_Y : support;
+    const body = { x: point.x, y: altitude, z: point.z };
+    if (!water && !elevatedReturn) {
+      for (const bearing of [0, 90, 180, 270]) {
+        const neighbor = moveGeographic(position, bearing, 0.45);
+        const projected = geographicToPlanetPosition(neighbor.latitude, neighbor.longitude);
+        const nearby = nearestPlanetPosition(projected.x, projected.z, point.x, point.z);
+        const height = world.heightAt(nearby.x, nearby.z);
+        if (!Number.isFinite(height)) return { status: 'unavailable' };
+        if (Math.abs(height - ground) > 0.8) return { status: 'blocked' };
+      }
+    }
+    if (projectedPieces.some(piece => pieceBlocks(piece, point.x, altitude, point.z, 0.35)
+      || hatchBlocksBody(piece, point.x, altitude, point.z, 1.8)
+      || floorBlocksBody(piece, body, 1.8)
+      || ((isFloorPiece(piece.kind) || piece.kind === 'roof')
+        && !(piece.kind === 'hatch' && piece.open)
+        && Math.abs(point.x - piece.x) < 1.3 && Math.abs(point.z - piece.z) < 1.3
+        && (piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y) > altitude + 0.02
+        && (piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y) < altitude + 1.8))) {
+      return { status: 'blocked' };
+    }
+    if (serviceStation && planetDistanceMeters(serviceStation, point) < STATION_RADIUS + 0.6) return { status: 'blocked' };
+    if (planetDistanceMeters(vehicle.position, point) < 2.6 && Math.abs(vehicle.position.y - altitude) < 2.5) {
+      return { status: 'blocked' };
+    }
+    if ((planetDistanceMeters(npc.position, point) < 0.8 && Math.abs(npc.position.y - altitude) < 1.8)
+      || workerEntries().some(({ actor, state }) => (state.health ?? 100) > 0
+        && planetDistanceMeters(actor.position, point) < 0.8 && Math.abs(actor.position.y - altitude) < 1.8)) {
+      return { status: 'blocked' };
+    }
+    const pose = { position: { ...point, geographic: position }, bottomY: altitude };
+    const collision = wildlifeCollision.moveBody({
+      body: { id: 'player', pose, radius: 0.35, height: 1.8 },
+      to: pose, dt: 0,
+    });
+    if (collision.status === 'incomplete') return { status: 'unavailable' };
+    if (collision.status !== 'clear') return { status: 'blocked' };
+    return { status: 'clear', surface: { altitude, water } };
+  };
+}
+
+async function travelFromAtlas() {
+  if (atlasTravelPending || !atlasTravelChoice) return;
+  if (driving || climbing || buildMode || toolMode !== 'normal') {
+    toast('Exit the vehicle, ladder or tool before map travel');
+    return;
+  }
+  const destination = atlasTravelChoice === 'return' ? atlasState.returnPosition
+    : atlasDestination && {
+      ...atlasDestination, altitude: 0, planetId: 'new-dawn-earth' as const,
+      regionId: regionIdForCoordinates(atlasDestination.latitude, atlasDestination.longitude),
+    };
+  if (!destination) return;
+  const previous = {
+    position: player.position.clone(),
+    geographic: { ...playerGeographic },
+    returnPosition: atlasState.returnPosition && { ...atlasState.returnPosition },
+    swimming, grounded, verticalVelocity: playerVerticalVelocity, diving: { ...divingState },
+    surfacing, diveStartTime, prone, pronePending, proneBlend, pendingGroundJump,
+  };
+  const disabled = new Map<HTMLInputElement | HTMLSelectElement | HTMLButtonElement, boolean>();
+  const controls = document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
+    '#atlasPanel button, #atlasPanel input, #atlasPanel select');
+  atlasTravelPending = true;
+  for (const control of controls) { disabled.set(control, control.disabled); control.disabled = true; }
+  document.querySelector('#atlasPanel')!.setAttribute('aria-busy', 'true');
+  let saved = false;
+  const restore = () => {
+    player.position.copy(previous.position);
+    playerGeographic = previous.geographic;
+    atlasState.returnPosition = previous.returnPosition;
+    swimming = previous.swimming;
+    grounded = previous.grounded;
+    playerVerticalVelocity = previous.verticalVelocity;
+    Object.assign(divingState, previous.diving);
+    surfacing = previous.surfacing;
+    diveStartTime = previous.diveStartTime;
+    prone = previous.prone;
+    pronePending = previous.pronePending;
+    proneBlend = previous.proneBlend;
+    pendingGroundJump = previous.pendingGroundJump;
+    world.updateChunks(previous.position.x, previous.position.z, true);
+    setJumpLabel();
+  };
+  try {
+    const landing = findAtlasLanding(destination, atlasLandingProbe(destination, atlasTravelChoice === 'return'));
+    if (landing.status !== 'clear') {
+      toast(landing.status === 'unavailable' ? 'Map travel unavailable: collision data could not be verified'
+        : 'No safe landing found near the selected point');
+      return;
+    }
+    const raw = geographicToPlanetPosition(landing.position.latitude, landing.position.longitude);
+    const point = nearestPlanetPosition(raw.x, raw.z, previous.position.x, previous.position.z);
+    world.updateChunks(point.x, point.z, true);
+    player.position.set(point.x, landing.position.altitude, point.z);
+    playerGeographic = { ...landing.position };
+    atlasState.returnPosition = planetPositionToGeographic(previous.position.x, previous.position.z, previous.position.y);
+    swimming = landing.water;
+    grounded = !landing.water;
+    playerVerticalVelocity = 0;
+    Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
+    surfacing = false;
+    diveStartTime = 0;
+    prone = false;
+    pronePending = false;
+    proneBlend = 0;
+    pendingGroundJump = null;
+    clearMovement();
+    setJumpLabel();
+    if (!await saveGame(false)) { restore(); return; }
+    saved = true;
+    updateRuntimeFrame();
+    rebaseWorld();
+    projectWorldEntities();
+    cameraReady = false;
+    atlasTravelChoice = null;
+    document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
+    document.querySelector('#atlasPanel')!.classList.add('hidden');
+    toast('Map travel complete');
+  } catch (error) {
+    console.error('Could not complete map travel', error);
+    if (!saved) {
+      restore();
+      toast('Map travel failed; the previous location was retained');
+    } else {
+      toast('Map travel was saved; reload to restore the destination');
+    }
+  } finally {
+    atlasTravelPending = false;
+    for (const [control, wasDisabled] of disabled) control.disabled = wasDisabled;
+    document.querySelector('#atlasPanel')!.removeAttribute('aria-busy');
+    updateAtlasDestination();
+  }
+}
 
 function atlasImage() {
   if (atlasRasterSeed === seed) return atlasRaster;
@@ -4755,6 +5018,12 @@ function atlasImage() {
 }
 
 function drawAtlas() {
+  if (atlasFrame === null) atlasFrame = requestAnimationFrame(renderAtlas);
+}
+
+function renderAtlas() {
+  atlasFrame = null;
+  if (document.querySelector('#atlasPanel')!.classList.contains('hidden')) return;
   const canvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
   const ctx = canvas.getContext('2d')!;
   const width = canvas.width;
@@ -4766,7 +5035,7 @@ function drawAtlas() {
   ctx.fillStyle = ocean;
   ctx.fillRect(0, 0, width, height);
 
-  const zoom = atlasState.zoom;
+  const zoom = atlasZoom();
   const viewWidth = 360 / zoom;
   const viewHeight = 180 / zoom;
   const project = (latitude: number, longitude: number) => ({
@@ -4776,13 +5045,52 @@ function drawAtlas() {
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
-  const mapWidth = width * zoom;
-  const mapHeight = height * zoom;
-  const top = ((atlasState.centerLatitude + viewHeight / 2 - 90) / viewHeight) * height;
+  const west = atlasState.centerLongitude - viewWidth / 2;
+  const east = atlasState.centerLongitude + viewWidth / 2;
+  const north = Math.min(90, atlasState.centerLatitude + viewHeight / 2);
+  const south = Math.max(-90, atlasState.centerLatitude - viewHeight / 2);
   for (const shift of [-360, 0, 360]) {
-    const left = ((-180 + shift - atlasState.centerLongitude + viewWidth / 2) / viewWidth) * width;
-    if (left < width && left + mapWidth > 0) ctx.drawImage(atlasImage(), left, top, mapWidth, mapHeight);
+    const left = Math.max(west, -180 + shift);
+    const right = Math.min(east, 180 + shift);
+    if (left >= right || south >= north) continue;
+    ctx.drawImage(atlasImage(), left + 180 - shift, 90 - north, right - left, north - south,
+      (left - west) / viewWidth * width, (atlasState.centerLatitude + viewHeight / 2 - north) / viewHeight * height,
+      (right - left) / viewWidth * width, (north - south) / viewHeight * height);
   }
+
+  let budget = 512;
+  let incomplete = false;
+  try {
+    for (const placement of visibleAtlasTiles(atlasState.centerLatitude, atlasState.centerLongitude, zoom)) {
+      const tile = atlasDetailCache.get(placement.level, placement.x, placement.y, seed);
+      if (tile.completed < ATLAS_TILE_SIZE ** 2) {
+        if (budget > 0) budget -= sampleAtlasTile(tile, seed, budget, (x, z) => world.heightAt(x, z));
+        if (tile.completed < ATLAS_TILE_SIZE ** 2) incomplete = true;
+      }
+      if (!tile.completed) continue;
+      let image = atlasTileImages.get(tile);
+      if (!image) {
+        const tileCanvas = document.createElement('canvas');
+        tileCanvas.width = tileCanvas.height = ATLAS_TILE_SIZE;
+        image = { canvas: tileCanvas, completed: 0 };
+        atlasTileImages.set(tile, image);
+      }
+      if (image.completed !== tile.completed) {
+        const tileContext = image.canvas.getContext('2d')!;
+        const pixels = tileContext.createImageData(ATLAS_TILE_SIZE, ATLAS_TILE_SIZE);
+        pixels.data.set(tile.pixels);
+        tileContext.putImageData(pixels, 0, 0);
+        image.completed = tile.completed;
+      }
+      ctx.drawImage(image.canvas, placement.left * width, placement.top * height,
+        placement.width * width + 0.5, placement.height * height + 0.5);
+    }
+  } catch (error) {
+    console.error('Could not sample atlas terrain', error);
+    toast('Map terrain is unavailable');
+    incomplete = false;
+  }
+  canvas.setAttribute('aria-busy', String(incomplete));
   ctx.restore();
 
   ctx.save();
@@ -4832,16 +5140,31 @@ function drawAtlas() {
     ctx.fillText(marker.name, point.x + 9, point.y + 3);
   }
 
+  if (atlasDestination) {
+    const point = project(atlasDestination.latitude, atlasDestination.longitude);
+    if (point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height) {
+      ctx.strokeStyle = '#b93b2e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
+      ctx.moveTo(point.x - 14, point.y);
+      ctx.lineTo(point.x + 14, point.y);
+      ctx.moveTo(point.x, point.y - 14);
+      ctx.lineTo(point.x, point.y + 14);
+      ctx.stroke();
+    }
+  }
+
   ctx.fillStyle = '#263b36';
   ctx.font = '700 12px monospace';
   ctx.fillText(`${position.latitude.toFixed(3)}°, ${position.longitude.toFixed(3)}°`, 12, height - 14);
   const levelSeason = seasonsForLatitude(position.latitude, day);
   ctx.fillText(`${climateZone(position.latitude, position.altitude, 800, 0.5, seed)} · ${levelSeason.toUpperCase()}`, 12, height - 34);
 
-  document.querySelector('#atlasZoom')!.textContent = `${zoom}×`;
+  document.querySelector('#atlasZoom')!.textContent = `${zoom < 10 ? Math.round(zoom * 10) / 10 : Math.round(zoom)}×`;
   document.querySelector('#atlasCoordinates')!.innerHTML =
     `LAT ${position.latitude.toFixed(4)}°<br>LON ${position.longitude.toFixed(4)}°<br>REGION ${regionIdForCoordinates(position.latitude, position.longitude)}`;
-  refreshAtlasMarkers();
+  if (incomplete) drawAtlas();
 }
 
 function refreshAtlasMarkers() {
@@ -4868,6 +5191,10 @@ function visibleAtlasMarkers(): MapMarker[] {
 }
 
 function closeAtlas() {
+  if (atlasTravelPending) return;
+  atlasGesture.reset();
+  atlasTravelChoice = null;
+  document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
   document.querySelector('#atlasPanel')!.classList.add('hidden');
   void saveGame(false);
 }
@@ -4886,6 +5213,7 @@ function addAtlasMarker() {
     kind: 'landmark',
   };
   atlasState.markers.push(marker);
+  refreshAtlasMarkers();
   drawAtlas();
   void saveGame(false);
   toast('Map marker added');
@@ -5142,14 +5470,16 @@ function hurtWorker(entry: { state: WorkerState; runtime: WorkerRuntime }) {
   entry.runtime.blockedTime = 0;
   entry.runtime.attackCooldown = 0;
   entry.runtime.grudgeSaveTimer = 0;
-  toast((entry.state.health ?? 0) === 0 ? `${entry.state.name} has died` : `${entry.state.name} remembers your attack`);
+  const name = workerDisplayName(entry.state);
+  toast((entry.state.health ?? 0) === 0 ? `${name} has died` : `${name} remembers your attack`);
   void saveGame(false);
 }
 
 function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }, damage: number) {
   if (!damageAutonomousNpc(entry.state, damage)) return;
   entry.runtime.blockedTime = 0;
-  toast((entry.state.health ?? 0) === 0 ? `${entry.state.name} has died` : `An alien attacked ${entry.state.name}`);
+  const name = workerDisplayName(entry.state);
+  toast((entry.state.health ?? 0) === 0 ? `${name} has died` : `An alien attacked ${name}`);
   void saveGame(false);
 }
 
@@ -6007,6 +6337,7 @@ function updateGame(dt: number) {
 
   const focus = driving ? vehicle.position : player.position;
   const look = new THREE.Vector3(focus.x, focus.y + (driving ? 1.9 : swimming ? 0.3 : prone ? 0.7 : 1.8), focus.z);
+  const resetCameraPosition = !cameraReady;
   if (!cameraReady) { cameraFocus.copy(look); cameraReady = true; }
   cameraFocus.lerp(look, 1 - Math.exp(-cameraSettings.smoothing * dt));
   const inRoom = !driving && Boolean(constructionRenderer.shelter.roomAt(player.position.x, player.position.y, player.position.z));
@@ -6044,7 +6375,8 @@ function updateGame(dt: number) {
   }
   const cameraGround = world.heightAt(cameraDesired.x, cameraDesired.z) + (underwaterCamera ? 0.3 : 0.7);
   cameraDesired.y = Math.max(cameraDesired.y, cameraGround);
-  cameraGlobalPosition.lerp(cameraDesired, 1 - Math.exp(-cameraSettings.smoothing * dt));
+  if (resetCameraPosition) cameraGlobalPosition.copy(cameraDesired);
+  else cameraGlobalPosition.lerp(cameraDesired, 1 - Math.exp(-cameraSettings.smoothing * dt));
   cameraGlobalPosition.y = Math.max(cameraGlobalPosition.y, world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) + (underwaterCamera ? 0.3 : 0.5));
   runtimeFrame.projectedToRender(cameraGlobalPosition, camera.position);
   aimFollowCamera(pitch.aimSlope);
@@ -6133,7 +6465,7 @@ function updateGame(dt: number) {
     const workerHint = workerNearby && worldDistance(npc.position, player.position) >= 3 && worldDistance(vehicle.position, player.position) >= 3.2
       && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5 && !post;
     const hint = climbing ? 'Climbing' : nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage'
-      : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : workerHint ? workerNearby.state.name : 'Interact';
+      : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : workerHint ? workerDisplayName(workerNearby.state) : 'Interact';
     document.querySelector('#actionB span')!.textContent = hint;
     updateCameraHint(climbing || nearby || storageNearby || stationNearby || hatchNearby || workerHint ? hint : undefined);
   }
@@ -6436,7 +6768,7 @@ function spawnPendingAdditionalWorkers() {
     const point = findSurvivorSpawn();
     // Every pending founder uses the same search; retry once, not once per unsited person.
     if (!point) break;
-    installAdditionalWorker(newAdditionalWorker(seed, definition, point.x, point.z));
+    installAdditionalWorker(newAdditionalWorker(seed, definition, point.x, point.z, seededFounders));
     pendingAdditionalWorkers = pendingAdditionalWorkers.filter(id => id !== definition.id);
     spawned = true;
   }
@@ -6445,11 +6777,11 @@ function spawnPendingAdditionalWorkers() {
 
 function installAdditionalWorker(state: AdditionalWorkerState) {
   const seeded = appearanceFromSeed(state.appearanceSeed);
-  const look = state.id !== 'sini' && state.id !== 'kaisa'
+  const look = workerIdentity(state)?.appearance ?? (state.id !== 'sini' && state.id !== 'kaisa'
     ? (isWandererId(state.id) || seeded.body === 'masculine' ? seeded : { ...seeded, facialHair: 'none' as const })
     : { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine' as const,
       facialHair: 'none' as const, clothing: state.id === 'sini' ? 'jacket' as const : 'shirt' as const,
-      outfit: state.id === 'sini' ? 'sage' as const : 'ember' as const };
+      outfit: state.id === 'sini' ? 'sage' as const : 'ember' as const });
   const actor = createCharacter(look);
   useAuthoredCharacter(actor, look);
   actor.position.set(state.x, world.heightAt(state.x, state.z), state.z);
@@ -6696,8 +7028,9 @@ function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, s
       else if (runtime.attackCooldown === 0) {
         actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, player.position));
         runtime.attackCooldown = 2;
-        const fixedFemale = state.id === 'aino' || state.id === 'leena' || state.id === 'sini' || state.id === 'kaisa';
-        damagePlayer(8, `${state.name} is defending ${fixedFemale ? 'herself' : 'themself'}`);
+        const fixedFemale = !workerIdentity(state)
+          && (state.id === 'aino' || state.id === 'leena' || state.id === 'sini' || state.id === 'kaisa');
+        damagePlayer(8, `${workerDisplayName(state)} is defending ${fixedFemale ? 'herself' : 'themself'}`);
         void saveGame(false);
       }
     }
@@ -7052,6 +7385,7 @@ async function saveGame(notify: boolean) {
         .map(state => ({ ...state })),
       pendingAdditionalWorkers: [...pendingAdditionalWorkers],
       expandedPopulation: true,
+      ...(seededFounders ? { seededFounders: true as const } : {}),
       diving: { ...divingState },
       resources,
       buildings: buildingRecords,
@@ -7070,6 +7404,8 @@ async function saveGame(notify: boolean) {
         centerLatitude: atlasState.centerLatitude,
         centerLongitude: atlasState.centerLongitude,
         level: atlasState.level,
+        ...(atlasState.detailZoom === undefined ? {} : { detailZoom: atlasState.detailZoom }),
+        ...(atlasState.returnPosition === undefined ? {} : { returnPosition: { ...atlasState.returnPosition } }),
       },
       stones,
       handledStones,
@@ -7268,6 +7604,8 @@ async function loadGame() {
       characterName = save.playerName ?? 'Survivor';
       npcAppearanceSeed = save.npcAppearanceSeed ?? (((seed >>> 0) + 53917) >>> 0);
       resetWorld();
+      seededFounders = save.seededFounders === true || (save.additionalWorkers?.some(worker =>
+        !isWandererId(worker.id) && worker.generatedIdentity !== undefined) ?? false);
       backpackEquipped = save.backpackEquipped ?? true;
       setAuthoredBackpackVisible(player, backpackEquipped);
       onboarding = save.onboarding ? { ...save.onboarding } : { mode: 'free', gathered: false, openedPack: false };
@@ -7337,9 +7675,13 @@ async function loadGame() {
         atlasState.explored.splice(0, atlasState.explored.length, ...save.atlas.explored);
         atlasState.markers.splice(0, atlasState.markers.length, ...save.atlas.markers.map(marker => ({ ...marker })));
         atlasState.zoom = save.atlas.zoom;
-        atlasState.centerLatitude = save.atlas.centerLatitude;
-        atlasState.centerLongitude = save.atlas.centerLongitude;
+        atlasState.centerLatitude = Number.isFinite(save.atlas.centerLatitude)
+          ? THREE.MathUtils.clamp(save.atlas.centerLatitude, -90, 90) : 0;
+        atlasState.centerLongitude = Number.isFinite(save.atlas.centerLongitude)
+          ? THREE.MathUtils.euclideanModulo(save.atlas.centerLongitude + 180, 360) - 180 : 0;
         atlasState.level = save.atlas.level;
+        atlasState.detailZoom = save.atlas.detailZoom;
+        atlasState.returnPosition = save.atlas.returnPosition ? { ...save.atlas.returnPosition } : undefined;
       }
       refreshRoads();
       world.setDepositExclusions([
@@ -7358,9 +7700,12 @@ async function loadGame() {
         const ground = world.heightAt(player.position.x, player.position.z);
         const support = floorSurface(structures, player.position.x, player.position.z, save.player.y, ground);
         const restoringDive = save.diving?.diving && ground < WATER_LEVEL - 1.2 && save.player.y <= SURFACE_SWIM_Y;
-        player.position.y = restoringDive ? Math.max(ground + 0.3, save.player.y) : support;
-        if (restoringDive) {
-          Object.assign(divingState, save.diving);
+        const restoringSwim = !save.diving?.diving && ground < WATER_LEVEL - 1.2
+          && save.player.y >= SURFACE_SWIM_Y - 0.5 && save.player.y <= WATER_LEVEL + 0.45
+          && !(support > WATER_LEVEL - 1.2 && save.player.y >= support - 0.02);
+        player.position.y = restoringDive ? Math.max(ground + 0.3, save.player.y) : restoringSwim ? SURFACE_SWIM_Y : support;
+        if (restoringDive || restoringSwim) {
+          if (restoringDive) Object.assign(divingState, save.diving);
           swimming = true;
           grounded = false;
           setJumpLabel();

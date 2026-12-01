@@ -92,9 +92,9 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 .panel h2 { margin: 0 0 14px; padding-right: 36px; letter-spacing: 3px; font-size: 13px; }
 .panel p { color: #b7c8b1; font-size: 11px; }
 .pack-panel { width: min(340px, calc(100vw - max(24px, env(safe-area-inset-left)) - max(24px, env(safe-area-inset-right)))); }
-.station-header { position: sticky; top: -18px; z-index: 32; display: flex; align-items: center; gap: 8px; margin: -18px -18px 0; padding: 12px 12px 8px 18px; background: #102d2c; }
-.station-header h2 { flex: 1; margin: 0; padding: 0; }
-.station-header .close, .panel .station-header .close { position: static; float: none; flex: none; margin: 0; }
+.station-header, .panel-header { position: sticky; top: -18px; z-index: 32; display: flex; align-items: center; gap: 8px; margin: -18px -18px 0; padding: 12px 12px 8px 18px; background: #102d2c; }
+.station-header h2, .panel-header h2 { flex: 1; margin: 0; padding: 0; }
+.station-header .close, .panel .station-header .close, .panel .panel-header .close { position: static; float: none; flex: none; margin: 0; }
 #ainoPanel button:disabled { opacity: .48; }
 #ainoPanel [data-aino-order][aria-pressed="true"] { border-color: #d9b56b; background: rgba(92,112,75,.8); }
 .pack-panel h3 { margin: 14px 0 7px; color: #d9b56b; font-size: 10px; letter-spacing: 1.5px; }
@@ -127,7 +127,9 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 #buildCatalog button strong, #buildCatalog button small { display: block; }
 #buildCatalog button small { margin-top: 4px; color: #aabca7; }
 #buildBack { min-height: 44px; margin-bottom: 8px; }
-.placement-toolbar { position: fixed; z-index: 12; top: calc(max(16px, env(safe-area-inset-top)) + 56px); right: max(10px, env(safe-area-inset-right)); width: min(250px, calc(100vw - 20px)); max-height: calc(100dvh - 85px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 9px 10px; border: 1px solid rgba(232,239,218,.3); border-radius: 12px; background: rgba(10,38,40,.88); box-shadow: 0 5px 20px rgba(0,0,0,.2); }
+.placement-toolbar { position: fixed; z-index: 12; top: calc(max(16px, env(safe-area-inset-top)) + 56px); right: max(10px, env(safe-area-inset-right)); width: min(250px, calc(100vw - 20px)); max-height: calc(100dvh - 85px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scroll-padding-top: 52px; padding: 9px 10px; border: 1px solid rgba(232,239,218,.3); border-radius: 12px; background: rgba(10,38,40,.88); box-shadow: 0 5px 20px rgba(0,0,0,.2); }
+.placement-toolbar header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -9px -10px 0; padding: 4px 10px; background: #123b3b; }
+.placement-toolbar header button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; color: white; background: rgba(255,255,255,.08); }
 .placement-toolbar strong, .placement-toolbar span { display: block; font-size: 12px; }
 .placement-toolbar span { margin-top: 3px; color: #a6ffce; }
 .placement-toolbar span.invalid { color: #ffaaa1; }
@@ -201,9 +203,13 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 .atlas-panel header h2 { margin: 3px 0 0; font: 800 18px Georgia,serif; letter-spacing: 3px; }
 .atlas-panel .close { position: static; width: 44px; height: 44px; color: #263b36; background: rgba(38,59,54,.1); }
 .atlas-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 190px minmax(0,1fr); gap: 10px; padding: 10px; }
-.atlas-controls { overflow-y: auto; min-width: 0; padding: 12px; border: 1px solid rgba(73,76,58,.28); border-radius: 10px; background: rgba(239,229,188,.58); }
+.atlas-controls { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; min-width: 0; padding: 12px; border: 1px solid rgba(73,76,58,.28); border-radius: 10px; background: rgba(239,229,188,.58); }
 .atlas-controls label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; font-size: 10px; font-weight: 800; letter-spacing: 1px; }
 .atlas-controls .secondary { color: #263b36; border-color: #8d865f; background: #dcd09f; font-weight: 700; }
+.atlas-controls .secondary:disabled { opacity: .5; }
+.atlas-controls p { font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+#atlasDestination output { display: block; font-family: monospace; }
+#atlasTeleportConfirm { padding: 2px 6px 6px; border: 1px solid #8d865f; border-radius: 7px; }
 .atlas-controls select, .atlas-controls input { min-height: 40px; border: 1px solid #8d865f; border-radius: 7px; padding: 7px; color: #263b36; background: #eee3bd; }
 .atlas-buttons { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 6px; margin-bottom: 10px; }
 .atlas-buttons button { height: 44px; border: 1px solid #8d865f; border-radius: 7px; background: #dcd09f; color: #263b36; font-size: 18px; }
@@ -247,7 +253,7 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
   .time-card { margin-right: 6px; }
   .placement-toolbar { width: 190px; }
   .placement-toolbar { max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom)) - 130px); }
-  .placement-buttons #confirmBuild, .placement-buttons #cancelBuild, .placement-toolbar kbd { display: none; }
+  .placement-buttons #confirmBuild, .placement-toolbar kbd { display: none; }
   .placement-hint { font-size: 0; }
   .placement-hint::after { content: 'Drag to aim · Two fingers: orbit / zoom · A place · B cancel'; font-size: 10px; }
 }
@@ -387,4 +393,93 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   #buildPanel, body.large-controls #buildPanel { width: min(480px, calc(100vw - 440px)); }
   #buildCatalog { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (pointer: coarse), (max-width: 800px) {
+  .close, .tool-hub header button { min-width: 44px; min-height: 44px; }
+  .primary, .secondary, .menu-card select, .menu-card input, .outfits button,
+  .atlas-controls select, .atlas-controls input, .atlas-controls .secondary,
+  .atlas-marker-list button, .performance-monitor button, .resource-toggle,
+  .preview-controls button, #appearanceFields select, .floor-controls button,
+  .roof-controls select, .roof-controls button, #roofControls summary,
+  .tool-toolbar button, .tool-toolbar input[type="range"], .panel summary { min-height: 44px; }
+  .floor-controls button, .roof-controls select, .tool-toolbar button, .preview-controls button { min-width: 44px; }
+  .floor-controls input[type="checkbox"], .setting input[type="checkbox"] { width: 44px; height: 44px; }
+  .setting input[type="range"], .setting select { min-height: 44px; }
+  .setting select { min-width: 44px; max-width: 55%; }
+  .atlas-controls select, .atlas-controls input { width: 100%; min-width: 0; }
+  .atlas-buttons { grid-template-columns: repeat(2, minmax(44px, 1fr)); gap: 4px; }
+  .atlas-buttons span { grid-row: 1; grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .atlas-buttons button:first-child { grid-row: 2; grid-column: 1; }
+  .atlas-buttons button:last-child { grid-row: 2; grid-column: 2; }
+  .controls-guide header {
+    position: sticky; top: 0; z-index: 1;
+    margin: -18px -18px 0; padding: 8px 18px; background: #183c3b;
+  }
+  .tool-toolbar > button:last-child { position: sticky; bottom: 0; z-index: 1; background: #244b45; }
+  body:has(#hud:not(.hidden)) .controls-guide { background: rgba(6,23,26,.28); pointer-events: none; }
+  body:has(#hud:not(.hidden)) .controls-guide-card { pointer-events: auto; }
+  .character-options #finishCharacter { position: sticky; bottom: 0; z-index: 1; }
+}
+
+@media (orientation: portrait) and (pointer: coarse) {
+  .character-card {
+    grid-template-columns: 1fr; grid-template-rows: minmax(120px, 40%) minmax(0, 1fr);
+    height: min(80dvh, 720px); overflow: hidden;
+  }
+  .character-preview-wrap { min-height: 0; padding: 8px; }
+  #characterPreview { min-height: 0; height: auto; flex: 1 1 0; }
+  .character-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 12px; }
+  .panel, body.large-controls .panel, #buildPanel, body.large-controls #buildPanel,
+  .tool-toolbar, body.large-controls .tool-toolbar {
+    top: calc(max(16px, env(safe-area-inset-top)) + 214px);
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - 214px - max(12px, env(safe-area-inset-bottom)) - 216px);
+  }
+  .placement-toolbar, body.large-controls .placement-toolbar {
+    top: calc(max(16px, env(safe-area-inset-top)) + 56px);
+    left: max(8px, env(safe-area-inset-left)); right: auto;
+    width: min(180px, calc(50vw - 16px));
+    max-height: min(45dvh, calc(100dvh - max(16px, env(safe-area-inset-top)) - 56px - max(12px, env(safe-area-inset-bottom)) - 216px));
+    transform: none;
+  }
+  .atlas-panel {
+    inset: calc(max(16px, env(safe-area-inset-top)) + 214px)
+      max(12px, env(safe-area-inset-right))
+      calc(max(12px, env(safe-area-inset-bottom)) + 216px)
+      max(12px, env(safe-area-inset-left));
+  }
+  .atlas-layout { grid-template-columns: minmax(125px, 42%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .atlas-controls { display: block; max-height: none; }
+  .controls-guide { align-items: end; padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 216px); }
+  .controls-guide-card { max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - 214px - max(12px, env(safe-area-inset-bottom)) - 216px); }
+}
+
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .panel, .panel.pack-panel, body.large-controls .panel, body.large-controls .panel.pack-panel,
+  .tool-toolbar, body.large-controls .tool-toolbar,
+  .placement-toolbar, body.large-controls .placement-toolbar,
+  #pausePanel, body.large-controls #pausePanel, #buildPanel, body.large-controls #buildPanel {
+    top: max(12px, env(safe-area-inset-top)); left: 50%; right: auto;
+    width: min(480px, calc(100vw - 440px)); max-height: 60dvh;
+    transform: translateX(-50%);
+  }
+  #ainoPanel #ainoStatus, #ainoPanel #workerDetails { margin: 6px 0; }
+  .placement-toolbar, body.large-controls .placement-toolbar {
+    width: min(360px, calc(100vw - 440px));
+    max-height: min(30dvh, 118px);
+  }
+  .atlas-panel {
+    top: max(12px, env(safe-area-inset-top)); bottom: auto; left: 50%; right: auto;
+    width: min(480px, calc(100vw - 440px)); height: min(60dvh, calc(100dvh - 24px));
+    transform: translateX(-50%);
+  }
+  .atlas-panel header { min-height: 50px; padding: 3px 8px; }
+  .atlas-layout { grid-template-columns: minmax(125px, 40%) minmax(0, 1fr); }
+  .controls-guide-card { width: min(480px, calc(100vw - 440px)); max-height: 60dvh; }
+  .character-card { height: 60dvh; max-height: 60dvh; grid-template-columns: 40% 60%; }
+  .character-preview-wrap { min-height: 0; padding: 8px; }
+  #characterPreview { min-height: 0; }
+  .character-options { min-height: 0; padding: 8px; }
+  #buildCatalog { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
+  .menu-card { max-height: 60dvh; }
 }
