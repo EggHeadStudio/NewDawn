@@ -91,6 +91,22 @@ const text: Record<string, string> = {
     'Varastoon mahtuu enintään 2400 resurssiyksikköä. Näkyvät tavarat kuvaavat sen sisältöä; selviytyjät voivat tuoda keräämiään materiaaleja, kun tilaa on.',
   'Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.':
     'Itsenäiset perässäsi seuraavat selviytyjät voivat nousta matalille puu- ja kivilattioille avoimista ovista. Suljetut ovet estävät kulun, ja reitti voi silti juuttua.',
+  'Inside a complete home, use Tools → Home to inspect or claim it. You can give your home to a living, non-hostile survivor inside; their trust rises. Open doors and hatches leave a home exposed.':
+    'Valmiin kodin sisällä Työkalut → Koti näyttää tai lunastaa kodin. Voit lahjoittaa kotisi sisällä olevalle elävälle, sovinnolliselle selviytyjälle; hänen luottamuksensa kasvaa. Avoimet ovet ja luukut jättävät kodin suojattomaksi.',
+  Home: 'Koti', HOME: 'KOTI', 'Inspect home': 'Tarkasta koti', 'Close home': 'Sulje koti',
+  'CLAIM HOME': 'LUNASTA KOTI', 'Owner: Unclaimed': 'Omistaja: Ei omistajaa', 'Owner: Vacant': 'Omistaja: Vapaa',
+  'Shell: Closed': 'Rakenne: Suljettu', 'Shell: An exterior door or hatch is open': 'Rakenne: Ulko-ovi tai luukku on auki',
+  'This home has conflicting owners': 'Kodilla on ristiriitaisia omistajia',
+  'Home cannot be checked safely': 'Kotia ei voida tarkastaa turvallisesti',
+  'A complete floor, walls and roof are required; door and window frames need inserts':
+    'Tarvitaan kokonainen lattia, seinät ja katto; ovi- ja ikkunakarmeihin tarvitaan ovi ja lasi',
+  'Give this home to a survivor inside': 'Lahjoita koti sisällä olevalle selviytyjälle',
+  'Bring a survivor inside to give them this home': 'Tuo selviytyjä sisään lahjoittaaksesi kodin',
+  'This survivor cannot accept the home': 'Tämä selviytyjä ei voi ottaa kotia vastaan',
+  'This survivor is no longer available': 'Tämä selviytyjä ei ole enää saatavilla',
+  'Home could not be changed': 'Kodin muuttaminen epäonnistui',
+  'Home claimed': 'Koti lunastettu', 'Home given to survivor': 'Koti lahjoitettu selviytyjälle',
+  'Home markers could not be displayed': 'Kodin omistajakylttejä ei voitu näyttää',
   'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
   Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
@@ -376,6 +392,14 @@ export function translate(message: string, language: Language): string {
       .replaceAll(proxy, name);
   }
   const value = message.trim();
+  const trust = /^Trust: (\d+)$/.exec(value);
+  if (trust) return message.replace(value, `Luottamus: ${trust[1]}`);
+  const owner = /^Owner: (.+)$/.exec(value);
+  if (owner && owner[1] !== 'Unclaimed' && owner[1] !== 'Vacant') {
+    return message.replace(value, `Omistaja: ${owner[1]}`);
+  }
+  const gift = /^GIVE HOME TO (.+)$/.exec(value);
+  if (gift) return message.replace(value, `LAHJOITA KOTI · ${gift[1]}`);
   const placement = /^(.+) · ((?:\d+ (?:wood|stone|glass|iron ingots))(?: \/ \d+ (?:wood|stone|glass|iron ingots))*)$/.exec(value);
   if (placement) {
     const name = text[placement[1]] ?? placement[1];
@@ -435,7 +459,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildPanel, #placementToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #atlasPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildPanel, #placementToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #residencePanel, #atlasPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];

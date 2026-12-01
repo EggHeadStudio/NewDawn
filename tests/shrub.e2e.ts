@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import type { InstancedMesh, Object3D } from 'three';
 type Bush = { id: string; x: number; z: number; authored: boolean };
 type State = { bushes: Bush[]; player: { x: number; z: number } };
 
-test('authored berry shrubs gather and stay depleted on reload', async ({ page }) => {
+test('authored berry shrubs gather and stay depleted on reload', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -55,9 +56,9 @@ test('authored berry shrubs gather and stay depleted on reload', async ({ page }
     return Math.hypot(snapshot.player.x - bush.x, snapshot.player.z - bush.z) < 0.5
       && snapshot.bushes.some(item => item.id === bush.id && item.authored);
   }, { timeout: 30000 }).toBe(true);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a3', 'shrub');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, 'gather-before.png') });
+  const directory = test.info().outputPath('batch-005d-a3', 'shrub');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'gather-before.png') });
   await page.keyboard.press('Space');
   await expect(page.locator('#toast')).toContainText('food');
   expect((await state()).bushes.some(item => item.id === bush.id)).toBe(false);
@@ -75,7 +76,7 @@ test('authored berry shrubs gather and stay depleted on reload', async ({ page }
   expect(errors).toEqual([]);
 });
 
-test('authored shrubs follow terrain edits and retain shared assets across streamed revisits', async ({ page }) => {
+test('authored shrubs follow terrain edits and retain shared assets across streamed revisits', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const result = await page.evaluate(async () => {

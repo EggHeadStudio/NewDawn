@@ -1,6 +1,7 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 
-test('local Atlas resolves distinct real terrain inside one old coarse map cell', async ({ page }, testInfo) => {
+test('local Atlas resolves distinct real terrain inside one old coarse map cell', { tag: ['@atlas', '@smoke'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -48,5 +49,5 @@ test('local Atlas resolves distinct real terrain inside one old coarse map cell'
     }, sample), { timeout: 30000 }).toBeLessThan(16);
   }
   await expect(page.locator('#atlasCanvas')).toHaveAttribute('aria-busy', 'false', { timeout: 90000 });
-  await page.screenshot({ path: testInfo.outputPath('local-terrain-atlas.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('local-terrain-atlas.png') });
 });

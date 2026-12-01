@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,7 +58,7 @@ async function positionAt(page: Page, point: Point) {
   }, { timeout: 30000 }).toBe(true);
 }
 
-test('real wood, stone and combat contacts emit bounded material effects', async ({ page }) => {
+test('real wood, stone and combat contacts emit bounded material effects', { tag: ['@effects'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -69,8 +70,8 @@ test('real wood, stone and combat contacts emit bounded material effects', async
   const tree = initial.trees.find(item => item.authored)!;
   const deposit = initial.deposits.find(item => item.mineral === 'stone') ?? initial.deposits[0];
   expect(deposit).toBeDefined();
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a3', 'impacts');
-  await mkdir(directory, { recursive: true });
+  const directory = test.info().outputPath('batch-005d-a3', 'impacts');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
 
   await positionAt(page, { x: tree.x + 1, z: tree.z + 0.5 });
   await page.locator('#toolHubButton').click();
@@ -78,14 +79,14 @@ test('real wood, stone and combat contacts emit bounded material effects', async
   await page.keyboard.press('Space');
   await expect.poll(async () => (await state(page)).lastImpactEffect).toBe('wood');
   expect((await state(page)).impactEffects).toBeGreaterThan(0);
-  await page.screenshot({ path: join(directory, 'wood.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'wood.png') });
 
   await positionAt(page, { x: deposit.x + 1, z: deposit.z + 0.5 });
   await page.keyboard.press('4');
   await page.keyboard.press('Space');
   await expect.poll(async () => (await state(page)).lastImpactEffect).toBe('stone');
   expect((await state(page)).impactEffects).toBeGreaterThan(0);
-  await page.screenshot({ path: join(directory, 'stone.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'stone.png') });
 
   await page.waitForTimeout(1000);
   await page.evaluate(() => {
@@ -98,6 +99,6 @@ test('real wood, stone and combat contacts emit bounded material effects', async
   await expect.poll(async () => (await state(page)).lastImpactEffect).toBe('damage');
   expect((await state(page)).enemies[0].health).toBeLessThan(health);
   expect((await state(page)).impactEffects).toBeGreaterThan(0);
-  await page.screenshot({ path: join(directory, 'combat.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'combat.png') });
   expect(errors).toEqual([]);
 });

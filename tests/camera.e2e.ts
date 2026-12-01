@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 
 function state(page: Page) {
@@ -12,7 +13,7 @@ function state(page: Page) {
 
 for (const mode of ['mouse', 'legacy', 'portrait', 'landscape']) {
   for (const lighting of ['day', 'moon']) {
-    test(`looks above the canopy and returns to follow view: ${mode}, ${lighting}`, async ({ browser }, testInfo) => {
+    test(`looks above the canopy and returns to follow view: ${mode}, ${lighting}`, { tag: ['@input'] }, async ({ browser }, testInfo) => {
       const touch = mode === 'portrait' || mode === 'landscape';
       const viewport = mode === 'portrait' ? { width: 390, height: 844 }
         : mode === 'landscape' ? { width: 844, height: 390 } : { width: 1280, height: 720 };
@@ -66,7 +67,7 @@ for (const mode of ['mouse', 'legacy', 'portrait', 'landscape']) {
         await page.waitForTimeout(1500);
         const before = await state(page);
         expect(before.cameraView.directionY).toBeLessThan(-0.3);
-        await page.screenshot({ path: testInfo.outputPath('follow.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('follow.png') });
         const x = viewport.width * 0.65;
         const cdp = touch ? await context.newCDPSession(page) : undefined;
         const drag = async (startY: number, dy: number) => {
@@ -102,7 +103,7 @@ for (const mode of ['mouse', 'legacy', 'portrait', 'landscape']) {
         expect(upward.cameraView.groundClearance).toBeGreaterThanOrEqual(0.49);
         expect(upward.player.x).toBeCloseTo(before.player.x, 3);
         expect(upward.player.z).toBeCloseTo(before.player.z, 3);
-        await page.screenshot({ path: testInfo.outputPath('upward.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('upward.png') });
         if (mode === 'mouse') {
           mouseY += (0.48 - upward.cameraView.pitch) / 0.004;
           await page.mouse.move(x, mouseY, { steps: 12 });
@@ -115,7 +116,7 @@ for (const mode of ['mouse', 'legacy', 'portrait', 'landscape']) {
         }
         await expect.poll(async () => (await state(page)).cameraView.pitch).toBeCloseTo(0.48, 2);
         await expect.poll(async () => (await state(page)).cameraView.directionY).toBeLessThan(-0.3);
-        await page.screenshot({ path: testInfo.outputPath('restored.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('restored.png') });
         await page.evaluate(() => document.exitPointerLock());
         await page.locator('#pauseButton').click();
         await page.locator('#saveGame').click();
@@ -139,7 +140,7 @@ for (const mode of ['mouse', 'legacy', 'portrait', 'landscape']) {
   }
 }
 
-test('upper-floor clearance is rendered and opaque floors retain depth', async ({ page }) => {
+test('upper-floor clearance is rendered and opaque floors retain depth', { tag: ['@input'] }, async ({ page }) => {
   const errors: string[] = [];
   page.on('console', message => {
     if (message.type() === 'error' && /shader|webglprogram/i.test(message.text())) errors.push(message.text());
@@ -189,7 +190,7 @@ test('upper-floor clearance is rendered and opaque floors retain depth', async (
 });
 
 for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
-  test(`upper-floor interior remains usable after reload at ${viewport.width}`, async ({ browser }, testInfo) => {
+  test(`upper-floor interior remains usable after reload at ${viewport.width}`, { tag: ['@input'] }, async ({ browser }, testInfo) => {
     const touch = viewport.width < 500;
     const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch });
     const page = await context.newPage();
@@ -256,7 +257,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 
       await expect(page.locator('#shelterStatus')).toHaveText('SHELTERED');
       await expect.poll(async () => (await state(page)).terrainReady).toBe(true);
       await page.waitForTimeout(1500);
-      await page.screenshot({ path: testInfo.outputPath('upper-floor.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('upper-floor.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#toast')).toHaveText('World saved');

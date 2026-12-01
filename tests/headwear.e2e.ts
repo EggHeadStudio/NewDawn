@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -9,24 +10,24 @@ const state = (page: Page) => page.evaluate(() =>
   (window as Window & { __newDawnState: () => State }).__newDawnState());
 
 for (const body of ['masculine', 'feminine']) for (const hat of ['cap', 'beanie', 'hood', 'helmet']) {
-  test(`${body} ${hat} follows the animated character and survives reload`, async ({ page }, testInfo) => {
+  test(`${body} ${hat} follows the animated character and survives reload`, { tag: ['@character'] }, async ({ page }, testInfo) => {
     test.setTimeout(90000);
     await page.goto('./');
     await page.locator('#customizeCharacter').click();
     await page.locator('#appearance-body').selectOption(body);
     await page.locator('#appearance-hat').selectOption(hat);
     await page.waitForTimeout(500);
-    await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('preview.png') });
+    if (captureScreenshots) await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('preview.png') });
     const originalHair = await page.locator('#appearance-hair').inputValue();
     for (const hair of ['curly', 'long']) {
       await page.locator('#appearance-hair').selectOption(hair);
       await page.waitForTimeout(500);
-      await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath(`${hair}-preview.png`) });
+      if (captureScreenshots) await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath(`${hair}-preview.png`) });
     }
     await page.locator('#appearance-hair').selectOption(originalHair);
     await page.locator('#appearance-clothing').selectOption('fur');
     await page.waitForTimeout(500);
-    await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('legacy-preview.png') });
+    if (captureScreenshots) await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('legacy-preview.png') });
     await page.locator('#appearance-clothing').selectOption('jacket');
     await page.locator('#finishCharacter').click();
     await page.locator('#newGame').click();
@@ -80,17 +81,17 @@ for (const body of ['masculine', 'feminine']) for (const hat of ['cap', 'beanie'
     await expect.poll(async () => (await state(page)).characterVisual.hat).toBe(hat);
     await page.mouse.move(640, 360);
     await page.mouse.wheel(0, -400);
-    await page.screenshot({ path: testInfo.outputPath('standing.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('standing.png') });
     await page.locator('#toolHubButton').click();
     await page.locator('[data-hub="saw"]').click();
     await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Saw tree');
     await page.keyboard.press('Space');
     await expect.poll(async () => (await state(page)).characterVisual.animation).toBe('Fixing_Kneeling');
-    await page.screenshot({ path: testInfo.outputPath('sawing.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('sawing.png') });
     await expect.poll(async () => (await state(page)).characterVisual.animation).toBe('Idle_Loop');
     await page.keyboard.down('w');
     await expect.poll(async () => (await state(page)).characterVisual.animation).toBe('Walk_Loop');
-    await page.screenshot({ path: testInfo.outputPath('walking.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('walking.png') });
     await page.keyboard.up('w');
     await page.locator('#toolHubButton').click();
     await page.locator('[data-hub="stick"]').click();
@@ -102,7 +103,7 @@ for (const body of ['masculine', 'feminine']) for (const hat of ['cap', 'beanie'
     await page.keyboard.press('Space');
     await expect.poll(async () => (await state(page)).characterVisual.animation).toBe('Sword_Attack');
     expect((await state(page)).characterVisual.heldTools).toContain('stick');
-    await page.screenshot({ path: testInfo.outputPath('working.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('working.png') });
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
     await expect(page.locator('#toast')).toHaveText('World saved');

@@ -41,7 +41,7 @@ async function readSave(page: Page) {
   }));
 }
 
-test('new survivor cosmetics render and survive save and continue', async ({ page }) => {
+test('new survivor cosmetics render and survive save and continue', { tag: ['@character', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#playerName').fill('Aino');
   await page.locator('#customizeCharacter').click();
@@ -136,7 +136,7 @@ for (const viewport of viewports) {
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('places, rejects overlaps, cancels and restores a building', async ({ page }) => {
+    test('places, rejects overlaps, cancels and restores a building', { tag: ['@construction', '@smoke'] }, async ({ page }) => {
       await page.goto('./');
       await page.locator('#customizeCharacter').click();
       await expect(page.locator('#characterPanel')).toBeVisible();
@@ -237,7 +237,7 @@ for (const viewport of viewports) {
   });
 }
 
-test('keyboard selection and Space place a building', async ({ page }) => {
+test('keyboard selection and Space place a building', { tag: ['@construction', '@smoke'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -264,7 +264,7 @@ test('keyboard selection and Space place a building', async ({ page }) => {
   await expect.poll(async () => (await readSave(page)).buildings.length).toBe(1);
 });
 
-test('the placement ghost is actually rendered in the world', async ({ page }) => {
+test('the placement ghost is actually rendered in the world', { tag: ['@construction'] }, async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -330,7 +330,7 @@ test('the placement ghost is actually rendered in the world', async ({ page }) =
 test.describe('touch camera gestures', () => {
   test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
 
-  test('pinches and orbits during placement without constructing', async ({ page }) => {
+  test('pinches and orbits during placement without constructing', { tag: ['@construction'] }, async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
     await save(page);
@@ -382,7 +382,7 @@ test.describe('touch camera gestures', () => {
     await expect(page.locator('#placementToolbar')).toBeHidden();
   });
 
-  test('menus and existing gameplay remain usable', async ({ page }) => {
+  test('menus and existing gameplay remain usable', { tag: ['@construction'] }, async ({ page }) => {
     await page.goto('./');
     await page.locator('#customizeCharacter').click();
     await expect(page.locator('#characterPanel')).toBeVisible();

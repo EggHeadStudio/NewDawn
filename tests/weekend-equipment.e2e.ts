@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -83,7 +84,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('crafts and equips an axe from naturally gathered materials', async ({ browser, page }, testInfo) => {
+    test('crafts and equips an axe from naturally gathered materials', { tag: ['@character'] }, async ({ browser, page }, testInfo) => {
       test.setTimeout(240000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -98,12 +99,12 @@ for (const viewport of [
       const axe = page.locator('[data-hub="axe"]');
       await expect(axe).toHaveClass(/needs-crafting/);
       await expect(axe).toHaveAccessibleName('Axe, craft in Pack first');
-      await page.screenshot({ path: testInfo.outputPath('axe-unavailable.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('axe-unavailable.png') });
       if (viewport.touch) await activate('[data-hub="axe"]');
       else { await axe.focus(); await page.keyboard.press('Enter'); }
       await expect(page.locator('#panelNotification')).toHaveText('Craft an axe in Pack first');
       await expect(axe).toHaveAttribute('aria-pressed', 'false');
-      await page.screenshot({ path: testInfo.outputPath('axe-explanation.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('axe-explanation.png') });
       expect((await state(page)).selectedWeapon).toBe('fists');
       const header = (await page.locator('#toolHub header').boundingBox())!;
       const hub = (await page.locator('#toolHub').boundingBox())!;
@@ -181,7 +182,7 @@ for (const viewport of [
       await activate('[data-craft="axe"]');
       await expect(page.locator('#panelNotification')).toHaveText('axe crafted');
       await expect(page.locator('[data-craft="axe"]')).toBeDisabled();
-      await page.screenshot({ path: testInfo.outputPath('axe-crafted.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('axe-crafted.png') });
       await activate('#closeCraft');
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, axe selected');
       await expect.poll(async () => (await state(page)).characterVisual.heldTools, { timeout: 30000 }).toEqual(['chop']);
@@ -203,7 +204,7 @@ for (const viewport of [
       else { await axe.focus(); await page.keyboard.press('Space'); }
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, axe selected');
       await expect.poll(async () => (await state(page)).characterVisual.heldTools, { timeout: 30000 }).toEqual(['chop']);
-      await page.screenshot({ path: testInfo.outputPath('axe-equipped.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('axe-equipped.png') });
       await save(page, viewport.touch);
       expect(await readSave(page)).toMatchObject({ axeRequiresCrafting: true, selectedWeapon: 'axe',
         tools: ['axe'], resources: { wood: 0, stone: 0 } });
@@ -250,7 +251,7 @@ for (const viewport of [
           await production.locator('#toolHubButton').tap();
           await production.locator('[data-hub="axe"]').tap();
           await expect(production.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, axe selected');
-          await production.screenshot({ path: testInfo.outputPath('axe-offline.png') });
+          if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('axe-offline.png') });
           await save(production, true);
           expect(await readSave(production)).toMatchObject({ axeRequiresCrafting: true, selectedWeapon: 'axe',
             tools: ['axe'], resources: { wood: 0, stone: 0 } });
@@ -276,7 +277,7 @@ for (const legacy of [
   { version: 12, selectedWeapon: 'axe' },
   { version: 13, selectedWeapon: 'fists' },
 ]) {
-  test(`preserves the previously free axe in a version ${legacy.version} save with ${legacy.selectedWeapon} selected`, async ({ page }) => {
+  test(`preserves the previously free axe in a version ${legacy.version} save with ${legacy.selectedWeapon} selected`, { tag: ['@character'] }, async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
     await save(page);

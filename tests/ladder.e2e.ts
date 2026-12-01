@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
@@ -7,7 +8,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) for (const kind of ['woodLadder', 'metalLadder'] as const) {
-test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ browser }, testInfo) => {
+test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, { tag: ['@construction', '@input'] }, async ({ browser }, testInfo) => {
   test.setTimeout(210000);
   const rotation = kind === 'woodLadder'
     ? ({ desktop: 0, portrait: 1, landscape: 2 } as const)[layout.name as 'desktop' | 'portrait' | 'landscape']
@@ -253,7 +254,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     const anchor = (await state()).player;
     await direction(true, 1000);
     expect((await state()).player.y).toBeGreaterThan(anchor.y + 0.6);
-    await page.screenshot({ path: testInfo.outputPath('climbing.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('climbing.png') });
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
     await expect(page.locator('#panelNotification')).toHaveText('World saved · reload returns to the ladder landing');
@@ -316,7 +317,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     const facingState = await state();
     expect(Math.sin(facing) * axes.x + Math.cos(facing) * axes.z,
       JSON.stringify({ site, axes, player: facingState.player, cameraAngle: facingState.cameraAngle })).toBeGreaterThan(0.9);
-    await page.screenshot({ path: testInfo.outputPath('rotated-lid.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('rotated-lid.png') });
     if (layout.touch) await page.locator('#weaponButton').tap();
     else await page.keyboard.press('c');
     await expect.poll(async () => (await state()).lastStoneImpact?.kind).toBe('structure');
@@ -325,7 +326,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     const across = (impact.x - site.x) * axes.z - (impact.z - site.z) * axes.x;
     expect(Math.abs(along + 0.98)).toBeLessThan(0.35);
     expect(Math.abs(across)).toBeLessThan(1.15);
-    await page.screenshot({ path: testInfo.outputPath('rotated-lid-impact.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('rotated-lid-impact.png') });
     await walkTo(offset(site, -2, 2));
     await walkTo(offset(site, 0, 2));
     await walkTo(offset(site, 2, 2));
@@ -347,7 +348,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, async ({ 
     await direction(false, 5000, true);
     expect((await state()).climbing).toBeNull();
     expect((await state()).player.y).toBeLessThan(site.y + 0.4);
-    await page.screenshot({ path: testInfo.outputPath('descended.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('descended.png') });
     await page.locator('#toolHubButton').click();
     await page.locator('#toolHubRemove').click();
     await page.waitForTimeout(1200); // Let the follow camera settle after the descent.

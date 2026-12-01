@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -72,7 +73,7 @@ async function delayStorage(page: Page) {
   });
 }
 
-test('guided introduction follows real gathering, construction and Mira interaction', async ({ page }) => {
+test('guided introduction follows real gathering, construction and Mira interaction', { tag: ['@ui'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -137,7 +138,7 @@ test('guided introduction follows real gathering, construction and Mira interact
 test.describe('mobile introduction', () => {
 test.use({ hasTouch: true, isMobile: true });
 
-test('free exploration, restart, skip and legacy saves persist', async ({ page }) => {
+test('free exploration, restart, skip and legacy saves persist', { tag: ['@ui'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('./');
@@ -152,9 +153,9 @@ test('free exploration, restart, skip and legacy saves persist', async ({ page }
   await page.locator('#continueGame').click();
   await expect(page.locator('#objective')).toBeVisible();
   await expect(page.locator('#objectiveText')).toContainText('Gather a resource');
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a3', 'onboarding');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, 'mobile-guide.png') });
+  const directory = test.info().outputPath('batch-005d-a3', 'onboarding');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'mobile-guide.png') });
   const checkHint = async () => {
     const hint = await page.locator('#objective').boundingBox();
     expect(hint).not.toBeNull();
@@ -173,7 +174,7 @@ test('free exploration, restart, skip and legacy saves persist', async ({ page }
   await checkHint();
   await page.setViewportSize({ width: 844, height: 390 });
   await checkHint();
-  await page.screenshot({ path: join(directory, 'mobile-guide-landscape.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'mobile-guide-landscape.png') });
   await delayStorage(page);
   await page.locator('#pauseButton').click();
   await page.locator('#skipIntroduction').click();

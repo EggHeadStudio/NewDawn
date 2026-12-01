@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -45,7 +46,7 @@ async function state(page: Page) {
 test.describe('stone obstruction', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('a simulated stone stops at a solid wall', async ({ page }) => {
+  test('a simulated stone stops at a solid wall', { tag: ['@combat'] }, async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
     await save(page, false);
@@ -123,7 +124,7 @@ test.describe('stone obstruction', () => {
     await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Throw stone, 0 remaining');
   });
 
-  test('a stone travels in local meters at high latitude', async ({ page }) => {
+  test('a stone travels in local meters at high latitude', { tag: ['@combat'] }, async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
     await page.locator('#pauseButton').click();
@@ -197,9 +198,9 @@ test.describe('stone obstruction', () => {
     await page.locator('#weaponButton').tap();
     await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Throw stone, 1 remaining');
     await expect.poll(async () => (await state(page)).projectiles.length).toBe(1);
-    const review = join(process.cwd(), 'art-review', 'batch-005c-p3');
-    await mkdir(review, { recursive: true });
-    await page.screenshot({ path: join(review, 'high-latitude-projectile.png') });
+    const review = test.info().outputPath('batch-005c-p3');
+    if (captureScreenshots) await mkdir(review, { recursive: true });
+    if (captureScreenshots) await page.screenshot({ path: join(review, 'high-latitude-projectile.png') });
     await page.waitForTimeout(800);
     const flight = (await page.evaluate(() => (window as Window & { weaponFrames?: Snapshot[] }).weaponFrames!))
       .flatMap(frame => frame.projectiles);
@@ -231,7 +232,7 @@ test.describe('stone obstruction', () => {
     await page.locator('#weaponButton').tap();
     await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Throw stone, 0 remaining');
     await expect.poll(async () => (await state(page)).runtimeFrame, { timeout: 5000 }).not.toEqual(oldFrame);
-    await page.screenshot({ path: join(review, 'frame-relocation-60n.png') });
+    if (captureScreenshots) await page.screenshot({ path: join(review, 'frame-relocation-60n.png') });
     await page.keyboard.up('d');
     await page.waitForTimeout(300);
     const frames = await page.evaluate(() => (window as Window & { weaponFrames?: Snapshot[] }).weaponFrames!);
@@ -259,7 +260,7 @@ test.describe('stone obstruction', () => {
       win.__newDawnSpawnEnemy('necromancer', location.x, location.z);
     });
     await expect.poll(async () => (await state(page)).enemyProjectiles.length).toBe(1);
-    await page.screenshot({ path: join(review, 'hostile-projectile-60n.png') });
+    if (captureScreenshots) await page.screenshot({ path: join(review, 'hostile-projectile-60n.png') });
     await expect.poll(async () => (await state(page)).health, { timeout: 5000 }).toBe(92);
     const hostileFrames = await page.evaluate(() => (window as Window & { hostileFrames?: Snapshot[] }).hostileFrames!);
     const hostileFlight = hostileFrames.filter(frame => frame.enemyProjectiles.length > 0);
@@ -285,7 +286,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
 
-    test('collects and throws stones while moving, then uses fists and jump', async ({ page }, testInfo) => {
+    test('collects and throws stones while moving, then uses fists and jump', { tag: ['@combat', '@input'] }, async ({ page }, testInfo) => {
       test.setTimeout(150000);
       await page.goto('./');
       await page.locator('#newGame').click();
@@ -365,7 +366,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Throw stone, 2 remaining');
       const evidence = testInfo.outputPath();
       await mkdir(evidence, { recursive: true });
-      await page.screenshot({ path: join(evidence, `stone-equipped-${viewport.width}x${viewport.height}.png`) });
+      if (captureScreenshots) await page.screenshot({ path: join(evidence, `stone-equipped-${viewport.width}x${viewport.height}.png`) });
       await save(page, false);
       await page.evaluate(() => new Promise<void>((resolve, reject) => {
         const request = indexedDB.open('new-dawn', 1);
@@ -491,7 +492,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await jumpSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick, jumpTouch] });
       await jumpSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [jumpTouch] });
       await expect.poll(async () => (await state(page)).grounded).toBe(false);
-      await page.screenshot({ path: join(evidence, `simultaneous-jump-${viewport.width}x${viewport.height}.png`) });
+      if (captureScreenshots) await page.screenshot({ path: join(evidence, `simultaneous-jump-${viewport.width}x${viewport.height}.png`) });
       await page.waitForTimeout(250);
       const afterJump = await state(page);
       expect(Math.hypot(afterJump.player.x - beforeJump.player.x, afterJump.player.z - beforeJump.player.z)).toBeGreaterThan(0.1);
@@ -551,7 +552,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       const actionSession = await page.context().newCDPSession(page);
       await actionSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick] });
       await actionSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick, aTouch, bTouch] });
-      await page.screenshot({ path: join(evidence, `simultaneous-ab-${viewport.width}x${viewport.height}.png`) });
+      if (captureScreenshots) await page.screenshot({ path: join(evidence, `simultaneous-ab-${viewport.width}x${viewport.height}.png`) });
       await actionSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [aTouch] });
       await expect(page.locator('#toast')).not.toHaveText('No stones remaining');
       const beforeB = await state(page);

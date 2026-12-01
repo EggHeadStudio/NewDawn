@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 
 for (const layout of [
@@ -7,7 +8,7 @@ for (const layout of [
 ]) {
   test.describe(`controls guide ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
-    test('opens before play and from pause, and follows the selected language', async ({ page }, testInfo) => {
+    test('opens before play and from pause, and follows the selected language', { tag: ['@ui', '@input'] }, async ({ page }, testInfo) => {
       await page.goto('./');
       await page.locator('#menu [data-language]').selectOption('fi');
       await page.locator('#menuControls').click();
@@ -22,6 +23,7 @@ for (const layout of [
       await expect(guide).toContainText('Rannalla he voivat tislata vettä varaston puulla');
       await expect(guide).toContainText('Suljetut ovet estävät kulun');
       await expect(guide).toContainText('2400 resurssiyksikköä');
+      await expect(guide).toContainText('Työkalut → Koti');
       const card = guide.locator('.controls-guide-card');
       const dimensions = await card.evaluate(element => ({
         scroll: element.scrollHeight, client: element.clientHeight,
@@ -31,7 +33,7 @@ for (const layout of [
       expect(dimensions.rect.right).toBeLessThanOrEqual(layout.width);
       expect(dimensions.rect.bottom).toBeLessThanOrEqual(layout.height);
       expect(dimensions.scroll).toBeGreaterThanOrEqual(dimensions.client);
-      await page.screenshot({ path: testInfo.outputPath('guide.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('guide.png') });
       await page.locator('#closeControls').click();
       await expect(guide).toBeHidden();
       await page.locator('#newGame').click();
@@ -52,6 +54,7 @@ for (const layout of [
       await expect(guide).toContainText('At the shore they can distil water using Storage wood');
       await expect(guide).toContainText('Closed doors block them');
       await expect(guide).toContainText('2400 resource units');
+      await expect(guide).toContainText('Tools → Home');
     });
   });
 }

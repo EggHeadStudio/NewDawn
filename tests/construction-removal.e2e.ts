@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { openRoadTool, selectBuildItem } from './build-menu';
 import { planetPositionToGeographic } from '../src/planet';
@@ -351,7 +352,7 @@ async function interact(page: Page, layout: Layout) {
 }
 
 for (const layout of layouts) {
-  test(`tiles, reloads and removes a clay roof in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`tiles, reloads and removes a clay roof in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -394,7 +395,7 @@ for (const layout of layouts) {
       await expect.poll(async () => (await readSave(page)).structures![0].roofCover).toBe('clay');
       expect((await readSave(page)).minerals).toMatchObject({ clay: 0, coal: 0 });
       await closeBuild(page, layout);
-      await page.screenshot({ path: testInfo.outputPath('clay-roof.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('clay-roof.png') });
       await reloadGame(page, layout);
       expect((await readSave(page)).structures![0].roofCover).toBe('clay');
       await enterRemoveFromHub(page, layout);
@@ -407,7 +408,7 @@ for (const layout of layouts) {
       expect((await readSave(page)).minerals!.clay).toBe(1);
     } finally { await context.close(); }
   });
-  test(`new structural materials build, reload and demolish in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`new structural materials build, reload and demolish in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(300000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -446,7 +447,7 @@ for (const layout of layouts) {
         }
         await reloadGame(page, layout);
         expect((await readSave(page)).structures).toContainEqual(piece);
-        await page.screenshot({ path: testInfo.outputPath(`${item.kind}.png`) });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`${item.kind}.png`) });
         if (item.kind === 'woodFence' && !layout.touch) {
           await page.waitForTimeout(1000);
           const sample = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
@@ -499,7 +500,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`whole-object paint, undo and legacy data in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`whole-object paint, undo and legacy data in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -539,7 +540,7 @@ for (const layout of layouts) {
       let updated = await readSave(page);
       expect(updated.paint!.find(paint => paint.pieceId === wall.id)?.strokes).toEqual(legacy.strokes);
       expect(updated.paint!.some(paint => paint.pieceId === neighbor.id)).toBe(false);
-      await page.screenshot({ path: testInfo.outputPath('painted-wall.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('painted-wall.png') });
       await press(page, layout, '#paintUndo');
       await expect.poll(async () => (await readSave(page)).paint).toEqual([legacy]);
       await tapAt(page, layout, point!);
@@ -555,7 +556,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`paint floor, roof and Storage without affecting other objects in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`paint floor, roof and Storage without affecting other objects in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -606,7 +607,7 @@ for (const layout of layouts) {
           expect((await readSave(page)).buildings[0].contents?.wood).toBe(3);
           expect((await readSave(page)).buildings[1].paintColor).toBeUndefined();
         }
-        await page.screenshot({ path: testInfo.outputPath(`painted-${kind}.png`) });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`painted-${kind}.png`) });
         await reloadGame(page, layout);
         expect(await color()).toBe('#66805a');
         if (kind === 'storage') {
@@ -631,7 +632,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`persistent removal, stage saves and collision in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`persistent removal, stage saves and collision in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -650,7 +651,7 @@ for (const layout of layouts) {
       expect((await state(page)).constructionStages).toContainEqual(expect.objectContaining({
         key: `piece:${wall.id}`, direction: 'build',
       }));
-      await page.screenshot({ path: testInfo.outputPath('construction-stage.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('construction-stage.png') });
       built.resources = { wood: 113, stone: 2, food: 2, water: 2 };
       built.ingots = { iron: 0, copper: 0, glass: 0 };
       built.needs = { hunger: 50, thirst: 50 };
@@ -739,7 +740,7 @@ for (const layout of layouts) {
       await press(page, layout, '#resumeGame');
       await expect.poll(async () => (await state(page)).constructionStages.find(stage => stage.key === `piece:${wall.id}`)?.phase,
         { intervals: [50], timeout: 5000 }).toBe('frame');
-      await page.screenshot({ path: testInfo.outputPath('demolition-stage.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('demolition-stage.png') });
       await reloadGame(page, layout);
       expect((await state(page)).constructionStages).toEqual([]);
       expect((await readSave(page)).resources.wood).toBe(removed.resources.wood);
@@ -748,7 +749,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`storage protection, paid road removal and retained grading in ${layout.name}`, async ({ browser }) => {
+  test(`storage protection, paid road removal and retained grading in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -837,7 +838,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`paving meets a wall and survives reload in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`paving meets a wall and survives reload in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -937,7 +938,7 @@ for (const layout of layouts) {
       expect(built.structures).toContainEqual(wall);
       await reloadGame(page, layout);
       expect((await readSave(page)).roads).toContainEqual(paving);
-      await page.screenshot({ path: testInfo.outputPath('wall-paving.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('wall-paving.png') });
       await walkTo(page, layout, { x, z });
       const onPaving = await state(page);
       expect(Math.hypot(onPaving.player.x - x, onPaving.player.z - z)).toBeLessThan(1.05);
@@ -970,7 +971,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`door, glass and automatic roof dependencies in ${layout.name}`, async ({ browser }) => {
+  test(`door, glass and automatic roof dependencies in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -1043,7 +1044,7 @@ for (const layout of layouts) {
   });
 }
 
-test('removing a roof preserves another room pending roof through reload', async ({ browser }) => {
+test('removing a roof preserves another room pending roof through reload', { tag: ['@construction'] }, async ({ browser }) => {
   test.setTimeout(180000);
   const layout = layouts[0];
   const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height } });
@@ -1126,7 +1127,7 @@ async function protectedPoint(page: Page, kind: 'station' | 'nature', position: 
 }
 
 for (const layout of layouts) {
-  test(`natural objects and the old station cannot be dismantled in ${layout.name}`, async ({ browser }) => {
+  test(`natural objects and the old station cannot be dismantled in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });

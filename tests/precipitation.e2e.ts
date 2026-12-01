@@ -1,7 +1,8 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import type { LineBasicMaterial, LineSegments, Points, PointsMaterial } from 'three';
 
-test('soft snow and wind-tilted rain render and disappear under shelter', async ({ page }) => {
+test('soft snow and wind-tilted rain render and disappear under shelter', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -92,7 +93,7 @@ for (const view of [
       { weather: 'Rain', day: 2, minute: 720 },
       { weather: 'Storm', day: 5, minute: 0 },
     ]) {
-      test(`plays and reloads in ${sample.weather.toLowerCase()}`, async ({ page }, testInfo) => {
+      test(`plays and reloads in ${sample.weather.toLowerCase()}`, { tag: ['@environment'] }, async ({ page }, testInfo) => {
         const errors: string[] = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => {
@@ -148,7 +149,7 @@ for (const view of [
         }
         const moved = (await state()).player;
         expect(Math.hypot(moved.x - before.x, moved.z - before.z)).toBeGreaterThan(0.5);
-        await page.screenshot({ path: testInfo.outputPath(`${sample.weather.toLowerCase()}-moving.png`) });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`${sample.weather.toLowerCase()}-moving.png`) });
         await page.locator('#pauseButton').click();
         await page.locator('#saveGame').click();
         await expect(page.locator('#toast')).toHaveText('World saved');

@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
@@ -7,7 +8,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-test(`a survivor can open a hatch and use stairs between floors in ${layout.name}`, async ({ browser }, testInfo) => {
+test(`a survivor can open a hatch and use stairs between floors in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
     hasTouch: layout.touch, isMobile: layout.touch });
@@ -157,7 +158,7 @@ test(`a survivor can open a hatch and use stairs between floors in ${layout.name
   await expect.poll(savedHatch).toMatchObject({ open: true });
   await walkTo({ x: site.x, z: site.z + 2 });
   await expect.poll(async () => (await state()).player.y).toBeGreaterThan(site.y + 2.4);
-  await page.screenshot({ path: testInfo.outputPath('upper-floor.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('upper-floor.png') });
   await interact();
   await expect(page.locator('#toast')).toHaveText('Hatch closed');
   await walkTo({ x: site.x, z: site.z });
@@ -171,7 +172,7 @@ test(`a survivor can open a hatch and use stairs between floors in ${layout.name
   expect(await savedHatch()).toMatchObject({ open: true });
   await walkTo({ x: site.x, z: site.z - 1.6 });
   await expect.poll(async () => (await state()).player.y).toBeLessThan(site.y + 0.5);
-  await page.screenshot({ path: testInfo.outputPath('stairs-descended.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('stairs-descended.png') });
   } finally { await context.close(); }
 });
 }

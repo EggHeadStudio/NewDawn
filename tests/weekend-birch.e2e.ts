@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -58,7 +59,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('finds and harvests a mature birch, retaining the remaining timber across reload', async ({ page }, testInfo) => {
+    test('finds and harvests a mature birch, retaining the remaining timber across reload', { tag: ['@vegetation'] }, async ({ page }, testInfo) => {
       test.setTimeout(300000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -74,14 +75,14 @@ for (const viewport of [
       expect(tree).toBeDefined();
       expect(tree.species).toBe('birch');
       await walkTo(page, { x: tree.x + 4, z: tree.z + 4 }, viewport.touch);
-      await page.screenshot({ path: testInfo.outputPath('natural-birch.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-birch.png') });
       if (!viewport.touch) {
         await page.mouse.move(600, 350);
         await page.mouse.down({ button: 'right' });
         await page.mouse.move(600, 200);
         await page.mouse.up({ button: 'right' });
         await page.waitForTimeout(500);
-        await page.screenshot({ path: testInfo.outputPath('birch-canopy.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('birch-canopy.png') });
       }
       await walkTo(page, tree, viewport.touch);
       const target = async () => (await state(page)).trees.find(item => item.id === tree.id);
@@ -90,7 +91,7 @@ for (const viewport of [
       expect(total).toBeGreaterThan(3);
       await workTree(page, tree.id, viewport.touch);
       expect((await target())?.harvest).toMatchObject({ phase: 'logs', total, remaining: total! - 3 });
-      await page.screenshot({ path: testInfo.outputPath('birch-logs.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('birch-logs.png') });
       await save(page);
       const partial = await readSave(page);
       expect(partial.resources.wood).toBe(3);
@@ -123,7 +124,7 @@ for (const viewport of [
   });
 }
 
-test('mature birches share geometry, keep branches separate from foliage, and dispose once', async ({ page }) => {
+test('mature birches share geometry, keep branches separate from foliage, and dispose once', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(60000);
   await page.goto('./');
   const result = await page.evaluate(async () => {
@@ -170,7 +171,7 @@ test('mature birches share geometry, keep branches separate from foliage, and di
   expect(result).toEqual({ before: 0, after: 1, shared: true, foliage: true, structural: true });
 });
 
-test('uses the existing broadleaf fallback when birch art is unavailable, then restores it on reload', async ({ page }) => {
+test('uses the existing broadleaf fallback when birch art is unavailable, then restores it on reload', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(120000);
   let failures = 0;
   const errors: string[] = [];
@@ -203,7 +204,7 @@ test('uses the existing broadleaf fallback when birch art is unavailable, then r
     { timeout: 60000 }).toBe('mature-birch');
 });
 
-test('the production shell serves mature birches after an offline reload', async ({ browser }) => {
+test('the production shell serves mature birches after an offline reload', { tag: ['@vegetation'] }, async ({ browser }) => {
   test.setTimeout(120000);
   const server = createServer();
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

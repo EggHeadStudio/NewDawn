@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { openRoadTool } from './build-menu';
 import { mkdir } from 'node:fs/promises';
@@ -40,7 +41,7 @@ type Fixture = {
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-test('roads and painted structures across the longitude seam survive travel and reload', async ({ page }) => {
+test('roads and painted structures across the longitude seam survive travel and reload', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
@@ -118,10 +119,10 @@ test('roads and painted structures across the longitude seam survive travel and 
   }
   expect(before.paint).toEqual([{ pieceId: expected.wall.id, surface: 'front', color: '#a94f43',
     strokes: [{ x: 0.5, y: 0.5, color: '#a94f43', size: 0.3 }] }]);
-  const review = join(process.cwd(), 'art-review', 'batch-005c');
-  await mkdir(review, { recursive: true });
+  const review = test.info().outputPath('batch-005c');
+  if (captureScreenshots) await mkdir(review, { recursive: true });
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: join(review, 'seam-roads.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(review, 'seam-roads.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraFollow').uncheck();
   await page.locator('#resumeGame').click();
@@ -169,7 +170,7 @@ test('roads and painted structures across the longitude seam survive travel and 
 });
 
 for (const pole of [{ name: 'north', sign: 1 }, { name: 'south', sign: -1 }]) {
-  test(`road projection survives a reflected ${pole.name}-pole save and reload`, async ({ page }) => {
+  test(`road projection survives a reflected ${pole.name}-pole save and reload`, { tag: ['@world', '@save'] }, async ({ page }) => {
     await page.goto('./');
     await page.locator('#newGame').click();
     await page.locator('#pauseButton').click();
@@ -217,9 +218,9 @@ for (const pole of [{ name: 'north', sign: 1 }, { name: 'south', sign: -1 }]) {
     expect(road.modelX).toBe(road.x);
     expect(road.modelZ).toBe(road.z);
     expect(planetDistanceMeters(road, originalRoad)).toBeLessThan(0.01);
-    const review = join(process.cwd(), 'art-review', 'batch-005c');
-    await mkdir(review, { recursive: true });
-    await page.screenshot({ path: join(review, `reflected-${pole.name}-pole.png`) });
+    const review = test.info().outputPath('batch-005c');
+    if (captureScreenshots) await mkdir(review, { recursive: true });
+    if (captureScreenshots) await page.screenshot({ path: join(review, `reflected-${pole.name}-pole.png`) });
     await page.locator('#toolHubButton').tap();
     await page.locator('[data-hub="terrain"]').tap();
     await page.locator('[data-terrain="raise"]').tap();
@@ -228,9 +229,9 @@ for (const pole of [{ name: 'north', sign: 1 }, { name: 'south', sign: -1 }]) {
       if ((await page.locator('#terrainStatus').innerText()).startsWith('RAISE')) break;
     }
     await expect(page.locator('#terrainStatus')).toContainText('RAISE');
-    await page.screenshot({ path: join(review, `reflected-${pole.name}-pole-edit.png`) });
+    if (captureScreenshots) await page.screenshot({ path: join(review, `reflected-${pole.name}-pole-edit.png`) });
     await page.locator('#terrainExit').tap();
-    await page.screenshot({ path: join(review, `reflected-${pole.name}-pole-edited.png`) });
+    if (captureScreenshots) await page.screenshot({ path: join(review, `reflected-${pole.name}-pole-edited.png`) });
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
     await expect(page.locator('#toast')).toHaveText('World saved');
@@ -256,7 +257,7 @@ for (const pole of [{ name: 'north', sign: 1 }, { name: 'south', sign: -1 }]) {
   });
 }
 
-test('a structure and terrain edit at high latitude and distant longitude survive save and reload', async ({ page }) => {
+test('a structure and terrain edit at high latitude and distant longitude survive save and reload', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
@@ -312,9 +313,9 @@ test('a structure and terrain edit at high latitude and distant longitude surviv
   await page.locator('#continueGame').click();
   await expect(page.locator('#joystick')).toBeVisible();
   await page.waitForTimeout(1000);
-  const review = join(process.cwd(), 'art-review', 'batch-005c');
-  await mkdir(review, { recursive: true });
-  await page.screenshot({ path: join(review, 'distant-terrain-precision.png') });
+  const review = test.info().outputPath('batch-005c');
+  if (captureScreenshots) await mkdir(review, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(review, 'distant-terrain-precision.png') });
   const snapshot = () => page.evaluate(() => (window as Window & { __newDawnState: () => PlayerSnapshot }).__newDawnState());
   const before = await snapshot();
   for (const light of [before.lighting.sun, before.lighting.moon]) {
@@ -348,7 +349,7 @@ test('a structure and terrain edit at high latitude and distant longitude surviv
     await page.waitForTimeout(200);
   }
   await expect(page.locator('#terrainStatus')).toContainText('RAISE');
-  await page.screenshot({ path: join(review, 'distant-terrain-after-edit.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(review, 'distant-terrain-after-edit.png') });
   await page.locator('#terrainExit').tap();
   await page.locator('#pauseButton').tap();
   await page.locator('#saveGame').tap();
@@ -388,7 +389,7 @@ test('a structure and terrain edit at high latitude and distant longitude surviv
   expect(saved.terrain).toEqual(terrainBefore);
 });
 
-test('raised terrain survives an actual save and reload', async ({ page }) => {
+test('raised terrain survives an actual save and reload', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#toolHubButton').tap();

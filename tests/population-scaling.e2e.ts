@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 import { emptyStock } from '../src/storage';
@@ -54,7 +55,7 @@ const layouts = [
 ];
 
 for (const layout of layouts) {
-  test(`personal water transfer, distant drinking and recovery: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`personal water transfer, distant drinking and recovery: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -78,7 +79,7 @@ for (const layout of layouts) {
       await expect(page.locator('#actionB span')).toHaveText(name);
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await expect(page.locator('#ainoGiveWater')).toBeInViewport({ ratio: 1 });
-      await page.screenshot({ path: testInfo.outputPath('give-water.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('give-water.png') });
       await page.locator('#ainoGiveWater').click();
       await expect.poll(async () => (await readSave(page)).additionalWorkers!.find(p => p.id === 'elias')?.inventory?.water).toBe(1);
       await page.locator('#ainoGiveWater').click();
@@ -144,7 +145,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`scaled natural people, interaction, conservation and reload: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`scaled natural people, interaction, conservation and reload: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -181,7 +182,7 @@ for (const layout of layouts) {
       console.log(`${layout.name} ten-person natural sample: ${JSON.stringify(sample)}`);
       expect(sample.livingVisible).toBe(10);
       await testInfo.attach('performance', { body: JSON.stringify(sample), contentType: 'application/json' });
-      await page.screenshot({ path: testInfo.outputPath('ordinary-distance.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('ordinary-distance.png') });
       const moved = await people(page);
       expect(Math.max(...moved.map((p, i) => Math.hypot(p.x - start[i].x, p.z - start[i].z)))).toBeGreaterThan(0.3);
       const saved = await saveWorld(page);
@@ -250,7 +251,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`legacy migration waits for safe sites and preserves a replacement: ${layout.name}`, async ({ browser }) => {
+  test(`legacy migration waits for safe sites and preserves a replacement: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -318,7 +319,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`another natural seed and Finnish founder interaction: ${layout.name}`, async ({ browser }) => {
+  test(`another natural seed and Finnish founder interaction: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     const seed = layout.name === 'desktop' ? '42' : layout.name === 'portrait' ? '2718' : '321';
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });

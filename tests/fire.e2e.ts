@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -78,7 +79,7 @@ async function brightness(page: Page, screenshot: Buffer) {
   }, screenshot.toString('base64'));
 }
 
-test('noon is visibly brighter than midnight in the same scene', async ({ page }) => {
+test('noon is visibly brighter than midnight in the same scene', { tag: ['@environment'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -92,14 +93,14 @@ test('noon is visibly brighter than midnight in the same scene', async ({ page }
   await page.waitForTimeout(1500);
   const night = await page.locator('#game').screenshot();
   expect(await brightness(page, night)).toBeLessThan((await brightness(page, day)) * 0.65);
-  const folder = join('art-review', 'batch-004b-r2');
-  await mkdir(folder, { recursive: true });
+  const folder = test.info().outputPath('batch-004b-r2');
+  if (captureScreenshots) await mkdir(folder, { recursive: true });
   const { writeFile } = await import('node:fs/promises');
-  await writeFile(join(folder, 'noon.png'), day);
-  await writeFile(join(folder, 'clear-night.png'), night);
+  if (captureScreenshots) await writeFile(join(folder, 'noon.png'), day);
+  if (captureScreenshots) await writeFile(join(folder, 'clear-night.png'), night);
 });
 
-test('shows actual sunrise, sunset and weather-dependent nights', async ({ page }) => {
+test('shows actual sunrise, sunset and weather-dependent nights', { tag: ['@environment'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -117,8 +118,8 @@ test('shows actual sunrise, sunset and weather-dependent nights', async ({ page 
     { name: 'storm-night', day: dayFor('Storm'), minute: 0, weather: 'Storm' },
     { name: 'snow-night', day: dayFor('Snow'), minute: 0, weather: 'Snow' },
   ];
-  const folder = join('art-review', 'batch-004b-r2');
-  await mkdir(folder, { recursive: true });
+  const folder = test.info().outputPath('batch-004b-r2');
+  if (captureScreenshots) await mkdir(folder, { recursive: true });
   for (const scenario of scenarios) {
     await page.evaluate(({ day, minute }) => new Promise<void>((resolve, reject) => {
       const request = indexedDB.open('new-dawn', 1);
@@ -142,11 +143,11 @@ test('shows actual sunrise, sunset and weather-dependent nights', async ({ page 
     await continueWorld(page);
     await expect(page.locator('#seasonText')).toContainText(scenario.weather.toUpperCase());
     await page.waitForTimeout(1000);
-    await page.screenshot({ path: join(folder, `${scenario.name}.png`) });
+    if (captureScreenshots) await page.screenshot({ path: join(folder, `${scenario.name}.png`) });
   }
 });
 
-test('places a torch post and lights, extinguishes and reloads it', async ({ page }) => {
+test('places a torch post and lights, extinguishes and reloads it', { tag: ['@fire'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -229,7 +230,7 @@ for (const viewport of [
 ]) {
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
-    test('crafts, equips and persists a burning torch without unwanted interaction', async ({ page }) => {
+    test('crafts, equips and persists a burning torch without unwanted interaction', { tag: ['@fire'] }, async ({ page }) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       await save(page);
@@ -246,9 +247,9 @@ for (const viewport of [
       await page.locator('#closeCraft').click();
       await page.waitForTimeout(1000);
       if (before) expect(await brightness(page, await page.locator('#game').screenshot())).toBeGreaterThan((await brightness(page, before)) + 1);
-      const folder = join('art-review', 'batch-004b-r2');
-      await mkdir(folder, { recursive: true });
-      await page.screenshot({ path: join(folder, viewport.touch ? `${viewport.name.replace(' ', '-')}-torch.png` : 'held-torch.png') });
+      const folder = test.info().outputPath('batch-004b-r2');
+      if (captureScreenshots) await mkdir(folder, { recursive: true });
+      if (captureScreenshots) await page.screenshot({ path: join(folder, viewport.touch ? `${viewport.name.replace(' ', '-')}-torch.png` : 'held-torch.png') });
       await save(page);
       const crafted = await worldRecord(page);
       expect(crafted.resources.wood).toBe(28);
@@ -265,7 +266,7 @@ for (const viewport of [
       expect((await worldRecord(page)).torch).toEqual({ crafted: true, equipped: false, lit: false });
     });
 
-    if (viewport.touch) test('places and lights a post with contextual touch controls', async ({ page }) => {
+    if (viewport.touch) test('places and lights a post with contextual touch controls', { tag: ['@fire'] }, async ({ page }) => {
       test.setTimeout(120000);
       await page.goto('./');
       await page.locator('#newGame').click();
@@ -325,9 +326,9 @@ for (const viewport of [
       await expect(page.locator('#toast')).toHaveText('Torch post lit');
       await expect.poll(async () => (await worldRecord(page)).buildings.find(building => building.kind === 'torchpost')?.lit).toBe(true);
       expect((await worldRecord(page)).terrain).toEqual(start.terrain);
-      const folder = join('art-review', 'batch-004b-r2');
-      await mkdir(folder, { recursive: true });
-      await page.screenshot({ path: join(folder, `${viewport.name.replace(' ', '-')}-post.png`) });
+      const folder = test.info().outputPath('batch-004b-r2');
+      if (captureScreenshots) await mkdir(folder, { recursive: true });
+      if (captureScreenshots) await page.screenshot({ path: join(folder, `${viewport.name.replace(' ', '-')}-post.png`) });
       await continueWorld(page);
       expect((await worldRecord(page)).buildings.find(building => building.kind === 'torchpost')?.lit).toBe(true);
     });

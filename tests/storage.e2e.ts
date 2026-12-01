@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
@@ -95,7 +96,7 @@ for (const layout of [
   test.describe(`storage ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
 
-    test('extends legacy Storage and accepts real follower and player deposits above 600', async ({ page }, testInfo) => {
+    test('extends legacy Storage and accepts real follower and player deposits above 600', { tag: ['@storage'] }, async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
       await page.goto('./');
@@ -169,10 +170,10 @@ for (const layout of [
       await expect.poll(visibleStock).toEqual([6, 0, 0]);
       await saveGame(page);
       expect((await readSave(page)).buildings[0].contents).toEqual(stored.buildings[0].contents);
-      await page.screenshot({ path: testInfo.outputPath('storage-expanded-gameplay.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('storage-expanded-gameplay.png') });
     });
 
-    test('preserves overflowing legacy resources, transfers each stock, and refuses full-pack mining', async ({ page }, testInfo) => {
+    test('preserves overflowing legacy resources, transfers each stock, and refuses full-pack mining', { tag: ['@storage'] }, async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
       await page.goto('./');
@@ -228,7 +229,7 @@ for (const layout of [
       await interact();
       await expect(page.locator('#storagePanel')).toBeVisible();
       await expect(page.locator('#storageCapacity')).toHaveText(`Storage 0/${STORAGE_CAPACITY} units`);
-      await page.screenshot({ path: testInfo.outputPath('storage-overflow.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('storage-overflow.png') });
       await press('[data-deposit="wood"]');
       await expect(page.locator('[data-stock="wood"] [data-count]')).toHaveText(`Pack ${legacy.resources.wood - 1} · Stored 1`);
       await expect(page.locator('[data-take="wood"]')).toBeDisabled();
@@ -249,7 +250,7 @@ for (const layout of [
       await continueGame(page);
       await interact();
       for (const key of stockKeys) await press(`[data-take="${key}"]`);
-      await page.screenshot({ path: testInfo.outputPath('storage-transfers.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('storage-transfers.png') });
       await press('#closeStorage');
       await saveGame(page);
       const withdrawn = await readSave(page);
@@ -262,7 +263,7 @@ for (const layout of [
       const mined = await readSave(page);
       expect(mined.minerals!.ironOre).toBe(withdrawn.minerals!.ironOre + 1);
       expect(mined.buildings).toEqual(withdrawn.buildings);
-      await page.screenshot({ path: testInfo.outputPath('storage-reloaded.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('storage-reloaded.png') });
 
       const almostFullPack = await readSave(page);
       almostFullPack.resources.wood += PACK_CAPACITY - 1 - stockTotal(contents(almostFullPack));
@@ -297,7 +298,7 @@ for (const layout of [
       expect(totals(full)).toEqual(totals(nearFull));
     });
 
-    test('uses pockets, guards backpack removal and bulk-retrieves exact saved resource types', async ({ page }, testInfo) => {
+    test('uses pockets, guards backpack removal and bulk-retrieves exact saved resource types', { tag: ['@storage'] }, async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
       const pack = async () => { await press('#toolHubButton'); await press('#inventoryButton'); };
@@ -343,7 +344,7 @@ for (const layout of [
       await press('#equipBackpack');
       await expect(page.locator('#panelNotification')).toContainText('Cannot remove backpack');
       await expect(page.locator('#equipBackpack')).toHaveAttribute('aria-pressed', 'true');
-      await page.screenshot({ path: testInfo.outputPath('backpack-removal-blocked.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('backpack-removal-blocked.png') });
       await press('#closeCraft');
       await saveGame(page);
       expect(contents(await readSave(page))).toEqual(contents(legacy));
@@ -360,7 +361,7 @@ for (const layout of [
       else { await page.locator('#takeAll').focus(); await page.keyboard.press('Enter'); }
       await expect(page.locator('#storagePackCapacity')).toHaveText(`Pack ${POCKET_CAPACITY}/${POCKET_CAPACITY} units`);
       await expect(page.locator('#takeAll')).toBeDisabled();
-      await page.screenshot({ path: testInfo.outputPath('pockets-full.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pockets-full.png') });
       await press('#closeStorage');
       await saveGame(page);
       const pockets = await readSave(page);
@@ -409,12 +410,12 @@ for (const layout of [
       await press('#closeCraft');
       await saveGame(page);
       expect(totals(await readSave(page))).toEqual(contents(legacy));
-      await page.screenshot({ path: testInfo.outputPath('backpack-gameplay.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('backpack-gameplay.png') });
     });
   });
 }
 
-test('Taru retains a blocked delivery through reload and delivers when storage space is freed', async ({ page }, testInfo) => {
+test('Taru retains a blocked delivery through reload and delivers when storage space is freed', { tag: ['@storage'] }, async ({ page }, testInfo) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -434,7 +435,7 @@ test('Taru retains a blocked delivery through reload and delivers when storage s
   await page.keyboard.press('e');
   await expect(page.locator('#npcPanel')).toBeVisible();
   await expect(page.locator('#npcStatus')).toContainText('No Storage has room for my delivery');
-  await page.screenshot({ path: testInfo.outputPath('taru-waiting.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('taru-waiting.png') });
   await page.locator('#closeNpc').click();
   await saveGame(page);
   expect((await readSave(page)).npcState).toEqual(fixture.npcState);
@@ -462,10 +463,10 @@ test('Taru retains a blocked delivery through reload and delivers when storage s
   await saveGame(page);
   expect((await readSave(page)).buildings).toEqual(delivered.buildings);
   expect((await readSave(page)).npcState?.carrying).toBeNull();
-  await page.screenshot({ path: testInfo.outputPath('taru-delivery-reloaded.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('taru-delivery-reloaded.png') });
 });
 
-test('normally harvests timber, pays for Storage, deposits and retrieves resources offline', async ({ page, browser }, testInfo) => {
+test('normally harvests timber, pays for Storage, deposits and retrieves resources offline', { tag: ['@storage'] }, async ({ page, browser }, testInfo) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -516,7 +517,7 @@ test('normally harvests timber, pays for Storage, deposits and retrieves resourc
   await page.keyboard.press('e');
   await expect(page.locator('#storagePanel')).toBeVisible();
   await page.locator('#depositAll').click();
-  await page.screenshot({ path: testInfo.outputPath('naturally-built-storage.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('naturally-built-storage.png') });
   await page.locator('[data-take="wood"]').click();
   await page.locator('#closeStorage').click();
   await saveGame(page);
@@ -557,7 +558,7 @@ test('normally harvests timber, pays for Storage, deposits and retrieves resourc
     await expect(production.locator('#storagePanel')).toBeVisible();
     await production.locator('[data-take="water"]').tap();
     await production.locator('#depositAll').tap();
-    await production.screenshot({ path: testInfo.outputPath('storage-offline.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('storage-offline.png') });
     await production.locator('#closeStorage').tap();
     await saveGame(production);
     expect(totals(await readSave(production))).toEqual(totals(final));

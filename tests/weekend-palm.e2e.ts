@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -85,7 +86,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('works an existing regional palm and preserves partial and depleted timber', async ({ page }, testInfo) => {
+    test('works an existing regional palm and preserves partial and depleted timber', { tag: ['@vegetation'] }, async ({ page }, testInfo) => {
       test.setTimeout(240000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -100,7 +101,7 @@ for (const viewport of [
       if (!viewport.touch) await page.locator('#legacyCamera').check();
       await activate(page, '#resumeGame', viewport.touch);
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath('normal.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
 
       const beforePitch = (await state(page)).cameraView.pitch;
       if (viewport.touch) {
@@ -118,7 +119,7 @@ for (const viewport of [
       }
       await expect.poll(async () => (await state(page)).cameraView.pitch).toBeLessThan(beforePitch - 0.2);
       await page.waitForTimeout(500);
-      await page.screenshot({ path: testInfo.outputPath('canopy.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('canopy.png') });
 
       const tree = (await target())!;
       await walkTo(page, tree, viewport.touch);
@@ -155,7 +156,7 @@ for (const viewport of [
   });
 }
 
-test('preserves a previous fallen palm while the model fails and retries', async ({ page }) => {
+test('preserves a previous fallen palm while the model fails and retries', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(120000);
   let requests = 0;
   await page.route('**/assets/environment/trees/vinish-fan-palm.glb', route => {
@@ -184,7 +185,7 @@ test('preserves a previous fallen palm while the model fails and retries', async
   });
 });
 
-test('continues a gameplay-harvested palm and its bundled art offline', async ({ browser, page }, testInfo) => {
+test('continues a gameplay-harvested palm and its bundled art offline', { tag: ['@vegetation'] }, async ({ browser, page }, testInfo) => {
   test.setTimeout(180000);
   await visitRegion(page);
   const target = async () => (await state(page)).trees.find(tree => tree.id === palmId);
@@ -236,7 +237,7 @@ test('continues a gameplay-harvested palm and its bundled art offline', async ({
     });
     expect(license.status).toBe(200);
     expect(license.text).toContain('vinish.dev');
-    await production.screenshot({ path: testInfo.outputPath('offline.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('offline.png') });
     await production.locator('#actionA').tap();
     await expect.poll(async () => (await readSave(production)).resources.wood, { timeout: 15000 }).toBe(3);
     expect((await readSave(production)).treeHarvest[palmId]).toMatchObject({

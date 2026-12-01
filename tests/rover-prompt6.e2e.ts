@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 
 type Snapshot = {
@@ -95,7 +96,7 @@ async function prepareRunway(page: Page, wall: boolean, paving = false) {
   return runway;
 }
 
-test('drives across saved paving without losing motion', async ({ page }, testInfo) => {
+test('drives across saved paving without losing motion', { tag: ['@input'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1280, height: 720 });
   const runway = await prepareRunway(page, false, true);
@@ -104,7 +105,7 @@ test('drives across saved paving without losing motion', async ({ page }, testIn
   await page.keyboard.down('w');
   await expect.poll(async () => (await snapshot(page)).vehicle.x, { timeout: 30000 }).toBeGreaterThan(runway.x + 23);
   expect((await snapshot(page)).vehicle.speed).toBeGreaterThan(1);
-  await page.screenshot({ path: testInfo.outputPath('driving-paving.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('driving-paving.png') });
   await expect.poll(async () => (await snapshot(page)).vehicle.x, { timeout: 30000 }).toBeGreaterThan(runway.x + 35);
   expect((await snapshot(page)).vehicle.speed).toBeGreaterThan(1);
   await page.keyboard.up('w');
@@ -123,17 +124,17 @@ async function readPrimary(page: Page) {
   }));
 }
 
-test('desktop brakes at speed, stops at a wall, exits and reloads a legacy save', async ({ page }, testInfo) => {
+test('desktop brakes at speed, stops at a wall, exits and reloads a legacy save', { tag: ['@input'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1280, height: 720 });
   const runway = await prepareRunway(page, true);
   await page.keyboard.press('e');
   await expect(page.locator('#vehicleIndicator')).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('rover-suspension.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('rover-suspension.png') });
   await page.mouse.move(640, 360);
   await page.mouse.wheel(0, -600);
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('rover-suspension-close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('rover-suspension-close.png') });
   await page.mouse.wheel(0, 600);
 
   await page.keyboard.down('w');
@@ -179,7 +180,7 @@ test('desktop brakes at speed, stops at a wall, exits and reloads a legacy save'
   expect(restored.yaw).toBeCloseTo(saved.vehicle.yaw, 3);
 });
 
-test('shows the inboard suspension while steering in gameplay', async ({ page }, testInfo) => {
+test('shows the inboard suspension while steering in gameplay', { tag: ['@input'] }, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await prepareRunway(page, false);
   await page.keyboard.press('e');
@@ -198,7 +199,7 @@ test('shows the inboard suspension while steering in gameplay', async ({ page },
   const yaw = (await snapshot(page)).vehicle.yaw;
   await page.keyboard.down('d');
   await expect.poll(async () => Math.abs((await snapshot(page)).vehicle.yaw - yaw)).toBeGreaterThan(0.04);
-  await page.screenshot({ path: testInfo.outputPath('suspension-steering.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('suspension-steering.png') });
   await page.keyboard.up('d');
   await page.keyboard.up('w');
 });
@@ -207,7 +208,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   test.describe(`${viewport.width}x${viewport.height} rover touch`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
 
-    test('steers and brakes simultaneously with gas, and refuses a moving exit', async ({ page }, testInfo) => {
+    test('steers and brakes simultaneously with gas, and refuses a moving exit', { tag: ['@input'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       await prepareRunway(page, false);
       await page.locator('#actionB').tap();
@@ -231,7 +232,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         const yaw = (await snapshot(page)).vehicle.yaw;
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [gas, steer] });
         await expect.poll(async () => Math.abs((await snapshot(page)).vehicle.yaw - yaw)).toBeGreaterThan(0.03);
-        await page.screenshot({ path: testInfo.outputPath('rover-steering.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('rover-steering.png') });
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [gas, steer, exit] });
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [exit] });
         await expect(page.locator('#toast')).toContainText('Stop the rover');

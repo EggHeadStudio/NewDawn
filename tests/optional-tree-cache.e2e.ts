@@ -233,7 +233,7 @@ async function savedFixture(page: Page) {
   }));
 }
 
-test('optional fir is demand-cached, versioned and survives safe worker upgrades', async ({ page, context }) => {
+test('optional fir is demand-cached, versioned and survives safe worker upgrades', { tag: ['@vegetation'] }, async ({ page, context }) => {
   test.setTimeout(180000);
   const proxy = await startProxy();
   try {
@@ -340,7 +340,7 @@ test('optional fir is demand-cached, versioned and survives safe worker upgrades
   }
 });
 
-test('an uncached offline request fails without creating an optional entry', async ({ page, context }) => {
+test('an uncached offline request fails without creating an optional entry', { tag: ['@vegetation'] }, async ({ page, context }) => {
   test.setTimeout(120000);
   const proxy = await startProxy();
   try {
@@ -376,7 +376,7 @@ test('an uncached offline request fails without creating an optional entry', asy
   }
 });
 
-test('cache read and write failures warn but do not discard a successful download', async ({ page, context }) => {
+test('cache read and write failures warn but do not discard a successful download', { tag: ['@vegetation'] }, async ({ page, context }) => {
   test.setTimeout(120000);
   const proxy = await startProxy();
   const warnings: string[] = [];
@@ -396,7 +396,7 @@ test('cache read and write failures warn but do not discard a successful downloa
   }
 });
 
-test('a late redundant worker cannot evict the active fir without Web Locks', async ({ page, context }) => {
+test('a late redundant worker cannot evict the active fir without Web Locks', { tag: ['@vegetation'] }, async ({ page, context }) => {
   test.setTimeout(120000);
   for (const legacyWorker of [false, true]) {
     const proxy = await startProxy();

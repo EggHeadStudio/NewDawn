@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 
 type State = { player: { x: number; z: number }; cameraAngle: number; footprints: number; terrainReady: boolean };
@@ -51,7 +52,7 @@ async function setSavedCalendar(page: Page, day: number) {
   }), day);
 }
 
-test('footprints darken shaded ground instead of lighting it up', async ({ page }) => {
+test('footprints darken shaded ground instead of lighting it up', { tag: ['@world'] }, async ({ page }) => {
   await page.goto('./');
   const surfaces = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -105,7 +106,7 @@ for (const sample of [
   { surface: 'sand', day: 1, weather: 'Clear', target: { x: -19.5, z: 24.5 }, duration: 1050 },
   { surface: 'mud', day: 2, weather: 'Rain', target: { x: 8, z: 8 }, duration: 1400 },
 ] as const) {
-  test(`leaves ${sample.surface} marks during normal walking`, async ({ page }, testInfo) => {
+  test(`leaves ${sample.surface} marks during normal walking`, { tag: ['@world'] }, async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('./');
@@ -164,7 +165,7 @@ for (const sample of [
     await page.keyboard.up('w');
     await expect.poll(async () => (await state(page)).footprints).toBeGreaterThan(2);
     expect(await surfaceAtPlayer()).toBe(sample.surface);
-    await page.screenshot({ path: testInfo.outputPath(`${sample.surface}-trail.png`) });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`${sample.surface}-trail.png`) });
     expect(errors).toEqual([]);
   });
 }
@@ -176,7 +177,7 @@ for (const viewport of [
 ]) {
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, isMobile: viewport.touch, hasTouch: viewport.touch });
-    test('leaves temporary tracks in normal play and after a winter reload', async ({ page }, testInfo) => {
+    test('leaves temporary tracks in normal play and after a winter reload', { tag: ['@world'] }, async ({ page }, testInfo) => {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       page.on('console', message => {
@@ -186,13 +187,13 @@ for (const viewport of [
       await page.locator('#worldSeed').fill('1847');
       await page.locator('#newGame').click();
       await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath('spring-before.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('spring-before.png') });
       const start = (await state(page)).player;
       await walk(page, viewport.touch);
       await expect.poll(async () => (await state(page)).footprints).toBeGreaterThan(2);
       const moved = (await state(page)).player;
       expect(Math.hypot(moved.x - start.x, moved.z - start.z)).toBeGreaterThan(1);
-      await page.screenshot({ path: testInfo.outputPath('spring-trail.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('spring-trail.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#toast')).toHaveText('World saved');
@@ -202,10 +203,10 @@ for (const viewport of [
       await expect(page.locator('#seasonText')).toContainText('WINTER');
       await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
       expect((await state(page)).footprints).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath('winter-before.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('winter-before.png') });
       await walk(page, viewport.touch);
       await expect.poll(async () => (await state(page)).footprints).toBeGreaterThan(2);
-      await page.screenshot({ path: testInfo.outputPath('winter-trail.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('winter-trail.png') });
       expect(errors).toEqual([]);
     });
   });

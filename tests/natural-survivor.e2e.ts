@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 
 type Survivor = { x: number; z: number; carrying: number; activity: string };
@@ -8,7 +9,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`survivors move without a storage building in a new world: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`survivors move without a storage building in a new world: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -28,7 +29,7 @@ for (const layout of [
           Math.hypot(now.secondSurvivor.x - start.secondSurvivor.x, now.secondSurvivor.z - start.secondSurvivor.z));
         return Math.min(ainoMoved, leenaMoved);
       }, { timeout: 20000 }).toBeGreaterThan(0.5);
-      await page.screenshot({ path: testInfo.outputPath('natural-game.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-game.png') });
       await page.locator('#pauseButton').click();
       const paused = await read();
       await page.locator('#saveGame').click();
@@ -51,7 +52,7 @@ for (const layout of [
   });
 }
 
-test('a survivor retains naturally gathered stone without storage across reload', async ({ page }) => {
+test('a survivor retains naturally gathered stone without storage across reload', { tag: ['@npc', '@smoke'] }, async ({ page }) => {
   test.setTimeout(90000);
   await page.goto('./');
   await page.locator('#newGame').click();

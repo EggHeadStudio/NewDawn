@@ -1,9 +1,10 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { openRoadTool } from './build-menu';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('desktop jump, tool hub, compact mobile hub and weapon selection are usable', async ({ page }) => {
+test('desktop jump, tool hub, compact mobile hub and weapon selection are usable', { tag: ['@world'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -14,14 +15,14 @@ test('desktop jump, tool hub, compact mobile hub and weapon selection are usable
   await expect(page.locator('#toolHub')).toBeVisible();
   await page.locator('[data-hub="stick"]').click();
   await expect(page.locator('#toolHub')).toBeHidden();
-  const folder = join('art-review', 'batch-005b');
-  await mkdir(folder, { recursive: true });
-  await page.screenshot({ path: join(folder, 'desktop-tool-hub.png') });
+  const folder = test.info().outputPath('batch-005b');
+  if (captureScreenshots) await mkdir(folder, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(folder, 'desktop-tool-hub.png') });
 });
 
 test.describe('mobile physics controls', () => {
   test.use({ hasTouch: true, isMobile: true });
-  test('mobile tool hub and jump control remain unobstructed', async ({ page }) => {
+  test('mobile tool hub and jump control remain unobstructed', { tag: ['@world'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('./');
   await page.locator('#newGame').tap();
@@ -33,9 +34,9 @@ test.describe('mobile physics controls', () => {
   await expect(page.locator('#toolHub')).toBeVisible();
   await openRoadTool(page, true);
   await expect(page.locator('#roadToolbar')).toBeVisible();
-  const folder = join('art-review', 'batch-005b');
-  await mkdir(folder, { recursive: true });
-  await page.screenshot({ path: join(folder, 'mobile-tool-hub.png') });
+  const folder = test.info().outputPath('batch-005b');
+  if (captureScreenshots) await mkdir(folder, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(folder, 'mobile-tool-hub.png') });
   await page.locator('#roadExit').tap();
   });
 });

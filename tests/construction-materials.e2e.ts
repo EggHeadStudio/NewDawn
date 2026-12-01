@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
@@ -19,7 +20,7 @@ async function readSave(page: Page) {
   }));
 }
 
-test('loads locally bundled house materials after an offline production reload', async ({ browser, page }, testInfo) => {
+test('loads locally bundled house materials after an offline production reload', { tag: ['@construction'] }, async ({ browser, page }, testInfo) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -228,7 +229,7 @@ test('loads locally bundled house materials after an offline production reload',
     expect(fabricTextures).toHaveLength(2);
     expect(fabricTextures.every(texture => texture.status === 200 && texture.fromWorker)).toBe(true);
     expect((await readSave(production)).structures).toEqual(saved.structures);
-    await production.screenshot({ path: testInfo.outputPath('offline-floor.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('offline-floor.png') });
     expect(errors).toEqual([]);
   } finally {
     await context.setOffline(false);

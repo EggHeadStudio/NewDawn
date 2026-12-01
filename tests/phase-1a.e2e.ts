@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { walkTo } from './timber-helpers';
 
@@ -12,7 +13,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   test.describe(`${viewport.width}x${viewport.height} touch`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
 
-    test('drives with independent steering and pedals, blocks moving exits and restores button size', async ({ page }, testInfo) => {
+    test('drives with independent steering and pedals, blocks moving exits and restores button size', { tag: ['@input'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       await page.goto('./');
       await page.locator('#newGame').click();
@@ -35,7 +36,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         expect(await panel.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
         await expect(page.locator('#closeCraft')).toBeVisible();
       }
-      await page.screenshot({ path: testInfo.outputPath('pack-large.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pack-large.png') });
       await page.locator('#closeCraft').tap();
       await page.locator('#minimap').tap();
       await expect(page.locator('#atlasPanel')).toBeVisible();
@@ -56,7 +57,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await expect(page.locator('#exitVehicle')).toBeVisible();
       await expect(page.locator('#exitVehicle')).toHaveAttribute('aria-label', 'Exit vehicle');
       await expect(page.locator('#exitVehicle svg')).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath('driving-large.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('driving-large.png') });
 
       const box = async (selector: string) => {
         const bounds = await page.locator(selector).boundingBox();
@@ -94,7 +95,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await expect.poll(async () => Math.abs((await state(page)).vehicle.speed), { timeout: 10000 }).toBeLessThanOrEqual(0.3);
       await page.locator('#exitVehicle').tap();
       await expect(page.locator('#vehicleIndicator')).toBeHidden();
-      await page.screenshot({ path: testInfo.outputPath('walking-large.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('walking-large.png') });
       await page.locator('#pauseButton').tap();
       await page.locator('#buttonSize').selectOption('normal');
       await page.locator('#resumeGame').tap();
@@ -103,7 +104,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   });
 }
 
-test('desktop keeps its controls while preventing an exit at speed', async ({ page }) => {
+test('desktop keeps its controls while preventing an exit at speed', { tag: ['@input'] }, async ({ page }) => {
       test.setTimeout(120000);
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto('./');
@@ -127,7 +128,7 @@ test('desktop keeps its controls while preventing an exit at speed', async ({ pa
       await expect(page.locator('#vehicleIndicator')).toBeHidden();
 });
 
-test('Taru appears in gameplay and retains the saved survivor state', async ({ page }, testInfo) => {
+test('Taru appears in gameplay and retains the saved survivor state', { tag: ['@npc'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('./');
@@ -140,7 +141,7 @@ test('Taru appears in gameplay and retains the saved survivor state', async ({ p
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('taru-gameplay.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('taru-gameplay.png') });
   await page.keyboard.press('e');
   await expect(page.locator('#npcPanel h2')).toHaveText('TARU PAMPULA · SURVIVOR');
   await page.locator('#npcRecruit').click();

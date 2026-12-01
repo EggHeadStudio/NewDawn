@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
@@ -64,7 +65,7 @@ for (const layout of [
 ]) {
   test.describe(`language and ground ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
-    test('changes FI/EN live, preserves saves, and translates storage and Taru feedback', async ({ page }, info) => {
+    test('changes FI/EN live, preserves saves, and translates storage and Taru feedback', { tag: ['@ui'] }, async ({ page }, info) => {
       test.setTimeout(180000);
       page.setDefaultTimeout(15000);
       const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
@@ -81,7 +82,7 @@ for (const layout of [
       await expect(page.locator('[data-craft="pickaxe"]')).toHaveAttribute('aria-label', 'Valmista hakku, 2 puuta ja 3 kiveä');
       await page.locator('[data-craft="pickaxe"]').click();
       await expect(page.locator('#panelNotification')).toContainText('Resursseja ei ole tarpeeksi');
-      await page.screenshot({ path: info.outputPath('finnish-pack.png') });
+      if (captureScreenshots) await page.screenshot({ path: info.outputPath('finnish-pack.png') });
       await page.locator('#closeCraft').click();
       await page.locator('#pauseButton').click();
       await page.locator('#pausePanel [data-language]').selectOption('en');
@@ -120,7 +121,7 @@ for (const layout of [
       await expect(page.locator('#takeAll')).toHaveText('OTA KAIKKI MAHTUVA');
       await press('#takeAll');
       await expect(page.locator('#panelNotification')).toHaveText('Otettu 3 resurssiyksikköä');
-      await page.screenshot({ path: info.outputPath('finnish-storage.png') });
+      if (captureScreenshots) await page.screenshot({ path: info.outputPath('finnish-storage.png') });
       await page.locator('#closeStorage').click();
       await saveGame(page, 'fi');
       const delivered = legacyFixture(await readSave(page));
@@ -137,13 +138,13 @@ for (const layout of [
       await expect(page.locator('#npcPanel')).toBeVisible();
       await expect(page.locator('#npcStatus')).toContainText('Kannan 3 puuta');
       await expect(page.locator('#npcStatus')).toContainText('Tavarani eivät mahdu mihinkään varastoon');
-      await page.screenshot({ path: info.outputPath('finnish-taru.png') });
+      if (captureScreenshots) await page.screenshot({ path: info.outputPath('finnish-taru.png') });
       await page.locator('#closeNpc').click();
       await saveGame(page, 'fi');
       expect((await readSave(page)).npcState?.carryingAmount).toBe(3);
     });
 
-    test('renders a continuous moving snake above terrain in ordinary gameplay and after reload', async ({ page }, info) => {
+    test('renders a continuous moving snake above terrain in ordinary gameplay and after reload', { tag: ['@ui'] }, async ({ page }, info) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       await saveGame(page);
@@ -180,7 +181,7 @@ for (const layout of [
       expect(before.minimumClearance).toBeGreaterThan(0);
       expect(before.bodyTriangles).toBeLessThan(1000);
       await expect.poll(async () => Math.abs((await snake()).wave - before.wave)).toBeGreaterThan(0.01);
-      await page.screenshot({ path: info.outputPath('snake-gameplay.png') });
+      if (captureScreenshots) await page.screenshot({ path: info.outputPath('snake-gameplay.png') });
       await saveGame(page);
       const persisted = await readSave(page);
       await reloadGame(page);
@@ -192,7 +193,7 @@ for (const layout of [
 }
 
 for (const slope of [false, true]) {
-  test(`natural ${slope ? 'sloping' : 'flat'} tree and logs keep ground contact, yields and region-return state`, async ({ page }, info) => {
+  test(`natural ${slope ? 'sloping' : 'flat'} tree and logs keep ground contact, yields and region-return state`, { tag: ['@ui'] }, async ({ page }, info) => {
     test.setTimeout(180000);
     await page.goto('./');
     await page.locator('#newGame').click();
@@ -237,14 +238,14 @@ for (const slope of [false, true]) {
     await check();
     expect((await contact()).bentVertices).toBeGreaterThan(0);
     await info.attach('terrain-contact', { body: JSON.stringify({ location, tree: await contact() }), contentType: 'application/json' });
-    await page.screenshot({ path: info.outputPath('fallen-gameplay.png') });
+    if (captureScreenshots) await page.screenshot({ path: info.outputPath('fallen-gameplay.png') });
     await saveGame(page);
     await reloadGame(page);
     await check();
     await workTree(page, location.id);
     await workTree(page, location.id);
     await check();
-    await page.screenshot({ path: info.outputPath('logs-gameplay.png') });
+    if (captureScreenshots) await page.screenshot({ path: info.outputPath('logs-gameplay.png') });
     await timberAction(page);
     await saveGame(page);
     const partial = await readSave(page);

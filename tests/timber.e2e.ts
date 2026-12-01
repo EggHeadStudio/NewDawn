@@ -1,8 +1,9 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
-import { expectWorkerStoneDepletion, sawTree, selectSaw, timberAction, walkTo, workTree } from './timber-helpers';
+import { expectWorkerStoneDepletion, sawTree, selectSaw, timberAction, timberState, walkTo, workTree } from './timber-helpers';
 
 type Tree = {
   id: string; x: number; z: number; authored: boolean; species: string;
@@ -55,6 +56,23 @@ async function selectFists(page: Page, touch: boolean) {
   }
 }
 
+async function expectSawRequired(page: Page, touch: boolean) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await timberAction(page, touch);
+    const message = await page.locator('#toast').textContent();
+    if (message?.includes('Select the starter saw')) {
+      await expect(page.locator('#toast')).toContainText('Select the starter saw');
+      return;
+    }
+    const action = (await timberState(page)).animationAction;
+    if (action !== 'attack' && action !== 'hurt') {
+      await expect(page.locator('#toast')).toContainText('Select the starter saw');
+      return;
+    }
+  }
+  throw new Error('Could not inspect saw feedback after defending against nearby wildlife');
+}
+
 for (const viewport of [
   { name: 'desktop', width: 1280, height: 720, touch: false },
   { name: 'portrait', width: 390, height: 844, touch: true },
@@ -64,7 +82,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('starts with a saw and persists the actual felling, sawing and collection journey', async ({ page }, testInfo) => {
+    test('starts with a saw and persists the actual felling, sawing and collection journey', { tag: ['@economy'] }, async ({ page }, testInfo) => {
       test.setTimeout(240000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -88,22 +106,21 @@ for (const viewport of [
       await walkTo(page, tree, viewport.touch);
       const target = async () => (await state(page)).trees.find(item => item.id === tree.id);
       const work = () => workTree(page, tree.id, viewport.touch);
-      await page.screenshot({ path: testInfo.outputPath('standing.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('standing.png') });
       const beforeRender = (await state(page)).rendering;
 
       await expect(page.locator('#actionA span')).toHaveText('Saw needed');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Saw tree, saw required');
       if (!viewport.touch) await expect(page.locator('#controlsHint')).toContainText('Space saw tree (saw required)');
-      await page.screenshot({ path: testInfo.outputPath('tree-needs-saw.png') });
-      await timberAction(page, viewport.touch);
-      await expect(page.locator('#toast')).toContainText('Select the starter saw');
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('tree-needs-saw.png') });
+      await expectSawRequired(page, viewport.touch);
       expect((await target())?.harvest).toBeNull();
       await selectSaw(page, viewport.touch);
       await expect(page.locator('#weaponButton')).toHaveAttribute('aria-label', 'Attack with saw; use primary action to saw');
       await expect(page.locator('#weaponLabel')).toHaveText('Attack');
       await expect(page.locator('#actionA span')).toHaveText('Saw tree');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Saw tree');
-      await page.screenshot({ path: testInfo.outputPath('tree-hint.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('tree-hint.png') });
       const position = (await state(page)).player;
       const dx = position.x - tree.x, dz = position.z - tree.z;
       const distance = Math.hypot(dx, dz);
@@ -115,7 +132,7 @@ for (const viewport of [
       await expect(page.locator('#actionA span')).toHaveText('Get closer');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Move closer to tree');
       if (!viewport.touch) await expect(page.locator('#controlsHint')).toContainText('Space move closer to tree');
-      await page.screenshot({ path: testInfo.outputPath('tree-distance.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('tree-distance.png') });
       await timberAction(page, viewport.touch);
       await expect(page.locator('#toast')).toHaveText('Move closer to the tree or logs');
       expect((await target())?.harvest).toBeNull();
@@ -124,9 +141,9 @@ for (const viewport of [
       await work();
       await expect.poll(async () => (await target())?.harvest).toMatchObject({ phase: 'standing', progress: 1 });
       await page.waitForTimeout(250);
-      await page.screenshot({ path: testInfo.outputPath('sawing.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('sawing.png') });
       await page.waitForTimeout(250);
-      await page.screenshot({ path: testInfo.outputPath('sawing-late.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('sawing-late.png') });
       await save(page);
       const standingSave = await readSave(page);
       expect(standingSave).toMatchObject({ version: 13, selectedWeapon: 'saw', resources: { wood: 0 },
@@ -145,18 +162,17 @@ for (const viewport of [
       expect((await target())?.falling).toBe(true);
       await expect(page.locator('#actionA span')).toHaveText('Wait');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Wait for tree to fall');
-      await page.screenshot({ path: testInfo.outputPath('falling.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('falling.png') });
       await expect.poll(async () => (await target())?.falling, { timeout: 15000 }).toBe(false);
       await expect(page.locator('#actionA span')).toHaveText('Saw trunk');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Saw trunk');
       const total = (await target())?.harvest?.total;
       expect(total).toBeGreaterThan(3);
-      await page.screenshot({ path: testInfo.outputPath('fallen.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('fallen.png') });
       await selectFists(page, viewport.touch);
       await expect(page.locator('#actionA span')).toHaveText('Saw needed');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Saw trunk, saw required');
-      await timberAction(page, viewport.touch);
-      await expect(page.locator('#toast')).toContainText('Select the starter saw');
+      await expectSawRequired(page, viewport.touch);
       await expect.poll(async () => (await target())?.harvest).toMatchObject({ phase: 'fallen', progress: 0 });
       await selectSaw(page, viewport.touch);
       await work();
@@ -165,7 +181,7 @@ for (const viewport of [
       await expect.poll(async () => (await target())?.harvest).toMatchObject({ phase: 'logs', remaining: total });
       await expect(page.locator('#actionA span')).toHaveText('Collect');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', `Collect cut wood, ${total} remaining`);
-      await page.screenshot({ path: testInfo.outputPath('logs.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('logs.png') });
       const logsRender = (await state(page)).rendering;
       await selectFists(page, viewport.touch);
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', `Collect cut wood, ${total} remaining`);
@@ -209,7 +225,7 @@ for (const viewport of [
   });
 }
 
-test('upgrades a version 12 save with a backup and an available starter saw', async ({ page }) => {
+test('upgrades a version 12 save with a backup and an available starter saw', { tag: ['@economy'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -258,7 +274,7 @@ test('upgrades a version 12 save with a backup and an available starter saw', as
   expect((await state(page)).trees.some(item => item.id === tree.id)).toBe(false);
 });
 
-test('continues a gameplay-harvested trunk offline in the production build', async ({ browser, page }, testInfo) => {
+test('continues a gameplay-harvested trunk offline in the production build', { tag: ['@economy'] }, async ({ browser, page }, testInfo) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -309,7 +325,7 @@ test('continues a gameplay-harvested trunk offline in the production build', asy
     await production.locator('#continueGame').click();
     await expect(production.locator('#menu')).not.toHaveClass(/active/);
     await expect(production.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, saw selected');
-    await production.screenshot({ path: testInfo.outputPath('offline-harvest.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('offline-harvest.png') });
     await production.locator('#actionA').tap();
     await expect.poll(async () => (await readSave(production)).resources.wood, { timeout: 15000 }).toBe(3);
     const collected = await readSave(production);

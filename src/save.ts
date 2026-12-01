@@ -253,6 +253,8 @@ export function isSaveData(value: unknown): value is SaveData {
     if (!isObject(value.npcState) || typeof value.npcState.recruited !== 'boolean'
       || !['idle', 'wood', 'stone'].includes(String(value.npcState.job))
       || ![null, 'wood', 'stone'].includes(value.npcState.carrying as string | null)
+      || (value.npcState.trust !== undefined && (!isNumber(value.npcState.trust)
+        || value.npcState.trust < 0 || value.npcState.trust > 100))
       || (value.npcState.carryingAmount !== undefined && (!isNumber(value.npcState.carryingAmount)
         || !Number.isInteger(value.npcState.carryingAmount) || value.npcState.carryingAmount < 1
         || value.npcState.carryingAmount > 3 || value.npcState.carrying === null))

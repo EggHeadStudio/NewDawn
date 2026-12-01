@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -82,7 +83,7 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
   return selected.id;
 }
 
-test('observes an existing sheep in the real world and preserves its identity', async ({ page }, testInfo) => {
+test('observes an existing sheep in the real world and preserves its identity', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -90,12 +91,12 @@ test('observes an existing sheep in the real world and preserves its identity', 
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ authored: true, animation: 'idle' });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: testInfo.outputPath('normal.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
   const before = (await state(page)).wildlife.find(animal => animal.id === id);
   expect(before).toMatchObject({ species: 'sheep', health: 3 });
   await page.keyboard.down('w');
@@ -107,7 +108,7 @@ test('observes an existing sheep in the real world and preserves its identity', 
   }).toBeGreaterThan(0.1);
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
     .toMatchObject({ behavior: 'flee', animation: 'trot' });
-  await page.screenshot({ path: testInfo.outputPath('moving.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('moving.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -128,7 +129,7 @@ for (const animal of [
   { species: 'moose', file: 'moose.glb' },
   { species: 'bear', file: 'grizzly-bear.glb' },
   { species: 'reindeer', file: 'reindeer.glb' },
-] as const) test(`keeps the existing ${animal.species} visible when its authored model fails to load`, async ({ page }, testInfo) => {
+] as const) test(`keeps the existing ${animal.species} visible when its authored model fails to load`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   let requests = 0;
   await page.route(`**/assets/animals/${animal.file}`, route => {
     requests++;
@@ -139,15 +140,15 @@ for (const animal of [
   await expect.poll(async () => (await state(page)).wildlife.find(item => item.id === id))
     .toMatchObject({ species: animal.species, authored: false });
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('normal.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
 });
 
-test('observes an existing rabbit in the real world and preserves its identity', async ({ page }, testInfo) => {
+test('observes an existing rabbit in the real world and preserves its identity', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -155,12 +156,12 @@ test('observes an existing rabbit in the real world and preserves its identity',
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ authored: true, animation: 'idle' });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: testInfo.outputPath('normal.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
   const before = (await state(page)).wildlife.find(animal => animal.id === id);
   expect(before).toMatchObject({ species: 'rabbit', health: 1 });
   await page.keyboard.down('w');
@@ -172,7 +173,7 @@ test('observes an existing rabbit in the real world and preserves its identity',
   }).toBeGreaterThan(0.1);
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
     .toMatchObject({ behavior: 'flee', animation: 'hop' });
-  await page.screenshot({ path: testInfo.outputPath('moving.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('moving.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -183,7 +184,7 @@ test('observes an existing rabbit in the real world and preserves its identity',
   expect(errors).toEqual([]);
 });
 
-test('observes an existing cow in the real world and preserves its identity', async ({ page }, testInfo) => {
+test('observes an existing cow in the real world and preserves its identity', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -191,12 +192,12 @@ test('observes an existing cow in the real world and preserves its identity', as
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ authored: true, animation: 'idle' });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: testInfo.outputPath('normal.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
   const before = (await state(page)).wildlife.find(animal => animal.id === id);
   expect(before).toMatchObject({ species: 'cow', health: 4 });
   await page.keyboard.down('w');
@@ -208,7 +209,7 @@ test('observes an existing cow in the real world and preserves its identity', as
   }).toBeGreaterThan(0.1);
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
     .toMatchObject({ behavior: 'flee', animation: 'trot' });
-  await page.screenshot({ path: testInfo.outputPath('moving.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('moving.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -223,7 +224,7 @@ for (const animal of [
   { species: 'deer', health: 3, settleMs: 3000 },
   { species: 'moose', health: 5, settleMs: 1000 },
   { species: 'reindeer', health: 3, settleMs: 1000 },
-] as const) test(`observes an existing ${animal.species}, approaches and preserves its identity`, async ({ page }, testInfo) => {
+] as const) test(`observes an existing ${animal.species}, approaches and preserves its identity`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -231,12 +232,12 @@ for (const animal of [
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ species: animal.species, health: animal.health, authored: true, animation: 'idle' });
   await page.waitForTimeout(animal.settleMs);
-  await page.screenshot({ path: testInfo.outputPath('normal.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
   const before = (await state(page)).wildlife.find(animal => animal.id === id)!;
   await page.keyboard.down('w');
   try {
@@ -249,7 +250,7 @@ for (const animal of [
     const after = (await state(page)).wildlife.find(animal => animal.id === id)!;
     return Math.hypot(after.x - before.x, after.z - before.z);
   }).toBeGreaterThan(0.1);
-  await page.screenshot({ path: testInfo.outputPath('moving.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('moving.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -260,7 +261,7 @@ for (const animal of [
   expect(errors).toEqual([]);
 });
 
-test('observes an existing squirrel, approaches and preserves its identity', async ({ page }, testInfo) => {
+test('observes an existing squirrel, approaches and preserves its identity', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -268,12 +269,12 @@ test('observes an existing squirrel, approaches and preserves its identity', asy
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ authored: true, animation: 'idle' });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: testInfo.outputPath('normal.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#cameraDistance').fill('5');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('close.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
   const before = (await state(page)).wildlife.find(animal => animal.id === id);
   expect(before).toMatchObject({ species: 'squirrel', health: 1 });
   await page.keyboard.down('w');
@@ -283,7 +284,7 @@ test('observes an existing squirrel, approaches and preserves its identity', asy
     .toMatchObject({ behavior: 'flee', animation: 'run' });
   const after = (await state(page)).wildlife.find(animal => animal.id === id)!;
   expect(Math.hypot(after.x - before!.x, after.z - before!.z)).toBeGreaterThan(0.1);
-  await page.screenshot({ path: testInfo.outputPath('moving.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('moving.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -295,7 +296,7 @@ test('observes an existing squirrel, approaches and preserves its identity', asy
 });
 
 for (const species of ['sheep', 'rabbit', 'cow', 'squirrel', 'wolf', 'fox', 'deer', 'moose', 'bear', 'reindeer'] as const) {
-  test(`encounters an authored ${species} spawned naturally in a new game`, async ({ page }, testInfo) => {
+  test(`encounters an authored ${species} spawned naturally in a new game`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
     test.setTimeout(120000);
     await page.goto('./');
     await page.locator('#newGame').click();
@@ -328,7 +329,7 @@ for (const species of ['sheep', 'rabbit', 'cow', 'squirrel', 'wolf', 'fox', 'dee
     expect(distance).toBeLessThan(5.5);
     await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === target.id)?.authored).toBe(true);
     await page.waitForTimeout(500);
-    await page.screenshot({ path: testInfo.outputPath('natural-encounter.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-encounter.png') });
   });
 }
 
@@ -343,7 +344,7 @@ for (const animal of [
   { species: 'moose', speed: 0.735, moving: 'walk', resting: 'graze', fleeing: 'trot' },
   { species: 'bear', speed: 0.63, moving: 'walk', resting: 'idle', fleeing: 'trot' },
   { species: 'reindeer', speed: 0.945, moving: 'walk', resting: 'graze', fleeing: 'trot' },
-] as const) test(`animates ${animal.species} independently and preserves shared geometry during disposal`, async ({ page }) => {
+] as const) test(`animates ${animal.species} independently and preserves shared geometry during disposal`, { tag: ['@wildlife'] }, async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(async ({ species, speed }) => {
     const { createAnimal, disposeAnimal } = await import('/NewDawn/src/animal-assets.ts');
@@ -438,7 +439,7 @@ for (const animal of [
   { species: 'moose', file: 'moose.glb' },
   { species: 'bear', file: 'grizzly-bear.glb' },
   { species: 'reindeer', file: 'reindeer.glb' },
-] as const) test(`falls back after a ${animal.species} asset failure and retries for a later instance`, async ({ page }) => {
+] as const) test(`falls back after a ${animal.species} asset failure and retries for a later instance`, { tag: ['@wildlife'] }, async ({ page }) => {
   let requests = 0;
   await page.route(`**/assets/animals/${animal.file}`, async route => {
     requests++;
@@ -477,7 +478,7 @@ for (const animal of [
   expect(requests).toBe(2);
 });
 
-test('preserves animal identities and health when loading a version 12 save', async ({ page }) => {
+test('preserves animal identities and health when loading a version 12 save', { tag: ['@wildlife'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
@@ -598,7 +599,7 @@ for (const scenario of [
     test.use({ viewport: { width: scenario.width, height: scenario.height },
       hasTouch: scenario.touch, isMobile: scenario.touch });
 
-    test('prey reacts to an existing predator and both identities survive reload', async ({ page }, testInfo) => {
+    test('prey reacts to an existing predator and both identities survive reload', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -671,7 +672,7 @@ for (const scenario of [
       await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === identities.predator)?.authored,
         { timeout: 30000 }).toBe(true);
       await page.waitForTimeout(500);
-      await page.screenshot({ path: testInfo.outputPath('predator-prey.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('predator-prey.png') });
       await page.locator('#pauseButton').click();
       const saved = (await state(page)).wildlife.map(({ id, species, health }) => ({ id, species, health }));
       expect(saved.map(animal => animal.id)).toEqual([identities.deer.id, identities.predator]);
@@ -689,7 +690,7 @@ for (const scenario of [
   });
 }
 
-test('turns an approaching wolf smoothly without changing its chase behavior', async ({ page }, testInfo) => {
+test('turns an approaching wolf smoothly without changing its chase behavior', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   const id = await prepareAnimalScene(page, 'wolf', { side: -4, distance: 7 });
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
@@ -701,7 +702,7 @@ test('turns an approaching wolf smoothly without changing its chase behavior', a
   await page.locator('#cameraFollow').uncheck();
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(700);
-  await page.screenshot({ path: testInfo.outputPath('idle.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('idle.png') });
   const scene = await state(page);
   const animal = scene.wildlife.find(candidate => candidate.id === id)!;
   const dx = animal.x - scene.player.x;
@@ -733,11 +734,11 @@ test('turns an approaching wolf smoothly without changing its chase behavior', a
   } finally {
     for (const key of keys) await page.keyboard.up(key);
   }
-  await page.screenshot({ path: testInfo.outputPath('turn-start.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('turn-start.png') });
   await page.waitForTimeout(100);
-  await page.screenshot({ path: testInfo.outputPath('turn-middle.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('turn-middle.png') });
   await page.waitForTimeout(200);
-  await page.screenshot({ path: testInfo.outputPath('turn-end.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('turn-end.png') });
   const chase = (await observations).filter(sample => sample.behavior === 'chase' && sample.visualHeading !== null);
   expect(chase.length).toBeGreaterThan(5);
   const errors = chase.map(sample => Math.abs(Math.atan2(
@@ -759,14 +760,14 @@ for (const predator of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test(`approaches a ${predator.species}, experiences its chase and attack, and reloads`, async ({ page }, testInfo) => {
+    test(`approaches a ${predator.species}, experiences its chase and attack, and reloads`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       const id = await prepareAnimalScene(page, predator.species);
       await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
         .toMatchObject({ species: predator.species, health: predator.health, authored: true, animation: 'idle' });
-      await page.screenshot({ path: testInfo.outputPath('normal.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
       const activate = async (selector: string) => {
         if (viewport.touch) await page.locator(selector).tap();
         else await page.locator(selector).click();
@@ -775,7 +776,7 @@ for (const predator of [
       await page.locator('#cameraDistance').fill('5');
       await activate('#resumeGame');
       await page.waitForTimeout(500);
-      await page.screenshot({ path: testInfo.outputPath('close.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
       const before = await state(page);
       let stop: () => Promise<void>;
       if (viewport.touch) {
@@ -798,10 +799,10 @@ for (const predator of [
       } finally {
         await stop();
       }
-      await page.screenshot({ path: testInfo.outputPath('chase.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('chase.png') });
       await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(before.health);
       await expect(page.locator('#toast')).toHaveText(`A ${predator.species} attacked!`);
-      await page.screenshot({ path: testInfo.outputPath('attack.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('attack.png') });
       await page.waitForTimeout(1000);
       const after = await state(page);
       expect(Math.hypot(after.player.x - before.player.x, after.player.z - before.player.z)).toBeGreaterThan(0.5);
@@ -837,7 +838,7 @@ for (const viewport of [
       { species: 'deer', moving: 'trot', health: 3 },
       { species: 'moose', moving: 'trot', health: 5 },
       { species: 'reindeer', moving: 'trot', health: 3 },
-    ] as const) test(`observes a ${animal.species}, approaches with the joystick and reloads`, async ({ page }, testInfo) => {
+    ] as const) test(`observes a ${animal.species}, approaches with the joystick and reloads`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -850,7 +851,7 @@ for (const viewport of [
         await page.locator('#resumeGame').tap();
       }
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath(`${animal.species}.png`) });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`${animal.species}.png`) });
       const before = (await state(page)).wildlife.find(animal => animal.id === id)!;
       const cdp = await page.context().newCDPSession(page);
       try {
@@ -870,7 +871,7 @@ for (const viewport of [
         .toMatchObject({ behavior: 'flee', animation: animal.moving });
       const after = (await state(page)).wildlife.find(animal => animal.id === id)!;
       expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeGreaterThan(0.1);
-      await page.screenshot({ path: testInfo.outputPath('fleeing.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('fleeing.png') });
       await page.locator('#pauseButton').tap();
       await page.locator('#saveGame').tap();
       await expect(page.locator('#toast')).toHaveText('World saved');
@@ -894,7 +895,7 @@ for (const animal of [
   { species: 'moose', file: 'moose.glb', health: 5, side: -1.2 },
   { species: 'bear', file: 'grizzly-bear.glb', health: 6, side: 1.2 },
   { species: 'reindeer', file: 'reindeer.glb', health: 3, side: 0 },
-] as const) test(`continues offline with the bundled ${animal.species} and its saved identity`, async ({ browser }, testInfo) => {
+] as const) test(`continues offline with the bundled ${animal.species} and its saved identity`, { tag: ['@wildlife'] }, async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -984,7 +985,7 @@ for (const animal of [
       await page.locator('#resumeGame').click();
     }
     await page.waitForTimeout(3500);
-    await page.screenshot({ path: testInfo.outputPath(`offline-${animal.species}.png`) });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`offline-${animal.species}.png`) });
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
     await expect(page.locator('#toast')).toHaveText('World saved');

@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ const viewports = [
 ];
 
 async function screenshot(page: Page, folder: string, name: string) {
-  await page.screenshot({ path: join(folder, name), animations: 'disabled' });
+  if (captureScreenshots) await page.screenshot({ path: join(folder, name), animations: 'disabled' });
 }
 
 async function box(page: Page, selector: string) {
@@ -82,10 +83,10 @@ async function readPlayer(page: Page) {
   }));
 }
 
-test('captures and checks mobile HUD gameplay and expanded panels', async ({ page }) => {
+test('captures and checks mobile HUD gameplay and expanded panels', { tag: ['@ui'] }, async ({ page }) => {
   test.setTimeout(240000);
-  const folder = join('art-review', 'batch-005c-p2c', 'mobile-ui', 'action-pad');
-  await mkdir(folder, { recursive: true });
+  const folder = test.info().outputPath('batch-005c-p2c', 'mobile-ui', 'action-pad');
+  if (captureScreenshots) await mkdir(folder, { recursive: true });
 
   for (const viewport of viewports) {
     const size = `${viewport.width}x${viewport.height}`;
@@ -232,7 +233,7 @@ test('captures and checks mobile HUD gameplay and expanded panels', async ({ pag
   }
 });
 
-test('keeps joystick movement and action A active at the same time', async ({ page }) => {
+test('keeps joystick movement and action A active at the same time', { tag: ['@ui'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -286,8 +287,8 @@ test('keeps joystick movement and action A active at the same time', async ({ pa
   for (const selector of ['#minimap', '#joystick', '#actionA', '#actionB', '#jumpButton', '.quickbar']) {
     expect(intersects(notification, await box(page, selector)), `notification overlaps ${selector}`).toBe(false);
   }
-  const folder = join('art-review', 'batch-005c-p2c', 'mobile-ui', 'after');
-  await mkdir(folder, { recursive: true });
+  const folder = test.info().outputPath('batch-005c-p2c', 'mobile-ui', 'after');
+  if (captureScreenshots) await mkdir(folder, { recursive: true });
   await screenshot(page, folder, 'notification-390x844.png');
   await session.detach();
 

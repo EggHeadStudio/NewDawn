@@ -1,8 +1,9 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import sharp from 'sharp';
 import type { Mesh, ShaderMaterial, SphereGeometry } from 'three';
 
-test('below-horizon sky matches fully fogged geometry with and without tone mapping', async ({ page }) => {
+test('below-horizon sky matches fully fogged geometry with and without tone mapping', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -56,7 +57,7 @@ test('below-horizon sky matches fully fogged geometry with and without tone mapp
   expect(errors).toEqual([]);
 });
 
-test('tone-mapped sun and moon remain visible near the horizon', async ({ page }) => {
+test('tone-mapped sun and moon remain visible near the horizon', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const differences = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -106,7 +107,7 @@ test('tone-mapped sun and moon remain visible near the horizon', async ({ page }
   expect(differences[1]).toBeGreaterThan(10);
 });
 
-test('lunar surface detail loads once, falls back on failure and releases owned textures', async ({ page }) => {
+test('lunar surface detail loads once, falls back on failure and releases owned textures', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -185,7 +186,7 @@ test('lunar surface detail loads once, falls back on failure and releases owned 
   expect(failed).toEqual({ rejected: true, ready: 0, texture: null });
 });
 
-test('volume clouds reuse a bounded cache and release it on Low', async ({ page }) => {
+test('volume clouds reuse a bounded cache and release it on Low', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -235,7 +236,7 @@ test('volume clouds reuse a bounded cache and release it on Low', async ({ page 
   expect(result.disposed).toEqual({ geometries: 0, textures: 0 });
 });
 
-test('cached storm cores occlude celestial discs without changing their lighting', async ({ page }) => {
+test('cached storm cores occlude celestial discs without changing their lighting', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const samples = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -307,7 +308,7 @@ test('cached storm cores occlude celestial discs without changing their lighting
   for (const sample of samples) expect(Math.max(...sample.difference), sample.body).toBeLessThanOrEqual(2);
 });
 
-test('a dense storm cloud fully occludes the sun and moon', async ({ page }) => {
+test('a dense storm cloud fully occludes the sun and moon', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const samples = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -364,7 +365,7 @@ test('a dense storm cloud fully occludes the sun and moon', async ({ page }) => 
   for (const sample of samples) expect(Math.max(...sample.difference), sample.body).toBeLessThanOrEqual(2);
 });
 
-test('stars remain compact points when looking through the zenith', async ({ page }, testInfo) => {
+test('stars remain compact points when looking through the zenith', { tag: ['@environment'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   const views = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -429,7 +430,7 @@ test('stars remain compact points when looking through the zenith', async ({ pag
 });
 
 for (const mapped of [false, true]) {
-  test(`the ${mapped ? 'mapped' : 'plain'} moon is illuminated toward the sun at both quarter phases`, async ({ page }) => {
+  test(`the ${mapped ? 'mapped' : 'plain'} moon is illuminated toward the sun at both quarter phases`, { tag: ['@environment'] }, async ({ page }) => {
     await page.goto('./');
     const samples = await page.evaluate(async mapped => {
       const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -491,7 +492,7 @@ for (const mapped of [false, true]) {
   });
 }
 
-test('a moonless storm keeps the player area visible without removing the weather', async ({ page }, testInfo) => {
+test('a moonless storm keeps the player area visible without removing the weather', { tag: ['@environment'] }, async ({ page }, testInfo) => {
   const baseline = async (route: import('@playwright/test').Route) => {
     const response = await route.fetch();
     const body = await response.text();
@@ -559,7 +560,7 @@ test('a moonless storm keeps the player area visible without removing the weathe
       __newDawnState: () => { terrainReady: boolean }
     }).__newDawnState().terrainReady), { timeout: 30000 }).toBe(true);
     await page.waitForTimeout(3000);
-    await page.screenshot({ path: testInfo.outputPath(withFill ? 'storm-after.png' : 'storm-before.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(withFill ? 'storm-after.png' : 'storm-before.png') });
     const image = await page.screenshot({ clip: { x: 590, y: 350, width: 100, height: 140 } });
     const stats = await sharp(image).stats();
     brightness.push(stats.channels.slice(0, 3).reduce((sum, channel) => sum + channel.mean, 0) / 3);
@@ -568,7 +569,7 @@ test('a moonless storm keeps the player area visible without removing the weathe
   expect(errors).toEqual([]);
 });
 
-test('a clear moonlit night makes the gameplay foreground more readable than a moonless night', async ({ page }) => {
+test('a clear moonlit night makes the gameplay foreground more readable than a moonless night', { tag: ['@environment'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -618,7 +619,7 @@ test('a clear moonlit night makes the gameplay foreground more readable than a m
   expect(brightness[1]).toBeGreaterThan(brightness[0] + 5);
 });
 
-test('moonlit fill improves the player area without changing the saved scene', async ({ page }) => {
+test('moonlit fill improves the player area without changing the saved scene', { tag: ['@environment'] }, async ({ page }) => {
   const baseline = async (route: import('@playwright/test').Route) => {
     const response = await route.fetch();
     const body = await response.text();

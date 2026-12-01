@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
@@ -60,7 +61,7 @@ const layouts = [
 const founderIds = ['aino', 'leena', 'sini', 'kaisa', 'elias', 'maija', 'onni', 'helmi', 'ville', 'aava'];
 
 for (const layout of layouts) {
-  test(`thirsty population with wood stores performance sample: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`thirsty population with wood stores performance sample: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -98,11 +99,11 @@ for (const layout of layouts) {
       console.log(`${layout.name} thirsty population and 12 stores: ${JSON.stringify(sample)}`);
       expect(sample.people).toBe(10);
       await testInfo.attach('thirst-performance', { body: JSON.stringify(sample), contentType: 'application/json' });
-      await page.screenshot({ path: testInfo.outputPath('thirst-performance.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('thirst-performance.png') });
     } finally { await context.close(); }
   });
 
-  test(`natural population performance sample: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`natural population performance sample: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -115,11 +116,11 @@ for (const layout of layouts) {
       const sample = await samplePopulationPerformance(page);
       console.log(`${layout.name} natural sample: ${JSON.stringify(sample)}`);
       await testInfo.attach('natural-performance', { body: JSON.stringify(sample), contentType: 'application/json' });
-      await page.screenshot({ path: testInfo.outputPath('natural-performance.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-performance.png') });
     } finally { await context.close(); }
   });
 
-  test(`replacement population performance sample: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`replacement population performance sample: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -142,11 +143,11 @@ for (const layout of layouts) {
       const sample = await samplePopulationPerformance(page);
       console.log(`${layout.name} replacement sample: ${JSON.stringify(sample)}`);
       await testInfo.attach('replacement-performance', { body: JSON.stringify(sample), contentType: 'application/json' });
-      await page.screenshot({ path: testInfo.outputPath('replacement-performance.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('replacement-performance.png') });
     } finally { await context.close(); }
   });
 
-  test(`natural population, reload and legacy migration: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`natural population, reload and legacy migration: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -164,7 +165,7 @@ for (const layout of layouts) {
         const now = await population();
         return Math.max(...now.slice(2).map((p, i) => Math.hypot(p.x - start[i + 2].x, p.z - start[i + 2].z)));
       }, { timeout: 20000 }).toBeGreaterThan(0.5);
-      await page.screenshot({ path: testInfo.outputPath('natural-population.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-population.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
@@ -326,7 +327,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`a deceased survivor is retained when a new wanderer arrives: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`a deceased survivor is retained when a new wanderer arrives: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -363,7 +364,7 @@ for (const layout of layouts) {
         const now = (await population()).find(person => person.id === 'wanderer-1')!;
         return Math.hypot(now.x - start.x, now.z - start.z);
       }, { timeout: 20000 }).toBeGreaterThan(0.3);
-      await page.screenshot({ path: testInfo.outputPath('wanderer-in-game.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('wanderer-in-game.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
@@ -401,7 +402,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`simultaneous deaths have unique replacement lineages across reload: ${layout.name}`, async ({ browser }) => {
+  test(`simultaneous deaths have unique replacement lineages across reload: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -444,7 +445,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`hungry workers gather finite berries and keep their own food: ${layout.name}`, async ({ browser }) => {
+  test(`hungry workers gather finite berries and keep their own food: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -533,7 +534,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`additional worker gathers, delivers and accepts an order: ${layout.name}`, async ({ browser }) => {
+  test(`additional worker gathers, delivers and accepts an order: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(layout.touch ? 120000 : 240000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -721,7 +722,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`additional worker cannot deliver through a wall: ${layout.name}`, async ({ browser }) => {
+  test(`additional worker cannot deliver through a wall: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -795,7 +796,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`distant workers share nearby finite stock without crossing a wall: ${layout.name}`, async ({ browser }) => {
+  test(`distant workers share nearby finite stock without crossing a wall: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -972,7 +973,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`workers distil finite storage wood at the shore: ${layout.name}`, async ({ browser }) => {
+  test(`workers distil finite storage wood at the shore: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -1087,7 +1088,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`distant worker drinks finite station supplies and repaired water: ${layout.name}`, async ({ browser }) => {
+  test(`distant worker drinks finite station supplies and repaired water: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -1193,7 +1194,7 @@ for (const layout of layouts) {
     } finally { await context.close(); }
   });
 
-  test(`worker can leave an overlapping floor and reload outside it: ${layout.name}`, async ({ browser }) => {
+  test(`worker can leave an overlapping floor and reload outside it: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(90000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });

@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { test, expect } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -33,7 +34,7 @@ test.afterAll(async () => {
   }
 });
 
-test('menu logo fits desktop and touch layouts in both color schemes', async ({ browser }, testInfo) => {
+test('menu logo fits desktop and touch layouts in both color schemes', { tag: ['@ui'] }, async ({ browser }, testInfo) => {
   for (const [name, width, height] of [
     ['desktop', 1280, 720], ['portrait', 390, 844], ['landscape', 844, 390],
   ] as const) {
@@ -65,7 +66,7 @@ test('menu logo fits desktop and touch layouts in both color schemes', async ({ 
         expect(bounds.bottom).toBeLessThanOrEqual(height);
         expect(bounds.overlaps).toBe(false);
         expect(bounds.overflow).toBe(false);
-        await page.screenshot({ path: testInfo.outputPath(`menu-${name}-${colorScheme}.png`) });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`menu-${name}-${colorScheme}.png`) });
       } finally {
         await context.close();
       }
@@ -73,7 +74,7 @@ test('menu logo fits desktop and touch layouts in both color schemes', async ({ 
   }
 });
 
-test('production menu and standard, maskable and Apple icons work offline', async ({ browser }) => {
+test('production menu and standard, maskable and Apple icons work offline', { tag: ['@ui'] }, async ({ browser }) => {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();

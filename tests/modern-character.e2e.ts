@@ -1,8 +1,9 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { selectSaw, timberAction, timberState, walkTo } from './timber-helpers';
 
-test('every offered appearance choice visibly changes both body types', async ({ page }) => {
+test('every offered appearance choice visibly changes both body types', { tag: ['@character'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const comparisons = await page.evaluate(async () =>
@@ -51,7 +52,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true, body: 'feminine', clothing: 'shirt' },
   { name: 'landscape', width: 844, height: 390, touch: true, body: 'masculine', clothing: 'shirt' },
 ]) {
-  test(`${layout.name} modern outfit works in preview, gameplay and after reload`, async ({ browser }, testInfo) => {
+  test(`${layout.name} modern outfit works in preview, gameplay and after reload`, { tag: ['@character'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -87,7 +88,7 @@ for (const layout of [
       if (layout.clothing === 'jacket') {
         await expect.poll(() => [...new Set(denimResponses)].sort()).toEqual(['denim-color.jpg', 'denim-normal.jpg']);
       }
-      await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('preview.png') });
+      if (captureScreenshots) await page.locator('#characterPreview').screenshot({ path: testInfo.outputPath('preview.png') });
       await page.locator('#finishCharacter').click();
       await page.locator('#newGame').click();
       await expect(page.locator('#pauseButton')).toBeVisible();
@@ -101,7 +102,7 @@ for (const layout of [
       await expect.poll(async () => page.evaluate(() =>
         (window as Window & { __newDawnState(): { characterVisual: { backpackBone: string | null } } })
           .__newDawnState().characterVisual.backpackBone), { timeout: 30000 }).toBe('spine_02');
-      await page.screenshot({ path: testInfo.outputPath('standing.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('standing.png') });
       const measurement = await page.evaluate(async () => {
         const timestamps: number[] = [];
         await new Promise<void>(resolve => {
@@ -120,7 +121,7 @@ for (const layout of [
       await page.locator('#cameraDistance').fill('5');
       await page.locator('#resumeGame').click();
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath('close.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
       await selectSaw(page, layout.touch);
       const current = await timberState(page);
       const target = await page.evaluate(player => {
@@ -140,19 +141,19 @@ for (const layout of [
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y - 36 }] });
         await page.waitForTimeout(500);
-        await page.screenshot({ path: testInfo.outputPath('walking.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('walking.png') });
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await cdp.detach();
       } else {
         await page.keyboard.down('w');
         await page.waitForTimeout(500);
-        await page.screenshot({ path: testInfo.outputPath('walking.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('walking.png') });
         await page.keyboard.up('w');
       }
       await walkTo(page, target, layout.touch);
       await timberAction(page, layout.touch);
       await expect.poll(async () => (await timberState(page)).animationAction).toBe('saw');
-      await page.screenshot({ path: testInfo.outputPath('working.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('working.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
@@ -167,7 +168,7 @@ for (const layout of [
           .__newDawnState().characterVisual), { timeout: 30000 })
         .toMatchObject({ backpackBone: 'spine_02', heldTools: ['saw'] });
       expect(await savedAppearance(page)).toMatchObject(expected);
-      await page.screenshot({ path: testInfo.outputPath('reloaded.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('reloaded.png') });
       expect(errors).toEqual([]);
     } finally {
       await context.close();

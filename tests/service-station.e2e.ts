@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import type { SaveData } from '../src/save';
@@ -48,7 +49,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`finite station, needs and reload in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`finite station, needs and reload in ${layout.name}`, { tag: ['@survival'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -82,7 +83,7 @@ for (const layout of [
     await expect.poll(async () => (await state(page)).stationUtilityLoaded, { timeout: 30000 }).toBe(true);
     await expect.poll(async () => (await state(page)).serviceStation?.discovered).toBe(true);
     expect((await state(page)).player.z - initial.z).toBeLessThan(2.35);
-    await page.screenshot({ path: testInfo.outputPath('station-gameplay.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('station-gameplay.png') });
     const metrics = await page.evaluate(() => new Promise<{ fps: number; p95: number; slow: number }>(resolve => {
       const samples: number[] = [];
       let start = 0, previous = 0;
@@ -131,7 +132,7 @@ for (const layout of [
     await expect(page.locator('#stationStatus')).toContainText('Water point repaired');
     await press('#stationWater');
     expect((await state(page)).serviceStation).toMatchObject({ part: 'installed', food: 2, water: 7 });
-    await page.screenshot({ path: testInfo.outputPath('station-panel.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('station-panel.png') });
     await press('#closeStation');
     await press('#pauseButton');
     await page.locator('#pausePanel [data-language]').selectOption('fi');
@@ -156,7 +157,7 @@ for (const layout of [
   });
 }
 
-test('a new world can reach the station entrance from spawn without relocation', async ({ page }, testInfo) => {
+test('a new world can reach the station entrance from spawn without relocation', { tag: ['@survival'] }, async ({ page }, testInfo) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -165,12 +166,12 @@ test('a new world can reach the station entrance from spawn without relocation',
   await walkTo(page, { x: station.x, z: station.z + 4 });
   await walkTo(page, { x: station.x, z: station.z + 1 });
   await expect.poll(async () => (await state(page)).serviceStation?.discovered).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('station-from-spawn.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('station-from-spawn.png') });
   await page.keyboard.press('e');
   await expect(page.locator('#stationPanel')).toBeVisible();
 });
 
-test('legacy overflow is preserved and the station avoids a saved building', async ({ page }) => {
+test('legacy overflow is preserved and the station avoids a saved building', { tag: ['@survival'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect.poll(async () => (await state(page)).serviceStation).not.toBeNull();
@@ -200,7 +201,7 @@ test('legacy overflow is preserved and the station avoids a saved building', asy
   expect(migrated.needs!.thirst).toBeGreaterThan(99);
 });
 
-test('shoreline water is usable without repairing the station', async ({ page }) => {
+test('shoreline water is usable without repairing the station', { tag: ['@survival'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
@@ -250,7 +251,7 @@ test('shoreline water is usable without repairing the station', async ({ page })
   expect((await state(page)).needs.thirst).toBeGreaterThan(69);
 });
 
-test('a repaired station keeps its finite supplies after streaming out and returning', async ({ page }) => {
+test('a repaired station keeps its finite supplies after streaming out and returning', { tag: ['@survival'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -294,7 +295,7 @@ test('a repaired station keeps its finite supplies after streaming out and retur
   expect((await state(page)).serviceStation).toMatchObject({ part: 'installed', food: 1, suppliesWater: 1, water: 4 });
 });
 
-test('Taru gathers and delivers wood and stone used to repair the station', async ({ page }) => {
+test('Taru gathers and delivers wood and stone used to repair the station', { tag: ['@survival'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   await page.locator('#newGame').click();

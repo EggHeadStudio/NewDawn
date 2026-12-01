@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { planetPositionToGeographic } from '../src/planet';
 import type { SaveData } from '../src/save';
@@ -39,7 +40,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`seeded identities, real priorities and old-save names persist: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`seeded identities, real priorities and old-save names persist: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(150000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -60,7 +61,7 @@ for (const layout of [
         __newDawnState(): { population: unknown[] };
       }).__newDawnState().population.length)).toBe(10);
       await page.waitForTimeout(3000);
-      await page.screenshot({ path: testInfo.outputPath('natural-people.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-people.png') });
       const save = await pauseAndSave();
       expect(save.seededFounders).toBe(true);
       const workers = save.additionalWorkers!;
@@ -100,7 +101,7 @@ for (const layout of [
       await expect(page.locator('#workerPersonality')).toHaveText('Prepared: normally seeks food and water below 60');
       await page.locator('#workerPersonality').scrollIntoViewIfNeeded();
       await expect(page.locator('#workerPersonality')).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath('generated-person.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('generated-person.png') });
       await press('#closeAino');
       await press('#pauseButton');
       await page.locator('#pausePanel [data-language]').selectOption('fi');

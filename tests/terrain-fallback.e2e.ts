@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('missing terrain atlases report errors while retaining a playable fallback', async ({ page }) => {
+test('missing terrain atlases report errors while retaining a playable fallback', { tag: ['@world'] }, async ({ page }) => {
   const errors: string[] = [];
   page.on('console', message => {
     if (message.type() === 'error') errors.push(message.text());
@@ -26,7 +26,7 @@ test('missing terrain atlases report errors while retaining a playable fallback'
   await expect(page.locator('#saveGame')).toBeVisible();
 });
 
-test('loaded atlases invalidate the fallback GPU allocations', async ({ page }) => {
+test('loaded atlases invalidate the fallback GPU allocations', { tag: ['@world'] }, async ({ page }) => {
   await page.route('**/assets/environment/terrain/terrain_*_atlas.jpg', async route => {
     await new Promise(resolve => setTimeout(resolve, 750));
     await route.continue();

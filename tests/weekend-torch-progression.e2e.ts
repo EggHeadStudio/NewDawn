@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -66,7 +67,7 @@ function nearest<T extends Point>(points: T[], player: { x: number; z: number })
     - Math.hypot(b.x - player.x, b.z - player.z))[0];
 }
 
-test('gathers materials and crafts a burning torch in an unassisted new game', async ({ browser, page }, testInfo) => {
+test('gathers materials and crafts a burning torch in an unassisted new game', { tag: ['@fire'] }, async ({ browser, page }, testInfo) => {
   test.setTimeout(240000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -123,7 +124,7 @@ test('gathers materials and crafts a burning torch in an unassisted new game', a
   await walkTo(page, coal);
   await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Mine coal, pickaxe required');
   await expect(page.locator('#controlsHint')).toContainText('Space coal (pickaxe required)');
-  await page.screenshot({ path: testInfo.outputPath('coal-hint.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('coal-hint.png') });
   await timberAction(page);
   await expect(page.locator('#toast')).toHaveText('Craft a pickaxe to mine this deposit');
   const withoutPickaxe = await save(page);
@@ -155,7 +156,7 @@ test('gathers materials and crafts a burning torch in an unassisted new game', a
   await page.locator('#closeCraft').click();
   await expect.poll(async () => (await state(page)).characterVisual.torch).toBe(true);
   await page.waitForTimeout(500);
-  await page.screenshot({ path: testInfo.outputPath('natural-torch.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-torch.png') });
   const lit = await save(page);
   expect(lit.torch).toEqual({ crafted: true, equipped: true, lit: true });
   expect(lit.resources.wood).toBe(beforeTorch.resources.wood - 2);
@@ -170,7 +171,7 @@ test('gathers materials and crafts a burning torch in an unassisted new game', a
   await page.locator('#closeCraft').click();
   await expect.poll(async () => (await state(page)).characterVisual.torch).toBe(true);
   await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Mine coal');
-  await page.screenshot({ path: testInfo.outputPath('reloaded-torch.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('reloaded-torch.png') });
 
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -211,7 +212,7 @@ test('gathers materials and crafts a burning torch in an unassisted new game', a
     await production.locator('#inventoryButton').click();
     await expect(production.locator('#torchStatus')).toHaveText('Torch: equipped and burning');
     await production.locator('#closeCraft').click();
-    await production.screenshot({ path: testInfo.outputPath('offline-torch.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('offline-torch.png') });
   } finally {
     await context.setOffline(false);
     await context.close();
@@ -228,7 +229,7 @@ for (const viewport of [
   { name: 'portrait', width: 390, height: 844 },
   { name: 'landscape', width: 844, height: 390 },
 ]) {
-  test(`shows and clears the nearby coal hint in touch ${viewport.name}`, async ({ browser }, testInfo) => {
+  test(`shows and clears the nearby coal hint in touch ${viewport.name}`, { tag: ['@fire'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
     const page = await context.newPage();
@@ -246,7 +247,7 @@ for (const viewport of [
       await walkTo(page, nearest(coal, (await state(page)).player), true);
       await expect(page.locator('#actionA span')).toHaveText('Coal');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Mine coal, pickaxe required');
-      await page.screenshot({ path: testInfo.outputPath('coal-hint.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('coal-hint.png') });
       await page.locator('#actionA').tap();
       await expect(page.locator('#toast')).toHaveText('Craft a pickaxe to mine this deposit');
       await page.locator('[data-tool="build"]').tap();

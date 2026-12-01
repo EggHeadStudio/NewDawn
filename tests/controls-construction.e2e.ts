@@ -34,7 +34,7 @@ async function readSave(page: Page) {
   }));
 }
 
-test('mouse look locks only from a world click and releases for menus and construction', async ({ page }) => {
+test('mouse look locks only from a world click and releases for menus and construction', { tag: ['@construction', '@input'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -90,7 +90,7 @@ test('mouse look locks only from a world click and releases for menus and constr
   await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
 });
 
-test('makes glass in the furnace and installs it into a wall replacement', async ({ page }) => {
+test('makes glass in the furnace and installs it into a wall replacement', { tag: ['@construction', '@input'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -216,7 +216,7 @@ test('makes glass in the furnace and installs it into a wall replacement', async
   expect((await readSave(page)).version).toBe(13);
 });
 
-test('a window without glass is rejected without consuming wood', async ({ page }) => {
+test('a window without glass is rejected without consuming wood', { tag: ['@construction', '@input'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -264,7 +264,7 @@ test('a window without glass is rejected without consuming wood', async ({ page 
   expect(after.structures).toEqual(before.structures);
 });
 
-test('walking forward follows a changed mouse-look direction', async ({ page }) => {
+test('walking forward follows a changed mouse-look direction', { tag: ['@construction', '@input'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -305,7 +305,7 @@ test('walking forward follows a changed mouse-look direction', async ({ page }) 
   expect(cosine).toBeLessThan(0.6);
 });
 
-test('places a floor and wall, then replaces the wall with a frame without duplicating it', async ({ page }) => {
+test('places a floor and wall, then replaces the wall with a frame without duplicating it', { tag: ['@construction', '@input'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();

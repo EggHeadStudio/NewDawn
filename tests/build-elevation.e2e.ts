@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
@@ -7,7 +8,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`lower construction requires clear terrain and survives reload in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`lower construction requires clear terrain and survives reload in ${layout.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -100,7 +101,7 @@ for (const layout of [
       await page.locator('#continueGame').click();
       await enterBuild();
       await aimAtTarget('Clear the ground at this level first');
-      await page.screenshot({ path: testInfo.outputPath('blocked.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('blocked.png') });
       if (layout.touch) await page.locator('#actionB').tap();
       else await page.locator('#cancelBuild').click();
       await page.locator('#pauseButton').click();
@@ -133,7 +134,7 @@ for (const layout of [
       await aimAtTarget('Ready to place');
       if (layout.touch) await page.locator('#actionA').tap();
       else await page.locator('#confirmBuild').click();
-      await page.screenshot({ path: testInfo.outputPath('placed.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('placed.png') });
       for (let i = 0; i < 10; i++) await page.locator('#floorUp').click();
       await expect(page.locator('#floorLevel')).toHaveText('LEVEL 8');
       await aimAtTarget('Ready to place');

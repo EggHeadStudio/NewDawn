@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -62,7 +63,7 @@ async function save(page: Page) {
   await page.locator('#resumeGame').click();
 }
 
-test('opaque gable roof covers walls behind it in WebGL', async ({ page }) => {
+test('opaque gable roof covers walls behind it in WebGL', { tag: ['@construction'] }, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
@@ -134,7 +135,7 @@ test('opaque gable roof covers walls behind it in WebGL', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('preserves a selected flat roof across reload and uses gable for a new world', async ({ page }) => {
+test('preserves a selected flat roof across reload and uses gable for a new world', { tag: ['@construction'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect(page.locator('#roofStyle')).toHaveValue('gable');
@@ -155,7 +156,7 @@ test('preserves a selected flat roof across reload and uses gable for a new worl
   await expect(page.locator('#roofStyle')).toHaveValue('gable');
 });
 
-test('floor cover clears on placement, persists on reload and returns on removal', async ({ page }) => {
+test('floor cover clears on placement, persists on reload and returns on removal', { tag: ['@construction'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -213,7 +214,7 @@ test('floor cover clears on placement, persists on reload and returns on removal
   await expect.poll(async () => (await readRecord(page)).structures.length).toBe(0);
 });
 
-test('builds a room through the interface and reshapes its paid roof', async ({ page }, testInfo) => {
+test('builds a room through the interface and reshapes its paid roof', { tag: ['@construction'] }, async ({ page }, testInfo) => {
   test.setTimeout(300000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -424,7 +425,7 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   expect(built.structures.filter(piece => piece.kind === 'roof' && piece.roofShape?.style === 'gable')).toHaveLength(2);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
-  await page.screenshot({ path: testInfo.outputPath('player-built-gable.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('player-built-gable.png') });
   await page.locator('#pauseButton').click();
   if (await page.locator('#cameraFollow').isChecked()) await page.locator('#cameraFollow').uncheck();
   await page.locator('#resumeGame').click();
@@ -458,7 +459,7 @@ test('builds a room through the interface and reshapes its paid roof', async ({ 
   await walkTo(doorwayFloor);
   await expect(page.locator('#shelterStatus')).toHaveText('SHELTERED');
   await page.waitForTimeout(500);
-  await page.screenshot({ path: testInfo.outputPath('player-inside-gable.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('player-inside-gable.png') });
   await save(page);
   const entered = await readRecord(page);
   expect(entered.structures.find(piece => piece.kind === 'door')?.open).toBe(true);
@@ -485,7 +486,7 @@ for (const viewport of [
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('places and restores structural pieces and operates a persistent door', async ({ page }) => {
+    test('places and restores structural pieces and operates a persistent door', { tag: ['@construction', '@smoke'] }, async ({ page }) => {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       if (!viewport.touch) await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
@@ -569,7 +570,7 @@ for (const viewport of [
       expect(errors).toEqual([]);
     });
 
-    if (viewport.touch) test('installs glass with touch and restores the window', async ({ page }) => {
+    if (viewport.touch) test('installs glass with touch and restores the window', { tag: ['@construction'] }, async ({ page }) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       await save(page);
@@ -642,7 +643,7 @@ for (const viewport of [
   });
 }
 
-test('climbs fixture-built stairs and renders a roof after reloading', async ({ page }) => {
+test('climbs fixture-built stairs and renders a roof after reloading', { tag: ['@construction'] }, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
@@ -705,7 +706,7 @@ test('climbs fixture-built stairs and renders a roof after reloading', async ({ 
   expect(errors).toEqual([]);
 });
 
-test('completes and demolishes a fixture-assisted room with a paid automatic roof', async ({ page }) => {
+test('completes and demolishes a fixture-assisted room with a paid automatic roof', { tag: ['@construction'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -786,7 +787,7 @@ test('completes and demolishes a fixture-assisted room with a paid automatic roo
   expect((await readRecord(page)).structures).toHaveLength(5);
 });
 
-test('retries an unpaid roof after gathering wood and reloads without duplicate charges', async ({ page }) => {
+test('retries an unpaid roof after gathering wood and reloads without duplicate charges', { tag: ['@construction'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();

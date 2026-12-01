@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -85,7 +86,7 @@ for (const layout of [
 ]) {
   test.describe(`shelter rest ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
-    test('pays for recovery, pauses, interrupts on movement and preserves its meal across reload', async ({ page }, testInfo) => {
+    test('pays for recovery, pauses, interrupts on movement and preserves its meal across reload', { tag: ['@survival'] }, async ({ page }, testInfo) => {
       test.setTimeout(90000);
       await page.goto('./');
       await page.locator('#newGame').click();
@@ -103,7 +104,7 @@ for (const layout of [
       expect(healed.resources.water).toBe(0);
       expect(healed.rest.healingCredit).toBeGreaterThan(0);
       await expect(page.locator('#restStatus')).toHaveText('Resting: healing');
-      await page.screenshot({ path: testInfo.outputPath('resting.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('resting.png') });
 
       if (layout.touch) {
         const rect = (await page.locator('#joystick').boundingBox())!;
@@ -136,7 +137,7 @@ for (const layout of [
   });
 }
 
-test('requires a roof and both supplies, without spending a partial meal', async ({ page }) => {
+test('requires a roof and both supplies, without spending a partial meal', { tag: ['@survival'] }, async ({ page }) => {
   test.setTimeout(60000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -150,7 +151,7 @@ test('requires a roof and both supplies, without spending a partial meal', async
   expect((await state(page)).resources.food).toBe(1);
 });
 
-test('enemy damage interrupts recovery and Finnish feedback stays readable', async ({ page }) => {
+test('enemy damage interrupts recovery and Finnish feedback stays readable', { tag: ['@survival'] }, async ({ page }) => {
   test.setTimeout(60000);
   await page.goto('./');
   await page.locator('#newGame').click();

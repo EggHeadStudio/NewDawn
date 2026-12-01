@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ type Snapshot = {
 test.use({ hasTouch: true, isMobile: true });
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
-  test(`independent touch ownership and focus cleanup at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+  test(`independent touch ownership and focus cleanup at ${viewport.width}x${viewport.height}`, { tag: ['@input'] }, async ({ page }) => {
     test.setTimeout(90000);
     await page.setViewportSize(viewport);
     await page.goto('./');
@@ -69,9 +70,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
     await page.waitForTimeout(500);
     const moved = await snapshot();
     expect(Math.hypot(moved.player.x - initial.player.x, moved.player.z - initial.player.z)).toBeGreaterThan(0.1);
-    const folder = join('art-review', 'batch-005c-p2c', 'mobile-ui', 'action-pad');
-    await mkdir(folder, { recursive: true });
-    await page.screenshot({ path: join(folder, `simultaneous-a-${viewport.width}x${viewport.height}.png`) });
+    const folder = test.info().outputPath('batch-005c-p2c', 'mobile-ui', 'action-pad');
+    if (captureScreenshots) await mkdir(folder, { recursive: true });
+    if (captureScreenshots) await page.screenshot({ path: join(folder, `simultaneous-a-${viewport.width}x${viewport.height}.png`) });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [stick] });
     expect(await page.locator('#actionA').evaluate(element =>
       element.hasPointerCapture(Number((element as HTMLElement).dataset.testPointer)))).toBe(true);

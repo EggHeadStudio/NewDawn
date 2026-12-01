@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { selectBuildItem } from './build-menu';
 import { planetPositionToGeographic } from '../src/planet';
@@ -48,7 +49,7 @@ for (const layout of [
   test.describe(`physical stone ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
 
-    test('conserves a natural stone through hands, pack, drop, reload and return', async ({ page }, testInfo) => {
+    test('conserves a natural stone through hands, pack, drop, reload and return', { tag: ['@storage', '@input'] }, async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const press = async (selector: string) => {
         const button = page.locator(selector);
@@ -142,7 +143,7 @@ for (const layout of [
       await reload();
       await expect.poll(async () => (await state(page)).hand).toBe('right');
       await expect.poll(async () => (await state(page)).heldVisible).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath('held-natural.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('held-natural.png') });
 
       await action('j', '#stoneDrop');
       let dropped = await save();

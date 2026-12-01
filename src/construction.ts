@@ -1,5 +1,6 @@
 import { canAfford, spend, type Cost, type Inventory } from './gameplay';
 import { PLANET_WIDTH } from './planet';
+import { isWorkerId, type WorkerId } from './autonomous-npc';
 
 export type PieceKind = 'floor' | 'stoneFloor' | 'wall' | 'stoneWall' | 'halfWall' | 'porchRailing'
   | 'woodFenceLow' | 'woodFence' | 'metalFenceLow' | 'metalFence' | 'stoneBarrierLow' | 'stoneBarrier'
@@ -8,6 +9,12 @@ export type PieceKind = 'floor' | 'stoneFloor' | 'wall' | 'stoneWall' | 'halfWal
 export type PieceRotation = 0 | 1 | 2 | 3;
 export type RoofStyle = 'flat' | 'gable' | 'single';
 export type RoofShape = { style: 'gable' | 'single'; axis: 0 | 1; heights: [number, number, number] };
+export type StructureOwner = 'player' | 'vacant' | 'taru' | WorkerId;
+
+export function isStructureOwner(value: unknown): value is StructureOwner {
+  return value === 'player' || value === 'vacant' || value === 'taru' || isWorkerId(value);
+}
+
 export interface StructuralPiece {
   id: string;
   kind: PieceKind;
@@ -20,6 +27,7 @@ export interface StructuralPiece {
   automatic?: boolean;
   roofShape?: RoofShape;
   roofCover?: 'clay';
+  owner?: StructureOwner;
 }
 
 export const FLOOR_HEIGHT = 2.4;
@@ -390,6 +398,7 @@ export function isStructuralPiece(value: unknown): value is StructuralPiece {
     || (!isEdgePiece(p.kind as PieceKind) && p.kind !== 'stairs' && p.kind !== 'hatch'
       && !isLadder(p.kind as PieceKind) && p.rotation !== 0) || typeof p.open !== 'boolean'
     || (p.kind !== 'door' && p.kind !== 'hatch' && p.open)
+    || (p.owner !== undefined && (!isFloorPiece(p.kind as PieceKind) || !isStructureOwner(p.owner)))
     || (p.roofCover !== undefined && (p.kind !== 'roof' || p.roofCover !== 'clay'))
     || (p.automatic !== undefined && (p.kind !== 'roof' || typeof p.automatic !== 'boolean'))) return false;
   if (p.roofShape !== undefined) {

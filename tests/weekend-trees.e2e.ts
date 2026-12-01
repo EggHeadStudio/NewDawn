@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { walkTo } from './timber-helpers';
 
@@ -13,7 +14,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('walks from the starter island to an authored mature pine', async ({ page }, testInfo) => {
+    test('walks from the starter island to an authored mature pine', { tag: ['@vegetation'] }, async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -48,7 +49,7 @@ for (const viewport of [
       await expect.poll(async () => (await state()).trees.some(tree => tree.id === pine.id
         && tree.variant === 'mature-pine' && tree.authored), { timeout: 30000 }).toBe(true);
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath('pine-normal.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pine-normal.png') });
 
       if (viewport.touch) {
         const cdp = await page.context().newCDPSession(page);
@@ -68,7 +69,7 @@ for (const viewport of [
         await page.mouse.up({ button: 'right' });
       }
       await page.waitForTimeout(500);
-      await page.screenshot({ path: testInfo.outputPath('pine-canopy.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pine-canopy.png') });
 
       await activate('#pauseButton');
       await activate('#saveGame');

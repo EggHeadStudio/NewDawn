@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -67,18 +68,18 @@ for (const layout of [
 ]) {
   test.describe(`diving ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
-    test('dives, preserves breath on reload and surfaces without healing', async ({ page }, testInfo) => {
+    test('dives, preserves breath on reload and surfaces without healing', { tag: ['@input'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       await page.goto('./');
       if (layout.touch) await page.locator('#newGame').tap(); else await page.locator('#newGame').click();
       await placeAtSea(page, layout.feminine);
-      await page.screenshot({ path: testInfo.outputPath('surface.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('surface.png') });
       if (!layout.touch) {
         await page.keyboard.down('w');
         await page.waitForTimeout(500);
-        await page.screenshot({ path: testInfo.outputPath('swimming-1.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('swimming-1.png') });
         await page.waitForTimeout(600);
-        await page.screenshot({ path: testInfo.outputPath('swimming-2.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('swimming-2.png') });
         await page.keyboard.up('w');
       }
 
@@ -92,7 +93,7 @@ for (const layout of [
       await expect.poll(async () => (await state(page)).diving.diving).toBe(true);
       await expect(page.locator('#airVital')).toBeVisible({ timeout: 10000 });
       await expect.poll(async () => (await state(page)).cameraView.y, { timeout: 10000 }).toBeLessThan(-0.08);
-      await page.screenshot({ path: testInfo.outputPath('underwater.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('underwater.png') });
       if (layout.touch) {
         await page.waitForTimeout(1000);
         const before = await state(page);
@@ -152,7 +153,7 @@ for (const layout of [
   });
 }
 
-test('walks from the shore into swimming and back onto land', async ({ page }) => {
+test('walks from the shore into swimming and back onto land', { tag: ['@input'] }, async ({ page }) => {
   test.setTimeout(80000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');

@@ -1,10 +1,11 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cameraRelativeMovement } from '../src/camera';
 import { World } from '../src/world';
 
-test('moving from dry land into water produces a bounded real splash', async ({ page }) => {
+test('moving from dry land into water produces a bounded real splash', { tag: ['@environment'] }, async ({ page }) => {
   const world = new World(1847);
   const direction = cameraRelativeMovement(0, -1, 0.78);
   let start: { x: number; z: number; y: number } | undefined;
@@ -61,9 +62,9 @@ test('moving from dry land into water produces a bounded real splash', async ({ 
   await page.keyboard.down('KeyW');
   await expect.poll(async () => (await state()).waterContact, { timeout: 10000 }).toBe(true);
   expect((await state()).waterEffects).toBeGreaterThan(0);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a', 'after');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, 'water-entry.png') });
+  const directory = test.info().outputPath('batch-005d-a', 'after');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'water-entry.png') });
   await page.keyboard.up('KeyW');
   await expect.poll(async () => (await state()).waterEffects, { timeout: 5000 }).toBe(0);
 });

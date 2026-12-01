@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import type { SaveData } from '../src/save';
 
@@ -6,7 +7,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) for (const kind of ['floor', 'stoneFloor'] as const) {
-  test(`${kind} blocks jumps and side entry in ${layout.name}, including old-save reload`, async ({ browser }, testInfo) => {
+  test(`${kind} blocks jumps and side entry in ${layout.name}, including old-save reload`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -84,7 +85,7 @@ for (const layout of [
       }
       expect(Math.max(...samples)).toBeGreaterThan(site.y + 0.6);
       expect(Math.max(...samples)).toBeLessThanOrEqual(site.y + 0.76);
-      await page.screenshot({ path: testInfo.outputPath('under-floor.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('under-floor.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
@@ -129,7 +130,7 @@ for (const layout of [
       const side = (await state()).player;
       expect(side.y).toBeGreaterThan(site.y + 0.9);
       expect(side.x).toBeLessThanOrEqual(site.x - 1.27);
-      await page.screenshot({ path: testInfo.outputPath('side-blocked.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('side-blocked.png') });
 
       // An upper solid floor directly above stairs must not become a passage.
       await page.locator('#pauseButton').click();
@@ -168,7 +169,7 @@ for (const layout of [
       const blockedStairs = (await state()).player;
       expect(blockedStairs.y).toBeLessThanOrEqual(site.y + 0.76);
       expect(blockedStairs.z).toBeLessThan(site.z - 0.4);
-      await page.screenshot({ path: testInfo.outputPath('stairs-under-solid-floor.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('stairs-under-solid-floor.png') });
       await cdp?.detach();
     } finally { await context.close(); }
   });

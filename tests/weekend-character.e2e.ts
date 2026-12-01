@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -65,7 +66,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('shows equipment during gameplay and restores it after reload', async ({ page }, testInfo) => {
+    test('shows equipment during gameplay and restores it after reload', { tag: ['@character'] }, async ({ page }, testInfo) => {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.goto('./');
@@ -105,12 +106,12 @@ for (const viewport of [
       await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
       await expect.poll(async () => (await state(page)).characterVisual.backpackBone, { timeout: 30000 }).toBe('spine_02');
       await page.waitForTimeout(3000);
-      await page.screenshot({ path: testInfo.outputPath('normal.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#cameraDistance').fill('5');
       await page.locator('#resumeGame').click();
       await page.waitForTimeout(1500);
-      await page.screenshot({ path: testInfo.outputPath('close.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
 
       await openPack(page, viewport.touch);
       const backpack = page.getByRole('button', { name: 'Wear backpack' });
@@ -121,9 +122,9 @@ for (const viewport of [
       await expect(page.locator('#backpackStatus')).toContainText('not worn');
       await expect.poll(async () => (await state(page)).characterVisual)
         .toMatchObject({ backpackEquipped: false, backpackVisible: false });
-      await page.screenshot({ path: testInfo.outputPath('pack-unequipped.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pack-unequipped.png') });
       await page.locator('#closeCraft').click();
-      await page.screenshot({ path: testInfo.outputPath('unequipped.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('unequipped.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#toast')).toHaveText('World saved');
@@ -143,7 +144,7 @@ for (const viewport of [
       await expect.poll(async () => (await state(page)).characterVisual)
         .toMatchObject({ backpackEquipped: true, backpackVisible: true });
       await page.locator('#closeCraft').click();
-      await page.screenshot({ path: testInfo.outputPath('equipped.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('equipped.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#toast')).toHaveText('World saved');
@@ -167,7 +168,7 @@ for (const viewport of [
       const after = await state(page);
       expect(Math.hypot(after.player.x - before.x, after.player.z - before.z)).toBeGreaterThan(0.5);
       expect(after.characterVisual).toMatchObject({ backpackBone: 'spine_02', heldTools: ['saw'] });
-      await page.screenshot({ path: testInfo.outputPath('walking-saw.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('walking-saw.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#toast')).toHaveText('World saved');
@@ -183,7 +184,7 @@ for (const viewport of [
   });
 }
 
-test('keeps an unequipped backpack hidden when its asset finishes loading late', async ({ page }) => {
+test('keeps an unequipped backpack hidden when its asset finishes loading late', { tag: ['@character'] }, async ({ page }) => {
   let release = () => {};
   const delayed = new Promise<void>(resolve => { release = resolve; });
   let requests = 0;
@@ -211,7 +212,7 @@ test('keeps an unequipped backpack hidden when its asset finishes loading late',
   }
 });
 
-test('gives legacy saves the previously visible starter backpack', async ({ page }) => {
+test('gives legacy saves the previously visible starter backpack', { tag: ['@character'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
@@ -261,7 +262,7 @@ test('gives legacy saves the previously visible starter backpack', async ({ page
   expect(saved.backup).not.toHaveProperty('backpackEquipped');
 });
 
-test('shares backpack art safely across animated and disposed characters', async ({ page }) => {
+test('shares backpack art safely across animated and disposed characters', { tag: ['@character'] }, async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(async () => {
     const { createCharacter, disposeCharacter } = await import('/NewDawn/src/characters.ts');
@@ -319,7 +320,7 @@ test('shares backpack art safely across animated and disposed characters', async
   expect(result.defaultTools).toEqual([]);
 });
 
-test('keeps the character usable when backpack loading fails and retries', async ({ page }) => {
+test('keeps the character usable when backpack loading fails and retries', { tag: ['@character'] }, async ({ page }) => {
   await page.goto('./');
   await expect.poll(async () => (await state(page)).characterVisual.backpackBone, { timeout: 30000 }).toBe('spine_02');
   let requests = 0;
@@ -365,7 +366,7 @@ test('keeps the character usable when backpack loading fails and retries', async
   expect(requests).toBe(2);
 });
 
-test('previews and reloads a different outfit with its backpack', async ({ page }, testInfo) => {
+test('previews and reloads a different outfit with its backpack', { tag: ['@character'] }, async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
@@ -382,7 +383,7 @@ test('previews and reloads a different outfit with its backpack', async ({ page 
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 209, box.y + box.height / 2, { steps: 12 });
   await page.mouse.up();
-  await canvas.screenshot({ path: testInfo.outputPath('feminine-preview-back.png') });
+  if (captureScreenshots) await canvas.screenshot({ path: testInfo.outputPath('feminine-preview-back.png') });
   await page.locator('#finishCharacter').click();
   await page.locator('#newGame').click();
   await expect.poll(async () => (await state(page)).characterVisual.backpackBone, { timeout: 30000 }).toBe('spine_02');
@@ -392,7 +393,7 @@ test('previews and reloads a different outfit with its backpack', async ({ page 
   await expect(page.locator('#toast')).toHaveText('World saved');
   await page.locator('#resumeGame').click();
   await page.waitForTimeout(1500);
-  await page.screenshot({ path: testInfo.outputPath('feminine-game.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('feminine-game.png') });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect.poll(async () => (await state(page)).characterVisual.backpackBone, { timeout: 30000 }).toBe('spine_02');
@@ -413,7 +414,7 @@ test('previews and reloads a different outfit with its backpack', async ({ page 
   expect(errors).toEqual([]);
 });
 
-test('shows a crafted torch alongside a selected saw and restores both', async ({ page }) => {
+test('shows a crafted torch alongside a selected saw and restores both', { tag: ['@character'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
@@ -465,7 +466,7 @@ test('shows a crafted torch alongside a selected saw and restores both', async (
   await expect.poll(async () => (await state(page)).characterVisual.torch).toBe(false);
 });
 
-test('continues offline with the bundled backpack and selected saw', async ({ browser }, testInfo) => {
+test('continues offline with the bundled backpack and selected saw', { tag: ['@character'] }, async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -522,7 +523,7 @@ test('continues offline with the bundled backpack and selected saw', async ({ br
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await page.locator('#closeCraft').tap();
     await page.waitForTimeout(2500);
-    await page.screenshot({ path: testInfo.outputPath('offline-character.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('offline-character.png') });
   } finally {
     await context.setOffline(false);
     await context.close();

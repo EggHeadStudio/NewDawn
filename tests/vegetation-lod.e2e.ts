@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { InstancedMesh, Mesh, Object3D } from 'three';
 import { mkdir } from 'node:fs/promises';
@@ -30,7 +31,7 @@ async function setNoonSave(page: Page) {
   await page.locator('#continueGame').click();
 }
 
-test('authored tree detail switches and shared geometry survives streamed revisits', async ({ page }) => {
+test('authored tree detail switches and shared geometry survives streamed revisits', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const result = await page.evaluate(async () => {
@@ -83,7 +84,7 @@ test('authored tree detail switches and shared geometry survives streamed revisi
   expect(result.afterDispose).toEqual([1, 1]);
 });
 
-test('ground-cover quality scales instances without losing edited hidden placements', async ({ page }) => {
+test('ground-cover quality scales instances without losing edited hidden placements', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const result = await page.evaluate(async () => {
@@ -118,7 +119,7 @@ test('ground-cover quality scales instances without losing edited hidden placeme
   expect(result.edited).toBeCloseTo(result.expected, 5);
 });
 
-test('alpha-masked foliage uses coverage only when enabled', async ({ page }) => {
+test('alpha-masked foliage uses coverage only when enabled', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const result = await page.evaluate(async () => {
@@ -165,7 +166,7 @@ test('alpha-masked foliage uses coverage only when enabled', async ({ page }) =>
   expect(state.rendering.foliageAlphaCoverage).toBe(supported);
 });
 
-test('live quality presets reduce rendered vegetation workload', async ({ page }) => {
+test('live quality presets reduce rendered vegetation workload', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const state = () => page.evaluate(() => (window as Window & { __newDawnState: () => {
     trees: Array<{ authored: boolean; variant?: string }>; groundArt: { grass: number; shrubs: number; stones: number };
@@ -185,9 +186,9 @@ test('live quality presets reduce rendered vegetation workload', async ({ page }
     await page.locator('#graphicsQuality').selectOption(quality);
     await page.locator('#resumeGame').click();
     await page.waitForTimeout(1500);
-    const directory = join(process.cwd(), 'art-review', 'batch-005d-a3-2', 'quality');
-    await mkdir(directory, { recursive: true });
-    await page.screenshot({ path: join(directory, `desktop-${quality}.png`) });
+    const directory = test.info().outputPath('batch-005d-a3-2', 'quality');
+    if (captureScreenshots) await mkdir(directory, { recursive: true });
+    if (captureScreenshots) await page.screenshot({ path: join(directory, `desktop-${quality}.png`) });
     return (await state()).rendering;
   };
   const high = await sample('high');
@@ -196,10 +197,10 @@ test('live quality presets reduce rendered vegetation workload', async ({ page }
   expect(low.triangles).toBeLessThan(high.triangles * 0.95);
 });
 
-test('touch quality presets retain usable controls in portrait and landscape', async ({ browser }) => {
+test('touch quality presets retain usable controls in portrait and landscape', { tag: ['@vegetation'] }, async ({ browser }) => {
   test.setTimeout(180000);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a3-2', 'quality');
-  await mkdir(directory, { recursive: true });
+  const directory = test.info().outputPath('batch-005d-a3-2', 'quality');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
   for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
     const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
     const page = await context.newPage();
@@ -224,7 +225,7 @@ test('touch quality presets retain usable controls in portrait and landscape', a
           expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
           expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
         }
-        await page.screenshot({ path: join(directory, `${viewport.width}x${viewport.height}-${quality}.png`) });
+        if (captureScreenshots) await page.screenshot({ path: join(directory, `${viewport.width}x${viewport.height}-${quality}.png`) });
       }
     } finally {
       await context.close();
@@ -232,7 +233,7 @@ test('touch quality presets retain usable controls in portrait and landscape', a
   }
 });
 
-test('distinct fir and pine prototypes load with shared foliage detail', async ({ page }) => {
+test('distinct fir and pine prototypes load with shared foliage detail', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const result = await page.evaluate(async () => {

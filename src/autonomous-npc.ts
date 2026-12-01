@@ -16,6 +16,7 @@ export interface WorkerInventory {
 
 export const MAX_WANDERERS = 62;
 export const REPLACEMENT_DELAY = 90;
+export const FOLLOW_TRUST = 70;
 
 export interface AutonomousNpcState {
   id: 'aino';
@@ -31,6 +32,7 @@ export interface AutonomousNpcState {
   order?: AutonomousOrder;
   health?: number;
   grudgeSeconds?: number;
+  trust?: number;
   replacement?: ReplacementState;
   inventory?: WorkerInventory;
 }
@@ -100,6 +102,11 @@ export function newWanderer(seed: number, index: number, replacementOf: WorkerId
 export function isWandererId(value: unknown): value is WandererId {
   if (typeof value !== 'string' || !/^wanderer-[1-9]\d*$/.test(value)) return false;
   return Number(value.slice(9)) <= MAX_WANDERERS;
+}
+
+export function isWorkerId(value: unknown): value is WorkerId {
+  return value === 'aino' || value === 'leena' || isWandererId(value)
+    || EXTRA_WORKERS.some(worker => worker.id === value);
 }
 
 export function advanceReplacementDelay(state: WorkerState, dt: number) {
@@ -201,6 +208,8 @@ function isWorker(value: unknown, id: string, name: string): boolean {
     && (npc.health === undefined || (typeof npc.health === 'number' && Number.isFinite(npc.health) && npc.health >= 0 && npc.health <= 100))
     && (npc.grudgeSeconds === undefined || (typeof npc.grudgeSeconds === 'number' && Number.isFinite(npc.grudgeSeconds)
       && npc.grudgeSeconds >= 0 && npc.grudgeSeconds <= AINO_GRUDGE_SECONDS))
+    && (npc.trust === undefined || (typeof npc.trust === 'number' && Number.isFinite(npc.trust)
+      && npc.trust >= 0 && npc.trust <= 100))
     && (npc.replacement === undefined || (npc.health === 0 && typeof npc.replacement === 'object'
       && npc.replacement !== null && !Array.isArray(npc.replacement)
       && typeof (npc.replacement as ReplacementState).remaining === 'number'
@@ -221,7 +230,7 @@ export function isSecondSurvivor(value: unknown): value is SecondSurvivorState {
 export function recruitAutonomousNpc(state: WorkerState) {
   if ((state.health ?? 100) <= 0 || (state.grudgeSeconds ?? 0) > 0) return false;
   if (state.order !== undefined) return true;
-  if (state.hunger < 30) return false;
+  if (state.hunger < 30 && (state.trust ?? 0) < FOLLOW_TRUST) return false;
   state.order = 'stay';
   return true;
 }

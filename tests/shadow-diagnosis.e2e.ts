@@ -1,6 +1,7 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 
-test('high-quality stationary scene uses the visible celestial light for shadows', async ({ page }, testInfo) => {
+test('high-quality stationary scene uses the visible celestial light for shadows', { tag: ['@environment'] }, async ({ page }, testInfo) => {
   test.setTimeout(60000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -38,10 +39,10 @@ test('high-quality stationary scene uses the visible celestial light for shadows
     }; moon: { x: number; y: number; z: number; targetX: number; targetY: number; targetZ: number; castsShadow: boolean } } };
   }).__newDawnState().lighting);
   const before = await lighting();
-  await page.screenshot({ path: testInfo.outputPath('before.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('before.png') });
   await page.waitForTimeout(10000);
   const after = await lighting();
-  await page.screenshot({ path: testInfo.outputPath('after.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('after.png') });
   expect(after.minute).toBeGreaterThan(before.minute);
   expect(after.sun.castsShadow).toBe(true);
   expect(after.moon.castsShadow).toBe(false);
@@ -88,5 +89,5 @@ test('high-quality stationary scene uses the visible celestial light for shadows
       (light.moon.z - light.moon.targetZ) / 50 - expected.z);
   }, night);
   expect(moonDeviation).toBeLessThan(0.001);
-  await page.screenshot({ path: testInfo.outputPath('moon.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('moon.png') });
 });

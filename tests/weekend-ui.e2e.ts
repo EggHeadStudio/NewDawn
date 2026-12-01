@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { walkTo } from './timber-helpers';
 
@@ -33,12 +34,12 @@ for (const viewport of [
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('shows missing-save feedback in the main menu', async ({ page }, testInfo) => {
+    test('shows missing-save feedback in the main menu', { tag: ['@ui'] }, async ({ page }, testInfo) => {
       await page.goto('./');
       if (viewport.touch) await page.locator('#exportSave').tap();
       else await page.locator('#exportSave').click();
       await expect(page.locator('#toast')).toHaveText('No saved world found');
-      await page.screenshot({ path: testInfo.outputPath('missing-save.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('missing-save.png') });
       const notice = page.locator('.menu-card #panelNotification');
       await expect(notice).toBeVisible();
       await expect(notice).toHaveText('No saved world found');
@@ -50,11 +51,11 @@ for (const viewport of [
       expect(intersects(bounds!, button!)).toBe(false);
     });
 
-    test('opens the pack and atlas, and restores the selected tool', async ({ page }, testInfo) => {
+    test('opens the pack and atlas, and restores the selected tool', { tag: ['@ui'] }, async ({ page }, testInfo) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       await expect(page.locator('#pauseButton')).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath('gameplay.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('gameplay.png') });
 
       expect(await page.locator('.quickbar > button:not(.hidden)').count()).toBe(2);
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, fists selected');
@@ -73,7 +74,7 @@ for (const viewport of [
       await expect(page.locator('#craftPanel')).toBeVisible();
       await expect(page.locator('#basicInventory')).toContainText('food 3');
       await expect(page.locator('[data-craft="axe"] svg').first()).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath('pack.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pack.png') });
       await page.keyboard.press('i');
       await expect(page.locator('#craftPanel')).toBeHidden();
       await page.keyboard.press('i');
@@ -85,7 +86,7 @@ for (const viewport of [
       await expect(page.locator('#atlasZoom')).toHaveText('1×');
       await activate('#atlasAddMarker');
       await expect(page.locator('.atlas-controls #panelNotification')).toHaveText('Map marker added');
-      await page.screenshot({ path: testInfo.outputPath('atlas.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('atlas.png') });
       await activate('#closeAtlas');
       await expect(page.locator('#panelNotification')).toBeHidden();
       await activate('#pauseButton');
@@ -98,7 +99,7 @@ for (const viewport of [
       await expect(page.locator('[data-hub="stick"]')).toHaveAttribute('aria-pressed', 'true');
     });
 
-    test('minimap heading follows the player in both directions', async ({ page }, testInfo) => {
+    test('minimap heading follows the player in both directions', { tag: ['@ui'] }, async ({ page }, testInfo) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       await expect(page.locator('#pauseButton')).toBeVisible();
@@ -130,7 +131,7 @@ for (const viewport of [
       await expect.poll(async () => (await minimapHeading(page)).alignment).toBeGreaterThan(0.8);
       const second = await minimapHeading(page);
       expect(Math.abs(Math.atan2(Math.sin(second.yaw - first.yaw), Math.cos(second.yaw - first.yaw)))).toBeGreaterThan(2);
-      await page.screenshot({ path: testInfo.outputPath('minimap-heading.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('minimap-heading.png') });
       const activate = async (selector: string) => {
         if (viewport.touch) await page.locator(selector).tap();
         else await page.locator(selector).click();
@@ -145,7 +146,7 @@ for (const viewport of [
       await expect(page.locator('#atlasPanel')).toBeVisible();
     });
 
-    test('shows crafting and save feedback without covering gameplay or menu controls', async ({ page }, testInfo) => {
+    test('shows crafting and save feedback without covering gameplay or menu controls', { tag: ['@ui'] }, async ({ page }, testInfo) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       const activate = async (selector: string) => {
@@ -156,7 +157,7 @@ for (const viewport of [
       await activate('#inventoryButton');
       await activate('[data-craft="axe"]');
       await expect(page.locator('#toast')).toHaveText('Not enough resources');
-      await page.screenshot({ path: testInfo.outputPath('craft-feedback.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('craft-feedback.png') });
 
       const notice = page.locator('#panelNotification');
       await expect(notice).toBeVisible();
@@ -185,7 +186,7 @@ for (const viewport of [
       expect(savedNotice).not.toBeNull();
       expect(saveButton).not.toBeNull();
       expect(intersects(savedNotice!, saveButton!)).toBe(false);
-      await page.screenshot({ path: testInfo.outputPath('save-feedback.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('save-feedback.png') });
       await activate('#resumeGame');
       await expect(page.locator('#toast')).toBeVisible();
       const toast = await page.locator('#toast').boundingBox();
@@ -194,13 +195,13 @@ for (const viewport of [
       expect(minimap).not.toBeNull();
       expect(toast!.y).toBeGreaterThanOrEqual(minimap!.y + minimap!.height);
       expect(toast!.x + toast!.width).toBeLessThan(viewport.width * 0.5);
-      await page.screenshot({ path: testInfo.outputPath('gameplay-feedback.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('gameplay-feedback.png') });
       await page.reload();
       await activate('#continueGame');
       await expect(page.locator('#pauseButton')).toBeVisible();
     });
 
-    test('keeps a long save error readable and preserves the previous save', async ({ page }, testInfo) => {
+    test('keeps a long save error readable and preserves the previous save', { tag: ['@ui'] }, async ({ page }, testInfo) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       const activate = async (selector: string) => {
@@ -226,7 +227,7 @@ for (const viewport of [
       expect(noticeBox!.y).toBeGreaterThanOrEqual(panelBox!.y);
       expect(noticeBox!.y + noticeBox!.height).toBeLessThanOrEqual(panelBox!.y + panelBox!.height);
       expect(intersects(noticeBox!, saveBox!)).toBe(false);
-      await page.screenshot({ path: testInfo.outputPath('save-error.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('save-error.png') });
       await page.reload();
       await activate('#continueGame');
       await expect(page.locator('#pauseButton')).toBeVisible();
@@ -234,7 +235,7 @@ for (const viewport of [
   });
 }
 
-test('minimap places northern terrain and wildlife above the player', async ({ page }) => {
+test('minimap places northern terrain and wildlife above the player', { tag: ['@ui'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#worldSeed').fill('1847');
   await page.locator('#newGame').click();
@@ -273,7 +274,7 @@ test('minimap places northern terrain and wildlife above the player', async ({ p
   await expect.poll(async () => (await samples()).animalAbove).toBe(true);
 });
 
-test('minimap heading follows the rover and returns to the player on exit', async ({ page }) => {
+test('minimap heading follows the rover and returns to the player on exit', { tag: ['@ui'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
@@ -320,7 +321,7 @@ test('minimap heading follows the rover and returns to the player on exit', asyn
   expect(Math.atan2(Math.sin(restored.yaw - parked.yaw), Math.cos(restored.yaw - parked.yaw))).toBeCloseTo(0, 3);
 });
 
-test('shows performance feedback inside the active monitor', async ({ page }) => {
+test('shows performance feedback inside the active monitor', { tag: ['@ui'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await page.locator('#pauseButton').click();
@@ -334,7 +335,7 @@ test('shows performance feedback inside the active monitor', async ({ page }) =>
   await expect(notice).toBeHidden();
 });
 
-test('opening the full atlas does not stream distant trees', async ({ page }) => {
+test('opening the full atlas does not stream distant trees', { tag: ['@ui'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();

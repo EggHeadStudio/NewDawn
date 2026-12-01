@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -82,18 +83,18 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('approaches a bird, observes takeoff and reloads it', async ({ page }, testInfo) => {
+    test('approaches a bird, observes takeoff and reloads it', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       const id = await prepareBird(page, viewport.touch);
       await page.waitForTimeout(1500);
-      await page.screenshot({ path: testInfo.outputPath('normal.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
       await activate(page, '#pauseButton', viewport.touch);
       await page.locator('#cameraDistance').fill('5');
       await activate(page, '#resumeGame', viewport.touch);
       await page.waitForTimeout(800);
-      await page.screenshot({ path: testInfo.outputPath('close.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('close.png') });
       const before = (await state(page)).player;
       let stop: () => Promise<void>;
       if (viewport.touch) {
@@ -116,9 +117,9 @@ for (const viewport of [
         const takeoff = (await state(page)).wildlife.find(bird => bird.id === id)!;
         expect(takeoff.flightHeight).toBeGreaterThan(0);
         expect(takeoff.flightHeight).toBeLessThan(2.4);
-        await page.screenshot({ path: testInfo.outputPath('takeoff.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('takeoff.png') });
         await page.waitForTimeout(250);
-        await page.screenshot({ path: testInfo.outputPath('flight.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('flight.png') });
       } finally {
         await stop();
       }
@@ -139,7 +140,7 @@ for (const viewport of [
   });
 }
 
-test('encounters a naturally spawned bird in a new game', async ({ page }, testInfo) => {
+test('encounters a naturally spawned bird in a new game', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -186,10 +187,10 @@ test('encounters a naturally spawned bird in a new game', async ({ page }, testI
   await page.mouse.move(640 - delta / 0.006, 350);
   await page.mouse.up({ button: 'right' });
   await page.waitForTimeout(800);
-  await page.screenshot({ path: testInfo.outputPath('natural-encounter.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('natural-encounter.png') });
 });
 
-test('lands a flying bird gradually when its normal decision returns it to rest', async ({ page }, testInfo) => {
+test('lands a flying bird gradually when its normal decision returns it to rest', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   const id = await prepareBird(page, false);
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
@@ -234,14 +235,14 @@ test('lands a flying bird gradually when its normal decision returns it to rest'
   const landing = (await state(page)).wildlife.find(bird => bird.id === id)!;
   expect(landing.flightHeight).toBeGreaterThan(1);
   expect(landing.animation).toBe('fly');
-  await page.screenshot({ path: testInfo.outputPath('landing.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('landing.png') });
   await expect.poll(async () => (await state(page)).wildlife.find(bird => bird.id === id)?.flightHeight,
     { timeout: 10000 }).toBeLessThan(0.1);
   await expect.poll(async () => (await state(page)).wildlife.find(bird => bird.id === id)?.animation).toBe('idle');
-  await page.screenshot({ path: testInfo.outputPath('landed.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('landed.png') });
 });
 
-test('shares crow art while keeping wing animation and disposal independent', async ({ page }) => {
+test('shares crow art while keeping wing animation and disposal independent', { tag: ['@wildlife'] }, async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(async () => {
     const { createAnimal, disposeAnimal } = await import('/NewDawn/src/animal-assets.ts');
@@ -298,7 +299,7 @@ test('shares crow art while keeping wing animation and disposal independent', as
   expect(result.moved).toBeGreaterThan(0.05);
 });
 
-test('retains the procedural bird on load failure and retries', async ({ page }) => {
+test('retains the procedural bird on load failure and retries', { tag: ['@wildlife'] }, async ({ page }) => {
   await page.goto('./');
   let requests = 0;
   await page.route('**/assets/animals/hooded-crow.glb', async route => {
@@ -337,7 +338,7 @@ test('retains the procedural bird on load failure and retries', async ({ page })
   expect(requests).toBe(2);
 });
 
-test('preserves a version 12 bird and its backup after migration', async ({ page }) => {
+test('preserves a version 12 bird and its backup after migration', { tag: ['@wildlife'] }, async ({ page }) => {
   const id = await prepareBird(page, false, true);
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
@@ -365,7 +366,7 @@ test('preserves a version 12 bird and its backup after migration', async ({ page
   expect(records.wildlife).toEqual([expect.objectContaining({ id, species: 'bird', health: 1 })]);
 });
 
-test('continues offline with the bundled bird and saved identity', async ({ browser }, testInfo) => {
+test('continues offline with the bundled bird and saved identity', { tag: ['@wildlife'] }, async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -405,7 +406,7 @@ test('continues offline with the bundled bird and saved identity', async ({ brow
     expect(response.fromServiceWorker()).toBe(true);
     expect((await response.body()).subarray(0, 4).toString()).toBe('glTF');
     await page.waitForTimeout(3000);
-    await page.screenshot({ path: testInfo.outputPath('offline-bird.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('offline-bird.png') });
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
     await expect(page.locator('#toast')).toHaveText('World saved');

@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -53,7 +54,7 @@ for (const viewport of [
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('crafts and equips a pickaxe and mines a finite deposit across reloads', async ({ page }, testInfo) => {
+    test('crafts and equips a pickaxe and mines a finite deposit across reloads', { tag: ['@economy'] }, async ({ page }, testInfo) => {
       test.setTimeout(180000);
       const activate = async (selector: string) => {
         if (viewport.touch) await page.locator(selector).tap();
@@ -118,7 +119,7 @@ for (const viewport of [
         await expect(page.locator('#toast')).toHaveText('Craft a pickaxe in Pack first');
         expect((await equipment(page)).selectedWeapon).toBe('fists');
       }
-      await page.screenshot({ path: testInfo.outputPath('pickaxe-before.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pickaxe-before.png') });
       await activate('#toolHubButton');
       await expect(page.locator('[data-hub="pickaxe"]')).toHaveAccessibleName('Pickaxe, craft in Pack first');
       await activate('#inventoryButton');
@@ -129,7 +130,7 @@ for (const viewport of [
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, pickaxe selected');
       await expect(page.locator('#actionA')).toHaveAttribute('aria-label', 'Mine iron ore');
       await expect.poll(async () => (await equipment(page)).characterVisual.heldTools, { timeout: 30000 }).toEqual(['mine']);
-      await page.screenshot({ path: testInfo.outputPath('pickaxe-equipped.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pickaxe-equipped.png') });
       if (!viewport.touch) {
         for (const tag of ['input', 'textarea', 'div']) {
           await page.evaluate(tag => {
@@ -174,7 +175,7 @@ for (const viewport of [
       await expect(page.locator('#pauseButton')).toBeVisible();
       await expect(page.locator('#toolHubButton')).toHaveAttribute('aria-label', 'Open tools, pickaxe selected');
       await expect.poll(async () => (await equipment(page)).characterVisual.heldTools, { timeout: 30000 }).toEqual(['mine']);
-      await page.screenshot({ path: testInfo.outputPath('pickaxe-reloaded.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('pickaxe-reloaded.png') });
       await page.locator('#toolHubButton').click();
       await page.locator('#inventoryButton').click();
       await expect(page.locator('#mineralInventory')).toContainText('iron ore 1');
@@ -206,7 +207,7 @@ for (const viewport of [
 ]) {
 test.describe(`smelting ${viewport.name}`, () => {
   test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
-test('builds a smelter, resumes a fuelled job after reload and forges an iron pickaxe', async ({ page }) => {
+test('builds a smelter, resumes a fuelled job after reload and forges an iron pickaxe', { tag: ['@economy'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.goto('./');
   await page.locator('#newGame').click();

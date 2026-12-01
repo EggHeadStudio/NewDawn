@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { planetPositionToGeographic } from '../src/planet';
 import type { SaveData } from '../src/save';
@@ -135,13 +136,13 @@ for (const viewport of [
   { width: 844, height: 390 },
   { width: 768, height: 1024 },
 ]) {
-  test(`touch panels remain accessible at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
+  test(`touch panels remain accessible at ${viewport.width}x${viewport.height}`, { tag: ['@ui', '@smoke'] }, async ({ page }, testInfo) => {
     test.setTimeout(180000);
     await page.setViewportSize(viewport);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     const press = async (selector: string) => page.locator(selector).tap();
-    const snap = async (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
+    const snap = async (name: string) => (captureScreenshots ? page.screenshot({ path: testInfo.outputPath(`${name}.png`) }) : undefined);
     const saveNow = async () => {
       await press('#pauseButton');
       await press('#saveGame');

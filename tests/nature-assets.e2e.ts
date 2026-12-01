@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,7 +8,7 @@ import { collectTree, sawTree } from './timber-helpers';
 type Tree = { id: string; x: number; z: number; family: string; authored: boolean };
 type State = { trees: Tree[]; player: { x: number; z: number } };
 
-test('procedural wildflowers render distinct petals and stems in WebGL', async ({ page }) => {
+test('procedural wildflowers render distinct petals and stems in WebGL', { tag: ['@vegetation'] }, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
@@ -50,7 +51,7 @@ test('procedural wildflowers render distinct petals and stems in WebGL', async (
   expect(errors).toEqual([]);
 });
 
-test('local rocks and instanced plants load into streamed gameplay', async ({ page }) => {
+test('local rocks and instanced plants load into streamed gameplay', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -65,13 +66,13 @@ test('local rocks and instanced plants load into streamed gameplay', async ({ pa
     const { stones, deposits, grass, ferns, shrubs } = snapshot.groundArt;
     return [stones, deposits, grass, ferns, shrubs].every(count => count > 0);
   }), { timeout: 30000 }).toBe(true);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a2', 'ground');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, 'starter.png') });
+  const directory = test.info().outputPath('batch-005d-a2', 'ground');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'starter.png') });
   expect(errors).toEqual([]);
 });
 
-test('authored ground assets survive editing, gathering and chunk streaming', async ({ page }) => {
+test('authored ground assets survive editing, gathering and chunk streaming', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   await page.goto('./');
   const result = await page.evaluate(async () => {
@@ -116,7 +117,7 @@ test('authored ground assets survive editing, gathering and chunk streaming', as
     earlyDisposals: [0, 0], finalDisposals: [1, 1] });
 });
 
-test('authored broadleaf trees gather and remain depleted after reload', async ({ page }) => {
+test('authored broadleaf trees gather and remain depleted after reload', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -170,14 +171,14 @@ test('authored broadleaf trees gather and remain depleted after reload', async (
     return Math.hypot(snapshot.player.x - tree.x, snapshot.player.z - tree.z) < 0.5
       && snapshot.trees.some(item => item.id === tree.id && item.authored);
   }, { timeout: 30000 }).toBe(true);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a2', 'gather');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, 'before.png') });
+  const directory = test.info().outputPath('batch-005d-a2', 'gather');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'before.png') });
   await sawTree(page, tree.id);
   await collectTree(page, tree.id);
   await expect.poll(async () => (await state()).trees.some(item => item.id === tree.id)).toBe(false);
   await expect(page.locator('#toast')).toContainText('wood');
-  await page.screenshot({ path: join(directory, 'after.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'after.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -189,11 +190,11 @@ test('authored broadleaf trees gather and remain depleted after reload', async (
       && snapshot.trees.some(item => item.family === 'deciduous' && item.authored);
   }, { timeout: 30000 }).toBe(true);
   expect((await state()).trees.some(item => item.id === tree.id)).toBe(false);
-  await page.screenshot({ path: join(directory, 'reload.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'reload.png') });
   expect(errors).toEqual([]);
 });
 
-test('authored conifers load in a streamed high-latitude gameplay region', async ({ page }) => {
+test('authored conifers load in a streamed high-latitude gameplay region', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -259,10 +260,10 @@ test('authored conifers load in a streamed high-latitude gameplay region', async
     (window as Window & { __newDawnState: () => State }).__newDawnState().trees
       .some(tree => tree.id === id && tree.family === 'conifer' && tree.authored), target.id),
   { timeout: 30000 }).toBe(true);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a2', 'conifer');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, 'gameplay.png') });
+  const directory = test.info().outputPath('batch-005d-a2', 'conifer');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'gameplay.png') });
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: join(directory, 'gameplay-later.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'gameplay-later.png') });
   expect(errors).toEqual([]);
 });

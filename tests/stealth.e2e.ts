@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters } from '../src/planet';
 
@@ -152,7 +153,7 @@ async function prepareLevelGround(page: Page, wall: 'sight' | 'corner' | 'cover'
   await expect(page.locator('#menu')).toBeHidden();
 }
 
-test('a wall hides the player, sound draws investigation and a failed search ends', async ({ page }) => {
+test('a wall hides the player, sound draws investigation and a failed search ends', { tag: ['@combat'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'sight');
@@ -177,7 +178,7 @@ test('a wall hides the player, sound draws investigation and a failed search end
   await expect.poll(async () => (await state(page)).enemies[0].awareness.mode, { timeout: 15000 }).toBe('calm');
 });
 
-test('a lit player beyond 18 metres is pursued when visible', async ({ page }) => {
+test('a lit player beyond 18 metres is pursued when visible', { tag: ['@combat'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'lit');
@@ -194,7 +195,7 @@ test('a lit player beyond 18 metres is pursued when visible', async ({ page }) =
     .toBeLessThan(distance - 0.5);
 });
 
-test('a nearby ranged enemy can still detect and hit a prone player', async ({ page }) => {
+test('a nearby ranged enemy can still detect and hit a prone player', { tag: ['@input'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'ranged');
@@ -210,7 +211,7 @@ test('a nearby ranged enemy can still detect and hit a prone player', async ({ p
   await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
 });
 
-test('a small alien can attack and its movement is visible in gameplay', async ({ page }, testInfo) => {
+test('a small alien can attack and its movement is visible in gameplay', { tag: ['@aliens', '@combat', '@smoke'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'ranged');
@@ -227,15 +228,15 @@ test('a small alien can attack and its movement is visible in gameplay', async (
   await expect.poll(() => page.evaluate(() => document.pointerLockElement === document.querySelector('#game'))).toBe(true);
   await page.mouse.move(1180, 500, { steps: 4 });
   await expect.poll(async () => Math.abs((await state(page)).cameraAngle - angle)).toBeGreaterThan(0.3);
-  await page.screenshot({ path: testInfo.outputPath('alien-before-attack.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-before-attack.png') });
   const initial = (await state(page)).enemies[0];
   await expect.poll(async () => planetDistanceMeters(initial, (await state(page)).enemies[0]), { timeout: 5000 }).toBeGreaterThan(0.5);
   await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
   await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toBe('attack');
-  await page.screenshot({ path: testInfo.outputPath('alien-attack.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-attack.png') });
 });
 
-test('a small alien begins its attack animation before dealing damage', async ({ page }) => {
+test('a small alien begins its attack animation before dealing damage', { tag: ['@aliens', '@combat'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'ranged');
@@ -264,7 +265,7 @@ test('a small alien begins its attack animation before dealing damage', async ({
   expect(timing.delay).toBeGreaterThan(30);
 });
 
-test('a small alien appears through normal night spawning in an older save', async ({ page }, testInfo) => {
+test('a small alien appears through normal night spawning in an older save', { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
   test.setTimeout(80000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -277,7 +278,7 @@ test('a small alien appears through normal night spawning in an older save', asy
   const bearing = planetBearingDegrees(player, alien);
   const behind = player.yaw * 180 / Math.PI + 180;
   expect(Math.abs(((bearing - behind + 540) % 360) - 180)).toBeLessThan(60);
-  await page.screenshot({ path: testInfo.outputPath('normal-night-spawn.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal-night-spawn.png') });
   await page.keyboard.down('Shift');
   await page.keyboard.down('s');
   await page.waitForTimeout(1200);
@@ -285,10 +286,10 @@ test('a small alien appears through normal night spawning in an older save', asy
   await page.keyboard.up('Shift');
   await page.keyboard.press('c');
   await expect.poll(async () => (await state(page)).health, { timeout: 20000 }).toBeLessThan(health);
-  await page.screenshot({ path: testInfo.outputPath('normal-night-encounter.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal-night-encounter.png') });
 });
 
-test('a busier seeded night adds a bounded non-wizard threat alongside the alien', async ({ page }) => {
+test('a busier seeded night adds a bounded non-wizard threat alongside the alien', { tag: ['@aliens', '@combat'] }, async ({ page }) => {
   test.setTimeout(110000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -302,7 +303,7 @@ test('a busier seeded night adds a bounded non-wizard threat alongside the alien
   expect(kinds).not.toContain('necromancer');
 });
 
-test('a quieter seeded night remains bounded to one ambient threat', async ({ page }) => {
+test('a quieter seeded night remains bounded to one ambient threat', { tag: ['@combat'] }, async ({ page }) => {
   test.setTimeout(80000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -314,7 +315,7 @@ test('a quieter seeded night remains bounded to one ambient threat', async ({ pa
   expect(enemies[0].kind).toBe('alien');
 });
 
-test('a small alien waits in cover and investigates sound without attacking through a wall', async ({ page }, testInfo) => {
+test('a small alien waits in cover and investigates sound without attacking through a wall', { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'sight');
@@ -324,7 +325,7 @@ test('a small alien waits in cover and investigates sound without attacking thro
       .__newDawnSpawnEnemy('alien', x, z + 4);
   }, player);
   await expect.poll(async () => (await state(page)).enemies[0]?.ambush?.phase).toBe('waiting');
-  await page.screenshot({ path: testInfo.outputPath('alien-cover.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-cover.png') });
   await page.waitForTimeout(1000);
   expect((await state(page)).health).toBe(health);
   await page.keyboard.press('c');
@@ -343,7 +344,7 @@ test('a small alien waits in cover and investigates sound without attacking thro
   await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
 });
 
-test('a small alien moves into concealment before waiting', async ({ page }, testInfo) => {
+test('a small alien moves into concealment before waiting', { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'cover');
@@ -357,11 +358,11 @@ test('a small alien moves into concealment before waiting', async ({ page }, tes
   await expect.poll(async () => (await state(page)).enemies[0]?.ambush?.phase, { timeout: 8000 }).toBe('waiting');
   const hidden = (await state(page)).enemies[0];
   expect(planetDistanceMeters(initial, hidden)).toBeGreaterThan(0.5);
-  await page.screenshot({ path: testInfo.outputPath('alien-seek-cover.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-seek-cover.png') });
 });
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
-  test(`touch combat with a small alien at ${viewport.width}x${viewport.height}`, async ({ browser }, testInfo) => {
+  test(`touch combat with a small alien at ${viewport.width}x${viewport.height}`, { tag: ['@aliens', '@combat', '@smoke'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     try {
@@ -375,7 +376,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           .__newDawnSpawnEnemy('alien', x, z);
       }, point);
       await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toMatch(/idle|run|attack/);
-      await page.screenshot({ path: testInfo.outputPath('alien-touch.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-touch.png') });
       await page.locator('#weaponButton').tap();
       await expect.poll(async () => (await state(page)).stones).toBe(1);
       await expect.poll(async () => (await state(page)).enemies[0]?.health, { timeout: 5000 }).toBeLessThan(3);
@@ -383,7 +384,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   });
 }
 
-test('samples gameplay frame timing with two small aliens', async ({ page }, testInfo) => {
+test('samples gameplay frame timing with two small aliens', { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'ranged');
@@ -411,10 +412,10 @@ test('samples gameplay frame timing with two small aliens', async ({ page }, tes
     requestAnimationFrame(sample);
   }));
   console.log('Two-alien frame sample:', JSON.stringify(timings));
-  await page.screenshot({ path: testInfo.outputPath('two-aliens.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('two-aliens.png') });
 });
 
-test('samples gameplay frame timing with two active enemies', async ({ page }, testInfo) => {
+test('samples gameplay frame timing with two active enemies', { tag: ['@combat'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page);
@@ -443,10 +444,10 @@ test('samples gameplay frame timing with two active enemies', async ({ page }, t
     requestAnimationFrame(sample);
   }));
   console.log('Two-enemy frame sample:', JSON.stringify(timings));
-  await page.screenshot({ path: testInfo.outputPath('two-enemies.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('two-enemies.png') });
 });
 
-test('samples crawl frame timing near the two survivors', async ({ page }) => {
+test('samples crawl frame timing near the two survivors', { tag: ['@input'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, null, undefined, true);
@@ -479,7 +480,7 @@ test('samples crawl frame timing near the two survivors', async ({ page }) => {
   console.log('Crawl frame sample:', JSON.stringify(timings));
 });
 
-test('losing sight behind a corner retains the last sighting instead of tracking the hidden player', async ({ page }) => {
+test('losing sight behind a corner retains the last sighting instead of tracking the hidden player', { tag: ['@combat'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'corner');
@@ -503,7 +504,7 @@ test('losing sight behind a corner retains the last sighting instead of tracking
   expect(planetDistanceMeters(hidden.player, remembered!)).toBeGreaterThan(0.5);
 });
 
-test('refuses to lie through a wall and remains able to jump', async ({ page }) => {
+test('refuses to lie through a wall and remains able to jump', { tag: ['@input'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'prone');
@@ -516,7 +517,7 @@ test('refuses to lie through a wall and remains able to jump', async ({ page }) 
   await expect.poll(async () => (await state(page)).grounded).toBe(false);
 });
 
-test('lies on a moderate slope and reloads safely', async ({ page }, testInfo) => {
+test('lies on a moderate slope and reloads safely', { tag: ['@input'] }, async ({ page }, testInfo) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'slope');
@@ -525,7 +526,7 @@ test('lies on a moderate slope and reloads safely', async ({ page }, testInfo) =
   await expect.poll(async () => (await state(page)).prone, { timeout: 5000 }).toBe(true);
   expect(Math.abs((await state(page)).proneSlope)).toBeGreaterThan(0.15);
   await expect.poll(async () => (await state(page)).proneBlend).toBeGreaterThan(0.95);
-  await page.screenshot({ path: testInfo.outputPath('slope-prone.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('slope-prone.png') });
   await page.locator('#legacyCamera').evaluate((element: HTMLInputElement) => {
     element.checked = true;
     element.dispatchEvent(new Event('change', { bubbles: true }));
@@ -538,7 +539,7 @@ test('lies on a moderate slope and reloads safely', async ({ page }, testInfo) =
   await page.mouse.up({ button: 'right' });
   await expect.poll(async () => Math.abs((await state(page)).cameraAngle - cameraAngle)).toBeGreaterThan(0.5);
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('slope-prone-side.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('slope-prone-side.png') });
   for (const selector of ['[data-hub="terrain"]', '[data-hub="paint"]', '#toolHubRemove']) {
     await page.locator('#toolHubButton').click();
     await page.locator(selector).click();
@@ -561,7 +562,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`${layout.name}: jump, prone and stand`, async ({ browser }, testInfo) => {
+  test(`${layout.name}: jump, prone and stand`, { tag: ['@input'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -579,17 +580,17 @@ for (const layout of [
       await expect.poll(async () => (await state(page)).pronePending).toBe(true);
       await expect.poll(async () => (await state(page)).prone, { timeout: 5000 }).toBe(true);
       await expect.poll(async () => (await state(page)).proneBlend).toBeGreaterThan(0.95);
-      await page.screenshot({ path: testInfo.outputPath('prone-gameplay.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('prone-gameplay.png') });
       await jump();
       await expect.poll(async () => (await state(page)).proneBlend).toBeLessThan(0.05);
       expect((await state(page)).grounded).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath('standing-gameplay.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('standing-gameplay.png') });
     } finally {
       await context.close();
     }
   });
 
-  test(`${layout.name}: grounded double press lies down and crawls`, async ({ browser }, testInfo) => {
+  test(`${layout.name}: grounded double press lies down and crawls`, { tag: ['@input'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -624,9 +625,9 @@ for (const layout of [
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
             touchPoints: [{ x: center.x + input.x * 37, y: center.y + input.y * 37, id: 1 }] });
           await page.waitForTimeout(300);
-          await page.screenshot({ path: testInfo.outputPath('crawl-moving-a.png') });
+          if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('crawl-moving-a.png') });
           await page.waitForTimeout(400);
-          await page.screenshot({ path: testInfo.outputPath('crawl-moving.png') });
+          if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('crawl-moving.png') });
           await page.waitForTimeout(700);
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         } finally { await cdp.detach(); }
@@ -634,9 +635,9 @@ for (const layout of [
         const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'd' : 'a' : input.y > 0 ? 's' : 'w';
         await page.keyboard.down(key);
         await page.waitForTimeout(300);
-        await page.screenshot({ path: testInfo.outputPath('crawl-moving-a.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('crawl-moving-a.png') });
         await page.waitForTimeout(400);
-        await page.screenshot({ path: testInfo.outputPath('crawl-moving.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('crawl-moving.png') });
         await page.waitForTimeout(700);
         await page.keyboard.up(key);
       }
@@ -645,7 +646,7 @@ for (const layout of [
       expect(travelled, `crawl blocker: ${after.crawlBlock}`).toBeGreaterThan(0.3);
       expect(travelled).toBeLessThan(2);
       expect(after.prone).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath('crawl.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('crawl.png') });
       if (layout.touch) {
         const box = await page.locator('#joystick').boundingBox();
         if (!box) throw new Error('Joystick is not visible');
@@ -678,7 +679,7 @@ for (const layout of [
     }
   });
 
-  test(`${layout.name}: crawling stops at a wall`, async ({ browser }) => {
+  test(`${layout.name}: crawling stops at a wall`, { tag: ['@input'] }, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -728,7 +729,7 @@ for (const layout of [
     } finally { await context.close(); }
   });
 
-  test(`${layout.name}: backward crawling stops at a wall`, async ({ browser }, testInfo) => {
+  test(`${layout.name}: backward crawling stops at a wall`, { tag: ['@input'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -755,9 +756,9 @@ for (const layout of [
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
             touchPoints: [{ x: center.x + input.x * 37, y: center.y + input.y * 37, id: 1 }] });
           await page.waitForTimeout(1000);
-          await page.screenshot({ path: testInfo.outputPath('backward-crawl-a.png') });
+          if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('backward-crawl-a.png') });
           await page.waitForTimeout(400);
-          await page.screenshot({ path: testInfo.outputPath('backward-crawl-b.png') });
+          if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('backward-crawl-b.png') });
           await page.waitForTimeout(3600);
           blocked = await state(page);
           await page.waitForTimeout(1500);
@@ -768,9 +769,9 @@ for (const layout of [
         const key = Math.abs(input.x) > Math.abs(input.y) ? input.x > 0 ? 'd' : 'a' : input.y > 0 ? 's' : 'w';
         await page.keyboard.down(key);
         await page.waitForTimeout(1000);
-        await page.screenshot({ path: testInfo.outputPath('backward-crawl-a.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('backward-crawl-a.png') });
         await page.waitForTimeout(400);
-        await page.screenshot({ path: testInfo.outputPath('backward-crawl-b.png') });
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('backward-crawl-b.png') });
         await page.waitForTimeout(3600);
         blocked = await state(page);
         await page.waitForTimeout(1500);
@@ -788,7 +789,7 @@ for (const layout of [
 }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
-  test(`${viewport.width}x${viewport.height}: joystick walks, sprints and stops`, async ({ browser }) => {
+  test(`${viewport.width}x${viewport.height}: joystick walks, sprints and stops`, { tag: ['@input', '@smoke'] }, async ({ browser }) => {
     const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     try {

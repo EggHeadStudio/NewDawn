@@ -84,6 +84,15 @@ it('translates generated survivor messages without changing international names'
   expect(translate('Élodie found Water', 'fi')).toBe('Élodie found Water');
 });
 
+it('translates home ownership, gifts and trust without changing names or values', () => {
+  expect(translate('Owner: Unclaimed', 'fi')).toBe('Omistaja: Ei omistajaa');
+  expect(translate('Owner: Vacant', 'fi')).toBe('Omistaja: Vapaa');
+  expect(translate('Owner: Élodie', 'fi')).toBe('Omistaja: Élodie');
+  expect(translate('GIVE HOME TO ÉLODIE', 'fi')).toBe('LAHJOITA KOTI · ÉLODIE');
+  expect(translate('GIVE HOME TO WANDERER 1', 'fi')).toBe('LAHJOITA KOTI · VAELTAJA 1');
+  expect(translate('Trust: 70', 'fi')).toBe('Luottamus: 70');
+});
+
 it('translates additional worker interactions while retaining their names and quantities', () => {
   expect(translate('Sini · delivering · fullness 37 · stone 2', 'fi'))
     .toBe('Sini · kuljettaa kiveä · kylläisyys 37 · kivi 2');

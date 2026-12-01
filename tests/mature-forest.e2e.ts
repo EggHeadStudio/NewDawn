@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ type Tree = { id: string; x: number; z: number; variant?: string; species?: stri
 type State = { trees: Tree[]; player: { x: number; z: number }; cameraAngle: number; terrainReady: boolean;
   groundArt: { grass: number; shrubs: number } };
 
-test('authored foliage casts a cutout shadow onto visible ground', async ({ page }) => {
+test('authored foliage casts a cutout shadow onto visible ground', { tag: ['@vegetation'] }, async ({ page }) => {
   await page.goto('./');
   const darkened = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -88,7 +89,7 @@ test('authored foliage casts a cutout shadow onto visible ground', async ({ page
   expect(darkened).toBeGreaterThan(100);
 });
 
-test('authored wood clears and restores only the local player sightline', async ({ page }) => {
+test('authored wood clears and restores only the local player sightline', { tag: ['@vegetation'] }, async ({ page }) => {
   await page.goto('./');
   const samples = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -145,7 +146,7 @@ test('authored wood clears and restores only the local player sightline', async 
   expect(samples.depthWrite).toBe(true);
 });
 
-test('selective mature trees retain resource identity and depletion across reloads', async ({ page }, testInfo) => {
+test('selective mature trees retain resource identity and depletion across reloads', { tag: ['@vegetation'] }, async ({ page }, testInfo) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -207,7 +208,7 @@ test('selective mature trees retain resource identity and depletion across reloa
       && current.trees.some(item => item.variant === 'default');
   }, { timeout: 30000 }).toBe(true);
   await page.waitForTimeout(5000);
-  await page.screenshot({ path: testInfo.outputPath(`${tree.variant}-near-tree.png`) });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`${tree.variant}-near-tree.png`) });
   await walkTo(page, tree);
   await sawTree(page, tree.id);
   await collectTree(page, tree.id);
@@ -270,12 +271,12 @@ test('selective mature trees retain resource identity and depletion across reloa
     }
   }
   expect(bestDifference, 'localized clearance should preserve visibly more foliage than whole-mesh fading').toBeGreaterThan(1000);
-  await writeFile(testInfo.outputPath('occlusion-orbit.png'), best!.localized);
-  await writeFile(testInfo.outputPath('occlusion-orbit-legacy.png'), best!.legacy);
+  if (captureScreenshots) await writeFile(testInfo.outputPath('occlusion-orbit.png'), best!.localized);
+  if (captureScreenshots) await writeFile(testInfo.outputPath('occlusion-orbit-legacy.png'), best!.legacy);
   expect(errors).toEqual([]);
 });
 
-test('mature and default trees load in either order and failure retains the fallback', async ({ page }) => {
+test('mature and default trees load in either order and failure retains the fallback', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const state = () => page.evaluate(() => (window as Window & { __newDawnState: () => State }).__newDawnState());
   let releaseMature!: () => void;
@@ -321,7 +322,7 @@ test('mature and default trees load in either order and failure retains the fall
   await expect.poll(async () => (await state()).trees.find(tree => tree.id === matureId)?.variant, { timeout: 30000 }).toBe('default');
 });
 
-test('mature conifers render with the bounded local CC0 pine prototype', async ({ page }) => {
+test('mature conifers render with the bounded local CC0 pine prototype', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -383,10 +384,10 @@ test('mature conifers render with the bounded local CC0 pine prototype', async (
   await page.locator('#continueGame').click();
   await expect.poll(async () => page.evaluate(id => (window as Window & { __newDawnState: () => State }).__newDawnState()
     .trees.some(item => item.id === id && item.variant === 'mature-pine'), tree.id), { timeout: 30000 }).toBe(true);
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a3-2', 'selective-mature');
-  await mkdir(directory, { recursive: true });
+  const directory = test.info().outputPath('batch-005d-a3-2', 'selective-mature');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
   await page.waitForTimeout(5000);
-  await page.screenshot({ path: join(directory, 'mature-pine-boreal.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'mature-pine-boreal.png') });
   await page.locator('#legacyCamera').evaluate((element: HTMLInputElement) => {
     element.checked = true;
     element.dispatchEvent(new Event('change', { bubbles: true }));
@@ -396,6 +397,6 @@ test('mature conifers render with the bounded local CC0 pine prototype', async (
   await page.mouse.move(600, 200);
   await page.mouse.up({ button: 'right' });
   await page.waitForTimeout(500);
-  await page.screenshot({ path: join(directory, 'mature-pine-canopy.png') });
+  if (captureScreenshots) await page.screenshot({ path: join(directory, 'mature-pine-canopy.png') });
   expect(errors).toEqual([]);
 });

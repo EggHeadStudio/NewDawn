@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 
 for (const layout of [
@@ -5,7 +6,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`${layout.name}: construction categories, back, roads and removal`, async ({ browser }, testInfo) => {
+  test(`${layout.name}: construction categories, back, roads and removal`, { tag: ['@construction', '@ui', '@smoke'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -18,7 +19,7 @@ for (const layout of [
       else await page.keyboard.press('b');
       await expect(page.locator('[data-build-category="fences"]')).toHaveText('Aidat ja muurit');
       await expect(page.locator('[data-building="woodFenceLow"]')).toBeHidden();
-      await page.screenshot({ path: testInfo.outputPath('build-categories.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('build-categories.png') });
       if (layout.touch) await press('[data-build-category="fences"]');
       else {
         await page.locator('[data-build-category="fences"]').focus();

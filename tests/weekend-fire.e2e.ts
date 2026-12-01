@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { selectBuildItem } from './build-menu';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
@@ -79,7 +80,7 @@ async function craftAndLight(page: Page, touch: boolean) {
   await activate('#closeCraft');
 }
 
-test('renders softly rounded sparks instead of square particles', async ({ page }) => {
+test('renders softly rounded sparks instead of square particles', { tag: ['@fire'] }, async ({ page }) => {
   await page.goto('./');
   const pixels = await page.evaluate(async () => {
     const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
@@ -124,7 +125,7 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('crafts a torch, lights the world and reloads it', async ({ page }, testInfo) => {
+    test('crafts a torch, lights the world and reloads it', { tag: ['@fire'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -134,15 +135,15 @@ for (const viewport of [
       await fixture(page, 0);
       await craftAndLight(page, viewport.touch);
       await page.waitForTimeout(1500);
-      await page.screenshot({ path: testInfo.outputPath('night-normal.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('night-normal.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#cameraDistance').fill('5');
       await page.locator('#resumeGame').click();
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath('night-close.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('night-close.png') });
       if (!viewport.touch) for (let frame = 0; frame < 4; frame++) {
         await page.waitForTimeout(150);
-        await page.screenshot({ path: testInfo.outputPath(`flame-${frame}.png`),
+        if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`flame-${frame}.png`),
           clip: { x: 540, y: 330, width: 100, height: 120 } });
       }
       if (process.env.FIRE_PERF) {
@@ -195,7 +196,7 @@ for (const viewport of [
       await expect(page.locator('#torchStatus')).toHaveText('Torch: equipped and extinguished');
       await page.locator('#closeCraft').click();
       await page.waitForTimeout(500);
-      await page.screenshot({ path: testInfo.outputPath('extinguished.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('extinguished.png') });
       const extinguished = await page.locator('#game').screenshot();
       expect(await brightness(page, burning)).toBeGreaterThan(await brightness(page, extinguished) + 1);
       expect(errors).toEqual([]);
@@ -203,16 +204,16 @@ for (const viewport of [
   });
 }
 
-test('shows a lit torch in daytime gameplay', async ({ page }, testInfo) => {
+test('shows a lit torch in daytime gameplay', { tag: ['@fire'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await fixture(page, 720);
   await craftAndLight(page, false);
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('day.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('day.png') });
   await expect(page.locator('#toast')).toHaveText('Torch lit');
 });
 
-test('places and lights a real torch post, then restores it', async ({ page }, testInfo) => {
+test('places and lights a real torch post, then restores it', { tag: ['@fire'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await fixture(page, 0);
   await craftAndLight(page, false);
@@ -241,7 +242,7 @@ test('places and lights a real torch post, then restores it', async ({ page }, t
   await page.keyboard.press('e');
   await expect(page.locator('#toast')).toHaveText('Torch post lit');
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('post.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('post.png') });
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -252,7 +253,7 @@ test('places and lights a real torch post, then restores it', async ({ page }, t
   await expect(page.locator('#toast')).toHaveText('Torch post extinguished');
 });
 
-test('continues a burning torch in the offline production build', async ({ browser }, testInfo) => {
+test('continues a burning torch in the offline production build', { tag: ['@fire'] }, async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -293,7 +294,7 @@ test('continues a burning torch in the offline production build', async ({ brows
     await page.locator('#continueGame').click();
     await expect(page.locator('#pauseButton')).toBeVisible();
     await page.waitForTimeout(2000);
-    await page.screenshot({ path: testInfo.outputPath('offline-torch.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('offline-torch.png') });
     await page.locator('#toolHubButton').click();
     await page.locator('#inventoryButton').click();
     await expect(page.locator('#torchStatus')).toHaveText('Torch: equipped and burning');

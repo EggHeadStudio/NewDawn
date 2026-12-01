@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('authored characters load, animate independently and retain shared assets after disposal', async ({ page }) => {
+test('authored characters load, animate independently and retain shared assets after disposal', { tag: ['@character'] }, async ({ page }) => {
   await page.goto('./');
   const result = await page.evaluate(async () => {
     const characters = await import('/NewDawn/src/characters.ts');
@@ -49,7 +49,7 @@ test('authored characters load, animate independently and retain shared assets a
   });
 });
 
-test('a failed asset load reports the error and retains the procedural fallback', async ({ page }) => {
+test('a failed asset load reports the error and retains the procedural fallback', { tag: ['@character'] }, async ({ page }) => {
   await page.route('**/UAL1_Standard.glb', route => route.fulfill({ status: 404, body: 'missing' }));
   await page.goto('./');
   const result = await page.evaluate(async () => {

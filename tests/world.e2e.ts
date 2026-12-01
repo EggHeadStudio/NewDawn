@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -41,7 +42,7 @@ async function readRecord(page: Page, key: string) {
   }), key);
 }
 
-test('migrates version 8 economy without granting glass and preserves a backup', async ({ page }) => {
+test('migrates version 8 economy without granting glass and preserves a backup', { tag: ['@world', '@save', '@smoke'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
@@ -89,7 +90,7 @@ test('migrates version 8 economy without granting glass and preserves a backup',
   expect(migrated.structures).toEqual(backup.structures);
 });
 
-test('preserves a legacy settlement and walks beyond the old island', async ({ page }) => {
+test('preserves a legacy settlement and walks beyond the old island', { tag: ['@world', '@save', '@smoke'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -154,7 +155,7 @@ test('preserves a legacy settlement and walks beyond the old island', async ({ p
   expect((await readRecord(page, 'pre-planet-backup')).version).toBe(5);
 });
 
-test('crosses the longitude seam and retains a nearby settlement', async ({ page }) => {
+test('crosses the longitude seam and retains a nearby settlement', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
@@ -185,9 +186,9 @@ test('crosses the longitude seam and retains a nearby settlement', async ({ page
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.waitForTimeout(500);
-  const review = join('art-review', 'batch-005c');
-  await mkdir(review, { recursive: true });
-  await page.screenshot({ path: join(review, 'antimeridian-gameplay.png') });
+  const review = test.info().outputPath('batch-005c');
+  if (captureScreenshots) await mkdir(review, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(review, 'antimeridian-gameplay.png') });
   await page.keyboard.down('Shift');
   await page.keyboard.down('d');
   let longitude = PLANET_WIDTH / 2 - 4;
@@ -214,7 +215,7 @@ test('crosses the longitude seam and retains a nearby settlement', async ({ page
 });
 
 for (const latitude of [60, 85, -85]) {
-test(`moves and saves at real meter scale at ${latitude} degrees latitude`, async ({ page }) => {
+test(`moves and saves at real meter scale at ${latitude} degrees latitude`, { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
@@ -279,9 +280,9 @@ test(`moves and saves at real meter scale at ${latitude} degrees latitude`, asyn
   const distance = geographicDistanceMeters(footStart, moved.planetPositions!.player);
   expect(distance).toBeGreaterThan(2);
   expect(distance).toBeLessThan(9);
-  const review = join('art-review', 'batch-005c-p3');
-  await mkdir(review, { recursive: true });
-  await page.screenshot({ path: join(review, `frame-movement-${latitude}.png`) });
+  const review = test.info().outputPath('batch-005c-p3');
+  if (captureScreenshots) await mkdir(review, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(review, `frame-movement-${latitude}.png`) });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
@@ -292,7 +293,7 @@ test(`moves and saves at real meter scale at ${latitude} degrees latitude`, asyn
 });
 }
 
-test('Mira moves and reloads in canonical meters at high latitude', async ({ page }) => {
+test('Mira moves and reloads in canonical meters at high latitude', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
@@ -357,7 +358,7 @@ test('Mira moves and reloads in canonical meters at high latitude', async ({ pag
   expect(geographicDistanceMeters(restored.planetPositions!.npc!, moved.planetPositions!.npc!)).toBeLessThan(1);
 });
 
-test('renders biome-selected arid vegetation in a streamed planetary region', async ({ page }) => {
+test('renders biome-selected arid vegetation in a streamed planetary region', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
@@ -406,12 +407,12 @@ test('renders biome-selected arid vegetation in a streamed planetary region', as
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await page.waitForTimeout(1000);
-  const review = join('art-review', 'batch-005c');
-  await mkdir(review, { recursive: true });
-  await page.screenshot({ path: join(review, 'arid-vegetation-gameplay.png') });
+  const review = test.info().outputPath('batch-005c');
+  if (captureScreenshots) await mkdir(review, { recursive: true });
+  if (captureScreenshots) await page.screenshot({ path: join(review, 'arid-vegetation-gameplay.png') });
 });
 
-test('exports a save and validates imports before replacing the current world', async ({ page }) => {
+test('exports a save and validates imports before replacing the current world', { tag: ['@world', '@save'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);

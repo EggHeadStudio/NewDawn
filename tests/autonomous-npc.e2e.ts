@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { EXTRA_WORKERS, newAdditionalWorker } from '../src/autonomous-npc';
 import type { StructuralPiece } from '../src/construction';
@@ -38,7 +39,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true, worker: 'leena' },
   { name: 'landscape', width: 844, height: 390, touch: true, worker: 'sini' },
 ] as const) {
-  test(`follower enters an open floored home but not a closed door in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`follower enters an open floored home but not a closed door in ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -117,7 +118,7 @@ for (const layout of [
       await walkTo(page, { x, z: z - 2.9 }, layout.touch);
       await expect.poll(async () => (await worker())?.z, { timeout: 20000 }).toBeLessThan(z + 0.65);
       expect((await worker())!.y).toBeCloseTo(y + 0.18, 2);
-      await page.screenshot({ path: testInfo.outputPath('follower-on-home-floor.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('follower-on-home-floor.png') });
       await page.locator('#pauseButton').click();
       await page.locator('#saveGame').click();
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
@@ -137,7 +138,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`a deceased worker stays on a saved upper floor in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`a deceased worker stays on a saved upper floor in ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -184,7 +185,7 @@ for (const layout of [
       await expect.poll(async () => (await worker())?.health).toBe(0);
       await page.waitForTimeout(600);
       expect((await worker()).y).toBeCloseTo(site.y + 0.28, 1);
-      await page.screenshot({ path: testInfo.outputPath('upper-floor-corpse.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('upper-floor-corpse.png') });
       if (layout.touch) await press('#actionB'); else await page.keyboard.press('e');
       await expect(page.locator('#ainoStatus')).toHaveText('Aino has died');
       await press('#ainoLoot');
@@ -208,7 +209,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) for (const survivor of ['aino', 'leena'] as const) for (const scenario of ['fight', 'death', 'wall'] as const) {
-  test(`${survivor} and a small alien respect damage and cover in ${layout.name}: ${scenario}`, async ({ browser }, testInfo) => {
+  test(`${survivor} and a small alien respect damage and cover in ${layout.name}: ${scenario}`, { tag: ['@npc', '@aliens', '@combat'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -284,7 +285,7 @@ for (const layout of [
         expect(attacked[key].grudgeSeconds ?? 0).toBe(0);
         if (scenario === 'fight') {
           expect(attacked.enemies.find(enemy => enemy.kind === 'alien')?.health).toBeLessThan(3);
-          await page.screenshot({ path: testInfo.outputPath('aino-alien-fight.png') });
+          if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('aino-alien-fight.png') });
           await expect.poll(async () => (await state()).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 15000 }).toBe(false);
           const survivorState = (await state())[key];
           expect(survivorState.health).toBeGreaterThan(0);
@@ -308,7 +309,7 @@ for (const layout of [
   });
 }
 
-test('Aino conserves gathered stone through a reload and delivers it to storage', async ({ page }, testInfo) => {
+test('Aino conserves gathered stone through a reload and delivers it to storage', { tag: ['@npc'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -354,7 +355,7 @@ test('Aino conserves gathered stone through a reload and delivers it to storage'
   const carrying = await readSave(page);
   expect(carrying.depleted).toContain(site.stone);
   expect(carrying.buildings[0].contents?.stone).toBe(0);
-  await page.screenshot({ path: testInfo.outputPath('aino-carrying.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('aino-carrying.png') });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect.poll(async () => (await readSave(page)).buildings[0].contents?.stone, { timeout: 30000 }).toBe(2);
@@ -407,7 +408,7 @@ test('Aino conserves gathered stone through a reload and delivers it to storage'
   expect((await readSave(page)).buildings[0].contents?.stone).toBe(2);
 });
 
-test('Aino follows without crossing a constructed wall', async ({ page }) => {
+test('Aino follows without crossing a constructed wall', { tag: ['@npc'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -463,7 +464,7 @@ test('Aino follows without crossing a constructed wall', async ({ page }) => {
   }
 });
 
-test('a wall blocks a stone and prevents an angry Aino from attacking through it', async ({ page }) => {
+test('a wall blocks a stone and prevents an angry Aino from attacking through it', { tag: ['@npc'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -551,7 +552,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`Aino remembers a stone attack, defends herself and stays dead in ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`Aino remembers a stone attack, defends herself and stays dead in ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -643,7 +644,7 @@ for (const layout of [
         } else await throwStone();
         await expect.poll(async () => (await readSave(page)).autonomousNpc?.health).toBe(health);
       }
-      await page.screenshot({ path: testInfo.outputPath('aino-dead.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('aino-dead.png') });
       const deadSave = await readSave(page);
       const previousWood = deadSave.resources.wood;
       if (!layout.touch) {
@@ -694,7 +695,7 @@ for (const layout of [
 ]) {
   test.describe(`Aino interaction ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
-    test('can refuse, then follow and stay without losing her cargo across reload', async ({ page }, testInfo) => {
+    test('can refuse, then follow and stay without losing her cargo across reload', { tag: ['@npc'] }, async ({ page }, testInfo) => {
       test.setTimeout(120000);
       await page.goto('./');
       await page.locator('#newGame').click();
@@ -746,7 +747,7 @@ for (const layout of [
       await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('stay');
       await page.locator('[data-aino-order="follow"]').click();
       await expect.poll(async () => (await readSave(page)).autonomousNpc?.order).toBe('follow');
-      await page.screenshot({ path: testInfo.outputPath('aino-orders.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('aino-orders.png') });
       await page.locator('#closeAino').click();
       const snapshot = () => page.evaluate(() => (window as unknown as {
         __newDawnState(): { player: { x: number; z: number }; autonomousNpc: { x: number; z: number; activity: string } };
@@ -812,7 +813,7 @@ for (const layout of [
       expect((await readSave(page)).autonomousNpc).toMatchObject({ order: 'work', carrying: 2 });
     });
 
-    test('does not intercept a nearby storage interaction', async ({ page }) => {
+    test('does not intercept a nearby storage interaction', { tag: ['@npc'] }, async ({ page }) => {
       await page.goto('./');
       await page.locator('#newGame').click();
       await page.locator('#pauseButton').click();

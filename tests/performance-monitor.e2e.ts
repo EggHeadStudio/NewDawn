@@ -1,9 +1,10 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
-  test(`performance monitor reports gameplay and can be copied and hidden at ${viewport.width}x${viewport.height}`, async ({ browser }) => {
+  test(`performance monitor reports gameplay and can be copied and hidden at ${viewport.width}x${viewport.height}`, { tag: ['@performance'] }, async ({ browser }) => {
     const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     try {
@@ -24,9 +25,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       });
       await page.locator('#copyPerformance').tap();
       expect(await page.evaluate(() => (window as Window & { copiedReport?: string }).copiedReport)).toContain('Frame avg');
-      const directory = join(process.cwd(), 'art-review', 'batch-005d-a3-1', 'monitor');
-      await mkdir(directory, { recursive: true });
-      await page.screenshot({ path: join(directory, `${viewport.width}x${viewport.height}.png`) });
+      const directory = test.info().outputPath('batch-005d-a3-1', 'monitor');
+      if (captureScreenshots) await mkdir(directory, { recursive: true });
+      if (captureScreenshots) await page.screenshot({ path: join(directory, `${viewport.width}x${viewport.height}.png`) });
       await page.locator('#hidePerformance').tap();
       await expect(page.locator('#performanceMonitor')).toBeHidden();
       await expect(page.locator('#joystick')).toBeVisible();
@@ -37,7 +38,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   });
 }
 
-test('touch-device render resolution respects quality and orientation after reload', async ({ browser }) => {
+test('touch-device render resolution respects quality and orientation after reload', { tag: ['@performance'] }, async ({ browser }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true,
   });
@@ -62,7 +63,7 @@ test('touch-device render resolution respects quality and orientation after relo
   }
 });
 
-test('30-second benchmark reports sustained timings and can be copied', async ({ browser }) => {
+test('30-second benchmark reports sustained timings and can be copied', { tag: ['@performance'] }, async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
@@ -79,9 +80,9 @@ test('30-second benchmark reports sustained timings and can be copied', async ({
     await expect(report).toContainText('Chunks');
     const reportText = await report.innerText();
     console.log(`Sustained benchmark (emulated Edge, 390x844):\n${reportText}`);
-    const directory = join(process.cwd(), 'art-review', 'batch-005d-a3-2', 'benchmark');
-    await mkdir(directory, { recursive: true });
-    await page.screenshot({ path: join(directory, '390x844.png') });
+    const directory = test.info().outputPath('batch-005d-a3-2', 'benchmark');
+    if (captureScreenshots) await mkdir(directory, { recursive: true });
+    if (captureScreenshots) await page.screenshot({ path: join(directory, '390x844.png') });
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
         writeText: async (text: string) => { (window as Window & { copiedReport?: string }).copiedReport = text; },
@@ -95,7 +96,7 @@ test('30-second benchmark reports sustained timings and can be copied', async ({
   }
 });
 
-test('a viewport change cancels a running benchmark rather than reporting mixed settings', async ({ browser }) => {
+test('a viewport change cancels a running benchmark rather than reporting mixed settings', { tag: ['@performance'] }, async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {

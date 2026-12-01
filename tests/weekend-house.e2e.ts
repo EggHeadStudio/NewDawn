@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { selectBuildItem } from './build-menu';
 import { spawn } from 'node:child_process';
@@ -7,10 +8,10 @@ import { resolve } from 'node:path';
 import { collectTree, sawTree, walkTo } from './timber-helpers';
 import { removePiece } from './removal-helpers';
 
-type Piece = { id: string; kind: string; x: number; y: number; z: number; open: boolean;
+type Piece = { id: string; kind: string; x: number; y: number; z: number; open: boolean; owner?: string;
   roofShape?: { style: string; axis: number } };
 type Save = { resources: { wood: number }; structures: Piece[]; depleted: string[]; roofStyle?: string;
-  player: { x: number; z: number } };
+  playerName?: string; player: { x: number; z: number } };
 type Tree = { id: string; x: number; z: number; harvest: unknown };
 type State = { player: { x: number; z: number }; cameraAngle: number; terrainReady: boolean;
   animationActionTime: number; attackCooldown: number;
@@ -133,7 +134,7 @@ async function verifyOfflineHouse(browser: Browser, saved: Save, screenshot: str
       return response.ok && (await response.blob()).size > 0;
     })));
     expect(textures).toEqual([true, true]);
-    await production.screenshot({ path: screenshot });
+    if (captureScreenshots) await production.screenshot({ path: screenshot });
     await production.locator('#actionB').tap();
     await expect(production.locator('#toast')).toHaveText('Door closed');
     await expect.poll(async () => (await readSave(production)).structures.find(piece => piece.kind === 'door')?.open).toBe(false);
@@ -166,7 +167,7 @@ for (const viewport of [
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
 
-test('saws timber and builds, enters and reloads a paid gable house', async ({ browser, page }, testInfo) => {
+test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@construction', '@ownership'] }, async ({ browser, page }, testInfo) => {
   test.setTimeout(600000);
   const press = async (selector: string) => {
     if (selector.startsWith('[data-building=')) return selectBuildItem(page, selector, viewport.touch);
@@ -429,7 +430,7 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
     await press('#applyRoof');
     await expect.poll(async () => (await readSave(page)).structures.filter(piece =>
       piece.kind === 'roof' && piece.roofShape?.axis === 0).length).toBe(2);
-    await page.screenshot({ path: testInfo.outputPath('gable-other-axis.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('gable-other-axis.png') });
     await page.locator('#roofAxis').selectOption('auto');
     await press('#applyRoof');
     await expect(page.locator('#toast')).toHaveText('Roof reshaped · 0 wood');
@@ -442,7 +443,7 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
   if (viewport.touch) await press('#actionB');
   else await page.keyboard.press('Escape');
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: testInfo.outputPath('built.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('built.png') });
 
   const doorwayFloor = [floor, secondFloor].sort((a, b) => Math.hypot(a.x - edges[0].x, a.z - edges[0].z)
     - Math.hypot(b.x - edges[0].x, b.z - edges[0].z))[0];
@@ -456,7 +457,7 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
   await walkPrecisely(page, doorwayFloor, viewport.touch);
   await expect(page.locator('#shelterStatus')).toHaveText('SHELTERED');
   await page.waitForTimeout(800);
-  await page.screenshot({ path: testInfo.outputPath('inside.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('inside.png') });
   const beforeOrbit = (await state(page)).cameraAngle;
   if (viewport.touch) {
     const point = await page.evaluate(() => {
@@ -485,12 +486,20 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
   }
   await expect.poll(async () => Math.abs((await state(page)).cameraAngle - beforeOrbit)).toBeGreaterThan(0.1);
   await page.waitForTimeout(500);
-  await page.screenshot({ path: testInfo.outputPath('inside-orbit.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('inside-orbit.png') });
+  await press('#toolHubButton');
+  await press('#residenceButton');
+  await expect(page.locator('#residenceStatus')).toHaveText('Owner: Unclaimed');
+  await expect(page.locator('#residenceSecurity')).toHaveText('Shell: An exterior door or hatch is open');
+  await press('#claimResidence');
+  await expect(page.locator('#residenceStatus')).toHaveText(`Owner: ${built.playerName ?? 'Survivor'}`);
+  await press('#closeResidence');
   await press('#pauseButton');
   await press('#saveGame');
   await expect(page.locator('#toast')).toHaveText('World saved');
   const entered = await readSave(page);
   expect(entered.structures.find(piece => piece.kind === 'door')?.open).toBe(true);
+  expect(entered.structures.filter(piece => piece.kind === 'floor').map(piece => piece.owner)).toEqual(['player', 'player']);
   await writeFile(testInfo.outputPath('player-built-save.json'), JSON.stringify(entered));
   await page.reload();
   await press('#continueGame');
@@ -498,10 +507,10 @@ test('saws timber and builds, enters and reloads a paid gable house', async ({ b
   await expect(page.locator('#shelterStatus')).toHaveText('SHELTERED');
   expect((await readSave(page)).structures).toEqual(entered.structures);
   expect((await readSave(page)).roofStyle).toBe('gable');
-  await page.screenshot({ path: testInfo.outputPath('reloaded-inside.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('reloaded-inside.png') });
   await walkPrecisely(page, outside, viewport.touch, 0.35);
   await expect(page.locator('#shelterStatus')).not.toHaveText('SHELTERED');
-  await page.screenshot({ path: testInfo.outputPath('outside.png') });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('outside.png') });
   if (!viewport.touch) {
     await press('[data-tool="build"]');
     await press('[data-building="floor"]');

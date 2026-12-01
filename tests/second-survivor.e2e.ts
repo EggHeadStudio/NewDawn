@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
 import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
@@ -19,7 +20,7 @@ for (const layout of [
   { name: 'desktop', width: 1440, height: 900, touch: false },
   { name: 'portrait', width: 390, height: 844, touch: true },
 ]) {
-  test(`Leena approaches but does not deliver through a constructed wall: ${layout.name}`, async ({ browser }) => {
+  test(`Leena approaches but does not deliver through a constructed wall: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -108,7 +109,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`Leena recruitment, orders, grudge, death and cargo persist: ${layout.name}`, async ({ browser }) => {
+  test(`Leena recruitment, orders, grudge, death and cargo persist: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     test.setTimeout(150000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -312,7 +313,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`a survivor drinks finite station water: ${layout.name}`, async ({ browser }) => {
+  test(`a survivor drinks finite station water: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
@@ -360,7 +361,7 @@ for (const layout of [
     } finally { await context.close(); }
   });
 
-  test(`Leena and Aino conserve a contested stone and food across reload: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`Leena and Aino conserve a contested stone and food across reload: ${layout.name}`, { tag: ['@npc'] }, async ({ browser }, testInfo) => {
     test.setTimeout(150000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -434,7 +435,7 @@ for (const layout of [
       expect(carrying.depleted?.filter(id => id === site.stone)).toHaveLength(1);
       expect(carrying.autonomousNpc?.carrying).toBe(0);
       expect(carrying.buildings[0].contents?.stone).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath('leena-carrying.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('leena-carrying.png') });
       await page.reload();
       await page.locator('#continueGame').click();
       await expect.poll(async () => (await readSave(page)).buildings[0].contents?.stone, { timeout: 35000 }).toBe(2);
@@ -629,7 +630,7 @@ for (const layout of [
         autonomousNpc: { authored: true }, secondSurvivor: { authored: true, activity: 'waiting' },
       });
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath('leena-nearby.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('leena-nearby.png') });
       if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
       await expect(page.locator('#ainoStatus')).toHaveText('Leena is waiting');
       await expect(page.locator('#workerDetails')).toHaveText(/Leena · waiting · fullness \d+ · hydration \d+ · stone \d+/);
@@ -643,7 +644,7 @@ for (const layout of [
       await expect(page.locator('#workerDetails')).toHaveText(/Leena · odottaa · kylläisyys \d+ · nesteytys \d+ · kivi \d+/);
       await expect(page.locator('#workerDetails')).toContainText('terveys 75');
       await expect(page.locator('#ainoGiveWater')).toHaveText('ANNA VETTÄ');
-      await page.screenshot({ path: testInfo.outputPath('leena-needs-fi.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('leena-needs-fi.png') });
       await expect(page.locator('#ainoTitle')).toHaveText('LEENA · SELVIYTYJÄ');
       await page.locator('#closeAino').click();
       if (layout.touch) for (const selector of ['#jumpButton', '#actionA', '#actionB', '#weaponButton']) {

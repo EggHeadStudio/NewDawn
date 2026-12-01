@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -5,7 +6,7 @@ import { weatherForDay } from '../src/calendar';
 import { geographicToPlanetPosition } from '../src/planet';
 import { biomeAt, terrainHeight } from '../src/world';
 
-test('captures deterministic gameplay environments for visual review', async ({ page }) => {
+test('captures deterministic gameplay environments for visual review', { tag: ['@environment'] }, async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -63,8 +64,8 @@ test('captures deterministic gameplay environments for visual review', async ({ 
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  const directory = join(process.cwd(), 'art-review', 'batch-005d-a', process.env.VISUAL_PASS ?? 'after');
-  await mkdir(directory, { recursive: true });
+  const directory = test.info().outputPath('batch-005d-a', process.env.VISUAL_PASS ?? 'after');
+  if (captureScreenshots) await mkdir(directory, { recursive: true });
 
   for (const scene of scenes.filter(scene => !selected || scene.name === selected)) {
     await page.evaluate(async ({ point, minute, day, seed }) => {
@@ -132,12 +133,12 @@ test('captures deterministic gameplay environments for visual review', async ({ 
     await page.mouse.move(600, 250);
     await page.mouse.up({ button: 'right' });
     await page.waitForTimeout(500);
-    await page.screenshot({ path: join(directory, `${scene.name}.png`) });
+    if (captureScreenshots) await page.screenshot({ path: join(directory, `${scene.name}.png`) });
     if (scene.name === 'forest') {
       const clip = { x: 300, y: 120, width: 400, height: 250 };
-      const first = await page.screenshot({ clip, path: join(directory, 'forest-wind-1.png') });
+      const first = await page.screenshot({ clip, ...(captureScreenshots ? { path: join(directory, 'forest-wind-1.png') } : {}) });
       await page.waitForTimeout(1500);
-      const second = await page.screenshot({ clip, path: join(directory, 'forest-wind-2.png') });
+      const second = await page.screenshot({ clip, ...(captureScreenshots ? { path: join(directory, 'forest-wind-2.png') } : {}) });
       expect(second.equals(first), 'forest canopy pixels should change over time').toBe(false);
     }
     if (scene.name === 'coast') {
@@ -146,7 +147,7 @@ test('captures deterministic gameplay environments for visual review', async ({ 
       await page.waitForTimeout(1000);
       const second = await page.screenshot({ clip });
       expect(second.equals(first), 'water pixels should change over time').toBe(false);
-      await page.screenshot({ path: join(directory, 'coast-motion.png') });
+      if (captureScreenshots) await page.screenshot({ path: join(directory, 'coast-motion.png') });
     }
     if (scene.name === 'daylight') {
       const performance = await page.evaluate(async () => {
@@ -175,13 +176,13 @@ test('captures deterministic gameplay environments for visual review', async ({ 
       await page.mouse.move(scene.name === 'sunset' ? 470 : 990, 180);
       await page.mouse.up({ button: 'right' });
       await page.waitForTimeout(600);
-      await page.screenshot({ path: join(directory, `${scene.name}-sky.png`) });
+      if (captureScreenshots) await page.screenshot({ path: join(directory, `${scene.name}-sky.png`) });
     }
     if (scene.name === 'daylight') {
       for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
         await page.setViewportSize(viewport);
         await page.waitForTimeout(300);
-        await page.screenshot({ path: join(directory, `hud-${viewport.width}x${viewport.height}.png`) });
+        if (captureScreenshots) await page.screenshot({ path: join(directory, `hud-${viewport.width}x${viewport.height}.png`) });
       }
       await page.setViewportSize({ width: 1280, height: 720 });
     }

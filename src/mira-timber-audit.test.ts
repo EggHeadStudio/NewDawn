@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
-import { isWandererId } from './autonomous-npc';
+import { isWandererId, newAutonomousNpc } from './autonomous-npc';
 import { dampAngle } from './camera';
-import { floorSurface, pieceBlocks } from './construction';
+import { floorSurface, pieceBlocks, type StructuralPiece } from './construction';
 import { emptyMinerals } from './economy';
 import { buildingRadius } from './gameplay';
 import { geographicBearing, geographicDistanceMeters } from './geography';
@@ -20,6 +20,7 @@ import {
 } from './planet';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
+import { vacateDeadOwner } from './residence-ownership';
 import { diveSaveFingerprint, recoverDiveVitals } from './diving';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
@@ -30,7 +31,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveResidenceChange', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -72,11 +73,13 @@ function fixture(requiredRemainder?: 1 | 2) {
   const toastMessages: string[] = [];
   let releaseOpen: (() => void) | undefined;
   let openGate: Promise<void> | undefined;
+  let failNextOpen = false;
 
   // An in-memory IndexedDB-shaped transaction; saves are committed asynchronously
   // and a delayed open can hold the production save queue.
   async function openDatabase() {
     if (openGate) await openGate;
+    if (failNextOpen) { failNextOpen = false; throw new Error('Simulated storage failure'); }
     return {
       transaction() {
         let pending = 0;
@@ -151,11 +154,11 @@ function fixture(requiredRemainder?: 1 | 2) {
     gameStarted: true, driving: false, buildMode: false, prone: false, proneBlend: 0, attackCooldown: 0,
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
-    saveQueue: Promise.resolve(), lastSavedDiveFingerprint: null, pendingDiveFingerprints: new Set<string>(),
+    saveQueue: Promise.resolve(), residenceSaveBarrier: null, lastSavedDiveFingerprint: null, pendingDiveFingerprints: new Set<string>(),
     DIVE_RECOVERY_KEY: 'test-dive-recovery', sessionStorage: { getItem: () => null, removeItem: () => {} },
     diveSaveFingerprint, recoverDiveVitals, openDatabase,
     readSaveRecord: async (key: string) => records.get(key),
-    isSaveData, toolsFromSave, isWandererId, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
+    isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
@@ -166,7 +169,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     },
     animateCharacter() {}, disposeCharacter() {}, updateResources() {}, updateObjective() {},
     refreshRoads() {}, refreshPaintMarkers() {}, updatePowerLines() {}, rebaseWorld() {}, updateRoverVisual() {},
-    refreshDroppedStoneModels() {}, updateHeldStoneVisual() {},
+    refreshDroppedStoneModels() {}, updateHeldStoneVisual() {}, refreshResidenceMarkers() {}, refreshResidencePanel() {},
     initializeServiceStation(saved: unknown) { ctx.serviceStation = saved ? structuredClone(saved) : null; },
     initializeAutonomousNpc() {},
     initializeSecondSurvivor() {},
@@ -218,6 +221,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx, tree, location, records, primaryWrites, errors, toastMessages,
     holdSaves() { openGate = new Promise<void>(resolve => { releaseOpen = resolve; }); },
     releaseSaves() { releaseOpen?.(); openGate = undefined; },
+    failNextSave() { failNextOpen = true; },
     dispose() { ctx.world.dispose(); },
   };
 }
@@ -258,6 +262,85 @@ describe('Mira timber conservation audit', () => {
       expect(actor.position.y).toBeCloseTo(ground);
       expect(state.y).toBeCloseTo(ground);
     } finally { f.dispose(); }
+  });
+
+  describe('residential save transactions', () => {
+    function prepare(f: ReturnType<typeof fixture>) {
+      const { ctx } = f;
+      const aino = newAutonomousNpc(1847, 0, 0);
+      ctx.autonomousNpcState = aino;
+      ctx.population.push({ state: aino, actor: new THREE.Group(), runtime: {} });
+      const floor: StructuralPiece = { id: 'home-floor', kind: 'floor', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false };
+      ctx.structures.push(floor);
+      const person = {
+        recipient: { ...aino, trust: 70 }, actor: ctx.population[0].actor, name: 'Aino',
+        setTrust: (value: number) => { aino.trust = value; },
+      };
+      return { floor, aino, person, proposed: [{ ...floor, owner: 'aino' }] };
+    }
+
+    it('does not expose a failed gift or persist it through a later save', async () => {
+      const f = fixture();
+      try {
+        const { floor, aino, person, proposed } = prepare(f);
+        expect(await f.ctx.saveGame(false)).toBe(true);
+        f.failNextSave();
+        expect(await f.ctx.saveResidenceChange(proposed, person)).toBe(false);
+        expect(floor).not.toHaveProperty('owner');
+        expect(aino.trust).toBeUndefined();
+        expect(f.errors.some(message => message.includes('Simulated storage failure'))).toBe(true);
+        expect(await f.ctx.saveGame(false)).toBe(true);
+        expect(f.records.get('primary')?.structures?.[0].owner).toBeUndefined();
+        expect(f.records.get('primary')?.autonomousNpc?.trust).toBeUndefined();
+      } finally { f.dispose(); }
+    });
+
+    it('queues concurrent saves until a successful gift has been applied to live state', async () => {
+      const f = fixture();
+      try {
+        const { floor, aino, person, proposed } = prepare(f);
+        f.holdSaves();
+        const change = f.ctx.saveResidenceChange(proposed, person);
+        const concurrent = f.ctx.saveGame(false);
+        await Promise.resolve();
+        expect(floor).not.toHaveProperty('owner');
+        expect(aino.trust).toBeUndefined();
+        expect(f.primaryWrites).toHaveLength(0);
+        f.releaseSaves();
+        expect(await change).toBe(true);
+        expect(await concurrent).toBe(true);
+        expect(floor.owner).toBe('aino');
+        expect(aino.trust).toBe(70);
+        expect(f.primaryWrites).toHaveLength(2);
+        for (const snapshot of f.primaryWrites) {
+          expect(snapshot.structures?.[0].owner).toBe('aino');
+          expect(snapshot.autonomousNpc?.trust).toBe(70);
+          expect(isSaveData(snapshot)).toBe(true);
+        }
+      } finally { f.releaseSaves(); f.dispose(); }
+    });
+
+    it('lets a concurrent save retain the old owner and trust when the gift write fails', async () => {
+      const f = fixture();
+      try {
+        const { floor, aino, person, proposed } = prepare(f);
+        f.holdSaves();
+        f.failNextSave();
+        const change = f.ctx.saveResidenceChange(proposed, person);
+        const concurrent = f.ctx.saveGame(false);
+        await Promise.resolve();
+        expect(f.primaryWrites).toHaveLength(0);
+        f.releaseSaves();
+        expect(await change).toBe(false);
+        expect(await concurrent).toBe(true);
+        expect(floor.owner).toBeUndefined();
+        expect(aino.trust).toBeUndefined();
+        expect(f.primaryWrites).toHaveLength(1);
+        expect(f.primaryWrites[0].structures?.[0].owner).toBeUndefined();
+        expect(f.primaryWrites[0].autonomousNpc?.trust).toBeUndefined();
+        expect(isSaveData(f.primaryWrites[0])).toBe(true);
+      } finally { f.releaseSaves(); f.dispose(); }
+    });
   });
 
   it('blocks full-pack log and loose-stone collection before depleting the world', async () => {

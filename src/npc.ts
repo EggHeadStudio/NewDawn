@@ -7,6 +7,7 @@ export interface NpcState {
   job: NpcJob;
   carrying: 'wood' | 'stone' | null;
   carryingAmount?: number;
+  trust?: number;
 }
 
 export function chooseNpcActivity(state: NpcState, hasStorage: boolean, enemyNearby: boolean): NpcActivity {

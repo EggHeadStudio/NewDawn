@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { geographicDistanceMeters } from '../src/geography';
 import type { SaveData } from '../src/save';
@@ -116,7 +117,7 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
-  test(`Atlas avoids an occupied destination: ${layout.name}`, async ({ browser }) => {
+  test(`Atlas avoids an occupied destination: ${layout.name}`, { tag: ['@atlas'] }, async ({ browser }) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -151,7 +152,7 @@ for (const layout of [
     } finally { await context.close(); }
   });
 
-  test(`Atlas travel preserves the world and returns after reload: ${layout.name}`, async ({ browser }, testInfo) => {
+  test(`Atlas travel preserves the world and returns after reload: ${layout.name}`, { tag: ['@atlas', '@smoke'] }, async ({ browser }, testInfo) => {
     test.setTimeout(150000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
       hasTouch: layout.touch, isMobile: layout.touch });
@@ -209,7 +210,7 @@ for (const layout of [
       await expect.poll(() => page.evaluate(() => (window as unknown as {
         __newDawnState(): { cameraView: { distanceToPlayer: number } };
       }).__newDawnState().cameraView.distanceToPlayer)).toBeLessThan(30);
-      await page.screenshot({ path: testInfo.outputPath('teleport-land.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('teleport-land.png') });
 
       await page.reload();
       await press('#continueGame');
@@ -233,7 +234,7 @@ for (const layout of [
       await expect.poll(() => page.evaluate(() => (window as unknown as {
         __newDawnState(): { cameraView: { distanceToPlayer: number } };
       }).__newDawnState().cameraView.distanceToPlayer)).toBeLessThan(30);
-      await page.screenshot({ path: testInfo.outputPath('teleport-ocean.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('teleport-ocean.png') });
       await page.reload();
       await press('#continueGame');
       await expect.poll(() => page.evaluate(() => (window as unknown as {
@@ -248,7 +249,7 @@ for (const layout of [
   });
 }
 
-test('a completely blocked landing leaves the player and saved return unchanged', async ({ page }) => {
+test('a completely blocked landing leaves the player and saved return unchanged', { tag: ['@atlas', '@smoke'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -284,7 +285,7 @@ test('a completely blocked landing leaves the player and saved return unchanged'
   }
 });
 
-test('touch pinch changes Atlas scale without selecting a destination', async ({ browser }) => {
+test('touch pinch changes Atlas scale without selecting a destination', { tag: ['@atlas', '@smoke'] }, async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
@@ -304,7 +305,7 @@ test('touch pinch changes Atlas scale without selecting a destination', async ({
   } finally { await context.close(); }
 });
 
-test('Atlas switches languages without translating saved marker names', async ({ page }) => {
+test('Atlas switches languages without translating saved marker names', { tag: ['@atlas'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -331,7 +332,7 @@ test('Atlas switches languages without translating saved marker names', async ({
   await expect(page.locator('#atlasMarkerList')).toContainText('Water');
 });
 
-test('a failed travel save preserves the previous position and return point', async ({ page }) => {
+test('a failed travel save preserves the previous position and return point', { tag: ['@atlas'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -374,7 +375,7 @@ test('a failed travel save preserves the previous position and return point', as
   expect(reloaded.z).toBeCloseTo(positionBefore.z, 3);
 });
 
-test('Atlas travel refuses an active construction tool without cancelling it', async ({ page }) => {
+test('Atlas travel refuses an active construction tool without cancelling it', { tag: ['@atlas'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -391,7 +392,7 @@ test('Atlas travel refuses an active construction tool without cancelling it', a
   await expect(page.locator('#placementToolbar')).toBeVisible();
 });
 
-test('unavailable collision data refuses travel without changing the saved location', async ({ page }) => {
+test('unavailable collision data refuses travel without changing the saved location', { tag: ['@atlas'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -418,7 +419,7 @@ test('unavailable collision data refuses travel without changing the saved locat
   await page.evaluate(() => (window as unknown as { restoreAtlasCollision(): void }).restoreAtlasCollision());
 });
 
-test('return after reload restores a safe upper-floor position', async ({ page }) => {
+test('return after reload restores a safe upper-floor position', { tag: ['@atlas'] }, async ({ page }) => {
   test.setTimeout(150000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -480,7 +481,7 @@ test('return after reload restores a safe upper-floor position', async ({ page }
 });
 
 for (const latitude of [89, -89]) {
-  test(`Atlas travel handles ${latitude > 0 ? 'northern' : 'southern'} polar terrain safely`, async ({ page }, testInfo) => {
+  test(`Atlas travel handles ${latitude > 0 ? 'northern' : 'southern'} polar terrain safely`, { tag: ['@atlas'] }, async ({ page }, testInfo) => {
     test.setTimeout(120000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./');
@@ -504,7 +505,7 @@ for (const latitude of [89, -89]) {
       await expect.poll(() => page.evaluate(() => (window as unknown as {
         __newDawnState(): { cameraView: { distanceToPlayer: number } };
       }).__newDawnState().cameraView.distanceToPlayer)).toBeLessThan(30);
-      await page.screenshot({ path: testInfo.outputPath('polar-landing.png') });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('polar-landing.png') });
       await page.reload();
       await page.locator('#continueGame').click();
       expect(geographicDistanceMeters((await readSave(page)).planetPositions!.player, target)).toBeLessThan(9);

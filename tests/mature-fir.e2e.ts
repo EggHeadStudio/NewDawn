@@ -1,3 +1,4 @@
+import { captureScreenshots } from './screenshot-policy';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
@@ -62,7 +63,7 @@ async function enterBorealFirScene(page: Page) {
 }
 
 for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
-  test(`mature fir appears in boreal gameplay at ${viewport.width}x${viewport.height}`, async ({ browser }, testInfo) => {
+  test(`mature fir appears in boreal gameplay at ${viewport.width}x${viewport.height}`, { tag: ['@vegetation'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const touch = viewport.width !== 1280;
     const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch });
@@ -86,7 +87,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 
         await expect(page.locator('#actionA')).toBeVisible();
       }
       await page.waitForTimeout(1000);
-      await page.screenshot({ path: testInfo.outputPath(`fir-${viewport.width}x${viewport.height}.png`) });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`fir-${viewport.width}x${viewport.height}.png`) });
       if (!touch) {
         await page.locator('#pauseButton').click();
         await page.locator('#saveGame').click();
@@ -142,7 +143,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 
   });
 }
 
-test('boreal fir scene exposes sustained timing in a touch viewport', async ({ browser }, testInfo) => {
+test('boreal fir scene exposes sustained timing in a touch viewport', { tag: ['@vegetation'] }, async ({ browser }, testInfo) => {
   test.setTimeout(180000);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
@@ -154,14 +155,14 @@ test('boreal fir scene exposes sustained timing in a touch viewport', async ({ b
     await page.locator('#startBenchmark').tap();
     await expect(page.locator('#performanceData')).toContainText('30-second test complete', { timeout: 60000 });
     console.log(`Boreal fir touch-emulation benchmark:\n${await page.locator('#performanceData').innerText()}`);
-    await page.screenshot({ path: testInfo.outputPath('fir-benchmark-390x844.png') });
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('fir-benchmark-390x844.png') });
   } finally {
     await context.close();
   }
 });
 
 for (const quality of ['low', 'medium', 'high'] as const) {
-  test(`boreal traversal reports ${quality} timing in a touch viewport`, async ({ browser }, testInfo) => {
+  test(`boreal traversal reports ${quality} timing in a touch viewport`, { tag: ['@vegetation'] }, async ({ browser }, testInfo) => {
     test.setTimeout(180000);
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
@@ -189,14 +190,14 @@ for (const quality of ['low', 'medium', 'high'] as const) {
       const distance = Math.hypot(after.x - before.x, after.z - before.z);
       expect(distance).toBeGreaterThan(5);
       console.log(`Boreal ${quality} touch-emulated traversal, projected displacement ${distance.toFixed(1)} m:\n${await page.locator('#performanceData').innerText()}`);
-      await page.screenshot({ path: testInfo.outputPath(`fir-traversal-${quality}.png`) });
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath(`fir-traversal-${quality}.png`) });
     } finally {
       await context.close();
     }
   });
 }
 
-test('regional fir loads on demand, retains resource identity, and retries after a failed request', async ({ page }) => {
+test('regional fir loads on demand, retains resource identity, and retries after a failed request', { tag: ['@vegetation'] }, async ({ page }) => {
   test.setTimeout(180000);
   let requests = 0;
   await page.route('**/mature-fir.glb**', route => {
@@ -243,7 +244,7 @@ test('regional fir loads on demand, retains resource identity, and retries after
   expect(result).toEqual({ gathered: 'wood', saved: true, absentAfterStream: true });
 });
 
-test('production offline Continue uses the fallback until fir is cached', async ({ browser, page }, testInfo) => {
+test('production offline Continue uses the fallback until fir is cached', { tag: ['@vegetation'] }, async ({ browser, page }, testInfo) => {
   test.setTimeout(180000);
   await enterBorealFirScene(page);
   const save = await page.evaluate(() => new Promise<unknown>((resolve, reject) => {
@@ -317,7 +318,7 @@ test('production offline Continue uses the fallback until fir is cached', async 
     expect(lunarCache.size).toEqual([256, 128]);
     expect(lunarCache.credit).toContain('Solar System Scope / INOVE');
     expect(lunarCache.credit).toContain('https://creativecommons.org/licenses/by/4.0/');
-    await production.screenshot({ path: testInfo.outputPath('offline-uncached.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('offline-uncached.png') });
     const download = production.waitForResponse(response => isFir(response.url()) && response.status() === 200);
     await context.setOffline(false);
     await production.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -334,7 +335,7 @@ test('production offline Continue uses the fallback until fir is cached', async 
     expect((await cachedResponse).fromServiceWorker()).toBe(true);
     await expect(production.locator('#pauseButton')).toBeVisible();
     await production.waitForTimeout(3000);
-    await production.screenshot({ path: testInfo.outputPath('offline-cached.png') });
+    if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('offline-cached.png') });
   } finally {
     await context.setOffline(false);
     await context.close();

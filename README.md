@@ -60,7 +60,16 @@ npm.cmd run build
 npm.cmd run preview
 ```
 
-Browser acceptance tests use Playwright. Install its Chromium browser once with `npx.cmd playwright install chromium`, then run `npm.cmd run test:e2e`. To use an installed Microsoft Edge instead, set `$env:PLAYWRIGHT_BROWSER_CHANNEL='msedge'` before running the test command. The tests use isolated browser contexts and a local Vite server.
+Browser acceptance tests use Playwright. Install its Chromium browser once with `npx.cmd playwright install chromium`, or set `$env:PLAYWRIGHT_BROWSER_CHANNEL='msedge'` to use an installed Microsoft Edge. The tests use isolated browser contexts and a local Vite server.
+
+```powershell
+npm.cmd run test:unit
+npm.cmd run test:smoke
+npm.cmd run test:system -- npc  # also accepts @npc, @fire, etc.
+npm.cmd run test:full           # unit and all browser tests
+```
+
+Optional screenshot artifacts are disabled by default. When explicitly needed, set `$env:NEWDAWN_CAPTURE_SCREENSHOTS='1'`; saved images go to `test-results/`. Pixel-based assertions still capture images in memory without saving them.
 
 ## GitHub Pages
 

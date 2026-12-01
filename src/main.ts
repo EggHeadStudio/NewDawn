@@ -10,7 +10,7 @@ import { AtlasGesture } from './atlas-gesture';
 import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
-import { isSaveData, toolsFromSave } from './save';
+import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { chooseNpcActivity, type NpcJob, type NpcState } from './npc';
 import { EXTRA_WORKERS, MAX_WANDERERS, advanceAutonomousNeeds, advanceReplacementDelay, chooseAutonomousActivity, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './autonomous-npc';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
@@ -29,6 +29,9 @@ import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, stepEnemyProjectile
 import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, selectAlienTarget, type AlienAmbush, type AlienTarget } from './alien';
 import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
 import { ShelterIndex } from './shelter';
+import { claimResidence, DEFAULT_TRUST, giftResidence, inspectIndexedResidenceOwnership, vacateDeadOwner, type HomeRecipient } from './residence-ownership';
+import { indexResidentialShelter, inspectIndexedResidentialShelter } from './residential-shelter';
+import { ResidentialMarkers } from './residential-markers';
 import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange, newEnemyAwareness, type EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
@@ -44,7 +47,7 @@ import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTile
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
+import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
 import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
@@ -233,6 +236,7 @@ app.innerHTML = `
       <button data-hub="stones" aria-pressed="false">${icon('stones')}<span id="stoneHubCount">Stones 0</span></button>
       <button data-hub="terrain">◇<span>Terrain</span></button>
       <button data-hub="paint">◒<span>Paint</span></button>
+      <button id="residenceButton" type="button" aria-label="Inspect home">⌂<span>Home</span></button>
       <button id="toolHubRemove" type="button" aria-label="Toggle removal mode" aria-pressed="false">✕<span>Remove</span></button>
       <button id="stonePick" type="button" aria-label="Pick up nearby stone">⬡<span>Pick stone</span></button>
       <button id="stoneSwap" type="button" aria-label="Switch stone hand">↔<span>Swap hand</span></button>
@@ -265,8 +269,14 @@ app.innerHTML = `
       <canvas id="atlasCanvas" width="920" height="620" aria-label="Interactive world atlas"></canvas>
     </div>
   </div>
-  <div id="npcPanel" class="panel hidden"><div class="panel-header"><h2>TARU PAMPULA · SURVIVOR</h2><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button></div><p id="npcStatus">A friendly survivor.</p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
-  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button><p id="workerPersonality" class="hidden"></p></div>
+  <div id="npcPanel" class="panel hidden"><div class="panel-header"><h2>TARU PAMPULA · SURVIVOR</h2><button id="closeNpc" class="close" aria-label="Close survivor menu">×</button></div><p id="npcStatus">A friendly survivor.</p><p id="npcTrust"></p><p id="npcStationHint"></p><button id="npcRecruit" class="primary">RECRUIT</button><button data-job="wood" class="secondary">GATHER WOOD</button><button data-job="stone" class="secondary">GATHER STONE</button><button data-job="idle" class="secondary">REST</button></div>
+  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><p id="workerTrust"></p><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button><p id="workerPersonality" class="hidden"></p></div>
+  <div id="residencePanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="residenceTitle">
+    <div class="panel-header"><h2 id="residenceTitle">HOME</h2><button id="closeResidence" class="close" aria-label="Close home">×</button></div>
+    <p id="residenceStatus"></p><p id="residenceSecurity"></p>
+    <button id="claimResidence" class="primary hidden">CLAIM HOME</button>
+    <p id="residenceOccupants"></p><div id="residenceGifts"></div>
+  </div>
   <div id="craftPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="packTitle">
     <div class="panel-header"><h2 id="packTitle">PACK &amp; CRAFTING</h2>
       <button id="closeCraft" class="close" aria-label="Close pack">×</button></div>
@@ -354,6 +364,7 @@ app.innerHTML = `
       <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
       <p>Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.</p>
       <p>Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.</p>
+      <p>Inside a complete home, use Tools → Home to inspect or claim it. You can give your home to a living, non-hostile survivor inside; their trust rises. Open doors and hatches leave a home exposed.</p>
       <p>Storage holds up to 2400 resource units. Its visible supplies reflect its contents; survivors can bring gathered materials when there is room.</p>
       <p>Tools selects equipment and opens Pack, terrain, paint and Remove. Keys 1–4 select fists, saw, axe and pickaxe; C throws a stone.</p>
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
@@ -557,6 +568,8 @@ const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
 const constructionRenderer = new ConstructionRenderer();
 scene.add(constructionRenderer.group);
+const residenceMarkers = new ResidentialMarkers();
+scene.add(residenceMarkers.group);
 const constructionStages = new ConstructionStages();
 scene.add(constructionStages.group);
 const powerLines = new THREE.Group();
@@ -693,6 +706,9 @@ if (import.meta.env.DEV) {
       cameraView: { pitch: cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
         distanceToPlayer: cameraGlobalPosition.distanceTo(player.position),
         groundClearance: cameraGlobalPosition.y - world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) },
+      homeMarkers: residenceMarkers.group.children.map(marker => ({
+        x: marker.position.x, y: marker.position.y, z: marker.position.z, rotation: marker.rotation.y,
+      })),
       swimming, diving: { ...divingState, surfacing }, waterContact, waterEffects: waterEffects.activeCount,
       footprints: footprints.activeCount,
       impactEffects: effects.activeCount,
@@ -864,6 +880,11 @@ const roadModels = new Map<string, THREE.Group>();
 let hiddenConstructionPieces = new Set<string>();
 let hiddenConstructionRoads = new Set<string>();
 let constructionRevision = 0;
+let residenceIndexRevision = -1;
+let residenceIndex: ReturnType<typeof indexResidentialShelter> | null = null;
+let residenceSaveBarrier: Promise<void> | null = null;
+let residenceMarkerPosition = { x: Infinity, z: Infinity };
+let residenceMarkerTimer = 0;
 const surfacePaint: SurfacePaint[] = [];
 const paintHistory: Array<{ paints: SurfacePaint[]; building?: { record: BuildingRecord; model: THREE.Group; color?: string } }> = [];
 let paintPreset: PaintPreset = 'natural';
@@ -882,6 +903,7 @@ function refreshConstruction() {
   refreshDroppedStoneModels(true);
   constructionRenderer.refresh(structures, surfacePaint);
   for (const { actor, state } of workerEntries()) placeWorkerOnSurface(actor, state);
+  refreshResidenceMarkers();
 }
 
 function syncConstructionStages(dt = 0) {
@@ -1043,6 +1065,7 @@ addEventListener('keydown', event => {
     else if (!document.querySelector('#stationPanel')!.classList.contains('hidden')) closeStation();
     else if (!document.querySelector('#npcPanel')!.classList.contains('hidden')) document.querySelector('#npcPanel')!.classList.add('hidden');
     else if (!document.querySelector('#ainoPanel')!.classList.contains('hidden')) document.querySelector('#ainoPanel')!.classList.add('hidden');
+    else if (!document.querySelector('#residencePanel')!.classList.contains('hidden')) document.querySelector('#residencePanel')!.classList.add('hidden');
     else if (toolMode !== 'normal') exitToolModes();
     else if (performance.now() - lastPointerUnlock > 300) togglePause();
     return;
@@ -1804,6 +1827,7 @@ document.querySelector('#toolHubButton')!.addEventListener('click', () => {
   setToolHub(open);
 });
 document.querySelector('#closeToolHub')!.addEventListener('click', () => setToolHub(false));
+document.querySelector('#residenceButton')!.addEventListener('click', openResidencePanel);
 function equipWeapon(weapon: SelectedWeapon): boolean {
   if (climbing) return false;
   if (handledStones.hand === 'right' && weapon !== 'fists') {
@@ -2005,6 +2029,217 @@ function selectedWorkerEntry() {
   return workerEntries().find(entry => entry.state.id === selectedWorker);
 }
 
+function currentResidenceIndex() {
+  if (!residenceIndex || residenceIndexRevision !== constructionRevision) {
+    residenceIndex = indexResidentialShelter(structures);
+    residenceIndexRevision = constructionRevision;
+  }
+  return residenceIndex;
+}
+
+function currentResidence() {
+  const indexed = currentResidenceIndex();
+  return indexed.status === 'ready'
+    ? inspectIndexedResidenceOwnership(indexed.index, player.position) : indexed;
+}
+
+interface ResidencePerson {
+  recipient: HomeRecipient;
+  actor: THREE.Group;
+  name: string;
+  setTrust: (value: number) => void;
+}
+
+function residencePerson(id: string): ResidencePerson | undefined {
+  if (id === 'taru') return {
+    recipient: { id: 'taru' as const, trust: npcState.trust }, actor: npc, name: 'Taru',
+    setTrust: (value: number) => { npcState.trust = value; },
+  };
+  const entry = workerEntries().find(candidate => candidate.state.id === id);
+  return entry ? {
+    recipient: { ...entry.state }, actor: entry.actor, name: workerDisplayName(entry.state),
+    setTrust: (value: number) => { entry.state.trust = value; },
+  } : undefined;
+}
+
+function residencePersonPosition(person: ResidencePerson) {
+  const position = person.actor.position;
+  return person.recipient.id === 'taru'
+    ? { x: position.x, y: floorSurface(structures, position.x, position.z, position.y, position.y), z: position.z }
+    : position;
+}
+
+function residenceOwnerName(owner: StructureOwner) {
+  if (owner === 'player') return characterName;
+  if (owner === 'vacant') return 'Vacant';
+  return residencePerson(owner)?.name ?? owner;
+}
+
+function refreshResidenceMarkers() {
+  residenceMarkerPosition = { x: player.position.x, z: player.position.z };
+  if (!structures.some(piece => piece.owner !== undefined)) { residenceMarkers.clear(); return; }
+  const indexed = currentResidenceIndex();
+  if (indexed.status !== 'ready') { residenceMarkers.clear(); return; }
+  try {
+    residenceMarkers.refresh(indexed.index, player.position,
+      owner => owner === 'vacant' ? 'VACANT / VAPAA' : residenceOwnerName(owner));
+  } catch (error) {
+    console.error('Could not render home ownership markers', error);
+    toast('Home markers could not be displayed');
+  }
+}
+
+function propagateNearbyOwnership(
+  piece: StructuralPiece, indexed = currentResidenceIndex(), inspectedFloors?: Set<string>,
+) {
+  if (indexed.status !== 'ready') return false;
+  const positions = isEdgePiece(piece.kind)
+    ? piece.rotation === 0
+      ? [{ x: piece.x, z: piece.z - 1 }, { x: piece.x, z: piece.z + 1 }]
+      : [{ x: piece.x - 1, z: piece.z }, { x: piece.x + 1, z: piece.z }]
+    : [{ x: piece.x, z: piece.z }];
+  const heights = piece.kind === 'hatch' ? [piece.y - FLOOR_HEIGHT, piece.y, piece.y + FLOOR_HEIGHT]
+    : isFloorPiece(piece.kind) ? [piece.y - FLOOR_HEIGHT, piece.y] : [piece.y];
+  let changed = false;
+  let hasOwner: boolean | undefined;
+  for (const position of positions) for (const height of heights) {
+    const floor = indexed.index.surfaces.get(`${position.x},${position.z}`)?.find(candidate =>
+      isFloorPiece(candidate.kind) && Math.abs(candidate.y - height) < 0.05);
+    if (floor && inspectedFloors?.has(floor.id)) continue;
+    hasOwner ??= structures.some(candidate => candidate.owner !== undefined);
+    if (!hasOwner) return false;
+    const found = inspectIndexedResidenceOwnership(indexed.index, { ...position, y: height + 0.18 });
+    if (found.status !== 'complete') continue;
+    for (const id of found.residence.floorIds) {
+      inspectedFloors?.add(id);
+      const floor = indexed.index.byId.get(id)!;
+      if (found.owner !== null && floor.owner !== found.owner) { floor.owner = found.owner; changed = true; }
+    }
+  }
+  return changed;
+}
+
+function refreshResidencePanel() {
+  const found = currentResidence();
+  const status = document.querySelector('#residenceStatus')!;
+  const security = document.querySelector('#residenceSecurity')!;
+  const occupants = document.querySelector('#residenceOccupants')!;
+  const claim = document.querySelector<HTMLButtonElement>('#claimResidence')!;
+  const gifts = document.querySelector('#residenceGifts')!;
+  gifts.replaceChildren();
+  claim.classList.add('hidden');
+  security.textContent = '';
+  occupants.textContent = '';
+  if (found.status !== 'complete') {
+    status.textContent = found.status === 'conflict' ? 'This home has conflicting owners'
+      : found.status === 'unavailable' ? 'Home cannot be checked safely'
+        : 'A complete floor, walls and roof are required; door and window frames need inserts';
+    return;
+  }
+  status.textContent = found.owner === null ? 'Owner: Unclaimed' : `Owner: ${residenceOwnerName(found.owner)}`;
+  security.textContent = found.residence.secure ? 'Shell: Closed' : 'Shell: An exterior door or hatch is open';
+  claim.classList.toggle('hidden', found.owner !== null && found.owner !== 'vacant');
+  claim.disabled = residenceSaveBarrier !== null;
+  if (found.owner !== 'player') return;
+  const indexed = currentResidenceIndex();
+  if (indexed.status !== 'ready') return;
+  const floorIds = new Set(found.residence.floorIds);
+  const people = ['taru', ...workerEntries().map(entry => entry.state.id)]
+    .map(residencePerson).filter((person): person is ResidencePerson => Boolean(person));
+  for (const person of people) {
+    const room = inspectIndexedResidentialShelter(indexed.index, residencePersonPosition(person));
+    if (room.status !== 'complete' || !room.residence.floorIds.some(id => floorIds.has(id))) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.dataset.recipient = person.recipient.id;
+    button.textContent = `GIVE HOME TO ${person.name.toUpperCase()}`;
+    button.disabled = residenceSaveBarrier !== null
+      || (person.recipient.health ?? 100) <= 0 || (person.recipient.grudgeSeconds ?? 0) > 0;
+    if (button.disabled && !residenceSaveBarrier) button.title = 'This survivor cannot accept the home';
+    gifts.append(button);
+  }
+  occupants.textContent = gifts.childElementCount ? 'Give this home to a survivor inside'
+    : 'Bring a survivor inside to give them this home';
+}
+
+function openResidencePanel() {
+  if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing || toolMode !== 'normal') return;
+  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  setToolHub(false);
+  releasePointerLock();
+  clearMovement();
+  refreshResidencePanel();
+  document.querySelector('#residencePanel')!.classList.remove('hidden');
+  document.querySelector<HTMLButtonElement>('#closeResidence')!.focus();
+}
+
+document.querySelector('#closeResidence')!.addEventListener('click', () =>
+  document.querySelector('#residencePanel')!.classList.add('hidden'));
+
+async function saveResidenceChange(
+  proposed: StructuralPiece[], person?: ResidencePerson,
+) {
+  if (residenceSaveBarrier) return false;
+  const livePieces = new Map(structures.map(piece => [piece.id, piece]));
+  const changed = proposed.filter(piece => piece.owner !== livePieces.get(piece.id)?.owner);
+  if (!changed.length) {
+    console.error('Residence change has no affected floors');
+    toast('Home could not be changed');
+    return false;
+  }
+  const trust = person?.recipient.trust;
+  let release!: () => void;
+  residenceSaveBarrier = new Promise<void>(resolve => { release = resolve; });
+  try {
+    refreshResidencePanel();
+    const saved = await saveGame(false, snapshot => {
+      const savedPieces = new Map((snapshot.structures ?? []).map(piece => [piece.id, piece]));
+      for (const piece of changed) {
+        const target = savedPieces.get(piece.id);
+        if (!target) throw new Error('Residence floor is missing from save snapshot');
+        target.owner = piece.owner;
+      }
+      if (person && trust !== undefined) {
+        const target = person.recipient.id === 'taru' ? snapshot.npcState
+          : person.recipient.id === 'aino' ? snapshot.autonomousNpc
+            : person.recipient.id === 'leena' ? snapshot.secondSurvivor
+              : snapshot.additionalWorkers?.find(worker => worker.id === person.recipient.id);
+        if (!target) throw new Error('Residence recipient is missing from save snapshot');
+        target.trust = trust;
+      }
+    });
+    if (!saved) return false;
+    for (const piece of changed) livePieces.get(piece.id)!.owner = piece.owner;
+    if (person && trust !== undefined) person.setTrust(trust);
+    refreshResidenceMarkers();
+    return true;
+  } finally {
+    residenceSaveBarrier = null;
+    release();
+    refreshResidencePanel();
+  }
+}
+
+document.querySelector('#claimResidence')!.addEventListener('click', async () => {
+  if (residenceSaveBarrier) return;
+  const proposed = structures.map(piece => ({ ...piece }));
+  const result = claimResidence(proposed, player.position);
+  if (result.status !== 'claimed') { refreshResidencePanel(); return; }
+  if (await saveResidenceChange(proposed)) toast('Home claimed');
+});
+
+document.querySelector('#residenceGifts')!.addEventListener('click', async event => {
+  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-recipient]') : null;
+  if (!button || button.disabled || residenceSaveBarrier) return;
+  const person = residencePerson(button.dataset.recipient ?? '');
+  if (!person) { toast('This survivor is no longer available'); return; }
+  const proposed = structures.map(piece => ({ ...piece }));
+  const result = giftResidence(proposed, player.position, person.recipient, residencePersonPosition(person));
+  if (result.status !== 'gifted') { refreshResidencePanel(); toast('This survivor cannot accept the home'); return; }
+  if (await saveResidenceChange(proposed, person)) toast('Home given to survivor');
+});
+
 function nearestWorker() {
   return workerEntries().map(entry => ({ entry, distance: worldDistance(entry.actor.position, player.position) }))
     .filter(candidate => candidate.distance < 3)
@@ -2032,6 +2267,7 @@ function refreshAinoPanel() {
   const details = document.querySelector('#workerDetails')!;
   details.classList.remove('hidden');
   details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0} · water ${state.inventory?.water ?? 0} · health ${Math.round(state.health ?? 100)}`;
+  document.querySelector('#workerTrust')!.textContent = `Trust: ${Math.round(state.trust ?? DEFAULT_TRUST)}`;
   const personality = workerIdentity(state)?.personality;
   const description = document.querySelector('#workerPersonality')!;
   description.classList.toggle('hidden', !personality);
@@ -2126,6 +2362,7 @@ function refreshNpcPanel() {
       : serviceStation.part === 'carried' ? 'You have the repair part. I can gather wood and stone for Storage; take 4 wood and 2 stone to the station.'
         : 'There is an old service station near camp. I can gather wood and stone for Storage; take them to the station with its repair part.';
   (document.querySelector('#npcRecruit') as HTMLButtonElement).disabled = npcState.recruited;
+  document.querySelector('#npcTrust')!.textContent = `Trust: ${Math.round(npcState.trust ?? DEFAULT_TRUST)}`;
 }
 
 const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Resources>; icon: string }> = [
@@ -2352,7 +2589,7 @@ function resetWorld() {
   droppedStoneModels.clear();
   stoneTargetMarker.visible = false;
   selectedWeapon = 'fists';
-  Object.assign(npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined });
+  Object.assign(npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined, trust: undefined });
   health = 100;
   const spawn = safeSpawn(seed)!;
   resetWildlife(createWildlife(seed, spawn));
@@ -2532,6 +2769,7 @@ function togglePause() {
     releasePointerLock();
     document.querySelector('#npcPanel')!.classList.add('hidden');
     document.querySelector('#ainoPanel')!.classList.add('hidden');
+    document.querySelector('#residencePanel')!.classList.add('hidden');
     document.querySelector('#craftPanel')!.classList.add('hidden');
     document.querySelector('#smelterPanel')!.classList.add('hidden');
     closeStation();
@@ -3367,13 +3605,14 @@ function paintTarget(target: RemovalTarget) {
 }
 
 function gameplayBlocked() {
-  return paused || updatePending || !document.querySelector('#buildPanel')!.classList.contains('hidden')
+  return paused || updatePending || residenceSaveBarrier !== null || !document.querySelector('#buildPanel')!.classList.contains('hidden')
     || !document.querySelector('#craftPanel')!.classList.contains('hidden')
     || !document.querySelector('#smelterPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#stationPanel')!.classList.contains('hidden')
     || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
+    || !document.querySelector('#residencePanel')!.classList.contains('hidden')
     || !document.querySelector('#updatePanel')!.classList.contains('hidden')
     || !document.querySelector('#atlasPanel')!.classList.contains('hidden');
 }
@@ -3496,6 +3735,7 @@ function dismantlePiece(piece: StructuralPiece) {
     showRemovalFeedback({ category: 'piece', piece }, plan.reason, true);
     return false;
   }
+  propagateNearbyOwnership(piece);
   structures.splice(0, structures.length, ...plan.remaining);
   applyRemovalRefund(plan.refund, resources, ingots, mineralInventory);
   for (const removed of plan.removed) {
@@ -3585,7 +3825,13 @@ function reconcileRoofs(changed: RoofRequest) {
   const previous = new Set(before);
   const current = new Set(structures);
   for (const piece of before) if (!current.has(piece)) constructionStages.startPiece(piece, 'remove');
-  for (const piece of structures) if (!previous.has(piece)) constructionStages.startPiece(piece, 'build');
+  const added = structures.filter(piece => !previous.has(piece));
+  for (const piece of added) constructionStages.startPiece(piece, 'build');
+  if (added.length && structures.some(piece => piece.owner !== undefined)) {
+    const indexed = indexResidentialShelter(structures);
+    const inspectedFloors = new Set<string>();
+    for (const piece of added) propagateNearbyOwnership(piece, indexed, inspectedFloors);
+  }
   if (result.status === 'insufficient' || result.status === 'limit') pendingRoofs.set(key, request);
   else if (result.status !== 'disabled') pendingRoofs.delete(key);
   if (result.status === 'too-large') return 'Room too large for automatic roofing';
@@ -3800,13 +4046,16 @@ function placeBuilding() {
     const piece = { ...selectedPiece(), id: newPieceId() };
     const replaced = replacementTarget(piece, structures);
     const replacing = Boolean(replaced);
+    const previousResidenceIndex = structures.some(candidate => candidate.owner !== undefined) ? currentResidenceIndex() : null;
     if (!(replacing ? replacePiece(piece, structures, resources) : addPiece(piece, structures, resources, ingots))) { toast('Cannot place this piece'); return; }
+    if (previousResidenceIndex) propagateNearbyOwnership(piece, previousResidenceIndex);
     const placed = replacing ? structures.find(candidate => candidate.id === replaced!.id)! : piece;
     constructionStages.startPiece(placed, 'build');
     structureCollisionDirty = true;
     if (piece.kind === 'window') ingots.glass--;
     const roofMessage = isRoomWall(piece.kind) ? reconcileRoofs(piece) : null;
     refreshConstruction();
+    if (propagateNearbyOwnership(piece)) refreshResidenceMarkers();
     if (roads.some(road => road.kind === 'paving')) refreshRoads();
     if (isFloorPiece(piece.kind)) world.setFloorCover(structures, roads);
     animationAction = 'build';
@@ -4474,6 +4723,8 @@ function interact() {
     refreshAinoPanel();
     document.querySelector('#ainoPanel')!.classList.remove('hidden');
     document.querySelector<HTMLButtonElement>('#closeAino')!.focus();
+  } else if (currentResidence()?.status === 'complete') {
+    openResidencePanel();
   } else {
     if (stationRange < STATION_RADIUS + 1) { toast('The service station ground is protected'); return; }
     world.dig(player.position.x, player.position.z);
@@ -5500,6 +5751,7 @@ function spawnEnemy(kind: EnemyKind, x: number, z: number) {
 
 function hurtWorker(entry: { state: WorkerState; runtime: WorkerRuntime }) {
   if (!hitAutonomousNpc(entry.state)) return;
+  if (vacateDeadOwner(structures, entry.state)) refreshConstruction();
   entry.runtime.blockedTime = 0;
   entry.runtime.attackCooldown = 0;
   entry.runtime.grudgeSaveTimer = 0;
@@ -5510,6 +5762,7 @@ function hurtWorker(entry: { state: WorkerState; runtime: WorkerRuntime }) {
 
 function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }, damage: number) {
   if (!damageAutonomousNpc(entry.state, damage)) return;
+  if (vacateDeadOwner(structures, entry.state)) refreshConstruction();
   entry.runtime.blockedTime = 0;
   const name = workerDisplayName(entry.state);
   toast((entry.state.health ?? 0) === 0 ? `${name} has died` : `An alien attacked ${name}`);
@@ -6156,6 +6409,13 @@ function updateGame(dt: number) {
   }
   updateRoverVisual(dt, roverTravel, roverTurn);
   constructionRenderer.update(dt, player.position, cameraGlobalPosition, renderOrigin);
+  residenceMarkerTimer -= dt;
+  if (residenceMarkerTimer <= 0) {
+    residenceMarkerTimer = 2;
+    if (Math.hypot(player.position.x - residenceMarkerPosition.x, player.position.z - residenceMarkerPosition.z) >= 16) {
+      refreshResidenceMarkers();
+    }
+  }
 
   const elapsed = performance.now();
   updateNpc(dt);
@@ -7418,13 +7678,15 @@ window.addEventListener('pagehide', () => {
   }
 });
 
-async function saveGame(notify: boolean) {
+async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void) {
   if (!gameStarted) return false;
   try {
+    if (residenceSaveBarrier && !amendSnapshot) await residenceSaveBarrier;
+    if (!gameStarted) return false;
     // A save made on a ladder recovers to the actual grounded mount point.
     const savedPlayer = climbing?.anchor ?? player.position;
     const savedGeographic = climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
-    const snapshot = structuredClone({
+    const snapshot: SaveData = structuredClone({
       version: 13,
       seed,
       outfit,
@@ -7490,6 +7752,7 @@ async function saveGame(notify: boolean) {
       calendar: { minute: gameMinutes, day, speed: gameSpeed },
       vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
     });
+    amendSnapshot?.(snapshot);
     if (!isSaveData(snapshot)) throw new Error('Invalid world state; the previous save was retained');
     const fingerprint = diveSaveFingerprint(snapshot);
     pendingDiveFingerprints.add(fingerprint);
@@ -7525,6 +7788,7 @@ async function saveGame(notify: boolean) {
 
 async function loadGame() {
   try {
+    if (residenceSaveBarrier) await residenceSaveBarrier;
     await saveQueue;
     const saved = await readSaveRecord('primary');
     if (!saved) { toast('No saved world found'); return false; }
@@ -7778,6 +8042,9 @@ async function loadGame() {
       ]);
       initializeSecondSurvivor(save.secondSurvivor, save.additionalWorkers);
       initializeAdditionalWorkers(save.additionalWorkers, save.pendingAdditionalWorkers, save.expandedPopulation);
+      let vacated = false;
+      for (const { state } of workerEntries()) vacated = vacateDeadOwner(structures, state) || vacated;
+      refreshResidenceMarkers();
       vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
       vehicleGeographic.altitude = vehicle.position.y;
       roverSteeringYaw = 0;
@@ -7785,6 +8052,7 @@ async function loadGame() {
       updatePowerLines();
       rebaseWorld();
       startGame();
+      if (vacated) void saveGame(false);
       updateResources();
       updateObjective();
       return true;
