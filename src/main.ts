@@ -41,15 +41,17 @@ import { cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngl
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
+import { createDiveSessionRecovery } from './systems/save/dive-recovery';
 import { exportSave, importSave } from './systems/save/import-export';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
+import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
 import { createPopulationRuntime } from './systems/npc/population';
 import { createWorkerSurface } from './systems/npc/surface';
 import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
-import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
+import { advanceAir, constrainSwimHeight, MAX_AIR_SECONDS, type DivingState } from './diving';
 import { updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
 import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
@@ -4557,29 +4559,18 @@ function updatePowerLines() {
   refreshPowerLines(powerLines, buildingRecords);
 }
 
-let saveQueue: Promise<void> = Promise.resolve();
-let lastSavedDiveFingerprint: string | null = null;
-const pendingDiveFingerprints = new Set<string>();
-const DIVE_RECOVERY_KEY = 'new-dawn-dive-recovery';
-
-function clearDiveRecovery() {
-  try { sessionStorage.removeItem(DIVE_RECOVERY_KEY); }
-  catch (error) {
-    console.error('Could not clear diving recovery state', error);
-    toast('Could not clear diving recovery state');
-  }
-}
-
-window.addEventListener('pagehide', () => {
-  if (!gameStarted || !divingState.diving) return;
-  const fingerprints = [...pendingDiveFingerprints];
-  if (lastSavedDiveFingerprint) fingerprints.push(lastSavedDiveFingerprint);
-  try {
-    sessionStorage.setItem(DIVE_RECOVERY_KEY, JSON.stringify({ fingerprints, air: divingState.air, health }));
-  } catch (error) {
-    console.error('Could not preserve diving state on page exit', error);
-  }
+const saveQueue = createSaveWriteQueue(snapshot => writePrimarySave(snapshot, openDatabase));
+const diveRecovery = createDiveSessionRecovery({
+  get gameStarted() { return gameStarted; },
+  get divingState() { return divingState; },
+  get health() { return health; },
+  storage: () => sessionStorage,
+  fingerprints: () => saveQueue.diveRecoveryFingerprints(),
+  toast,
 });
+
+function clearDiveRecovery() { diveRecovery.clear(); }
+window.addEventListener('pagehide', diveRecovery.capture);
 
 async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void) {
   if (!gameStarted) return false;
@@ -4658,29 +4649,7 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
     gameSystems.onSave(snapshot);
     amendSnapshot?.(snapshot);
     if (!isSaveData(snapshot)) throw new Error('Invalid world state; the previous save was retained');
-    const fingerprint = diveSaveFingerprint(snapshot);
-    pendingDiveFingerprints.add(fingerprint);
-    const pending = saveQueue.then(async () => {
-      const db = await openDatabase();
-      try {
-        const tx = db.transaction('saves', 'readwrite');
-        tx.objectStore('saves').put(snapshot, 'primary');
-        await new Promise<void>((resolve, reject) => {
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-          tx.onabort = () => reject(tx.error ?? new Error('Save transaction aborted'));
-        });
-      } finally {
-        db.close();
-      }
-    });
-    saveQueue = pending.then(() => undefined, () => undefined);
-    try {
-      await pending;
-      lastSavedDiveFingerprint = fingerprint;
-    } finally {
-      pendingDiveFingerprints.delete(fingerprint);
-    }
+    await saveQueue.write(snapshot);
     if (notify) toast(climbing ? 'World saved · reload returns to the ladder landing' : 'World saved');
     return true;
   } catch (error) {
@@ -4693,19 +4662,12 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
 async function loadGame() {
   try {
     if (residenceSaveBarrier) await residenceSaveBarrier;
-    await saveQueue;
+    await saveQueue.whenIdle();
     const saved = await readSaveRecord('primary');
     if (!saved) { toast('No saved world found'); return false; }
     if (!isSaveData(saved)) { toast('Save is invalid or from an unsupported version'); return false; }
-    lastSavedDiveFingerprint = diveSaveFingerprint(saved);
-    try {
-      const recovery = sessionStorage.getItem(DIVE_RECOVERY_KEY);
-      if (recovery) recoverDiveVitals(saved, JSON.parse(recovery) as unknown);
-      sessionStorage.removeItem(DIVE_RECOVERY_KEY);
-    } catch (error) {
-      console.error('Could not restore diving state after page exit', error);
-      toast('Could not restore diving state after page exit');
-    }
+    saveQueue.markLoaded(saved);
+    diveRecovery.restore(saved);
     if (!saved.axeRequiresCrafting || saved.version < 13) {
       await backupLegacySave(saved, openDatabase);
     }

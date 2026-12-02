@@ -22,11 +22,12 @@ import {
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
+import { createDiveSessionRecovery } from './systems/save/dive-recovery';
+import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createWorkerSurface } from './systems/npc/surface';
-import { diveSaveFingerprint, recoverDiveVitals } from './diving';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
 import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
@@ -101,6 +102,7 @@ function fixture(requiredRemainder?: 1 | 2) {
               put(value: SaveData, key: string) {
                 const copy = structuredClone(value);
                 schedule(() => {
+                  if (abort) { aborted = true; tx.onabort?.(); return; }
                   records.set(key, copy);
                   if (key === 'primary') primaryWrites.push(copy);
                 });
@@ -165,9 +167,9 @@ function fixture(requiredRemainder?: 1 | 2) {
     gatherHintTimer: 0, gatherHint: 'gather',
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
-    saveQueue: Promise.resolve(), residenceSaveBarrier: null, lastSavedDiveFingerprint: null, pendingDiveFingerprints: new Set<string>(),
-    DIVE_RECOVERY_KEY: 'test-dive-recovery', sessionStorage: { getItem: () => null, removeItem: () => {} },
-    diveSaveFingerprint, recoverDiveVitals, openDatabase, backupLegacySave,
+    saveQueue: null, residenceSaveBarrier: null,
+    diveRecovery: null, sessionStorage: { getItem: () => null, removeItem: () => {} },
+    openDatabase, backupLegacySave,
     gameSystems: { onSave() {}, onLoad() {} },
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
@@ -227,6 +229,15 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.gameStarted = true;
     ctx.runtimeFrame = new PlanetaryRuntimeFrame(ctx.player.position);
   };
+  ctx.saveQueue = createSaveWriteQueue(snapshot => writePrimarySave(snapshot, ctx.openDatabase));
+  ctx.diveRecovery = createDiveSessionRecovery({
+    get gameStarted() { return ctx.gameStarted; },
+    get divingState() { return ctx.divingState; },
+    get health() { return ctx.health; },
+    storage: () => ctx.sessionStorage,
+    fingerprints: () => ctx.saveQueue.diveRecoveryFingerprints(),
+    toast: message => ctx.toast(message),
+  });
   runtimeScript.runInContext(ctx);
   Object.assign(ctx, createWorkerSurface({
     get world() { return ctx.world; },
@@ -306,6 +317,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     holdSaves() { openGate = new Promise<void>(resolve => { releaseOpen = resolve; }); },
     releaseSaves() { releaseOpen?.(); openGate = undefined; },
     failNextSave() { failNextOpen = true; },
+    abortNextSave() { abortNextTransaction = true; },
     abortNextBackup() { abortNextTransaction = true; },
     dispose() { ctx.world.dispose(); },
   };
@@ -464,7 +476,7 @@ describe('Mira timber conservation audit', () => {
       expect(ctx.resources.stone).toBe(4);
       expect(ctx.stones).toBe(4);
       expect(stockRoom(ctx.currentPack(), PACK_CAPACITY)).toBe(0);
-      await ctx.saveQueue;
+      await ctx.saveQueue.whenIdle();
       expect(f.errors).toEqual([]);
     } finally { f.dispose(); }
   });
@@ -573,7 +585,7 @@ describe('Mira timber conservation audit', () => {
       deliver(ctx);
       expect(ctx.buildingRecords[0].contents.wood).toBe(3);
       expect(ctx.resources.wood + ctx.buildingRecords[0].contents.wood).toBe(total);
-      await ctx.saveQueue;
+      await ctx.saveQueue.whenIdle();
       expect(isSaveData(f.records.get('primary'))).toBe(true);
       expect(await ctx.loadGame()).toBe(true);
       expect(ctx.resources.wood + ctx.buildingRecords[0].contents.wood).toBe(total);
@@ -747,6 +759,25 @@ describe('Mira timber conservation audit', () => {
       expect(f.errors).toContainEqual(expect.stringContaining('Invalid world state'));
       expect(f.toastMessages).toContain('Could not save world. Check browser storage and console.');
       expect(await ctx.loadGame()).toBe(true);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it('retains the previous save when a primary transaction aborts and allows a later save', async () => {
+    const f = fixture();
+    const { ctx } = f;
+    try {
+      expect(await ctx.saveGame(false)).toBe(true);
+      const previous = structuredClone(f.records.get('primary'))!;
+      ctx.resources.wood++;
+      f.abortNextSave();
+      expect(await ctx.saveGame(false)).toBe(false);
+      expect(f.records.get('primary')).toEqual(previous);
+      expect(f.errors).toContainEqual(expect.stringContaining('Save transaction aborted'));
+      expect(f.toastMessages).toContain('Could not save world. Check browser storage and console.');
+      expect(await ctx.saveGame(false)).toBe(true);
+      expect(f.records.get('primary')?.resources.wood).toBe(previous.resources.wood + 1);
     } finally {
       f.dispose();
     }

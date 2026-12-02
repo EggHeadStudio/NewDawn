@@ -32,7 +32,9 @@ Commit `0fcf2bbb97789e66dfa459c14f9c618efb1ffb67` extracts the Atlas panel contr
 
 Commit `9b81709ab3f14979ea179857ad58ec0c575fca47` extracts service-station initialization, model lifetime and projection and the planetary actor/structure/road projection. Live dependencies preserve resettable state and ordering. `main.ts` was 4,965 lines; TypeScript, 696 units, build, 22/22 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46798779475](https://github.com/EggHeadStudio/NewDawn/actions/runs/46798779475) succeeded and the live bundle matched its CI artifact. The final full regression remains open.
 
-The next continuation extracts seasonal weather, lighting and shelter updates and the follow camera, preserving resettable dependencies and their original update positions. `main.ts` is 4,883 lines; TypeScript, 700 units, build and 32/32 pre-push smoke pass. Its first affected browser run failed 33/35 on two stale test interceptions; both failures and their neighboring sky case passed 3/3 after retargeting, with assertions unchanged. The final full regression remains open.
+Commit `963297efc09b125a8e723059edd6de60742776ca` extracts seasonal weather, lighting and shelter updates and the follow camera, preserving resettable dependencies and their original update positions. `main.ts` was 4,883 lines; TypeScript, 700 units, build and 32/32 pre-push smoke passed. Its first affected browser run failed 33/35 on two stale test interceptions; both failures and their neighboring sky case passed 3/3 after retargeting, with assertions unchanged. [Pages workflow 46801091359](https://github.com/EggHeadStudio/NewDawn/actions/runs/46801091359) succeeded and the live bundle matched CI.
+
+The next continuation extracts serialized primary-save writes and session dive recovery without changing save fields or load order. `main.ts` is 4,845 lines; TypeScript, 705 units, the build, 14/14 focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 
