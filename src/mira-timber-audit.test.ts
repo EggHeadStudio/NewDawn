@@ -36,6 +36,8 @@ import { syncRoofControls } from './systems/construction/roof-controls';
 import { restoreAtlasState } from './systems/atlas/state';
 import { createRoofState } from './game/roof-state';
 import { restoreRoofSettings } from './systems/save/migrations/roof';
+import { projectGeographicPosition, worldDistance } from './systems/world/frame';
+import { sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
 import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
@@ -45,7 +47,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'saveGame', 'loadGame'];
+const runtimeNames = ['roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -188,7 +190,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     restoreAtlasState, restoreRoofSettings,
     syncRoofControls: (state: Parameters<typeof syncRoofControls>[0]) => syncRoofControls(state, ctx.document),
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
-    geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
+    geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition, projectGeographicPosition, worldDistance, sampleRoverSurface,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
     gameplayBlocked: () => false,
     effects: { burst() {} },

@@ -59,13 +59,16 @@ import { createSurvivalRuntime } from './systems/survival/runtime';
 import { createPlayerDamage } from './systems/survival/player-damage';
 import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
+import { createRoverVisualRuntime, sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
+import { createWorldFrameRuntime, projectGeographicPosition, transportAngle, worldDistance } from './systems/world/frame';
 import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { catalog, installBuildCatalog, type BuildKind } from './systems/ui/panels/build';
 import { installCharacterPanel } from './systems/ui/panels/character';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
+import { installMainMenu } from './systems/ui/panels/main-menu-controller';
 import { installTerrainToolbar } from './systems/ui/panels/terrain-toolbar';
 import { installRoadToolbar } from './systems/ui/panels/road-toolbar';
 import { installPaintToolbar } from './systems/ui/panels/paint-toolbar';
@@ -87,7 +90,6 @@ import { buildingRadius, type BuildingKind, type HandTool, type Inventory, type 
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
-import { exportSave, importSave } from './systems/save/import-export';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { restoreRoofSettings } from './systems/save/migrations/roof';
 import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
@@ -114,16 +116,12 @@ import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import type { EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
-import {
-  geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees,
-  planetDistanceMeters, planetPositionToGeographic,
-} from './planet';
+import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic } from './planet';
 import type { RoadSegment } from './roads';
 import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
-import { geographicDistanceMeters,
-  transportBearing, type AtlasState, type GeographicPosition } from './geography';
+import type { AtlasState, GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { floorSurface, isFloorPiece, type StructuralPiece } from './construction';
@@ -140,10 +138,7 @@ import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints, footprintSurface } from './footprints';
 import { renderPixelRatio } from './render-quality';
-import {
-  getRoverVisual, roverWheelSamplePoints,
-  type RoverFour, type RoverWheel,
-} from './rover';
+import { getRoverVisual } from './rover';
 import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
   type CollisionQuery,
@@ -318,12 +313,6 @@ scene.add(vehicle);
 const roverController = getRoverVisual(vehicle);
 if (!roverController) throw new Error('Rover visual controller is unavailable');
 const roverVisual = roverController;
-const roverWheelKeys: RoverWheel[] = ['frontLeft', 'frontRight', 'rearLeft', 'rearRight'];
-const roverWheelPoints: RoverFour<{ x: number; z: number }> = {
-  frontLeft: { x: 0, z: 0 }, frontRight: { x: 0, z: 0 },
-  rearLeft: { x: 0, z: 0 }, rearRight: { x: 0, z: 0 },
-};
-const roverWheelGround: RoverFour<number> = { frontLeft: 0, frontRight: 0, rearLeft: 0, rearRight: 0 };
 let playerGeographic = planetPositionToGeographic(player.position.x, player.position.z, player.position.y);
 let vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
 let npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
@@ -1020,35 +1009,17 @@ installPauseSettings({
 
 characterPanel.installOutfitButtons();
 
-document.querySelector('#newGame')!.addEventListener('click', () => {
-  seed = Number((document.querySelector('#worldSeed') as HTMLInputElement).value) || 1847;
-  if (!safeSpawn(seed)) { toast('No safe spawn found for this seed. Try another.'); return; }
-  clearDiveRecovery();
-  enterImmersiveMode();
-  characterName = (document.querySelector('#playerName') as HTMLInputElement).value.trim() || 'Survivor';
-  npcAppearanceSeed = ((seed >>> 0) + 53917) >>> 0;
-  onboarding = { mode: (document.querySelector('#introductionChoice') as HTMLSelectElement).value === 'free' ? 'free' : 'guide',
-    gathered: false, openedPack: false };
-  resetWorld();
-  seededFounders = true;
-  initializeServiceStation();
-  initializeAutonomousNpc();
-  initializeSecondSurvivor();
-  initializeAdditionalWorkers();
-  rebaseWorld();
-  startGame();
-});
-document.querySelector('#continueGame')!.addEventListener('click', () => { enterImmersiveMode(); void loadGame(); });
-document.querySelector('#exportSave')!.addEventListener('click', () => { void exportSave(toast); });
-document.querySelector('#importSave')!.addEventListener('click', () => document.querySelector<HTMLInputElement>('#importSaveFile')!.click());
-document.querySelector<HTMLInputElement>('#importSaveFile')!.addEventListener('change', event => {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (file) void importSave(file, toast, clearDiveRecovery);
-});
-document.querySelector('#exitFullscreen')!.addEventListener('click', () => {
-  if (document.fullscreenElement) void document.exitFullscreen().catch(error => console.warn('Could not exit fullscreen', error));
+installMainMenu({
+  get seed() { return seed; }, set seed(value) { seed = value; },
+  get characterName() { return characterName; }, set characterName(value) { characterName = value; },
+  get npcAppearanceSeed() { return npcAppearanceSeed; }, set npcAppearanceSeed(value) { npcAppearanceSeed = value; },
+  get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
+  get seededFounders() { return seededFounders; }, set seededFounders(value) { seededFounders = value; },
+  safeSpawn, clearDiveRecovery, enterImmersiveMode, resetWorld, initializeServiceStation,
+  initializeAutonomousNpc: () => initializeAutonomousNpc(),
+  initializeSecondSurvivor: () => initializeSecondSurvivor(),
+  initializeAdditionalWorkers: () => initializeAdditionalWorkers(),
+  rebaseWorld, startGame, loadGame, toast,
 });
 document.querySelector('#pauseButton')!.addEventListener('click', togglePause);
 document.querySelector('#closePause')!.addEventListener('click', togglePause);
@@ -2194,36 +2165,12 @@ const worldEntityProjection = createEntityProjection({
 function projectWorldEntities() { worldEntityProjection(); }
 
 function roverSurfaceAt(x: number, z: number, referenceY: number) {
-  let surface = floorSurface(structures, x, z, referenceY, world.heightAt(x, z));
-  for (const road of roads) {
-    const height = road.height + 0.035;
-    if (Math.abs(x - road.x) <= 1 && Math.abs(z - road.z) <= 1
-      && height <= referenceY + 0.55 && height > surface) surface = height;
-  }
-  return surface;
+  return sampleRoverSurface(world, structures, roads, x, z, referenceY);
 }
 
+const roverVisualRuntime = createRoverVisualRuntime({ vehicle, visual: roverVisual, motion: vehicleMotion, roverSurfaceAt });
 function updateRoverVisual(dt: number, signedTravel: number, steeringTurn: number, reset = false) {
-  const pose = { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z, yaw: vehicle.rotation.y };
-  roverWheelSamplePoints(pose, roverWheelPoints);
-  for (const key of roverWheelKeys) {
-    const point = roverWheelPoints[key];
-    roverWheelGround[key] = roverSurfaceAt(point.x, point.z, pose.y);
-  }
-  if (reset) roverVisual.reset(pose, roverWheelGround);
-  else roverVisual.update({
-    pose, wheelGroundY: roverWheelGround, steeringYawRad: vehicleMotion.roverSteeringYaw,
-    steeringTurnRad: steeringTurn, signedProjectedTravel: signedTravel, speedMps: vehicleMotion.vehicleSpeed, dt,
-  });
-}
-
-function projectGeographicPosition(position: GeographicPosition, reference: THREE.Vector3) {
-  const projected = geographicToPlanetPosition(position.latitude, position.longitude);
-  return nearestPlanetPosition(projected.x, projected.z, reference.x, reference.z);
-}
-
-function worldDistance(a: THREE.Vector3, b: THREE.Vector3) {
-  return Math.hypot(planetDistanceMeters(a, b), a.y - b.y);
+  roverVisualRuntime(dt, signedTravel, steeringTurn, reset);
 }
 
 function playerDetectionPoint() {
@@ -2231,31 +2178,13 @@ function playerDetectionPoint() {
   return { x: center.x, y: player.position.y + (playerMotion.prone ? 0.3 + Math.tan(playerMotion.proneSlope) : 1.2), z: center.z };
 }
 
-function transportCameraAngle(angle: number, start: GeographicPosition, destination: GeographicPosition) {
-  const bearing = transportBearing(start, destination, THREE.MathUtils.radToDeg(angle));
-  return THREE.MathUtils.degToRad(bearing);
-}
-
-function transportCharacterYaw(yaw: number, start: GeographicPosition, destination: GeographicPosition) {
-  const bearing = transportBearing(start, destination, THREE.MathUtils.radToDeg(yaw));
-  return THREE.MathUtils.degToRad(bearing);
-}
-
-function updateRuntimeFrame() {
-  if (geographicDistanceMeters(runtimeFrame.tangent.origin, playerGeographic) < 24) return;
-  const next = runtimeFrame.relocate(player.position);
-  for (const projectile of thrownStones) {
-    if (planetDistanceMeters(projectile.mesh.position, player.position) < 1000) projectile.motion.rebase(next);
-  }
-  for (const projectile of enemyProjectiles) {
-    if (planetDistanceMeters(projectile.mesh.position, player.position) < 1000) projectile.motion.rebase(next);
-  }
-}
-
-function rebaseWorld() {
-  runtimeFrame.updateRenderOrigin(player.position);
-  scene.position.set(-renderOrigin.x, 0, -renderOrigin.z);
-}
+const worldFrameRuntime = createWorldFrameRuntime({
+  runtimeFrame, renderOrigin, scene, thrownStones, enemyProjectiles,
+  get player() { return player; },
+  get playerGeographic() { return playerGeographic; },
+});
+function updateRuntimeFrame() { worldFrameRuntime.updateRuntimeFrame(); }
+function rebaseWorld() { worldFrameRuntime.rebaseWorld(); }
 
 const updateEnvironment = createEnvironmentRuntime({
   scene, ambient, sun, moon, precipitation,
@@ -2299,7 +2228,8 @@ const updateMovement = createMovementRuntime({
   get roverSteeringYaw() { return vehicleMotion.roverSteeringYaw; },
   set roverSteeringYaw(value) { vehicleMotion.roverSteeringYaw = value; },
   gameplayBlocked, advanceLadder, proneSurface, enterProne, roverSurfaceAt,
-  transportCameraAngle, transportCharacterYaw, reportCollisionUnavailable, setJumpLabel, saveGame,
+  transportCameraAngle: transportAngle, transportCharacterYaw: transportAngle,
+  reportCollisionUnavailable, setJumpLabel, saveGame,
 });
 
 const updateInteractionHint = createInteractionHint({
