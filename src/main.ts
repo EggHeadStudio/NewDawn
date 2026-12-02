@@ -20,6 +20,7 @@ import { createBuildingUtilities } from './systems/construction/utilities';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
 import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createTouchActions, installJoystick } from './systems/input/touch';
+import { createTraversal, type LadderClimbState } from './systems/input/traversal';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
@@ -29,9 +30,12 @@ import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
 import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
+import { catalog, installBuildCatalog, isPieceKind, type BuildKind } from './systems/ui/panels/build';
+import { installCharacterPanel } from './systems/ui/panels/character';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
 import { installPauseSettings } from './systems/ui/panels/pause';
+import { installPerformancePanel } from './systems/ui/panels/performance';
 import { installResidencePanel } from './systems/ui/panels/residence';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
 import { installStationPanel } from './systems/ui/panels/station';
@@ -59,8 +63,7 @@ import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName,
 import { constrainSwimHeight, MAX_AIR_SECONDS, type DivingState } from './diving';
 import type { PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
-import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
-import { CharacterPreview } from './character-preview';
+import { appearanceFromSeed, defaultAppearance, type CharacterAppearance } from './appearance';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
@@ -83,10 +86,10 @@ import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
 import { geographicDistanceMeters,
   geographicBearing, transportBearing, type AtlasState, type GeographicPosition } from './geography';
-import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
+import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
-import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from './ladder';
+import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceIronCost, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
+import { ladderPassageProblem } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages, type StageTarget } from './construction-animation';
@@ -101,7 +104,6 @@ import { atmosphericFogRange } from './environment-lighting';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints, footprintSurface } from './footprints';
-import { FrameSamples, SustainedBenchmark } from './performance-monitor';
 import { renderPixelRatio } from './render-quality';
 import {
   commitRoverDrive, getRoverVisual, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked, roverWheelSamplePoints,
@@ -120,12 +122,7 @@ import {
 
 type Resources = Inventory;
 type BuildingRecord = PowerNode & { y: number; rotation: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string };
-type BuildKind = BuildingKind | PieceKind;
 type SelectedWeapon = HandTool;
-
-function isPieceKind(kind: BuildKind): kind is PieceKind {
-  return Object.hasOwn(pieceCosts, kind);
-}
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = renderGameLayout();
@@ -379,7 +376,7 @@ type RemovalTarget =
   | { category: 'road'; road: RoadSegment };
 let removalTarget: RemovalTarget | null = null;
 let playerVerticalVelocity = 0;
-let climbing: { ladderId: string; anchor: LadderPoint; laneAlong: number; bottom: number } | null = null;
+let climbing: LadderClimbState | null = null;
 let grounded = true;
 let swimming = false;
 const WATER_LEVEL = -0.08;
@@ -808,6 +805,45 @@ let pointerLockUnavailable = typeof canvas.requestPointerLock !== 'function';
 let lastPointerUnlock = -Infinity;
 let movementBasis = cameraAngle;
 let previousInput = new THREE.Vector2();
+const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, enterProne } = createTraversal({
+  get player() { return player; },
+  get npc() { return npc; },
+  get world() { return world; },
+  structures, buildingRecords, handledStones, torch, divingState, previousInput, keys, ladderHeldKeys,
+  get serviceStation() { return serviceStation; },
+  get gameStarted() { return gameStarted; },
+  get driving() { return driving; },
+  get swimming() { return swimming; },
+  get buildMode() { return buildMode; },
+  get toolMode() { return toolMode; },
+  get climbing() { return climbing; },
+  set climbing(value) { climbing = value; },
+  get grounded() { return grounded; },
+  set grounded(value) { grounded = value; },
+  get prone() { return prone; },
+  set prone(value) { prone = value; },
+  get pronePending() { return pronePending; },
+  set pronePending(value) { pronePending = value; },
+  get proneSlope() { return proneSlope; },
+  set proneSlope(value) { proneSlope = value; },
+  get pendingGroundJump() { return pendingGroundJump; },
+  set pendingGroundJump(value) { pendingGroundJump = value; },
+  get lastJumpPress() { return lastJumpPress; },
+  set lastJumpPress(value) { lastJumpPress = value; },
+  get surfacing() { return surfacing; },
+  set surfacing(value) { surfacing = value; },
+  get diveStartTime() { return diveStartTime; },
+  set diveStartTime(value) { diveStartTime = value; },
+  get playerVerticalVelocity() { return playerVerticalVelocity; },
+  set playerVerticalVelocity(value) { playerVerticalVelocity = value; },
+  get playerGeographic() { return playerGeographic; },
+  set playerGeographic(value) { playerGeographic = value; },
+  get animationAction() { return animationAction; },
+  set animationAction(value) { animationAction = value; },
+  get animationActionTime() { return animationActionTime; },
+  set animationActionTime(value) { animationActionTime = value; },
+  workerEntries, gameplayBlocked, setToolHub, clearMovement, toast, saveGame,
+});
 const renderOrigin = runtimeFrame.renderOrigin;
 const firePresentation = createFirePresentation({
   buildings, buildingRecords, postLights, fireSparks, torch, renderOrigin,
@@ -821,45 +857,12 @@ const buildingUtilities = createBuildingUtilities({
 });
 const cameraGlobalPosition = new THREE.Vector3();
 let cameraReady = false;
-let preview: CharacterPreview | undefined;
-
-const appearanceFields = document.querySelector<HTMLDivElement>('#appearanceFields')!;
-for (const key of Object.keys(appearanceOptions) as Array<keyof CharacterAppearance>) {
-  const label = document.createElement('label');
-  label.textContent = appearanceLabels[key];
-  const select = document.createElement('select');
-  select.id = `appearance-${key}`;
-  for (const value of appearanceOptions[key]) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = value.charAt(0).toUpperCase() + value.slice(1);
-    select.append(option);
-  }
-  select.value = appearance[key];
-  select.addEventListener('change', () => {
-    const value = appearanceOptions[key].find(option => option === select.value);
-    if (!value) return;
-    appearance = { ...appearance, [key]: value };
-    outfit = appearance.outfit;
-    syncOutfitButtons();
-    preview?.setAppearance(appearance);
-  });
-  label.append(select);
-  appearanceFields.append(label);
-}
-function syncOutfitButtons() {
-  document.querySelectorAll<HTMLButtonElement>('#outfits button').forEach(button => button.classList.toggle('selected', button.dataset.outfit === outfit));
-  (document.querySelector('#appearance-outfit') as HTMLSelectElement).value = outfit;
-}
-
-document.querySelector('#customizeCharacter')!.addEventListener('click', () => {
-  document.querySelector('#characterPanel')!.classList.remove('hidden');
-  if (!preview) preview = new CharacterPreview(document.querySelector<HTMLCanvasElement>('#characterPreview')!);
-  preview.setAppearance(appearance);
+const characterPanel = installCharacterPanel({
+  get appearance() { return appearance; },
+  set appearance(value) { appearance = value; },
+  get outfit() { return outfit; },
+  set outfit(value) { outfit = value; },
 });
-document.querySelector('#finishCharacter')!.addEventListener('click', () => document.querySelector('#characterPanel')!.classList.add('hidden'));
-document.querySelector('#previewLeft')!.addEventListener('click', () => preview?.rotate(-Math.PI / 4));
-document.querySelector('#previewRight')!.addEventListener('click', () => preview?.rotate(Math.PI / 4));
 
 function onResize() {
   renderer.setPixelRatio(renderPixelRatio(graphicsQuality, matchMedia('(pointer: coarse)').matches, devicePixelRatio));
@@ -1298,12 +1301,7 @@ installPauseSettings({
   releasePointerLock, updateCameraHint, updateTerrainFog, onResize, toast,
 });
 
-document.querySelectorAll<HTMLButtonElement>('#outfits button').forEach(button => button.addEventListener('click', () => {
-  outfit = button.dataset.outfit as Outfit;
-  appearance = { ...appearance, outfit };
-  syncOutfitButtons();
-  preview?.setAppearance(appearance);
-}));
+characterPanel.installOutfitButtons();
 
 document.querySelector('#newGame')!.addEventListener('click', () => {
   seed = Number((document.querySelector('#worldSeed') as HTMLInputElement).value) || 1847;
@@ -1637,103 +1635,7 @@ function nearestWorker() {
     .sort((a, b) => a.distance - b.distance)[0]?.entry;
 }
 
-const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Resources>; icon: string }> = [
-  { kind: 'floor', name: 'Wood floor', cost: pieceCosts.floor, icon: '▦' },
-  { kind: 'stoneFloor', name: 'Stone floor', cost: pieceCosts.stoneFloor, icon: '▦' },
-  { kind: 'wall', name: 'Wood wall', cost: pieceCosts.wall, icon: '▤' },
-  { kind: 'stoneWall', name: 'Stone wall', cost: pieceCosts.stoneWall, icon: '▤' },
-  { kind: 'halfWall', name: 'Wood half wall', cost: pieceCosts.halfWall, icon: '▤' },
-  { kind: 'porchRailing', name: 'Porch railing', cost: pieceCosts.porchRailing, icon: '⊓' },
-  { kind: 'woodFenceLow', name: 'Low wood fence', cost: pieceCosts.woodFenceLow, icon: '▥' },
-  { kind: 'woodFence', name: 'Tall wood fence', cost: pieceCosts.woodFence, icon: '▥' },
-  { kind: 'metalFenceLow', name: 'Low metal fence', cost: pieceCosts.metalFenceLow, icon: '▥' },
-  { kind: 'metalFence', name: 'Tall metal fence', cost: pieceCosts.metalFence, icon: '▥' },
-  { kind: 'stoneBarrierLow', name: 'Low stone boundary', cost: pieceCosts.stoneBarrierLow, icon: '▤' },
-  { kind: 'stoneBarrier', name: 'Tall stone boundary', cost: pieceCosts.stoneBarrier, icon: '▤' },
-  { kind: 'doorframe', name: 'Door frame', cost: pieceCosts.doorframe, icon: '⊓' },
-  { kind: 'door', name: 'Wood door', cost: pieceCosts.door, icon: '▯' },
-  { kind: 'windowframe', name: 'Window frame', cost: pieceCosts.windowframe, icon: '⊞' },
-  { kind: 'window', name: 'Glass window', cost: pieceCosts.window, icon: '◫' },
-  { kind: 'roof', name: 'Wood roof', cost: pieceCosts.roof, icon: '▱' },
-  { kind: 'stairs', name: 'Wood stairs', cost: pieceCosts.stairs, icon: '◢' },
-  { kind: 'hatch', name: 'Wood hatch', cost: pieceCosts.hatch, icon: '▣' },
-  { kind: 'woodLadder', name: 'Wood ladder', cost: pieceCosts.woodLadder, icon: '♯' },
-  { kind: 'metalLadder', name: 'Metal ladder', cost: pieceCosts.metalLadder, icon: '♯' },
-  { kind: 'shelter', name: 'Shelter', cost: buildingCosts.shelter, icon: '⌂' },
-  { kind: 'storage', name: 'Storage', cost: buildingCosts.storage, icon: '▣' },
-  { kind: 'lamp', name: 'Lamp', cost: buildingCosts.lamp, icon: '◉' },
-  { kind: 'generator', name: 'Generator', cost: buildingCosts.generator, icon: '⚙' },
-  { kind: 'turbine', name: 'Wind Turbine', cost: buildingCosts.turbine, icon: '✣' },
-  { kind: 'battery', name: 'Battery', cost: buildingCosts.battery, icon: '▰' },
-  { kind: 'cable', name: 'Cable post', cost: buildingCosts.cable, icon: '⌁' },
-  { kind: 'smelter', name: 'Smelter', cost: buildingCosts.smelter, icon: '♨' },
-  { kind: 'torchpost', name: 'Wooden Torch Post', cost: buildingCosts.torchpost, icon: '♨' },
-];
-const catalogPaths: Record<BuildKind, string> = {
-  floor: 'floors', stoneFloor: 'floors', hatch: 'floors',
-  wall: 'walls', stoneWall: 'walls', halfWall: 'walls', porchRailing: 'walls',
-  doorframe: 'doors', door: 'doors', windowframe: 'windows', window: 'windows',
-  roof: 'roofs', stairs: 'stairs', woodLadder: 'stairs', metalLadder: 'stairs',
-  woodFenceLow: 'fences/wood', woodFence: 'fences/wood',
-  metalFenceLow: 'fences/metal', metalFence: 'fences/metal',
-  stoneBarrierLow: 'fences/stone', stoneBarrier: 'fences/stone',
-  lamp: 'lights', torchpost: 'lights', shelter: 'facilities', storage: 'facilities',
-  smelter: 'facilities', generator: 'power', turbine: 'power', battery: 'power', cable: 'power',
-};
-const catalogCategories: Array<{ path: string; label: string }> = [
-  { path: 'floors', label: 'Floors' }, { path: 'walls', label: 'Walls' },
-  { path: 'windows', label: 'Windows' }, { path: 'doors', label: 'Doors' },
-  { path: 'roofs', label: 'Roofs' }, { path: 'stairs', label: 'Stairs and ladders' },
-  { path: 'fences', label: 'Fences and boundaries' }, { path: 'fences/wood', label: 'Wood' },
-  { path: 'fences/metal', label: 'Metal' }, { path: 'fences/stone', label: 'Stone' },
-  { path: 'lights', label: 'Lights' }, { path: 'facilities', label: 'Facilities' },
-  { path: 'power', label: 'Power' }, { path: 'roads', label: 'Roads and paving' },
-];
-const buildCatalog = document.querySelector('#buildCatalog')!;
-const buildBack = document.querySelector<HTMLButtonElement>('#buildBack')!;
-let catalogPath = '';
-function showCatalogPath(path: string, focus = false) {
-  catalogPath = path;
-  buildBack.classList.toggle('hidden', !path);
-  buildCatalog.querySelectorAll<HTMLButtonElement>('[data-build-category]').forEach(button => {
-    const category = button.dataset.buildCategory!;
-    const parent = category.includes('/') ? category.slice(0, category.lastIndexOf('/')) : '';
-    button.classList.toggle('hidden', parent !== path);
-  });
-  buildCatalog.querySelectorAll<HTMLButtonElement>('[data-menu-path]').forEach(button => {
-    button.classList.toggle('hidden', button.dataset.menuPath !== path);
-  });
-  document.querySelector('#buildPanel')!.scrollTop = 0;
-  if (focus) (buildCatalog.querySelector<HTMLButtonElement>('button:not(.hidden)') ?? buildBack).focus();
-}
-catalogCategories.forEach(category => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.dataset.buildCategory = category.path;
-  button.textContent = category.label;
-  button.addEventListener('click', () => showCatalogPath(category.path, true));
-  buildCatalog.append(button);
-});
-catalog.forEach(item => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.dataset.building = item.kind;
-  button.dataset.menuPath = catalogPaths[item.kind];
-  const iron = isPieceKind(item.kind) ? pieceIronCost(item.kind) : 0;
-  button.innerHTML = `<span>${item.icon}</span><strong>${item.name}</strong><small>${item.cost.wood ? `${item.cost.wood} wood ` : ''}${item.cost.stone ? `${item.cost.stone} stone ` : ''}${item.kind === 'window' ? '1 glass' : ''}${iron ? `${iron} iron ingots` : ''}</small>`;
-  button.addEventListener('click', () => selectBuild(item.kind));
-  buildCatalog.append(button);
-});
-const roadEntry = document.createElement('button');
-roadEntry.type = 'button';
-roadEntry.dataset.menuPath = 'roads';
-roadEntry.dataset.buildRoad = '';
-roadEntry.textContent = 'Road and paving tool';
-roadEntry.addEventListener('click', () => { cancelBuild(); enterRoadTool(); });
-buildCatalog.append(roadEntry);
-buildBack.addEventListener('click', () => showCatalogPath(catalogPath.includes('/')
-  ? catalogPath.slice(0, catalogPath.lastIndexOf('/')) : '', true));
-showCatalogPath('');
+const showCatalogPath = installBuildCatalog({ selectBuild, cancelBuild, enterRoadTool });
 
 function resetWorld() {
   effects.reset();
@@ -1926,8 +1828,7 @@ const followCamera = createFollowCamera({
 });
 
 function startGame() {
-  preview?.dispose();
-  preview = undefined;
+  characterPanel.dispose();
   gameStarted = true;
   paused = false;
   followCamera.start();
@@ -1981,220 +1882,6 @@ function clearMovement() {
   leftClickStart = null;
   for (const pointer of pointers) if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
   touchActions.reset();
-}
-
-function startJump() {
-  if (driving || !gameStarted || gameplayBlocked()) return;
-  if (climbing) {
-    const ladder = structures.find(piece => piece.id === climbing!.ladderId);
-    if (ladder && (Math.abs(player.position.y - climbing.bottom) < 0.03
-      || (player.position.y >= ladder.y + FLOOR_HEIGHT + 0.16
-        && pieceLocal(ladder, player.position.x, player.position.z).z >= 1))) {
-      climbing = null;
-      grounded = true;
-      setJumpLabel();
-      void saveGame(false);
-    } else toast('Use up or down to reach a landing');
-    return;
-  }
-  if (!swimming && !prone && grounded && !buildMode && toolMode === 'normal' && tryMountLadder()) return;
-  if (swimming) {
-    pendingGroundJump = null;
-    if (divingState.diving) {
-      surfacing = true;
-      diveStartTime = 0;
-      setJumpLabel();
-      return;
-    }
-    const now = performance.now();
-    if (now - lastJumpPress <= 400) {
-      divingState.diving = true;
-      surfacing = false;
-      diveStartTime = 0.7;
-      lastJumpPress = -Infinity;
-      setJumpLabel();
-      void saveGame(false);
-    } else lastJumpPress = now;
-    return;
-  }
-  if (prone) {
-    pendingGroundJump = null;
-    prone = false;
-    pronePending = false;
-    lastJumpPress = -Infinity;
-    setJumpLabel();
-    return;
-  }
-  const now = performance.now();
-  if (pendingGroundJump !== null) {
-    if (grounded && now <= pendingGroundJump) {
-      pendingGroundJump = null;
-      lastJumpPress = -Infinity;
-      enterProne();
-      return;
-    }
-    commitGroundJump();
-  }
-  if (!grounded) {
-    if (now - lastJumpPress <= 400) {
-      lastJumpPress = -Infinity;
-      pronePending = true;
-    } else lastJumpPress = now;
-    return;
-  }
-  lastJumpPress = now;
-  pendingGroundJump = now + 180;
-}
-
-function commitGroundJump() {
-  pendingGroundJump = null;
-  if (!gameStarted || gameplayBlocked() || driving || swimming || climbing || prone || !grounded) return;
-  lastJumpPress = performance.now();
-  playerVerticalVelocity = 7.2;
-  grounded = false;
-  animationAction = 'attack';
-  animationActionTime = 0.45;
-}
-
-function setJumpLabel() {
-  const button = document.querySelector<HTMLButtonElement>('#jumpButton')!;
-  const label = climbing ? 'Climbing' : swimming && divingState.diving ? 'Surface' : prone ? 'Stand up'
-    : grounded && !swimming && !buildMode && toolMode === 'normal' && ladderAtFeet() ? 'Grab ladder' : 'Jump';
-  if (button.dataset.jumpState === label) return;
-  button.dataset.jumpState = label;
-  button.setAttribute('aria-label', label);
-  button.querySelector('span')!.textContent = label;
-}
-
-function ladderPositionClear(point: LadderPoint, ladder: StructuralPiece) {
-  const stationCenter = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
-  return !ladderPointBlocked(point, structures, ladder)
-    && !buildingRecords.some(building => Math.hypot(point.x - building.x, point.z - building.z) < buildingRadius(building.kind) + 0.3)
-    && !Boolean(stationCenter && serviceStationWall(point.x, point.z, stationCenter))
-    && world.heightAt(point.x, point.z) <= point.y + 0.08
-    && ![npc, ...workerEntries().map(entry => entry.actor)].some(actor =>
-      Math.hypot(actor.position.x - point.x, actor.position.z - point.z) < 0.65
-      && Math.abs(actor.position.y - point.y) < 1.65);
-}
-
-function ladderAtFeet() {
-  return structures.filter(piece => {
-    if (!isLadder(piece.kind)) return false;
-    const local = pieceLocal(piece, player.position.x, player.position.z);
-    return Math.abs(local.x) < 0.3 && local.z >= 0.2 && local.z <= 1.3
-      && (Math.abs(player.position.y - piece.y - 0.18) < 0.28
-        || Math.abs(player.position.y - piece.y - FLOOR_HEIGHT - 0.18) < 0.1);
-  })
-    .sort((a, b) => Math.abs(a.y - player.position.y) - Math.abs(b.y - player.position.y))[0];
-}
-
-function tryMountLadder() {
-  const nearby = ladderAtFeet();
-  if (!nearby) return false;
-  if (handledStones.hand || torch.equipped) { toast('Free your hands before climbing'); return true; }
-  const top = player.position.y > nearby.y + 1.2;
-  const local = pieceLocal(nearby, player.position.x, player.position.z);
-  if ((!top && local.z > 0.55) || (top && local.z < 1)) {
-    toast('Stand in front of the ladder'); return true;
-  }
-  const problem = ladderPassageProblem(nearby, structures);
-  if (problem) { toast(problem); return true; }
-  const lane = ladderPoint(nearby, LADDER_LANE);
-  const bottom = floorSurface(structures, lane.x, lane.z, nearby.y + 0.18, world.heightAt(lane.x, lane.z));
-  if (Math.abs(bottom - nearby.y - 0.18) > 0.28 || !ladderPositionClear(player.position, nearby)) {
-    toast('Ladder passage is blocked'); return true;
-  }
-  climbing = { ladderId: nearby.id, anchor: { x: player.position.x, y: player.position.y, z: player.position.z },
-    laneAlong: top ? LADDER_LANE : local.z, bottom: top ? bottom : player.position.y };
-  setToolHub(false);
-  playerVerticalVelocity = 0;
-  grounded = false;
-  player.rotation.y = nearby.rotation * Math.PI / 2;
-  setJumpLabel();
-  clearMovement();
-  toast('W/S or joystick up/down · reload returns to this landing');
-  void saveGame(false);
-  return true;
-}
-
-function advanceLadder(inputZ: number, dt: number) {
-  const state = climbing;
-  if (!state) return 0;
-  const ladder = structures.find(piece => piece.id === state.ladderId && isLadder(piece.kind));
-  if (!ladder) return 0;
-  const input = Math.abs(inputZ) > 0.1 ? Math.max(-1, Math.min(1, -inputZ)) : 0;
-  if (!input) return 0;
-  const top = ladder.y + FLOOR_HEIGHT + 0.18;
-  const position = player.position.clone();
-  const local = pieceLocal(ladder, position.x, position.z);
-  const step = LADDER_SPEED * Math.abs(input) * dt;
-  if (position.y >= top - 0.001 && (local.z > state.laneAlong + 0.001 || input > 0)) {
-    const along = input > 0 ? Math.min(LADDER_TOP_EXIT, local.z + step) : Math.max(state.laneAlong, local.z - step);
-    const next = ladderPoint(ladder, along, local.x);
-    position.x = next.x;
-    position.z = next.z;
-  } else position.y = input > 0 ? Math.min(top, position.y + step) : Math.max(state.bottom, position.y - step);
-  const hatchOpen = structures.some(piece => piece.kind === 'hatch' && piece.open && piece.x === ladder.x
-    && piece.z === ladder.z && Math.abs(piece.y - ladder.y - FLOOR_HEIGHT) < 0.05);
-  const exit = ladderPoint(ladder, 2);
-  const landingExists = structures.some(piece => (piece.kind === 'floor' || piece.kind === 'stoneFloor')
-    && piece.x === exit.x && piece.z === exit.z && Math.abs(piece.y - ladder.y - FLOOR_HEIGHT) < 0.05);
-  if (!hatchOpen || !landingExists || !ladderPositionClear(position, ladder)) return 0;
-  player.position.copy(position);
-  playerGeographic = planetPositionToGeographic(position.x, position.z, position.y);
-  player.rotation.y = ladder.rotation * Math.PI / 2;
-  if ((input < 0 && position.y <= state.bottom + 0.001)
-    || (input > 0 && position.y >= top - 0.001
-      && pieceLocal(ladder, position.x, position.z).z >= LADDER_TOP_EXIT - 0.001)) {
-    climbing = null;
-    grounded = true;
-    for (const key of keys) if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) ladderHeldKeys.add(key);
-    clearMovement();
-    setJumpLabel();
-    void saveGame(false);
-  }
-  return Math.abs(input);
-}
-
-function proneSurface(position: { x: number; y: number; z: number }, bearing: number) {
-  const end = movePlanetPosition(position, bearing, 2.1);
-  const endGround = world.heightAt(end.x, end.z);
-  const endFloor = floorSurface(structures, end.x, end.z, position.y, endGround);
-  const slope = (endFloor - position.y) / 2.1;
-  if (Math.abs(slope) > 0.45) return undefined;
-  for (let distance = 0.3; distance <= 2.1; distance += 0.3) {
-    const along = movePlanetPosition(position, bearing, distance);
-    for (const side of [-0.3, 0, 0.3]) {
-      const point = side === 0 ? along : movePlanetPosition(along, bearing + (side < 0 ? -90 : 90), Math.abs(side));
-      const ground = world.heightAt(point.x, point.z);
-      const expected = position.y + slope * distance;
-      const floor = floorSurface(structures, point.x, point.z, expected, ground);
-      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
-      if (Math.abs(floor - expected) > 0.15
-        || resolvePlanetActorMove(position.x, position.z, point.x, point.z,
-          floor, structures, buildingRecords, 0.2).blocked
-        || station && serviceStationWall(point.x, point.z, station, 0.2)) return undefined;
-    }
-  }
-  return Math.atan(slope);
-}
-
-function enterProne() {
-  pronePending = false;
-  if (driving || swimming || buildMode || toolMode !== 'normal' || gameplayBlocked()) {
-    toast('Exit the current tool first');
-    return;
-  }
-  const slope = proneSurface(player.position, THREE.MathUtils.radToDeg(player.rotation.y));
-  if (slope === undefined) {
-    toast('Not enough level space to lie down');
-    return;
-  }
-  proneSlope = slope;
-  prone = true;
-  previousInput.set(0, 0);
-  setJumpLabel();
-  toast('Prone · press Jump or V to stand');
 }
 
 function clearToolPointers() {
@@ -3633,113 +3320,38 @@ let last = performance.now();
 let airClockActive = false;
 let accumulator = 0;
 const simulationStep = 1 / 30;
-const frameSamples = new FrameSamples();
-const performanceMonitor = document.querySelector<HTMLElement>('#performanceMonitor')!;
-const performanceData = document.querySelector<HTMLElement>('#performanceData')!;
-let performanceUpdate = 0;
-let benchmark: SustainedBenchmark | null = null;
-let benchmarkReport = '30-second test not started.';
-let benchmarkContext = '';
-function cancelBenchmark(reason: string) {
-  if (!benchmark) return;
-  benchmark = null;
-  benchmarkReport = `30-second test cancelled: ${reason}. Start again during uninterrupted gameplay.`;
-}
-document.querySelector('#showPerformance')!.addEventListener('click', () => {
-  frameSamples.reset();
-  performanceUpdate = 0;
-  performanceData.textContent = 'Resume gameplay to collect frame timings.';
-  performanceMonitor.classList.remove('hidden');
-});
-document.querySelector('#hidePerformance')!.addEventListener('click', () => {
-  cancelBenchmark('monitor hidden');
-  performanceMonitor.classList.add('hidden');
-  frameSamples.reset();
-});
-document.querySelector('#startBenchmark')!.addEventListener('click', () => {
-  if (!gameStarted || gameplayBlocked() || document.hidden) {
-    toast('Resume gameplay before starting the test');
-    return;
-  }
-  benchmark = new SustainedBenchmark();
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  benchmarkContext = `Quality ${graphicsQuality}, render ${size.x} x ${size.y}, pixel ratio ${renderer.getPixelRatio().toFixed(2)}`;
-  benchmarkReport = '30-second test starting; keep playing without pausing.';
-  performanceUpdate = 0;
-});
-document.addEventListener('visibilitychange', () => {
-  airClockActive = false;
-  last = performance.now();
-  if (document.hidden) cancelBenchmark('page hidden');
-});
-window.addEventListener('resize', () => cancelBenchmark('viewport changed'));
-document.querySelector('#copyPerformance')!.addEventListener('click', () => {
-  if (!navigator.clipboard) { toast('Clipboard unavailable; select the report text'); return; }
-  void navigator.clipboard.writeText(performanceData.textContent ?? '').then(
-    () => toast('Performance report copied'),
-    error => { console.error('Could not copy performance report', error); toast('Copy failed; select the report text'); },
-  );
+const performancePanel = installPerformancePanel({
+  renderer,
+  get world() { return world; },
+  get gameStarted() { return gameStarted; },
+  get graphicsQuality() { return graphicsQuality; },
+  gameplayBlocked,
+  resetFrameClock() { airClockActive = false; last = performance.now(); },
+  toast,
 });
 function animate(now: number) {
   requestAnimationFrame(animate);
   const elapsedSeconds = Math.max(0, (now - last) / 1000);
   const dt = Math.min(0.05, elapsedSeconds);
   last = now;
-  if (preview && !document.querySelector('#characterPanel')!.classList.contains('hidden')) preview.render(now);
+  characterPanel.render(now);
   if (!gameStarted || gameplayBlocked() || document.hidden) {
     airClockActive = false;
     accumulator = 0;
-    frameSamples.reset();
-    cancelBenchmark('gameplay interrupted');
+    performancePanel.interrupt();
     renderer.render(scene, camera);
     return;
   }
   survivalRuntime.updateAir(airClockActive ? elapsedSeconds : 0);
   airClockActive = true;
-  if (!performanceMonitor.classList.contains('hidden')) frameSamples.record(now);
-  if (benchmark) {
-    const state = benchmark.record(now);
-    if (state === 'overflow') cancelBenchmark('sample capacity exceeded');
-    else if (state === 'complete') {
-      const timing = benchmark.summary();
-      if (timing) {
-        benchmarkReport = `30-second test complete (${(benchmark.elapsedMs / 1000).toFixed(1)} s, ${timing.count} frames)\n`
-          + `FPS avg ${timing.averageFps.toFixed(1)}  median ${timing.medianFps.toFixed(1)}\n`
-          + `Frame avg ${timing.meanMs.toFixed(1)} ms  p95 ${timing.p95Ms.toFixed(1)} ms  spikes >50 ms ${timing.spikes}\n`
-          + benchmarkContext;
-      } else {
-        benchmarkReport = '30-second test failed: no valid frame samples.';
-      }
-      benchmark = null;
-      performanceUpdate = 0;
-    }
-  }
+  performancePanel.record(now);
   accumulator += dt;
   while (accumulator >= simulationStep) {
     updateGame(simulationStep);
     accumulator -= simulationStep;
   }
   renderer.render(scene, camera);
-  if (!performanceMonitor.classList.contains('hidden') && now - performanceUpdate >= 1000) {
-    performanceUpdate = now;
-    const timing = frameSamples.summary();
-    const vegetation = world.vegetationStats();
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    performanceData.textContent = [
-      benchmark ? `30-second test running: ${(benchmark.elapsedMs / 1000).toFixed(1)} s; keep playing.` : benchmarkReport,
-      timing ? `FPS ${timing.fps.toFixed(1)}  avg ${timing.averageFps.toFixed(1)}  median ${timing.medianFps.toFixed(1)}`
-        : 'Collecting frame timings...',
-      timing ? `Frame avg ${timing.meanMs.toFixed(1)} ms  p95 ${timing.p95Ms.toFixed(1)} ms (${timing.count} frames)` : '',
-      'Live scene snapshot:',
-      `Calls ${renderer.info.render.calls}  triangles ${renderer.info.render.triangles}`,
-      `Geometries ${renderer.info.memory.geometries}  textures ${renderer.info.memory.textures}`,
-      `Chunks ${world.loadedChunkCount}  cover instances ${vegetation.cover}`,
-      `Authored trees near ${vegetation.near}  mid ${vegetation.mid}`,
-      `Render ${size.x} x ${size.y}  pixel ratio ${renderer.getPixelRatio().toFixed(2)}`,
-      `Quality ${graphicsQuality}  terrain atlases ${world.terrainReady ? 'ready' : 'loading or fallback'}`,
-      'Frame timings are browser observations, not GPU timings.',
-    ].filter(Boolean).join('\n');
-  }
+  performancePanel.render(now);
 }
 const gameContext: GameContext = {
   scene,
