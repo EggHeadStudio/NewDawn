@@ -8,6 +8,7 @@ import type { GameSessionState } from './session';
 import type { ConstructionInputState } from './construction-input';
 import type { VehicleMotionState } from './vehicle-motion';
 import type { CombatState } from './combat-state';
+import type { PointerInputState } from './pointer-input';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -19,6 +20,7 @@ export interface GameContext {
   readonly constructionInput: ConstructionInputState;
   readonly vehicleMotion: VehicleMotionState;
   readonly combat: CombatState;
+  readonly pointerInput: PointerInputState;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

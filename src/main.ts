@@ -8,6 +8,7 @@ import { createGameSessionState } from './game/session';
 import { createConstructionInputState } from './game/construction-input';
 import { createVehicleMotionState } from './game/vehicle-motion';
 import { createCombatState } from './game/combat-state';
+import { createPointerInputState } from './game/pointer-input';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -24,6 +25,7 @@ import { refreshPowerLines } from './systems/construction/power-lines';
 import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
 import { createRemovalSelection } from './systems/construction/removal-selection';
+import { createRemovalGesture } from './systems/construction/removal-gesture';
 import { createBuildPlacement } from './systems/construction/placement';
 import { createBuildPreview } from './systems/construction/preview-runtime';
 import { createBuildAction, type BuildingRecord } from './systems/construction/build-runtime';
@@ -36,6 +38,7 @@ import { createRoadRuntime } from './systems/construction/road-runtime';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
 import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createKeyboardInput } from './systems/input/keyboard';
+import { installCanvasInput } from './systems/input/canvas';
 import { installMouseLook } from './systems/input/mouse-look';
 import { createToolModes } from './systems/input/tool-modes';
 import { createTouchActions, installJoystick } from './systems/input/touch';
@@ -71,7 +74,6 @@ import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { clampCameraDistance, clampCameraPitch } from './camera';
 import { buildingRadius, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
@@ -630,7 +632,7 @@ if (import.meta.env.DEV) {
         }) }];
       }),
       removal: { active: constructionInput.toolMode === 'remove', target: removalTarget ? removalTargetKey(removalTarget) : null },
-      paintTarget: paintAimTarget,
+      paintTarget: pointerInput.paintAimTarget,
       constructionStages: constructionStages.snapshot(),
       paint: surfacePaint.map(entry => ({ ...entry, strokes: entry.strokes.map(stroke => ({ ...stroke })) })),
       powerLines: powerLines.children.filter((child): child is THREE.Line => child instanceof THREE.Line).map(line => {
@@ -739,8 +741,7 @@ const paintRuntime = createPaintRuntime({
   getStatusElement: () => document.querySelector('#paintStatus')!,
   paintBuilding, refreshConstruction, toast, saveGame,
 });
-let paintGesture: { id: number; x: number; y: number; target: string | null; dragged: boolean } | null = null;
-let paintAimTarget: string | null = null;
+const pointerInput = createPointerInputState();
 
 function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>) {
   return a.size === b.size && [...a].every(id => b.has(id));
@@ -900,16 +901,6 @@ const keyboardInput = createKeyboardInput({
 addEventListener('keydown', keyboardInput.keydown);
 addEventListener('keyup', keyboardInput.keyup);
 
-const cameraPointers = new Map<number, { x: number; y: number }>();
-const toolPointers = new Set<number>();
-const uiTouchPointers = new Set<number>();
-let placementTouch: { id: number; x: number; y: number } | null = null;
-let removalGesture: { id: number; type: string; x: number; y: number; lastX: number; lastY: number; target: string | null; dragged: boolean } | null = null;
-let removalEpoch = 0;
-let removalMouseAim: { x: number; y: number } | null = null;
-let removalAimTimer = 0;
-let rightDragDistance = 0;
-let leftClickStart: { x: number; y: number } | null = null;
 let gatherHint = 'gather';
 let gatherHintTimer = 0;
 const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } = installMouseLook({
@@ -933,156 +924,15 @@ const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } =
   set cameraPitch(value) { cameraInput.cameraPitch = value; },
   gameplayBlocked, clearMovement, toast,
 });
-canvas.addEventListener('contextmenu', event => event.preventDefault());
-canvas.addEventListener('pointerdown', event => {
-  if (!gameSession.gameStarted || gameplayBlocked() || pointerOverHud(event.clientX, event.clientY)) return;
-  if (constructionInput.toolMode === 'remove') {
-    beginRemovalPointer(event);
-    return;
-  }
-  if (constructionInput.toolMode !== 'normal') {
-    if (constructionInput.toolMode === 'terrain') {
-      applyTerrainAtClient(event.clientX, event.clientY);
-      if (event.pointerType !== 'mouse') { toolPointers.add(event.pointerId); canvas.setPointerCapture(event.pointerId); }
-    } else if (constructionInput.toolMode === 'road') {
-      placeRoadAtClient(event.clientX, event.clientY);
-      if (event.pointerType !== 'mouse') { toolPointers.add(event.pointerId); canvas.setPointerCapture(event.pointerId); }
-    } else if (constructionInput.toolMode === 'paint') {
-      if (event.pointerType === 'mouse' && event.button !== 0) {
-        if (event.button === 2) {
-          cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-          canvas.setPointerCapture(event.pointerId);
-        }
-      } else {
-        const target = pickRemovalTarget(event.clientX, event.clientY);
-        paintGesture = { id: event.pointerId, x: event.clientX, y: event.clientY,
-          target: target ? removalTargetKey(target) : null, dragged: false };
-        canvas.setPointerCapture(event.pointerId);
-      }
-    }
-    return;
-  }
-  if (event.pointerType === 'mouse' && !constructionInput.buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable
-    && (event.button === 0 || event.button === 2)) {
-    if (document.pointerLockElement === canvas) {
-      if (event.button === 2) releasePointerLock();
-    } else requestMouseLook();
-    return;
-  }
-  if (event.pointerType === 'mouse' && event.button === 0) {
-    if (buildPreview.ghost) leftClickStart = { x: event.clientX, y: event.clientY };
-    return;
-  }
-  if (event.pointerType === 'mouse' && event.button !== 2) return;
-  if (event.pointerType === 'mouse' && !constructionInput.buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable) return;
-  if (event.pointerType !== 'mouse' && buildPreview.ghost && cameraPointers.size === 0) {
-    if (!placementTouch) {
-      placementTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      canvas.setPointerCapture(event.pointerId);
-      aimBuilding(event.clientX, event.clientY - 55);
-      return;
-    }
-    cameraPointers.set(placementTouch.id, { x: placementTouch.x, y: placementTouch.y });
-    placementTouch = null;
-  } else if (event.pointerType !== 'mouse' && event.clientX < innerWidth / 2 && cameraPointers.size === 0) return;
-  rightDragDistance = 0;
-  cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  canvas.setPointerCapture(event.pointerId);
-  manualCamera();
+installCanvasInput<BuildingRecord>({
+  canvas, gameSession, constructionInput, pointerInput, cameraInput, buildPreview, catalog,
+  gameplayBlocked, pointerOverHud, beginRemovalPointer, moveRemovalPointer, endRemovalPointer,
+  applyTerrainAtClient: (x, y) => applyTerrainAtClient(x, y),
+  placeRoadAtClient: (x, y) => placeRoadAtClient(x, y),
+  pickRemovalTarget: (x, y) => pickRemovalTarget(x, y),
+  paintTarget, setRemovalTarget, releasePointerLock, requestMouseLook, manualCamera,
+  aimBuilding, placeBuilding, cancelBuild,
 });
-canvas.addEventListener('pointermove', event => {
-  if (gameplayBlocked()) return;
-  if (constructionInput.toolMode === 'remove' && moveRemovalPointer(event)) return;
-  if (constructionInput.toolMode === 'paint' && event.pointerType === 'mouse' && !event.buttons) {
-    const target = pickRemovalTarget(event.clientX, event.clientY);
-    paintAimTarget = target ? removalTargetKey(target) : null;
-    document.querySelector('#paintStatus')!.textContent = target
-      ? target.category === 'road' ? 'Roads cannot be painted'
-        : `Target: ${catalog.find(item => item.kind === (target.category === 'piece' ? target.piece.kind : target.record.kind))?.name ?? 'Construction'}`
-      : 'Aim at your construction';
-  }
-  const toolPointerActive = event.pointerType === 'mouse' ? Boolean(event.buttons & 1) : toolPointers.has(event.pointerId);
-  if (constructionInput.toolMode === 'terrain' && toolPointerActive) applyTerrainAtClient(event.clientX, event.clientY);
-  if (constructionInput.toolMode === 'road' && toolPointerActive) placeRoadAtClient(event.clientX, event.clientY);
-  if (constructionInput.toolMode === 'paint' && paintGesture?.id === event.pointerId && !paintGesture.dragged
-    && Math.hypot(event.clientX - paintGesture.x, event.clientY - paintGesture.y) > (event.pointerType === 'mouse' ? 5 : 10)) {
-    paintGesture.dragged = true;
-    cameraPointers.set(event.pointerId, { x: paintGesture.x, y: paintGesture.y });
-  }
-  if (placementTouch?.id === event.pointerId) {
-    placementTouch.x = event.clientX;
-    placementTouch.y = event.clientY;
-    aimBuilding(event.clientX, event.clientY - 55);
-    return;
-  }
-  const previous = cameraPointers.get(event.pointerId);
-  if (!previous) {
-    if (event.pointerType === 'mouse' && buildPreview.ghost && !gameplayBlocked()) aimBuilding(event.clientX, event.clientY);
-    return;
-  }
-  const points = [...cameraPointers.values()];
-  const before = points.length === 2 ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) : 0;
-  const dx = event.clientX - previous.x;
-  const dy = event.clientY - previous.y;
-  rightDragDistance += Math.hypot(dx, dy);
-  cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  if (cameraPointers.size === 2) {
-    const updated = [...cameraPointers.values()];
-    const after = Math.hypot(updated[0].x - updated[1].x, updated[0].y - updated[1].y);
-    cameraInput.cameraSettings.distance = clampCameraDistance(cameraInput.cameraSettings.distance - (after - before) * 0.045);
-    (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraInput.cameraSettings.distance);
-    if (constructionInput.buildMode) {
-      cameraInput.cameraAngle -= dx * 0.003 * cameraInput.cameraSettings.rotationSpeed;
-      cameraInput.cameraPitch = clampCameraPitch(cameraInput.cameraPitch + dy * 0.002 * cameraInput.cameraSettings.rotationSpeed);
-    }
-  } else if (!constructionInput.buildMode || event.pointerType === 'mouse') {
-    cameraInput.cameraAngle -= dx * 0.006 * cameraInput.cameraSettings.rotationSpeed;
-    cameraInput.cameraPitch = clampCameraPitch(cameraInput.cameraPitch + dy * 0.004 * cameraInput.cameraSettings.rotationSpeed);
-  }
-  manualCamera();
-});
-function endCameraPointer(event: PointerEvent) {
-  if (constructionInput.toolMode === 'remove') {
-    endRemovalPointer(event);
-    return;
-  }
-  if (constructionInput.toolMode === 'paint' && paintGesture?.id === event.pointerId) {
-    const gesture = paintGesture;
-    paintGesture = null;
-    if (event.type === 'pointerup' && !gameplayBlocked() && !gesture.dragged
-      && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) <= (event.pointerType === 'mouse' ? 5 : 10)) {
-      const target = pickRemovalTarget(event.clientX, event.clientY);
-      if (target && removalTargetKey(target) === gesture.target) paintTarget(target);
-      else document.querySelector('#paintStatus')!.textContent = 'Aim at your construction';
-    }
-  }
-  toolPointers.delete(event.pointerId);
-  if (placementTouch?.id === event.pointerId) placementTouch = null;
-  const wasCamera = cameraPointers.delete(event.pointerId);
-  if (event.type !== 'pointerup' || gameplayBlocked()) { leftClickStart = null; return; }
-  if (wasCamera && event.pointerType === 'mouse' && event.button === 2 && rightDragDistance < 5 && constructionInput.buildMode) cancelBuild();
-  if (event.pointerType === 'mouse' && event.button === 0 && leftClickStart && buildPreview.ghost
-    && Math.hypot(event.clientX - leftClickStart.x, event.clientY - leftClickStart.y) < 5) {
-    aimBuilding(event.clientX, event.clientY);
-    placeBuilding();
-  }
-  leftClickStart = null;
-}
-canvas.addEventListener('pointerup', endCameraPointer);
-canvas.addEventListener('pointercancel', endCameraPointer);
-canvas.addEventListener('lostpointercapture', endCameraPointer);
-canvas.addEventListener('pointerleave', event => {
-  if (constructionInput.toolMode === 'remove' && event.pointerType === 'mouse' && !removalGesture && !cameraPointers.has(event.pointerId)) {
-    removalMouseAim = null;
-    setRemovalTarget(null);
-  }
-});
-canvas.addEventListener('wheel', event => {
-  if (!gameSession.gameStarted || gameplayBlocked()) return;
-  event.preventDefault();
-  cameraInput.cameraSettings.distance = clampCameraDistance(cameraInput.cameraSettings.distance + event.deltaY * 0.012);
-  (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraInput.cameraSettings.distance);
-}, { passive: false });
 
 const stickArea = document.querySelector<HTMLDivElement>('#joystick')!;
 const stick = document.querySelector<HTMLDivElement>('#stick')!;
@@ -1093,15 +943,15 @@ const actionB = document.querySelector<HTMLButtonElement>('#actionB')!;
 let suppressTouchClick = false;
 document.addEventListener('pointerdown', event => {
   suppressTouchClick = false;
-  if (event.pointerType === 'touch' && event.target !== canvas) uiTouchPointers.add(event.pointerId);
-  if (constructionInput.toolMode === 'remove' && event.target !== canvas && removalGesture) {
-    removalGesture.dragged = true;
-    removalEpoch++;
+  if (event.pointerType === 'touch' && event.target !== canvas) pointerInput.uiTouchPointers.add(event.pointerId);
+  if (constructionInput.toolMode === 'remove' && event.target !== canvas && pointerInput.removalGesture) {
+    pointerInput.removalGesture.dragged = true;
+    pointerInput.removalEpoch++;
     setRemovalTarget(null);
   }
 }, true);
 for (const name of ['pointerup', 'pointercancel'] as const) {
-  document.addEventListener(name, event => uiTouchPointers.delete(event.pointerId), true);
+  document.addEventListener(name, event => pointerInput.uiTouchPointers.delete(event.pointerId), true);
 }
 document.addEventListener('click', event => {
   if (event.detail > 0 && suppressTouchClick) {
@@ -1129,9 +979,9 @@ document.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
     touchActions.enableMultiTouchClick(button);
   }
 });
-addEventListener('blur', () => { ladderHeldKeys.clear(); uiTouchPointers.clear(); clearMovement(); });
-addEventListener('orientationchange', () => { ladderHeldKeys.clear(); uiTouchPointers.clear(); clearMovement(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { ladderHeldKeys.clear(); uiTouchPointers.clear(); clearMovement(); } });
+addEventListener('blur', () => { ladderHeldKeys.clear(); pointerInput.uiTouchPointers.clear(); clearMovement(); });
+addEventListener('orientationchange', () => { ladderHeldKeys.clear(); pointerInput.uiTouchPointers.clear(); clearMovement(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { ladderHeldKeys.clear(); pointerInput.uiTouchPointers.clear(); clearMovement(); } });
 document.querySelector('#exitVehicle')!.addEventListener('click', interact);
 document.querySelector('#minimap')!.addEventListener('click', showMap);
 document.querySelector<HTMLCanvasElement>('#minimap')!.addEventListener('keydown', event => {
@@ -1572,7 +1422,7 @@ function resetWorld() {
   roads.splice(0, roads.length);
   surfacePaint.splice(0, surfacePaint.length);
   paintHistory.length = 0;
-  paintGesture = null;
+  pointerInput.paintGesture = null;
   atlasState.explored.splice(0, atlasState.explored.length);
   atlasState.markers.splice(0, atlasState.markers.length);
   atlasState.zoom = 1;
@@ -1720,26 +1570,26 @@ function clearMovement() {
   joystick.reset();
   vehicleMotion.accelerateTouch = false;
   vehicleMotion.brakeTouch = false;
-  const pointers = new Set([...cameraPointers.keys(), ...toolPointers]);
-  if (placementTouch) pointers.add(placementTouch.id);
-  if (removalGesture) pointers.add(removalGesture.id);
-  cameraPointers.clear();
-  toolPointers.clear();
-  placementTouch = null;
-  removalGesture = null;
-  removalMouseAim = null;
-  removalEpoch++;
+  const pointers = new Set([...pointerInput.cameraPointers.keys(), ...pointerInput.toolPointers]);
+  if (pointerInput.placementTouch) pointers.add(pointerInput.placementTouch.id);
+  if (pointerInput.removalGesture) pointers.add(pointerInput.removalGesture.id);
+  pointerInput.cameraPointers.clear();
+  pointerInput.toolPointers.clear();
+  pointerInput.placementTouch = null;
+  pointerInput.removalGesture = null;
+  pointerInput.removalMouseAim = null;
+  pointerInput.removalEpoch++;
   setRemovalTarget(null);
-  leftClickStart = null;
+  pointerInput.leftClickStart = null;
   for (const pointer of pointers) if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
   touchActions.reset();
 }
 
 const toolModes = createToolModes({
-  input: constructionInput, session: gameSession, playerMotion, vehicleMotion, canvas, toolPointers, actionB,
+  input: constructionInput, session: gameSession, playerMotion, vehicleMotion, canvas, toolPointers: pointerInput.toolPointers, actionB,
   get gatherHintTimer() { return gatherHintTimer; },
   set gatherHintTimer(value) { gatherHintTimer = value; },
-  clearPaintGesture: () => { paintGesture = null; paintAimTarget = null; },
+  clearPaintGesture: () => { pointerInput.paintGesture = null; pointerInput.paintAimTarget = null; },
   clearMovement, clearRemovalFeedback, updateCameraHint, closeResourceDetails, releasePointerLock,
   cancelBuild, gameplayBlocked, setToolHub, clearRemovalTarget: () => setRemovalTarget(null), toast,
 });
@@ -1829,91 +1679,13 @@ function clearRemovalFeedback() {
   removalSelection.clearRemovalFeedback();
 }
 
-function beginRemovalPointer(event: PointerEvent) {
-  if (event.pointerType === 'mouse' && event.button === 2) {
-    removalEpoch++;
-    removalGesture = null;
-    setRemovalTarget(null);
-    rightDragDistance = 0;
-    cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    canvas.setPointerCapture(event.pointerId);
-    manualCamera();
-    return;
-  }
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
-  if (cameraPointers.size || removalGesture || (event.pointerType !== 'mouse' && uiTouchPointers.size)) {
-    if (event.pointerType === 'mouse') return;
-    if (removalGesture) {
-      cameraPointers.set(removalGesture.id, { x: removalGesture.lastX, y: removalGesture.lastY });
-      removalGesture = null;
-    }
-    removalEpoch++;
-    setRemovalTarget(null);
-    cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    canvas.setPointerCapture(event.pointerId);
-    manualCamera();
-    return;
-  }
-  removalEpoch++;
-  if (event.pointerType === 'mouse') removalMouseAim = { x: event.clientX, y: event.clientY };
-  const target = aimRemoval(event.clientX, event.clientY);
-  removalGesture = { id: event.pointerId, type: event.pointerType, x: event.clientX, y: event.clientY,
-    lastX: event.clientX, lastY: event.clientY, target: target ? removalTargetKey(target) : null, dragged: false };
-  canvas.setPointerCapture(event.pointerId);
-}
-
-/** Returns false when the existing camera-drag handler should process the move. */
-function moveRemovalPointer(event: PointerEvent) {
-  if (removalGesture?.id === event.pointerId) {
-    removalGesture.lastX = event.clientX;
-    removalGesture.lastY = event.clientY;
-    const distance = Math.hypot(event.clientX - removalGesture.x, event.clientY - removalGesture.y);
-    if (distance > (event.pointerType === 'mouse' ? 5 : 10)) {
-      if (event.pointerType !== 'mouse') {
-        cameraPointers.set(event.pointerId, { x: removalGesture.x, y: removalGesture.y });
-        removalGesture = null;
-        removalEpoch++;
-        setRemovalTarget(null);
-        manualCamera();
-        return false;
-      }
-      removalGesture.dragged = true;
-      setRemovalTarget(null);
-    }
-    return true;
-  }
-  if (cameraPointers.has(event.pointerId)) return false;
-  if (event.pointerType === 'mouse' && !event.buttons) {
-    removalMouseAim = { x: event.clientX, y: event.clientY };
-    aimRemoval(event.clientX, event.clientY);
-  }
-  return true;
-}
-
-function endRemovalPointer(event: PointerEvent) {
-  const gesture = removalGesture?.id === event.pointerId ? removalGesture : null;
-  if (gesture) removalGesture = null;
-  cameraPointers.delete(event.pointerId);
-  if (!gesture) return;
-  const movement = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
-  if (event.type !== 'pointerup' || gameplayBlocked() || gesture.dragged
-    || movement > (gesture.type === 'mouse' ? 5 : 10) || !gesture.target
-    || !removalPointIsWorld(event.clientX, event.clientY)) {
-    removalEpoch++;
-    setRemovalTarget(null);
-    return;
-  }
-  const target = aimRemoval(event.clientX, event.clientY);
-  if (!target || removalTargetKey(target) !== gesture.target) return;
-  const epoch = ++removalEpoch;
-  const x = event.clientX, y = event.clientY, key = gesture.target;
-  // A touch displays the highlight for a rendered frame before its one-tap action.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (epoch !== removalEpoch || constructionInput.toolMode !== 'remove' || gameplayBlocked() || !removalPointIsWorld(x, y)) return;
-    const current = pickRemovalTarget(x, y);
-    if (current && removalTargetKey(current) === key) dismantleTarget(current);
-  }));
-}
+const removalGesture = createRemovalGesture<BuildingRecord>({
+  canvas, pointerInput, constructionInput, setRemovalTarget, aimRemoval, pickRemovalTarget,
+  dismantleTarget, manualCamera, gameplayBlocked, removalPointIsWorld,
+});
+function beginRemovalPointer(event: PointerEvent) { removalGesture.beginRemovalPointer(event); }
+function moveRemovalPointer(event: PointerEvent) { return removalGesture.moveRemovalPointer(event); }
+function endRemovalPointer(event: PointerEvent) { removalGesture.endRemovalPointer(event); }
 
 function paintTarget(target: RemovalTarget) {
   paintRuntime.paintTarget(target);
@@ -1964,9 +1736,9 @@ function showBuildCatalog() {
 function cancelBuild() {
   constructionInput.buildMode = false;
   clearMovement();
-  placementTouch = null;
-  cameraPointers.clear();
-  leftClickStart = null;
+  pointerInput.placementTouch = null;
+  pointerInput.cameraPointers.clear();
+  pointerInput.leftClickStart = null;
   document.querySelector('#buildPanel')!.classList.add('hidden');
   document.querySelector('#placementToolbar')!.classList.add('hidden');
   document.querySelector('#hud')!.classList.remove('building');
@@ -2496,6 +2268,7 @@ const gameContext: GameContext = {
   constructionInput,
   vehicleMotion,
   combat,
+  pointerInput,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -2821,11 +2594,11 @@ function updateGame(dt: number) {
   updateHeldStoneVisual();
   firePresentation.update(dt, elapsed, wind);
   syncConstructionStages(dt);
-  if (constructionInput.toolMode === 'remove' && removalMouseAim && !removalGesture && cameraPointers.size === 0) {
-    removalAimTimer -= dt;
-    if (removalAimTimer <= 0) {
-      aimRemoval(removalMouseAim.x, removalMouseAim.y);
-      removalAimTimer = 0.2;
+  if (constructionInput.toolMode === 'remove' && pointerInput.removalMouseAim && !pointerInput.removalGesture && pointerInput.cameraPointers.size === 0) {
+    pointerInput.removalAimTimer -= dt;
+    if (pointerInput.removalAimTimer <= 0) {
+      aimRemoval(pointerInput.removalMouseAim.x, pointerInput.removalMouseAim.y);
+      pointerInput.removalAimTimer = 0.2;
     }
   }
   updateInteractionHint(dt);
