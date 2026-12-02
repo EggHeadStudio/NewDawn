@@ -17,8 +17,10 @@ import { roadMesh } from './systems/construction/road-renderer';
 import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
+import { createStationRuntime } from './systems/station/runtime';
 import { refreshStorageVisual } from './systems/storage/visual';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
+import { createEntityProjection } from './systems/world/entity-projection';
 import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
@@ -64,10 +66,10 @@ import { createResidenceRuntime } from './systems/ownership/runtime';
 import type { EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
-  geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates,
+  geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees,
   planetDistanceMeters, planetPositionToGeographic,
 } from './planet';
-import { connectionLayout, pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
+import { pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
@@ -85,8 +87,8 @@ import { emptyMinerals } from './economy';
 import { advanceSmelting, type SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { advanceNeeds, advanceRest, initialNeeds } from './survival';
-import { createServiceStation, findServiceSite, STATION_RADIUS, type ServiceStation } from './service-station';
-import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
+import { STATION_RADIUS, type ServiceStation } from './service-station';
+import { serviceStationWall } from './service-station-render';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
 import { celestialState, Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -283,7 +285,6 @@ let restSaveTimer = 0;
 let restWasHealing = false;
 let needsDisplayTimer = 0;
 let serviceStation: ServiceStation | null = null;
-let stationModel: THREE.Group | null = null;
 let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: false };
 const mineralInventory = emptyMinerals();
 const ingots = { iron: 0, copper: 0, glass: 0 };
@@ -550,8 +551,8 @@ if (import.meta.env.DEV) {
       impactEffects: effects.activeCount,
       lastImpactEffect: effects.lastImpact,
       health, needs: { ...needs }, resources: { ...resources }, rest: { ...rest }, serviceStation: serviceStation ? { ...serviceStation } : null,
-      stationGrowth: ['fern', 'shrub'].filter(kind => stationModel?.getObjectByName(`station-${kind}`)),
-      stationUtilityLoaded: Boolean(stationModel?.getObjectByName('station-utility-box')),
+      stationGrowth: ['fern', 'shrub'].filter(kind => stationRuntime.model?.getObjectByName(`station-${kind}`)),
+      stationUtilityLoaded: Boolean(stationRuntime.model?.getObjectByName('station-utility-box')),
       rendering: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
         geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
         foliageAlphaCoverage },
@@ -655,6 +656,7 @@ if (import.meta.env.DEV) {
       scene.updateMatrixWorld(true);
       camera.updateMatrixWorld();
       ray.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), camera);
+      const stationModel = stationRuntime.model;
       const station = stationModel && ray.intersectObject(stationModel, true).find(hit => visibleInScene(hit.object));
       const nearby = world.group.children.filter(object => {
         if (!object.userData.resource && !object.userData.depositId) return false;
@@ -1894,12 +1896,7 @@ function resetWorld() {
   restMessage = '';
   document.querySelector('#restStatus')!.classList.add('hidden');
   needsDisplayTimer = 0;
-  serviceStation = null;
-  if (stationModel) {
-    scene.remove(stationModel);
-    disposeServiceStationModel(stationModel);
-    stationModel = null;
-  }
+  stationRuntime.reset();
   stationPanel.close();
   Object.assign(mineralInventory, emptyMinerals());
   Object.assign(ingots, { iron: 0, copper: 0, glass: 0 });
@@ -1961,94 +1958,22 @@ function resetWorld() {
   gameMinutes = 360;
 }
 
-function initializeServiceStation(saved?: ServiceStation) {
-  if (saved) {
-    serviceStation = { ...saved };
-  } else {
-    const spawn = safeSpawn(seed)!;
-    world.setRenderDistance(2);
-    world.updateChunks(spawn.x, spawn.z, true);
-    const size = world.size;
-    const cx = Math.floor(spawn.x / size);
-    const cz = Math.floor(spawn.z / size);
-    const margin = STATION_RADIUS + 1;
-    const nearby = [
-      ...buildingRecords.map(record => ({ ...record, radius: buildingRadius(record.kind) })),
-      ...structures.map(piece => ({ x: piece.x, z: piece.z, radius: 1.5 })),
-      ...roads.map(road => ({ x: road.x, z: road.z, radius: 1.5 })),
-      ...[player.position, npc.position, vehicle.position].map(position => ({ x: position.x, z: position.z, radius: 1 })),
-    ].map(item => ({ ...nearestPlanetPosition(item.x, item.z, spawn.x, spawn.z), radius: item.radius }))
-      .filter(item => Math.hypot(item.x - spawn.x, item.z - spawn.z) < 100 + item.radius);
-    const pathBuildings = buildingRecords.map(record => ({ ...record,
-      ...nearestPlanetPosition(record.x, record.z, spawn.x, spawn.z) }))
-      .filter(record => Math.hypot(record.x - spawn.x, record.z - spawn.z) < 100);
-    const pathPieces = structures.map(piece => ({ ...piece,
-      ...nearestPlanetPosition(piece.x, piece.z, spawn.x, spawn.z) }))
-      .filter(piece => Math.hypot(piece.x - spawn.x, piece.z - spawn.z) < 100);
-    const search = (searchRadius: number, maxRadius: number) =>
-      findServiceSite(seed, spawn, (x, z) => world.heightAt(x, z), (x, z) =>
-        x - margin < (cx - searchRadius) * size || x + margin >= (cx + searchRadius + 1) * size
-        || z - margin < (cz - searchRadius) * size || z + margin >= (cz + searchRadius + 1) * size
-        || nearby.some(item => Math.hypot(item.x - x, item.z - z) < margin + item.radius)
-        || Boolean(world.findNearest(x, z, STATION_RADIUS) || world.findNearestDeposit(x, z, STATION_RADIUS)), maxRadius,
-      (x, z, height) => pathBuildings.some(building => Math.hypot(x - building.x, z - building.z)
-        < (building.kind === 'shelter' ? 2 : building.kind === 'storage' ? 1.6 : 1))
-        || pathPieces.some(piece => pieceBlocks(piece, x, height, z)));
-    let site = search(2, 44);
-    if (!site) {
-      world.setRenderDistance(3);
-      world.updateChunks(spawn.x, spawn.z, true);
-      site = search(3, 84);
-    }
-    if (site) serviceStation = createServiceStation(site);
-    else {
-      console.warn('No unobstructed dry service-station site found for this world');
-      toast('No safe service station site found in this world');
-    }
-    world.setRenderDistance(renderDistance);
-    world.updateChunks(player.position.x, player.position.z, true);
-  }
-  if (!serviceStation) return;
-  stationModel = createServiceStationModel();
-  scene.add(stationModel);
-  projectServiceStation();
-}
+const stationRuntime = createStationRuntime({
+  scene,
+  get world() { return world; },
+  get seed() { return seed; },
+  get renderDistance() { return renderDistance; },
+  get player() { return player; },
+  get npc() { return npc; },
+  vehicle, buildingRecords, structures, roads, cameraGlobalPosition,
+  get serviceStation() { return serviceStation; },
+  set serviceStation(value) { serviceStation = value; },
+  toast,
+});
 
-function projectServiceStation() {
-  if (!serviceStation || !stationModel) return;
-  const point = nearestPlanetPosition(serviceStation.x, serviceStation.z, player.position.x, player.position.z);
-  stationModel.visible = planetDistanceMeters(serviceStation, player.position) < renderDistance * world.size + 18;
-  if (!stationModel.visible) return;
-  stationModel.position.set(point.x, world.heightAt(point.x, point.z), point.z);
-  stationModel.scale.z = planetCoordinates(serviceStation.x, serviceStation.z).reflected
-    === planetCoordinates(point.x, point.z).reflected ? 1 : -1;
-  for (const kind of ['fern', 'shrub'] as const) {
-    if (stationModel.getObjectByName(`station-${kind}`)) continue;
-    const visual = world.copyGroundCoverVisual(kind);
-    if (visual) installStationGrowth(stationModel, kind, visual,
-      (x, z) => world.heightAt(point.x + x, point.z + z * stationModel!.scale.z) - stationModel!.position.y);
-  }
-  const inside = Math.abs(player.position.x - point.x) < 2.5 && Math.abs(player.position.z - point.z) < 2.7;
-  const dx = cameraGlobalPosition.x - player.position.x;
-  const dz = (cameraGlobalPosition.z - player.position.z) * stationModel.scale.z;
-  const walls = stationModel.userData.stationWalls as Record<string, THREE.MeshStandardMaterial[]>;
-  for (const [side, surfaces] of Object.entries(walls)) {
-    const fade = inside && (side === 'front' ? dz > Math.abs(dx) * 0.5
-      : side === 'back' ? -dz > Math.abs(dx) * 0.5
-        : side === 'left' ? -dx > Math.abs(dz) * 0.5 : dx > Math.abs(dz) * 0.5);
-    for (const material of surfaces) {
-      if (material.transparent === fade) continue;
-      material.transparent = fade;
-      material.opacity = fade ? 0.22 : 1;
-      material.depthWrite = !fade;
-      material.needsUpdate = true;
-    }
-  }
-}
-
-function stationDistance(position: { x: number; z: number }) {
-  return serviceStation ? planetDistanceMeters(serviceStation, position) : Infinity;
-}
+function initializeServiceStation(saved?: ServiceStation) { stationRuntime.initializeServiceStation(saved); }
+function projectServiceStation() { stationRuntime.projectServiceStation(); }
+function stationDistance(position: { x: number; z: number }) { return stationRuntime.stationDistance(position); }
 
 function aimFollowCamera(slope: number) {
   cameraAim.copy(cameraFocus);
@@ -2660,6 +2585,7 @@ function pickRemovalTarget(clientX: number, clientY: number): RemovalTarget | nu
   // service station also occlude it, rather than allowing a click through them.
   removalRay.far = Math.max(0, closest.distance - 0.035);
   if (world.intersectTerrain(removalRay)) return null;
+  const stationModel = stationRuntime.model;
   if (stationModel && removalRay.intersectObject(stationModel, true).some(hit => visibleInScene(hit.object))) return null;
   if (removalRay.intersectObjects(constructionStages.removalVisuals(), true).some(hit => visibleInScene(hit.object))) return null;
   const nearRay = world.group.children.filter(object => {
@@ -4062,79 +3988,17 @@ function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }
   void saveGame(false);
 }
 
-function projectWorldEntities() {
-  projectServiceStation();
-  const project = (object: THREE.Object3D, preserveY = false) => {
-    const point = nearestPlanetPosition(object.position.x, object.position.z, player.position.x, player.position.z);
-    const changed = point.x !== object.position.x || point.z !== object.position.z;
-    if (changed) {
-      if (planetCoordinates(object.position.x, object.position.z).reflected !== planetCoordinates(point.x, point.z).reflected) {
-        object.rotation.y = Math.PI - object.rotation.y;
-      }
-      object.position.set(point.x, preserveY ? object.position.y : world.heightAt(point.x, point.z), point.z);
-    }
-    return changed;
-  };
-  project(npc);
-  for (const { actor, state } of workerEntries()) {
-    project(actor, true);
-    state.x = actor.position.x;
-    state.y = actor.position.y;
-    state.z = actor.position.z;
-  }
-  if (!driving) project(vehicle);
-  let powerLinesChanged = false;
-  buildings.forEach((building, index) => {
-    if (!project(building)) return;
-    buildingRecords[index].x = building.position.x;
-    buildingRecords[index].z = building.position.z;
-    buildingRecords[index].y = building.position.y;
-    buildingRecords[index].rotation = building.rotation.y;
-    powerLinesChanged = true;
-  });
-  if (powerLinesChanged) updatePowerLines();
-  let structuresChanged = false;
-  for (const piece of structures) {
-    const point = nearestPlanetPosition(piece.x, piece.z, player.position.x, player.position.z);
-    if (piece.x !== point.x || piece.z !== point.z) {
-      if (planetCoordinates(piece.x, piece.z).reflected !== planetCoordinates(point.x, point.z).reflected) {
-        if (piece.kind === 'stairs' || piece.kind === 'hatch' || isLadder(piece.kind)) {
-          if (piece.rotation === 0) piece.rotation = 2;
-          else if (piece.rotation === 2) piece.rotation = 0;
-        }
-        if (piece.roofShape?.axis === 1) {
-          const [left, middle, right] = piece.roofShape.heights;
-          piece.roofShape = { ...piece.roofShape, heights: [right, middle, left] };
-        }
-      }
-      piece.x = point.x;
-      piece.z = point.z;
-      structuresChanged = true;
-    }
-  }
-  if (structuresChanged) {
-    refreshConstruction();
-  }
-  if (powerLinesChanged || structuresChanged) structureCollisionDirty = true;
-  let roadsChanged = false;
-  for (const road of roads) {
-    const point = nearestPlanetPosition(road.x, road.z, player.position.x, player.position.z);
-    if (road.x === point.x && road.z === point.z) continue;
-    road.x = point.x;
-    road.z = point.z;
-    roadsChanged = true;
-  }
-  if (roadsChanged) {
-    const slots = roadSlots(roads);
-    for (const road of roads) {
-      const model = roadModels.get(road.id);
-      if (!model) throw new Error(`Missing road model: ${road.id}`);
-      road.rotation = connectionLayout(road.x, road.z, slots).rotation;
-      model.position.set(road.x, road.height + 0.035, road.z);
-      model.rotation.y = road.rotation;
-    }
-  }
-}
+const worldEntityProjection = createEntityProjection({
+  get player() { return player; },
+  get npc() { return npc; },
+  get world() { return world; },
+  get driving() { return driving; },
+  vehicle, buildings, buildingRecords, structures, roads, roadModels,
+  workerEntries, projectServiceStation, updatePowerLines, refreshConstruction,
+  markStructureCollisionDirty: () => { structureCollisionDirty = true; },
+});
+
+function projectWorldEntities() { worldEntityProjection(); }
 
 function roverSurfaceAt(x: number, z: number, referenceY: number) {
   let surface = floorSurface(structures, x, z, referenceY, world.heightAt(x, z));
