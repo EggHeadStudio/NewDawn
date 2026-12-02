@@ -172,3 +172,76 @@ test('enemy damage interrupts recovery and Finnish feedback stays readable', { t
   await page.waitForTimeout(1000);
   expect((await state(page)).health).toBeLessThanOrEqual(injured.health);
 });
+
+test('deprivation rescues the player to camp and preserves the save', { tag: ['@survival', '@save'] }, async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await prepareRoom(page, true, 0, 0);
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  const expected = await page.evaluate(async () => {
+    const { safeSpawn } = await import('/NewDawn/src/world.ts');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('new-dawn', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const save = await new Promise<SaveData>((resolve, reject) => {
+      const request = db.transaction('saves').objectStore('saves').get('primary');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const spawn = safeSpawn(save.seed);
+    if (!spawn) throw new Error('No safe camp for rescue fixture');
+    save.health = 0.01;
+    save.needs = { hunger: 0, thirst: 0 };
+    save.resources = { wood: 4, stone: 3, food: 0, water: 0 };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('saves', 'readwrite');
+      tx.objectStore('saves').put(save, 'primary');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Rescue fixture aborted'));
+    });
+    db.close();
+    return { spawn, seed: save.seed };
+  });
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#toast')).toHaveText('You were rescued and returned to camp', { timeout: 10000 });
+  await expect.poll(async () => (await state(page)).health).toBe(100);
+  const rescued = await state(page);
+  expect(rescued.player.x).toBeCloseTo(expected.spawn.x, 3);
+  expect(rescued.player.z).toBeCloseTo(expected.spawn.z, 3);
+
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('new-dawn', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const result = await new Promise<SaveData>((resolve, reject) => {
+      const request = db.transaction('saves').objectStore('saves').get('primary');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return result;
+  });
+  expect(saved.seed).toBe(expected.seed);
+  expect(saved.health).toBe(100);
+  expect(saved.needs!.hunger).toBeGreaterThan(24);
+  expect(saved.needs!.thirst).toBeGreaterThan(24);
+  expect(saved.resources).toEqual({ wood: 4, stone: 3, food: 0, water: 0 });
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#menu')).toBeHidden();
+  const reloaded = await state(page);
+  expect(reloaded.health).toBe(100);
+  expect(reloaded.player.x).toBeCloseTo(expected.spawn.x, 3);
+  expect(reloaded.player.z).toBeCloseTo(expected.spawn.z, 3);
+});

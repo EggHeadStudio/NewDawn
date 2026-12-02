@@ -37,6 +37,7 @@ import { createEnvironmentRuntime } from './systems/environment/runtime';
 import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createKeyboardInput } from './systems/input/keyboard';
 import { installMouseLook } from './systems/input/mouse-look';
+import { createToolModes } from './systems/input/tool-modes';
 import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
@@ -46,6 +47,7 @@ import { runInteract } from './systems/interaction/interact';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { createSurvivalRuntime } from './systems/survival/runtime';
+import { createPlayerDamage } from './systems/survival/player-damage';
 import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
@@ -57,6 +59,7 @@ import { installCharacterPanel } from './systems/ui/panels/character';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
 import { installPauseSettings } from './systems/ui/panels/pause';
+import { createSessionControls } from './systems/ui/session-controls';
 import { installPerformancePanel } from './systems/ui/panels/performance';
 import { installResidencePanel } from './systems/ui/panels/residence';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
@@ -1697,40 +1700,18 @@ const followCamera = createFollowCamera({
   waterLevel: WATER_LEVEL,
 });
 
-function startGame() {
-  characterPanel.dispose();
-  gameSession.gameStarted = true;
-  gameSession.paused = false;
-  followCamera.start();
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  document.querySelector('#menu')!.classList.remove('active');
-  document.querySelector('#hud')!.classList.remove('hidden');
-  document.querySelector('#pausePanel')!.classList.add('hidden');
-  document.querySelector('#survivorLabel')!.textContent = characterName;
-  updateCameraHint();
-  if (!autonomousNpcState) toast('No safe site found for Aino');
-  else if (!secondSurvivorState) toast('No safe site found for Leena');
-  else if (!serviceStation) toast('No safe service station site found in this world');
-  else if (onboarding.mode === 'guide' && !onboarding.gathered) toast('Gather a nearby resource to begin');
-}
-
-function togglePause() {
-  if (!gameSession.gameStarted || gameSession.updatePending) return;
-  gameSession.paused = !gameSession.paused;
-  if (gameSession.paused) {
-    if (workerEntries().some(entry => (entry.state.grudgeSeconds ?? 0) > 0)) void saveGame(false);
-    setToolHub(false);
-    releasePointerLock();
-    document.querySelector('#npcPanel')!.classList.add('hidden');
-    document.querySelector('#ainoPanel')!.classList.add('hidden');
-    document.querySelector('#residencePanel')!.classList.add('hidden');
-    document.querySelector('#craftPanel')!.classList.add('hidden');
-    smelterPanel.close();
-    stationPanel.close();
-  }
-  clearMovement();
-  document.querySelector('#pausePanel')!.classList.toggle('hidden', !gameSession.paused);
-}
+const sessionControls = createSessionControls({
+  session: gameSession, characterPanel, followCamera, smelterPanel,
+  get stationPanel() { return stationPanel; },
+  get characterName() { return characterName; },
+  get autonomousNpcState() { return autonomousNpcState; },
+  get secondSurvivorState() { return secondSurvivorState; },
+  get serviceStation() { return serviceStation; },
+  get onboarding() { return onboarding; },
+  workerEntries, saveGame, setToolHub, releasePointerLock, clearMovement, updateCameraHint, toast,
+});
+function startGame() { sessionControls.startGame(); }
+function togglePause() { sessionControls.togglePause(); }
 
 function clearMovement() {
   playerMotion.pendingGroundJump = null;
@@ -1754,120 +1735,21 @@ function clearMovement() {
   touchActions.reset();
 }
 
-function clearToolPointers() {
-  const pointers = [...toolPointers];
-  toolPointers.clear();
-  for (const pointer of pointers) if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
-}
-
-function exitToolModes() {
-  clearToolPointers();
-  const removing = constructionInput.toolMode === 'remove';
-  if (constructionInput.toolMode === 'paint') {
-    paintGesture = null;
-    paintAimTarget = null;
-    clearMovement();
-  }
-  if (removing) {
-    clearMovement();
-    clearRemovalFeedback();
-  }
-  constructionInput.toolMode = 'normal';
-  document.querySelector('#terrainToolbar')!.classList.add('hidden');
-  document.querySelector('#roadToolbar')!.classList.add('hidden');
-  document.querySelector('#paintToolbar')!.classList.add('hidden');
-  document.querySelector('#removeToolbar')!.classList.add('hidden');
-  document.querySelector('#hud')!.classList.remove('building');
-  document.querySelector('#hud')!.classList.remove('removing');
-  document.querySelector('#toolHubRemove')!.setAttribute('aria-pressed', 'false');
-  if (removing) {
-    document.querySelector('#actionB span')!.textContent = 'Interact';
-    actionB.setAttribute('aria-label', 'Interact');
-    gatherHintTimer = 0;
-  }
-  updateCameraHint();
-}
-
-function enterTerrainTool() {
-  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing) return;
-  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  exitToolModes();
-  clearToolPointers();
-  closeResourceDetails();
-  releasePointerLock();
-  constructionInput.toolMode = 'terrain';
-  document.querySelector('#roadToolbar')!.classList.add('hidden');
-  document.querySelector('#paintToolbar')!.classList.add('hidden');
-  document.querySelector('#terrainToolbar')!.classList.remove('hidden');
-  toast('Terrain tool active');
-}
-
-function enterRoadTool() {
-  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing) return;
-  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  exitToolModes();
-  clearToolPointers();
-  closeResourceDetails();
-  releasePointerLock();
-  constructionInput.toolMode = 'road';
-  document.querySelector('#terrainToolbar')!.classList.add('hidden');
-  document.querySelector('#paintToolbar')!.classList.add('hidden');
-  document.querySelector('#roadToolbar')!.classList.remove('hidden');
-  toast('Road tool active');
-}
-
-function enterPaintTool() {
-  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing) return;
-  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  exitToolModes();
-  clearToolPointers();
-  closeResourceDetails();
-  releasePointerLock();
-  constructionInput.toolMode = 'paint';
-  document.querySelector('#terrainToolbar')!.classList.add('hidden');
-  document.querySelector('#roadToolbar')!.classList.add('hidden');
-  document.querySelector('#paintToolbar')!.classList.remove('hidden');
-  updatePaintSelection();
-  setPaintPalette(true);
-  toast('Paint tool active');
-}
-
-function updatePaintSelection() {
-  document.querySelectorAll<HTMLButtonElement>('[data-paint], #paintErase').forEach(button => {
-    const selected = constructionInput.paintErase ? button.id === 'paintErase' : button.dataset.paint === constructionInput.paintPreset;
-    button.classList.toggle('selected', selected);
-    button.setAttribute('aria-pressed', String(selected));
-  });
-  document.querySelector('#paintPalette')!.textContent = constructionInput.paintErase ? 'ORIGINAL · COLORS' : `${paintColors[constructionInput.paintPreset].label} · COLORS`;
-}
-
-function setPaintPalette(expanded: boolean) {
-  const toolbar = document.querySelector<HTMLElement>('#paintToolbar')!;
-  toolbar.classList.toggle('palette-collapsed', !expanded);
-  toolbar.scrollTop = 0;
-  document.querySelector('#paintPalette')!.setAttribute('aria-expanded', String(expanded));
-}
-
-function enterRemoveTool() {
-  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing || gameSession.paused || gameSession.updatePending) return;
-  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (constructionInput.buildMode) cancelBuild();
-  else if (gameplayBlocked()) return;
-  exitToolModes();
-  clearMovement();
-  setToolHub(false);
-  closeResourceDetails();
-  releasePointerLock();
-  constructionInput.toolMode = 'remove';
-  clearRemovalFeedback();
-  document.querySelector('#hud')!.classList.add('removing');
-  document.querySelector('#removeToolbar')!.classList.remove('hidden');
-  document.querySelector('#toolHubRemove')!.setAttribute('aria-pressed', 'true');
-  document.querySelector('#actionB span')!.textContent = 'Exit';
-  actionB.setAttribute('aria-label', 'Exit removal mode');
-  setRemovalTarget(null);
-  updateCameraHint();
-}
+const toolModes = createToolModes({
+  input: constructionInput, session: gameSession, playerMotion, vehicleMotion, canvas, toolPointers, actionB,
+  get gatherHintTimer() { return gatherHintTimer; },
+  set gatherHintTimer(value) { gatherHintTimer = value; },
+  clearPaintGesture: () => { paintGesture = null; paintAimTarget = null; },
+  clearMovement, clearRemovalFeedback, updateCameraHint, closeResourceDetails, releasePointerLock,
+  cancelBuild, gameplayBlocked, setToolHub, clearRemovalTarget: () => setRemovalTarget(null), toast,
+});
+function exitToolModes() { toolModes.exitToolModes(); }
+function enterTerrainTool() { toolModes.enterTerrainTool(); }
+function enterRoadTool() { toolModes.enterRoadTool(); }
+function enterPaintTool() { toolModes.enterPaintTool(); }
+function updatePaintSelection() { toolModes.updatePaintSelection(); }
+function setPaintPalette(expanded: boolean) { toolModes.setPaintPalette(expanded); }
+function enterRemoveTool() { toolModes.enterRemoveTool(); }
 
 function terrainPoint(clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
@@ -2631,54 +2513,17 @@ gameSystems.register(minimapSystem);
 gameSystems.init();
 requestAnimationFrame(animate);
 
-function rescuePlayer() {
-  playerMotion.climbing = null;
-  playerMotion.prone = false;
-  playerMotion.pronePending = false;
-  playerMotion.swimming = false;
-  playerMotion.swimmingBlend = 0;
-  Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
-  playerMotion.surfacing = false;
-  playerMotion.lastJumpPress = -Infinity;
-  setJumpLabel();
-  if (vehicleMotion.driving) {
-    vehicleMotion.driving = false;
-    vehicleMotion.vehicleSpeed = 0;
-    scene.add(player);
-    document.querySelector('#hud')!.classList.remove('driving');
-    document.querySelector('#vehicleIndicator')!.classList.add('hidden');
-    document.querySelector('#exitVehicle')!.classList.add('hidden');
-    document.querySelector('#actionA span')!.textContent = 'Gather';
-    actionA.setAttribute('aria-label', 'Primary action');
-    document.querySelector('#actionB span')!.textContent = 'Interact';
-    actionB.setAttribute('aria-label', 'Interact');
-    clearMovement();
-  }
-  const spawn = safeSpawn(seed);
-  if (spawn) {
-    player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
-    playerGeographic = planetPositionToGeographic(spawn.x, spawn.z, player.position.y);
-  }
-  combat.health = 100;
-  needs.hunger = Math.max(needs.hunger, 25);
-  needs.thirst = Math.max(needs.thirst, 25);
-  toast('You were rescued and returned to camp');
-  updateResources();
-  void saveGame(false);
-}
-
-function damagePlayer(damage: number, message: string) {
-  if (combat.enemyHitCooldown > 0) return;
-  rest.stillSeconds = 0;
-  combat.enemyHitCooldown = 1.5;
-  combat.health = Math.max(0, combat.health - damage);
-  combat.animationAction = 'hurt';
-  combat.animationActionTime = 0.45;
-  if (combat.health === 0) {
-    rescuePlayer();
-  } else toast(message);
-  updateResources();
-}
+const playerDamage = createPlayerDamage({
+  scene, playerMotion, vehicleMotion, combat, divingState, needs, rest, actionA, actionB,
+  get player() { return player; },
+  get world() { return world; },
+  get seed() { return seed; },
+  get playerGeographic() { return playerGeographic; },
+  set playerGeographic(value) { playerGeographic = value; },
+  safeSpawn, setJumpLabel, clearMovement, toast, updateResources, saveGame,
+});
+function rescuePlayer() { playerDamage.rescuePlayer(); }
+function damagePlayer(damage: number, message: string) { playerDamage.damagePlayer(damage, message); }
 
 const { alienNaturalSiteClear, spawnEnemy } = createEnemySpawn({
   scene,
