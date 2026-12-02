@@ -5,6 +5,8 @@ import type { GameContext } from './game/context';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { AtlasRenderer } from './systems/atlas/renderer';
+import { createEnemySpawn } from './systems/aliens/spawn';
+import { createEnemyRuntime } from './systems/aliens/runtime';
 import { createCharacterAnimator } from './systems/character/animation';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
@@ -27,13 +29,13 @@ import { installTaruPanel } from './systems/ui/panels/taru';
 import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
 import { icons } from './systems/ui/icons';
-import { World, biomeAt, safeSpawn, seededNoise } from './world';
+import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { atlasPointAt } from './atlas-detail';
 import { AtlasGesture } from './atlas-gesture';
 import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
-import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { exportSave, importSave } from './systems/save/import-export';
@@ -47,22 +49,20 @@ import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName,
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
-import { nightThreatFor, seasonForDay, weatherForDay } from './calendar';
+import { seasonForDay, weatherForDay } from './calendar';
 import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
 import { CharacterPreview } from './character-preview';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
 import { attachAuthoredCharacter, setAuthoredBackpackVisible } from './authored-character';
-import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, type EnemyKind } from './enemies';
-import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, selectAlienTarget, type AlienAmbush, type AlienTarget } from './alien';
-import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
-import { ShelterIndex } from './shelter';
+import type { EnemyKind } from './enemies';
+import type { AlienAmbush, AlienTarget } from './alien';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { indexResidentialShelter } from './systems/ownership/residential-shelter';
 import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceRuntime } from './systems/ownership/runtime';
-import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange, newEnemyAwareness, type EnemyAwareness } from './enemy-awareness';
+import type { EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates,
@@ -106,7 +106,7 @@ import { nearbyFireLights, togglePostFlame, type TorchState } from './systems/fi
 import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity, torchFirePosition, updateFireAnimation } from './systems/fire/renderer';
 import {
   createCharacter, createShelter, createStorage, createLamp, createGenerator,
-  createWindTurbine, createVehicle, createEnemy, createBattery, createCable, createSmelter, type Outfit,
+  createWindTurbine, createVehicle, createBattery, createCable, createSmelter, type Outfit,
 } from './assets';
 
 type Resources = Inventory;
@@ -4283,54 +4283,49 @@ function damagePlayer(damage: number, message: string) {
   updateResources();
 }
 
-function alienNaturalSiteClear(point: { x: number; z: number }) {
-  const result = world.collisionObstacles({ from: point, to: point, radius: 0.35, limit: 64 });
-  if (!result.complete) {
-    reportCollisionUnavailable(result.reason);
-    return false;
-  }
-  return result.obstacles.length === 0;
-}
-
-function spawnEnemy(kind: EnemyKind, x: number, z: number) {
-  const enemy = createEnemy(kind);
-  if (kind === 'raider') useAuthoredCharacter(enemy, { ...defaultAppearance('sage'), hair: 'shaved', clothing: 'fur', hat: 'hood' });
-  if (kind === 'alien') attachAuthoredAlien(enemy);
-  enemy.position.set(x, world.heightAt(x, z), z);
-  enemy.userData.health = enemyProfiles[kind].health;
-  enemy.userData.attackTimer = 0;
-  enemy.userData.attackAnimation = 0;
-  enemy.userData.hurtAnimation = 0;
-  enemy.userData.awareness = newEnemyAwareness();
-  enemy.userData.senseTimer = 0;
-  enemy.userData.ambush = null;
-  enemy.userData.targetKind = 'player';
-  enemy.userData.attackTarget = 'player';
-  if (kind === 'alien') {
-    const shelter = new ShelterIndex();
-    shelter.refresh(structures);
-    const point = playerDetectionPoint();
-    const origin = { x, y: enemy.position.y + 0.75, z };
-    const cover = selectAlienCover(origin, player.position, candidate => {
-      const y = world.heightAt(candidate.x, candidate.z);
-      if (y <= 0.2 || Math.abs(y - enemy.position.y) > 1 || shelter.roomAt(candidate.x, y, candidate.z)
-        || shelter.coverAt(candidate.x, y + 0.5, candidate.z)) return false;
-      if (buildingRecords.some(building => planetDistanceMeters(candidate, building) < 3)) return false;
-      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, candidate.x, candidate.z);
-      if (station && planetDistanceMeters(candidate, station) < 8) return false;
-      if (!alienNaturalSiteClear(candidate)) return false;
-      if (resolvePlanetActorMove(candidate.x, candidate.z, candidate.x, candidate.z, y, structures, buildingRecords).blocked) return false;
-      return !enemySightBlocked(origin, { ...candidate, y: y + 0.75 }, structures, buildingRecords, (px, pz) => world.heightAt(px, pz));
-    }, candidate => enemySightBlocked({ ...candidate, y: world.heightAt(candidate.x, candidate.z) + 0.75 },
-      point, structures, buildingRecords, (px, pz) => world.heightAt(px, pz)));
-    if (cover) enemy.userData.ambush = {
-      phase: 'seeking', cover, watch: { x: player.position.x, z: player.position.z }, remaining: 8,
-    } satisfies AlienAmbush;
-  }
-  enemy.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position));
-  enemies.push(enemy);
-  scene.add(enemy);
-}
+const { alienNaturalSiteClear, spawnEnemy } = createEnemySpawn({
+  scene,
+  get world() { return world; },
+  get player() { return player; },
+  structures,
+  buildingRecords,
+  get serviceStation() { return serviceStation; },
+  enemies,
+  useAuthoredCharacter,
+  playerDetectionPoint,
+  reportCollisionUnavailable,
+});
+const { updateEnemies } = createEnemyRuntime({
+  scene,
+  get world() { return world; },
+  get player() { return player; },
+  get playerGeographic() { return playerGeographic; },
+  structures,
+  buildingRecords,
+  get serviceStation() { return serviceStation; },
+  enemies,
+  torch,
+  get day() { return day; },
+  get gameMinutes() { return gameMinutes; },
+  get seed() { return seed; },
+  get prone() { return prone; },
+  get animationAction() { return animationAction; },
+  get animationActionTime() { return animationActionTime; },
+  runtimeFrame,
+  wildlifeCollision,
+  get spawnCooldown() { return spawnCooldown; },
+  set spawnCooldown(value) { spawnCooldown = value; },
+  alienNaturalSiteClear,
+  spawnEnemy,
+  playerDetectionPoint,
+  workerEntries,
+  worldDistance,
+  hurtWorkerByAlien,
+  damagePlayer,
+  spawnEnemyProjectile,
+  reportCollisionUnavailable,
+  animateCharacter,
+});
 
 function hurtWorker(entry: { state: WorkerState; runtime: WorkerRuntime }) {
   if (!hitAutonomousNpc(entry.state)) return;
@@ -4877,167 +4872,7 @@ function updateGame(dt: number) {
     }
   });
 
-  for (let index = enemies.length - 1; index >= 0; index--) {
-    const enemy = enemies[index];
-    if (enemy.userData.enemyKind !== 'alien' || planetDistanceMeters(enemy.position, player.position) <= 80) continue;
-    scene.remove(enemy);
-    disposeCharacter(enemy);
-    enemies.splice(index, 1);
-  }
-  const nightThreat = nightThreatFor(day, gameMinutes, seed);
-  if (isNight(gameMinutes) && enemies.length < nightThreat.maxActive && spawnCooldown === 0) {
-    const roll = seededNoise(day, elapsed * 0.001, seed);
-    const isAlien = !enemies.some(enemy => enemy.userData.enemyKind === 'alien');
-    const shelter = new ShelterIndex();
-    shelter.refresh(structures);
-    for (let attempt = 0; attempt < 7; attempt++) {
-      const offset = ((roll + attempt / 7) % 1 - 0.5) * 100;
-      const angle = THREE.MathUtils.radToDeg(player.rotation.y) + 180 + offset;
-      const spawn = movePlanetPosition(player.position, angle, isAlien ? 16 : 12, playerGeographic);
-      const { x, z } = spawn;
-      const spawnY = world.heightAt(x, z);
-      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, x, z);
-      if (spawnY <= 0.2 || buildingRecords.some(b => planetDistanceMeters(spawn, b) <= 4)
-        || shelter.roomAt(x, spawnY, z) || shelter.coverAt(x, spawnY + 0.5, z)
-        || resolvePlanetActorMove(x, z, x, z, spawnY, structures, buildingRecords).blocked
-        || !alienNaturalSiteClear(spawn)
-        || (station && planetDistanceMeters(spawn, station) < 8)) continue;
-      const kind = isAlien ? 'alien' : chooseAmbientEnemyKind(day, seededNoise(x, z, seed + day));
-      spawnEnemy(kind, x, z);
-      break;
-    }
-    spawnCooldown = nightThreat.interval;
-  }
-  const playerLit = torch.equipped && torch.lit || buildingRecords.some(building =>
-    (building.kind === 'torchpost' && building.lit || building.kind === 'lamp' && building.powered)
-    && planetDistanceMeters(building, player.position) < 6);
-  const working = animationActionTime > 0 && ['chop', 'mine', 'saw', 'build', 'attack'].includes(animationAction);
-  const playerNoiseRange = hearingRange(actualMovement, playerRunning, working, prone);
-  const hasEnemySight = (enemy: THREE.Group, to = playerDetectionPoint()) => {
-    const from = { x: enemy.position.x, y: enemy.position.y + (enemy.userData.enemyKind === 'alien' ? 0.75 : 1.45), z: enemy.position.z };
-    const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, enemy.position.x, enemy.position.z);
-    const stationY = station ? world.heightAt(station.x, station.z) : 0;
-    return !enemySightBlocked(from, to, structures, buildingRecords, (x, z) => world.heightAt(x, z),
-      (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
-  };
-  enemies.forEach(enemy => {
-    const kind = enemy.userData.enemyKind as EnemyKind;
-    const profile = enemyProfiles[kind];
-    enemy.userData.attackTimer = Math.max(0, (enemy.userData.attackTimer as number) - dt);
-    const previousAttackAnimation = enemy.userData.attackAnimation as number;
-    enemy.userData.attackAnimation = Math.max(0, previousAttackAnimation - dt);
-    enemy.userData.hurtAnimation = Math.max(0, (enemy.userData.hurtAnimation as number) - dt);
-    const enemyDistance = worldDistance(enemy.position, player.position);
-    const workers = workerEntries().filter(entry => entry.actor.visible && (entry.state.health ?? 100) > 0);
-    const pointFor = (entry: typeof workers[number]) =>
-      ({ x: entry.actor.position.x, y: entry.actor.position.y + 0.9, z: entry.actor.position.z });
-    if (kind === 'alien' && previousAttackAnimation > ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY
-      && enemy.userData.attackAnimation <= ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY) {
-      const attacked = workers.find(entry => entry.state.id === enemy.userData.attackTarget);
-      if (attacked && worldDistance(enemy.position, attacked.actor.position) <= profile.reach
-        && hasEnemySight(enemy, pointFor(attacked))) hurtWorkerByAlien(attacked, profile.damage);
-      else if (enemy.userData.attackTarget === 'player' && enemyDistance <= profile.reach && hasEnemySight(enemy)) {
-        damagePlayer(profile.damage, `${kind} hit you!`);
-      }
-    }
-    const awareness = enemy.userData.awareness as EnemyAwareness;
-    let observation: { seen: boolean; heard: boolean; position: { x: number; z: number } } | null = null;
-    enemy.userData.senseTimer = (enemy.userData.senseTimer as number) - dt;
-    if (enemy.userData.senseTimer <= 0) {
-      enemy.userData.senseTimer = 0.2;
-      const bearing = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, player.position));
-      const seen = canDetectPlayer(enemyDistance, bearing - enemy.rotation.y, lighting.daylight, playerLit, prone)
-        && hasEnemySight(enemy);
-      const ambush = enemy.userData.ambush as AlienAmbush | null;
-      const playerSeen = seen && (!ambush || enemyDistance < 5);
-      const heard = enemyDistance <= playerNoiseRange;
-      const observedWorkers = workers.map(entry => {
-        const distance = worldDistance(enemy.position, entry.actor.position);
-        const seen = kind === 'alien' && (!ambush || distance < 5)
-          && canDetectPlayer(distance, THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, entry.actor.position))
-            - enemy.rotation.y, lighting.daylight, false, false) && hasEnemySight(enemy, pointFor(entry));
-        return { ...entry, id: entry.state.id, distance, seen };
-      });
-      const target = kind === 'alien' ? selectAlienTarget(enemy.userData.targetKind as AlienTarget,
-        { seen: playerSeen, heard, distance: enemyDistance }, observedWorkers) : 'player';
-      enemy.userData.targetKind = target;
-      const observed = observedWorkers.find(entry => entry.id === target);
-      observation = target === 'player' ? { seen: playerSeen, heard, position: player.position }
-        : { seen: observed?.seen ?? false, heard: false, position: observed?.actor.position ?? enemy.position };
-    }
-    let ambush = enemy.userData.ambush as AlienAmbush | null;
-    if (ambush && !advanceAlienAmbush(ambush, dt, planetDistanceMeters(enemy.position, ambush.cover),
-      Boolean(observation?.seen || observation?.heard))) {
-      enemy.userData.ambush = ambush = null;
-    }
-    const distanceToTarget = awareness.target ? planetDistanceMeters(enemy.position, awareness.target) : Infinity;
-    advanceEnemyAwareness(awareness, dt, observation, distanceToTarget);
-    const visible = awareness.mode === 'chasing';
-    const destination = ambush ? ambush.cover : awareness.mode === 'searching' && awareness.target
-      ? movePlanetPosition(awareness.target, Math.floor((8 - awareness.remaining) / 2) * 90, 2)
-      : awareness.target;
-    const bearing = destination ? planetBearingDegrees(enemy.position, destination) : 0;
-    const distance = destination ? planetDistanceMeters(enemy.position, destination) : Infinity;
-    const intent = ambush ? { movement: ambush.phase === 'seeking' && distance > 0.55 ? 1 : 0, attack: false }
-      : visible ? (distance >= 18 ? { movement: 1, attack: false } : enemyIntent(kind, distance, enemy.userData.attackTimer === 0))
-      : { movement: awareness.mode === 'investigating' || awareness.mode === 'searching' ? (distance > 0.75 ? 1 : 0) : 0, attack: false };
-    let walking = 0;
-    if (destination) {
-      const travelBearing = bearing + (intent.movement < 0 ? 180 : 0);
-      const next = runtimeFrame.move(enemy.position, planetPositionToGeographic(enemy.position.x, enemy.position.z, enemy.position.y),
-        travelBearing, dt * profile.speed * Math.abs(intent.movement));
-      const station = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, next.x, next.z);
-      const nextGround = world.heightAt(next.x, next.z);
-      if (kind === 'alien' && intent.movement !== 0) {
-        const body = { id: `enemy:${enemy.id}`, pose: { position: { x: enemy.position.x, z: enemy.position.z },
-          bottomY: enemy.position.y }, radius: 0.35, height: 1.0 };
-        const result = wildlifeCollision.moveBody({ body, to: { position: next, bottomY: nextGround }, dt, detour: true,
-          canOccupy: point => {
-            const ground = world.heightAt(point.x, point.z);
-            const stationAtPoint = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, point.x, point.z);
-            return ground > -0.5 && Math.abs(ground - enemy.position.y) < 0.2
-              && !(stationAtPoint && serviceStationWall(point.x, point.z, stationAtPoint, 0.35));
-          } });
-        if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
-        if (result.travelledM > 0.001) {
-          enemy.position.x = result.pose.position.x;
-          enemy.position.z = result.pose.position.z;
-          walking = Math.abs(intent.movement);
-        }
-      } else if (kind !== 'alien') {
-        const resolved = resolvePlanetActorMove(enemy.position.x, enemy.position.z, next.x, next.z,
-          enemy.position.y, structures, buildingRecords, 0.35);
-        if (!resolved.blocked && nextGround > -0.5 && !(station && serviceStationWall(next.x, next.z, station, 0.35))) {
-          enemy.position.x = resolved.x;
-          enemy.position.z = resolved.z;
-          walking = Math.abs(intent.movement);
-        }
-      }
-      enemy.position.y = world.heightAt(enemy.position.x, enemy.position.z);
-      const facing = ambush?.phase === 'waiting' ? planetBearingDegrees(enemy.position, ambush.watch) : bearing;
-      enemy.rotation.y = dampAngle(enemy.rotation.y, THREE.MathUtils.degToRad(facing), 8, dt);
-      const target = kind === 'alien' ? enemy.userData.targetKind as AlienTarget : 'player';
-      const targetedWorker = workers.find(entry => entry.state.id === target);
-      const targetPosition = target === 'player' ? player.position : targetedWorker?.actor.position ?? null;
-      const targetDistance = targetPosition ? worldDistance(enemy.position, targetPosition) : Infinity;
-      const targetPoint = target === 'player' ? playerDetectionPoint() : targetedWorker ? pointFor(targetedWorker) : null;
-      if (intent.attack && targetPosition && targetPoint && targetDistance <= profile.reach && canDetectPlayer(targetDistance,
-        THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, targetPosition)) - enemy.rotation.y,
-        lighting.daylight, target === 'player' && playerLit, target === 'player' && prone) && hasEnemySight(enemy, targetPoint)) {
-        enemy.userData.attackTimer = profile.cooldown;
-        enemy.userData.attackAnimation = ALIEN_ATTACK_DURATION;
-        enemy.userData.attackTarget = target;
-        if (profile.ranged) spawnEnemyProjectile(enemy, profile.damage);
-        else if (kind !== 'alien') damagePlayer(profile.damage, `${kind} hit you!`);
-      }
-    }
-    const hurt = enemy.userData.hurtAnimation as number;
-    const attack = enemy.userData.attackAnimation as number;
-    if (kind === 'alien') {
-      if (!updateAuthoredAlien(enemy, dt, walking > 0, attack > 0)) animateSmallAlien(enemy, elapsed * 0.001, walking, attack > 0);
-    }
-    else animateCharacter(enemy, dt, walking, kind === 'nightcreature', hurt > 0 ? 'hurt' : attack > 0 ? 'attack' : undefined, false, hurt || attack);
-  });
+  updateEnemies(dt, elapsed, lighting, actualMovement, playerRunning);
   updateThrownStones(dt);
   updateEnemyProjectiles(dt);
 

@@ -22,7 +22,9 @@ Commit `d8347c4bce877f569797dac68de12035d758ceac` moves ownership modules, the h
 
 Commit `d8922007461dc6f47d6b9f86400b692c0c38d786` extracts gathering/hints and physical-stone handling. `main.ts` was 5,652 lines. TypeScript, 670 units, the build, 9/9 serial focused Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46788400833](https://github.com/EggHeadStudio/NewDawn/actions/runs/46788400833) succeeded and the live bundle matched its CI artifact. The final full regression remains open.
 
-The local NPC continuation extracts survivor initialization, pending safe-site retries, replacement wanderers and floor placement. Live dependencies preserve resettable state; the save schema and update order are unchanged. `main.ts` is 5,551 lines. TypeScript, 673 units, build, 9/9 focused serial Chrome cases and 32/32 pre-push smoke pass.
+Commit `943e2b8daa4e2d610bc952b2214121070fd81eae` extracts survivor initialization, pending safe-site retries, replacement wanderers and floor placement. Live dependencies preserve resettable state; the save schema and update order are unchanged. `main.ts` was 5,551 lines. TypeScript, 673 units, build, 9/9 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46789944965](https://github.com/EggHeadStudio/NewDawn/actions/runs/46789944965) succeeded and the live bundle matched its CI artifact.
+
+The hostile-runtime continuation extracts spawn and simulation updates into `src/systems/aliens/` at their original fixed-step position. Live dependencies preserve resettable state. `main.ts` is 5,386 lines; TypeScript, 678 units, build, 11/11 focused serial Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 
