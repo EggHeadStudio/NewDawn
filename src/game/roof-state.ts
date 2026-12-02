@@ -18,3 +18,9 @@ export function createRoofState(): RoofState {
     pendingRoofs: new Map(),
   };
 }
+
+export function resetRoofSettings(state: RoofState) {
+  state.autoRoof = true;
+  state.roofStyle = NEW_GAME_ROOF_STYLE;
+  state.roofAxis = 'auto';
+}

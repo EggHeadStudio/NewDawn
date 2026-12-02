@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
-import { createRoofState, NEW_GAME_ROOF_STYLE } from './game/roof-state';
+import { createRoofState, resetRoofSettings } from './game/roof-state';
 import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
@@ -13,6 +13,7 @@ import { createPointerInputState } from './game/pointer-input';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
+import { resetAtlasState, restoreAtlasState } from './systems/atlas/state';
 import { createAtlasTravel } from './systems/atlas/travel';
 import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
@@ -32,11 +33,11 @@ import { createBuildPlacement } from './systems/construction/placement';
 import { createBuildPreview } from './systems/construction/preview-runtime';
 import { createBuildControls } from './systems/construction/build-controls';
 import { createConstructionLifecycle } from './systems/construction/lifecycle';
-import { installRoofControls } from './systems/construction/roof-controls';
+import { installRoofControls, syncRoofControls } from './systems/construction/roof-controls';
 import { createBuildAction, type BuildingRecord } from './systems/construction/build-runtime';
 import { createPaintRuntime, type PaintHistoryEntry } from './systems/construction/paint-runtime';
 import { createDemolitionRuntime } from './systems/construction/demolition-runtime';
-import { createRoofRuntime, roofKey } from './systems/construction/roof-runtime';
+import { createRoofRuntime } from './systems/construction/roof-runtime';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
 import { createRoadRuntime } from './systems/construction/road-runtime';
@@ -88,6 +89,7 @@ import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
 import { exportSave, importSave } from './systems/save/import-export';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
+import { restoreRoofSettings } from './systems/save/migrations/roof';
 import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
 import { captureSaveSnapshot } from './systems/save/snapshot';
 import type { NpcState } from './systems/npc/taru';
@@ -108,6 +110,7 @@ import type { EnemyKind } from './enemies';
 import type { AlienAmbush, AlienTarget } from './alien';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { ResidentialMarkers } from './systems/ownership/residential-markers';
+import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import type { EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
@@ -733,8 +736,6 @@ const buildPreview = createBuildPreview({
 });
 const roadModels = new Map<string, THREE.Group>();
 let residenceSaveBarrier: Promise<void> | null = null;
-let residenceMarkerPosition = { x: Infinity, z: Infinity };
-let residenceMarkerTimer = 0;
 const surfacePaint: SurfacePaint[] = [];
 const paintHistory: PaintHistoryEntry<BuildingRecord>[] = [];
 const paintRuntime = createPaintRuntime({
@@ -1251,19 +1252,12 @@ function openResidencePanel() {
   openResidence();
 }
 
-function refreshResidenceMarkers() {
-  residenceMarkerPosition = { x: player.position.x, z: player.position.z };
-  if (!structures.some(piece => piece.owner !== undefined)) { residenceMarkers.clear(); return; }
-  const indexed = currentResidenceIndex();
-  if (indexed.status !== 'ready') { residenceMarkers.clear(); return; }
-  try {
-    residenceMarkers.refresh(indexed.index, player.position,
-      owner => owner === 'vacant' ? 'VACANT / VAPAA' : residenceOwnerName(owner));
-  } catch (error) {
-    console.error('Could not render home ownership markers', error);
-    toast('Home markers could not be displayed');
-  }
-}
+const residenceMarkerRuntime = createResidenceMarkerRuntime({
+  structures, markers: residenceMarkers,
+  get playerPosition() { return player.position; },
+  currentResidenceIndex, ownerName: residenceOwnerName, toast,
+});
+function refreshResidenceMarkers() { residenceMarkerRuntime.refresh(); }
 
 function nearestWorker() {
   return workerEntries().map(entry => ({ entry, distance: worldDistance(entry.actor.position, player.position) }))
@@ -1336,22 +1330,11 @@ function resetWorld() {
   surfacePaint.splice(0, surfacePaint.length);
   paintHistory.length = 0;
   pointerInput.paintGesture = null;
-  atlasState.explored.splice(0, atlasState.explored.length);
-  atlasState.markers.splice(0, atlasState.markers.length);
-  atlasState.zoom = 1;
-  atlasState.centerLatitude = 0;
-  atlasState.centerLongitude = 0;
-  atlasState.level = 'world';
-  delete atlasState.detailZoom;
-  delete atlasState.returnPosition;
+  resetAtlasState(atlasState);
   refreshRoads();
   refreshConstruction();
-  roofState.autoRoof = true;
-  roofState.roofStyle = NEW_GAME_ROOF_STYLE;
-  roofState.roofAxis = 'auto';
-  (document.querySelector('#autoRoof') as HTMLInputElement).checked = true;
-  (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofState.roofStyle;
-  (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofState.roofAxis;
+  resetRoofSettings(roofState);
+  syncRoofControls(roofState);
   refreshConstruction();
   updatePowerLines();
   enemies.forEach(enemy => { scene.remove(enemy); disposeCharacter(enemy); });
@@ -2382,13 +2365,7 @@ function updateGame(dt: number) {
   }
   updateRoverVisual(dt, roverTravel, roverTurn);
   constructionRenderer.update(dt, player.position, cameraGlobalPosition, renderOrigin);
-  residenceMarkerTimer -= dt;
-  if (residenceMarkerTimer <= 0) {
-    residenceMarkerTimer = 2;
-    if (Math.hypot(player.position.x - residenceMarkerPosition.x, player.position.z - residenceMarkerPosition.z) >= 16) {
-      refreshResidenceMarkers();
-    }
-  }
+  residenceMarkerRuntime.update(dt);
 
   const elapsed = performance.now();
   updateNpc(dt);
@@ -2591,30 +2568,14 @@ async function loadGame() {
       roads.splice(0, roads.length, ...(save.roads ?? []).map(road => ({ ...road })));
       world.setFloorCover(structures, roads);
       surfacePaint.splice(0, surfacePaint.length, ...(save.paint ?? []).map(paint => ({ ...paint, strokes: paint.strokes.map(stroke => ({ ...stroke })) })));
-      if (save.atlas) {
-        atlasState.explored.splice(0, atlasState.explored.length, ...save.atlas.explored);
-        atlasState.markers.splice(0, atlasState.markers.length, ...save.atlas.markers.map(marker => ({ ...marker })));
-        atlasState.zoom = save.atlas.zoom;
-        atlasState.centerLatitude = Number.isFinite(save.atlas.centerLatitude)
-          ? THREE.MathUtils.clamp(save.atlas.centerLatitude, -90, 90) : 0;
-        atlasState.centerLongitude = Number.isFinite(save.atlas.centerLongitude)
-          ? THREE.MathUtils.euclideanModulo(save.atlas.centerLongitude + 180, 360) - 180 : 0;
-        atlasState.level = save.atlas.level;
-        atlasState.detailZoom = save.atlas.detailZoom;
-        atlasState.returnPosition = save.atlas.returnPosition ? { ...save.atlas.returnPosition } : undefined;
-      }
+      restoreAtlasState(atlasState, save.atlas);
       refreshRoads();
       world.setDepositExclusions([
         ...buildingRecords.map(record => ({ x: record.x, z: record.z, radius: buildingRadius(record.kind) + 0.45 })),
         ...structures.map(piece => ({ x: piece.x, z: piece.z, radius: 1 })),
       ]);
-      roofState.autoRoof = save.autoRoof ?? true;
-      roofState.roofStyle = save.roofStyle ?? 'flat'; // Older saves omit the flat selection.
-      roofState.roofAxis = save.roofAxis ?? 'auto';
-      for (const request of save.pendingRoofs ?? []) roofState.pendingRoofs.set(roofKey(request), { ...request });
-      (document.querySelector('#autoRoof') as HTMLInputElement).checked = roofState.autoRoof;
-      (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofState.roofStyle;
-      (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofState.roofAxis;
+      restoreRoofSettings(roofState, save);
+      syncRoofControls(roofState);
       refreshConstruction();
       if (save.player.y !== undefined) {
         const ground = world.heightAt(player.position.x, player.position.z);

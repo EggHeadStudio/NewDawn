@@ -32,8 +32,10 @@ import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createConstructionLifecycle } from './systems/construction/lifecycle';
+import { syncRoofControls } from './systems/construction/roof-controls';
+import { restoreAtlasState } from './systems/atlas/state';
 import { createRoofState } from './game/roof-state';
-import { roofKey } from './systems/construction/roof-runtime';
+import { restoreRoofSettings } from './systems/save/migrations/roof';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
 import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
@@ -182,7 +184,9 @@ function fixture(requiredRemainder?: 1 | 2) {
     openDatabase, backupLegacySave, captureSaveSnapshot,
     gameSystems: { onSave() {}, onLoad() {} },
     readSaveRecord: async (key: string) => records.get(key),
-    isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks, roofKey,
+    isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
+    restoreAtlasState, restoreRoofSettings,
+    syncRoofControls: (state: Parameters<typeof syncRoofControls>[0]) => syncRoofControls(state, ctx.document),
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,

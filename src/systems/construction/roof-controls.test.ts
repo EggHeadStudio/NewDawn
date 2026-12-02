@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Group, Vector2, Vector3 } from 'three';
 import type { RoofStyle, StructuralPiece } from '../../construction';
 import { createConstructionInputState } from '../../game/construction-input';
+import { createRoofState } from '../../game/roof-state';
 import type { RoofAxis } from '../../roof';
-import { installRoofControls } from './roof-controls';
+import { installRoofControls, syncRoofControls } from './roof-controls';
 
 class Control extends EventTarget {
   checked = false;
@@ -47,6 +48,19 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('roof controls', () => {
+  it('synchronizes controls to the current roof settings', () => {
+    const f = fixture();
+    const state = createRoofState();
+    state.autoRoof = false;
+    state.roofStyle = 'single';
+    state.roofAxis = 'z';
+    syncRoofControls(state);
+    expect(f.control('autoRoof').checked).toBe(false);
+    expect(f.control('roofStyle').value).toBe('single');
+    expect(f.control('roofAxis').value).toBe('z');
+    expect(f.calls).toEqual([]);
+  });
+
   it('updates orientation and persists roof settings with the original callback order', () => {
     const f = fixture();
     f.input.manualBuildOrientation = true;

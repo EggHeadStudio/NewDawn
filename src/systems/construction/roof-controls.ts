@@ -1,6 +1,7 @@
 import type { Group, Vector2, Vector3 } from 'three';
 import { snapPiece, type RoofStyle, type StructuralPiece } from '../../construction';
 import type { ConstructionInputState } from '../../game/construction-input';
+import type { RoofState } from '../../game/roof-state';
 import { coverRoofWithClay, reshapeRoof, type RoofAxis, type RoofRequest } from '../../roof';
 import { isPieceKind } from '../ui/panels/build';
 
@@ -23,6 +24,12 @@ interface RoofControlDependencies {
   updateResources(retryRoof?: boolean): void;
   toast(message: string): void;
   saveGame(notify: boolean): Promise<boolean>;
+}
+
+export function syncRoofControls(state: RoofState, root: Pick<Document, 'querySelector'> = document) {
+  (root.querySelector('#autoRoof') as HTMLInputElement).checked = state.autoRoof;
+  (root.querySelector('#roofStyle') as HTMLSelectElement).value = state.roofStyle;
+  (root.querySelector('#roofAxis') as HTMLSelectElement).value = state.roofAxis;
 }
 
 export function installRoofControls(deps: RoofControlDependencies) {
