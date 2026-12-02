@@ -36,7 +36,9 @@ Commit `963297efc09b125a8e723059edd6de60742776ca` extracts seasonal weather, lig
 
 Commit `7c513410bc60bc8072e34a2144ed6af5114c2f9a` extracts serialized primary-save writes and session dive recovery without changing save fields or load order. `main.ts` was 4,845 lines; TypeScript, 705 units, the build, 14/14 focused Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46802798081](https://github.com/EggHeadStudio/NewDawn/actions/runs/46802798081) succeeded and the live bundle matched CI.
 
-The next continuation extracts door/hatch and rover entry/exit interactions with live resettable dependencies and unchanged target priority. `main.ts` is 4,816 lines; TypeScript, 709 units, the build, 12/12 focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `f2735e279468b107ae8caa2935338e4a3c6497cf` extracts door/hatch and rover entry/exit interactions with live resettable dependencies and unchanged target priority. `main.ts` was 4,816 lines; TypeScript, 709 units, the build, 12/12 focused Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46804369254](https://github.com/EggHeadStudio/NewDawn/actions/runs/46804369254) succeeded and its live bundle matched CI.
+
+The fire and building-utility continuation moves torch presentation, smelting, Storage visuals, turbine motion and power visuals while retaining reset and update ordering. `main.ts` is 4,757 lines; TypeScript, 715 units, the build, 18/18 focused serial Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

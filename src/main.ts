@@ -16,12 +16,13 @@ import { createMeleeRuntime } from './systems/combat/melee';
 import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
+import { createBuildingUtilities } from './systems/construction/utilities';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
+import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
-import { refreshStorageVisual } from './systems/storage/visual';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
@@ -54,7 +55,7 @@ import { createPopulationRuntime } from './systems/npc/population';
 import { createWorkerSurface } from './systems/npc/surface';
 import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, MAX_AIR_SECONDS, type DivingState } from './diving';
-import { updatePower, type PowerNode } from './power';
+import type { PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
 import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
 import { CharacterPreview } from './character-preview';
@@ -89,7 +90,7 @@ import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages, type StageTarget } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals } from './economy';
-import { advanceSmelting, type SmeltingJob } from './smelting';
+import type { SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { advanceNeeds, advanceRest, initialNeeds } from './survival';
 import { STATION_RADIUS, type ServiceStation } from './service-station';
@@ -108,8 +109,8 @@ import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
   type CollisionQuery,
 } from './wildlife-collision';
-import { nearbyFireLights, togglePostFlame, type TorchState } from './systems/fire/torch';
-import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity, torchFirePosition, updateFireAnimation } from './systems/fire/renderer';
+import { togglePostFlame, type TorchState } from './systems/fire/torch';
+import { attachHandTorch, createHandTorch, createTorchPost, FireSparks } from './systems/fire/renderer';
 import {
   createCharacter, createShelter, createStorage, createLamp, createGenerator,
   createWindTurbine, createVehicle, createBattery, createCable, createSmelter, type Outfit,
@@ -117,10 +118,6 @@ import {
 
 type Resources = Inventory;
 type BuildingRecord = PowerNode & { y: number; rotation: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string };
-type TorchPostRecord = BuildingRecord & { kind: 'torchpost'; id: string; lit: boolean };
-function isTorchPost(record: BuildingRecord): record is TorchPostRecord {
-  return record.kind === 'torchpost' && typeof record.id === 'string' && typeof record.lit === 'boolean';
-}
 type BuildKind = BuildingKind | PieceKind;
 type SelectedWeapon = HandTool;
 
@@ -287,9 +284,6 @@ const ingots = { iron: 0, copper: 0, glass: 0 };
 let ironPickaxe = false;
 const tools: Tool[] = [];
 const torch: TorchState = { crafted: false, equipped: false, lit: false };
-let visiblePostLights: TorchPostRecord[] = [];
-let postLightTimer = 0;
-let storageVisualTimer = 0;
 const buildings: THREE.Group[] = [];
 const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
@@ -818,6 +812,16 @@ let lastPointerUnlock = -Infinity;
 let movementBasis = cameraAngle;
 let previousInput = new THREE.Vector2();
 const renderOrigin = runtimeFrame.renderOrigin;
+const firePresentation = createFirePresentation({
+  buildings, buildingRecords, postLights, fireSparks, torch, renderOrigin,
+  get player() { return player; },
+  get handTorch() { return handTorch; },
+  get driving() { return driving; },
+  get renderDistance() { return renderDistance; },
+});
+const buildingUtilities = createBuildingUtilities({
+  buildings, buildingRecords, ingots, updateResources, updateObjective, toast, saveGame,
+});
 const cameraGlobalPosition = new THREE.Vector3();
 let cameraReady = false;
 let preview: CharacterPreview | undefined;
@@ -1842,10 +1846,8 @@ function resetWorld() {
   });
   buildings.length = 0;
   buildingRecords.length = 0;
-  visiblePostLights = [];
-  postLightTimer = 0;
-  storageVisualTimer = 0;
-  postLights.forEach(light => { light.intensity = 0; });
+  firePresentation.reset();
+  buildingUtilities.reset();
   structures.length = 0;
   structureCollisionDirty = true;
   pendingRoofs.clear();
@@ -2982,8 +2984,7 @@ function dismantleTarget(target: RemovalTarget) {
   if (smelterPanel.isActive(target.record)) smelterPanel.clear();
   buildings.splice(index, 1);
   buildingRecords.splice(index, 1);
-  visiblePostLights = visiblePostLights.filter(post => post !== target.record);
-  postLightTimer = 0;
+  firePresentation.forget(target.record);
   target.model.traverse(object => { if (object instanceof THREE.Light) object.visible = false; });
   const fire = target.model.getObjectByName('post-flame');
   if (fire) fire.visible = false;
@@ -3266,7 +3267,7 @@ function placeBuilding() {
   constructionStages.startBuilding(buildKind, building, 'build');
   syncConstructionStages();
   structureCollisionDirty = true;
-  postLightTimer = 0;
+  firePresentation.invalidate();
   effects.burst(building.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 'build');
   updatePowerLines();
   updateResources();
@@ -3442,7 +3443,7 @@ function interact() {
   }
   if (post && post.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, storage?.distance ?? Infinity)) {
     if (!togglePostFlame(post.record, torch)) { toast('Equip and ignite your torch first'); return; }
-    postLightTimer = 0;
+    firePresentation.invalidate();
     toast(post.record.lit ? 'Torch post lit' : 'Torch post extinguished');
     void saveGame(false);
     return;
@@ -4056,14 +4057,7 @@ function updateGame(dt: number) {
   effects.update(dt, player.position, wind, graphicsQuality);
   waterEffects.update(dt);
   updateMelee(dt);
-  for (const building of buildingRecords) {
-    if (building.smelting && advanceSmelting(building.smelting, ingots, dt)) {
-      delete building.smelting;
-      updateResources();
-      toast('Smelting complete');
-      void saveGame(false);
-    }
-  }
+  buildingUtilities.updateSmelting(dt);
   attackCooldown = Math.max(0, attackCooldown - dt);
   enemyHitCooldown = Math.max(0, enemyHitCooldown - dt);
   spawnCooldown = Math.max(0, spawnCooldown - dt);
@@ -4348,15 +4342,7 @@ function updateGame(dt: number) {
   }
   for (const { actor, state, runtime } of workerEntries()) updateAutonomousNpc(dt, lighting.daylight, actor, state, runtime);
   updateWorkerReplacements(dt);
-  storageVisualTimer -= dt;
-  if (storageVisualTimer <= 0) {
-    storageVisualTimer = 0.5;
-    buildings.forEach((building, index) => {
-      const record = buildingRecords[index];
-      if (record.kind !== 'storage') return;
-      refreshStorageVisual(building, record.contents);
-    });
-  }
+  buildingUtilities.updateStorageVisuals(dt);
   updateWildlife(wildlife, dt, seed, {
     x: player.position.x, z: player.position.z, geographic: playerGeographic,
   }, (x, z) => world.heightAt(x, z), (damage, predator) => {
@@ -4365,26 +4351,9 @@ function updateGame(dt: number) {
     geographic ?? planetPositionToGeographic(position.x, position.z), bearing, distance), wildlifeCollision);
   updateAnimalModels(elapsed, dt);
 
-  buildings.forEach(building => {
-    if (building.userData.building === 'turbine') {
-      const blades = building.userData.blades as THREE.Group;
-      if (blades) blades.rotation.z += dt * 0.9;
-    }
-  });
+  buildingUtilities.rotateTurbines(dt);
   world.animate(elapsed, wind, dt);
-  const lampWasPowered = buildingRecords.some(b => b.kind === 'lamp' && b.powered);
-  updatePower(buildingRecords, wind, dt);
-  if (lampWasPowered !== buildingRecords.some(b => b.kind === 'lamp' && b.powered)) updateObjective();
-  buildings.forEach((building, index) => {
-    if (buildingRecords[index]?.kind === 'lamp') {
-      const light = building.userData.light as THREE.PointLight;
-      light.intensity = buildingRecords[index].powered ? 8 : 0;
-    }
-    if (buildingRecords[index]?.kind === 'smelter') {
-      const embers = building.userData.embers as THREE.Mesh;
-      embers.visible = Boolean(buildingRecords[index].smelting);
-    }
-  });
+  buildingUtilities.updatePower(wind, dt);
 
   updateEnemies(dt, elapsed, lighting, actualMovement, playerRunning);
   updateThrownStones(dt);
@@ -4424,35 +4393,7 @@ function updateGame(dt: number) {
   }
   attachHandTorch(player, handTorch.group);
   updateHeldStoneVisual();
-  handTorch.group.visible = torch.equipped && !driving;
-  handTorch.fire.visible = torch.lit;
-  const fireTime = elapsed / 1000;
-  updateFireAnimation(fireTime, wind);
-  handTorch.light.intensity = torch.lit && !driving ? fireLightIntensity(fireTime) : 0;
-  postLightTimer -= dt;
-  if (postLightTimer <= 0) {
-    const posts = buildingRecords.filter(isTorchPost);
-    visiblePostLights = nearbyFireLights(posts, player.position.x, player.position.z, postLights.length, 18);
-    buildings.forEach((building, index) => {
-      const record = buildingRecords[index];
-      if (!isTorchPost(record)) return;
-      const visible = planetDistanceMeters(record, player.position) < renderDistance * 24 + 12;
-      building.visible = visible;
-      const fire = building.getObjectByName('post-flame');
-      if (fire) fire.visible = visible && record.lit;
-    });
-    postLightTimer = 0.5;
-  }
-  const sparks: THREE.Vector3[] = [];
-  if (torch.lit && torch.equipped && !driving) sparks.push(torchFirePosition(handTorch.fire, renderOrigin));
-  postLights.forEach((light, index) => {
-    const post = visiblePostLights[index];
-    if (!post || !post.lit) { light.intensity = 0; return; }
-    light.position.set(post.x, post.y + 1.95, post.z);
-    light.intensity = fireLightIntensity(fireTime, index * 2);
-    sparks.push(light.position);
-  });
-  fireSparks.update(sparks, fireTime, wind);
+  firePresentation.update(dt, elapsed, wind);
   syncConstructionStages(dt);
   if (toolMode === 'remove' && removalMouseAim && !removalGesture && cameraPointers.size === 0) {
     removalAimTimer -= dt;
