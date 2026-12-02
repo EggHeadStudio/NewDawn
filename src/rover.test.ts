@@ -1,16 +1,14 @@
-// @ts-ignore -- Node is available to Vitest but this project does not install its types.
-import { readFileSync } from 'node:fs';
-// @ts-ignore
-import { createContext, Script } from 'node:vm';
 import * as THREE from 'three';
-import * as ts from 'typescript';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createVehicle } from './assets';
 import { isStructuralPiece, pieceBlocks, type StructuralPiece } from './construction';
-import { geographicDistanceMeters, transportBearing } from './geography';
-import { geographicToPlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from './planet';
+import { createPlayerMotionState } from './game/player-motion';
+import type { BuildingPosition } from './gameplay';
+import { geographicDistanceMeters } from './geography';
+import { geographicToPlanetPosition, planetPositionToGeographic } from './planet';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { serviceStationWall } from './service-station-render';
+import { createServiceStation, type ServiceStation } from './service-station';
+import { createMovementRuntime, type MovementRuntimeDependencies } from './systems/input/movement-runtime';
 import { World } from './world';
 import {
   canExitRover, commitRoverDrive, createRoverVisual, getRoverVisual, proposeRoverDrive,
@@ -174,51 +172,44 @@ describe('rover drive proposal', () => {
   });
 });
 
-// Exercise the actual existing main.ts driving branch with only rendering/UI
-// stubbed, rather than duplicating its building, structure or water checks.
-function drivingScript() {
-  const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
-  const file = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  let block: ts.Statement | undefined;
-  const visit = (node: ts.Node) => {
-    if (ts.isIfStatement(node) && node.expression.getText(file) === 'driving'
-      && node.thenStatement.getText(file).includes('proposeRoverDrive(')) block = node.thenStatement;
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  if (!block) throw new Error('Production rover driving branch not found');
-  return new Script(ts.transpileModule(`function step(dt: number) ${block.getText(file)}`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText);
-}
-
 function activeDriveFixture(latitude = 0, longitude = 0) {
   const point = geographicToPlanetPosition(latitude, longitude);
   const vehicle = new THREE.Group();
   vehicle.position.set(point.x, 0, point.z);
-  const context: any = createContext({
-    THREE, vehicle, vehicleGeographic: planetPositionToGeographic(point.x, point.z),
+  vi.stubGlobal('document', { querySelector: () => ({ textContent: '' }) });
+  const unexpected = (): never => { throw new Error('Unexpected non-driving movement'); };
+  const world = {
+    heightAt: (_x: number, _z: number) => 0,
+    collisionObstacles: () => { throw new Error('Disabled natural-resource collision was invoked'); },
+  };
+  const context = {
+    player: new THREE.Group(), playerMotion: createPlayerMotionState(),
+    vehicle, vehicleGeographic: planetPositionToGeographic(point.x, point.z),
+    playerGeographic: planetPositionToGeographic(point.x, point.z),
     runtimeFrame: new PlanetaryRuntimeFrame(point),
-    proposeRoverDrive, commitRoverDrive, roverHitsExistingObjects, roverPathBlocked, transportBearing, pieceBlocks,
-    serviceStation: null, serviceStationWall, nearestPlanetPosition,
-    vehicleSpeed: 14, roverSteeringYaw: 0, roverTravel: 0, roverTurn: 0,
-    inputX: 0, inputZ: 0, brakeTouch: false, accelerateTouch: true,
+    serviceStation: null as ServiceStation | null,
+    vehicleSpeed: 14, roverSteeringYaw: 0,
+    driving: true, buildMode: false, brakeTouch: false, accelerateTouch: true,
     gameplayBlocked: () => false,
-    world: {
-      heightAt: () => 0,
-      collisionObstacles: () => { throw new Error('Disabled natural-resource collision was invoked'); },
-    },
+    world,
     roverSurfaceAt: () => 0,
-    buildingRecords: [], structures: [],
+    buildingRecords: [] as BuildingPosition[], structures: [] as StructuralPiece[],
     cameraAngle: 0, movementBasis: 0, cameraSettings: { autoFollow: false },
     transportCameraAngle: (angle: number) => angle,
-    previousInput: { set() {} },
-    document: { querySelector: () => ({ textContent: '' }) },
-    performance: { now: () => 0 }, manualCameraUntil: 0,
-  });
-  drivingScript().runInContext(context);
-  return { context, point };
+    transportCharacterYaw: (yaw: number) => yaw,
+    keys: new Set<string>(), move: new THREE.Vector2(), previousInput: new THREE.Vector2(),
+    joystick: { active: false }, canvas: {} as HTMLCanvasElement,
+    manualCameraUntil: 0, cameraPitch: 0, WATER_LEVEL: -0.08, SURFACE_SWIM_Y: -0.26,
+    divingState: { diving: false, air: 30 },
+    wildlifeCollision: { moveBody: unexpected, playerBody: unexpected },
+    advanceLadder: unexpected, proneSurface: unexpected, enterProne: unexpected,
+    reportCollisionUnavailable: unexpected, setJumpLabel: unexpected,
+    saveGame: async () => unexpected(),
+  } satisfies MovementRuntimeDependencies;
+  return { context: Object.assign(context, { step: createMovementRuntime(context) }), point };
 }
+
+afterEach(() => vi.unstubAllGlobals());
 
 function wallAt(x: number, z: number, open = false): StructuralPiece {
   return { id: 'rover-test', kind: open ? 'door' : 'wall', x, z, y: 0, level: 0, rotation: 1, open };
@@ -287,7 +278,7 @@ describe('active legacy rover collision branch at the new speed', () => {
 
   it('does not drive through the service station walls', () => {
     const { context: ctx, point } = activeDriveFixture();
-    ctx.serviceStation = { x: point.x + 10, z: point.z };
+    ctx.serviceStation = createServiceStation({ x: point.x + 10, z: point.z });
     for (let i = 0; i < 30 && ctx.vehicleSpeed !== 0; i++) ctx.step(1 / 30);
     expect(ctx.vehicleSpeed).toBe(0);
     expect(ctx.vehicle.position.x).toBeLessThan(point.x + 10 - 2.2 - 0.8);
