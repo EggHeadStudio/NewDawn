@@ -3,6 +3,7 @@ import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
 import { createRoofState, resetRoofSettings } from './game/roof-state';
+import { createRenderSettings } from './game/render-settings';
 import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
@@ -42,12 +43,14 @@ import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
 import { createRoadRuntime } from './systems/construction/road-runtime';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
+import { createViewportRuntime } from './systems/environment/viewport';
 import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createKeyboardInput } from './systems/input/keyboard';
 import { installCanvasInput } from './systems/input/canvas';
 import { installMouseLook } from './systems/input/mouse-look';
 import { createToolModes } from './systems/input/tool-modes';
 import { createTouchActions, installJoystick } from './systems/input/touch';
+import { installUiTouchGuard } from './systems/input/ui-touch-guard';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
 import { createGatherRuntime } from './systems/interaction/gather';
@@ -72,7 +75,7 @@ import { installMainMenu } from './systems/ui/panels/main-menu-controller';
 import { installTerrainToolbar } from './systems/ui/panels/terrain-toolbar';
 import { installRoadToolbar } from './systems/ui/panels/road-toolbar';
 import { installPaintToolbar } from './systems/ui/panels/paint-toolbar';
-import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
+import { createPackInventoryRefresh, installPackEquipment, installPackSurvival, installPackVisibility } from './systems/ui/panels/pack';
 import { installPauseSettings } from './systems/ui/panels/pause';
 import { createSessionControls } from './systems/ui/session-controls';
 import { installPerformancePanel } from './systems/ui/panels/performance';
@@ -133,11 +136,9 @@ import { emptyMinerals } from './economy';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { initialNeeds } from './survival';
 import type { ServiceStation } from './service-station';
-import { atmosphericFogRange } from './environment-lighting';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints, footprintSurface } from './footprints';
-import { renderPixelRatio } from './render-quality';
 import { getRoverVisual } from './rover';
 import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
@@ -232,20 +233,10 @@ const postLights = Array.from({ length: 4 }, () => {
 });
 const fireSparks = new FireSparks(scene);
 let seed = 1847;
-let renderDistance = matchMedia('(pointer: coarse)').matches ? 1 : 2;
-let world = new World(seed, renderDistance, foliageAlphaCoverage);
-let graphicsQuality: 'low' | 'medium' | 'high' = 'medium';
-let fogStart = 42;
-let fogEnd = 92;
+const renderSettings = createRenderSettings(matchMedia('(pointer: coarse)').matches);
+let world = new World(seed, renderSettings.renderDistance, foliageAlphaCoverage);
 scene.add(world.group);
-function updateTerrainFog() {
-  if (!(scene.fog instanceof THREE.Fog)) return;
-  const fog = atmosphericFogRange(fogStart, fogEnd, renderDistance, graphicsQuality, 'Clear', 1, 0);
-  scene.fog.near = fog.near;
-  scene.fog.far = fog.far;
-  camera.far = renderDistance * 24 + 140;
-  camera.updateProjectionMatrix();
-}
+const { updateTerrainFog, onResize } = createViewportRuntime({ scene, camera, renderer, settings: renderSettings });
 updateTerrainFog();
 
 let outfit: Outfit = 'ember';
@@ -830,7 +821,7 @@ const firePresentation = createFirePresentation({
   get player() { return player; },
   get handTorch() { return handTorch; },
   get driving() { return vehicleMotion.driving; },
-  get renderDistance() { return renderDistance; },
+  get renderDistance() { return renderSettings.renderDistance; },
 });
 const buildingUtilities = createBuildingUtilities({
   buildings, buildingRecords, ingots, updateResources, updateObjective, toast, saveGame,
@@ -844,12 +835,6 @@ const characterPanel = installCharacterPanel({
   set outfit(value) { outfit = value; },
 });
 
-function onResize() {
-  renderer.setPixelRatio(renderPixelRatio(graphicsQuality, matchMedia('(pointer: coarse)').matches, devicePixelRatio));
-  renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-}
 addEventListener('resize', onResize);
 onResize();
 
@@ -910,26 +895,9 @@ const joystick = installJoystick(stickArea, stick, move, gameplayBlocked);
 
 const actionA = document.querySelector<HTMLButtonElement>('#actionA')!;
 const actionB = document.querySelector<HTMLButtonElement>('#actionB')!;
-let suppressTouchClick = false;
-document.addEventListener('pointerdown', event => {
-  suppressTouchClick = false;
-  if (event.pointerType === 'touch' && event.target !== canvas) pointerInput.uiTouchPointers.add(event.pointerId);
-  if (constructionInput.toolMode === 'remove' && event.target !== canvas && pointerInput.removalGesture) {
-    pointerInput.removalGesture.dragged = true;
-    pointerInput.removalEpoch++;
-    setRemovalTarget(null);
-  }
-}, true);
-for (const name of ['pointerup', 'pointercancel'] as const) {
-  document.addEventListener(name, event => pointerInput.uiTouchPointers.delete(event.pointerId), true);
-}
-document.addEventListener('click', event => {
-  if (event.detail > 0 && suppressTouchClick) {
-    suppressTouchClick = false;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-}, true);
+const suppressUiTouchClick = installUiTouchGuard({
+  canvas, pointerInput, constructionInput, clearRemovalTarget: () => setRemovalTarget(null),
+});
 for (const selector of ['#hud', '#placementToolbar']) {
   document.querySelector(selector)!.addEventListener('click', event => {
     if (event instanceof MouseEvent && event.detail > 0 && event.target instanceof Element) event.target.closest('button')?.blur();
@@ -938,7 +906,7 @@ for (const selector of ['#hud', '#placementToolbar']) {
 const touchActions = createTouchActions({
   gameplayBlocked,
   driving: () => vehicleMotion.driving,
-  suppressClick: () => { suppressTouchClick = true; },
+  suppressClick: suppressUiTouchClick,
 });
 touchActions.setupAction(actionA, () => constructionInput.buildMode ? placeBuilding() : gather(false), pressed => { vehicleMotion.accelerateTouch = pressed; });
 touchActions.setupAction(actionB, () => constructionInput.buildMode ? cancelBuild() : constructionInput.toolMode === 'remove' ? exitToolModes() : interact(), pressed => { vehicleMotion.brakeTouch = pressed; });
@@ -996,14 +964,14 @@ installPauseSettings({
   set legacyCamera(value) { cameraInput.legacyCamera = value; },
   get gameSpeed() { return gameSession.gameSpeed; },
   set gameSpeed(value) { gameSession.gameSpeed = value; },
-  get renderDistance() { return renderDistance; },
-  set renderDistance(value) { renderDistance = value; },
-  get fogStart() { return fogStart; },
-  set fogStart(value) { fogStart = value; },
-  get fogEnd() { return fogEnd; },
-  set fogEnd(value) { fogEnd = value; },
-  get graphicsQuality() { return graphicsQuality; },
-  set graphicsQuality(value) { graphicsQuality = value; },
+  get renderDistance() { return renderSettings.renderDistance; },
+  set renderDistance(value) { renderSettings.renderDistance = value; },
+  get fogStart() { return renderSettings.fogStart; },
+  set fogStart(value) { renderSettings.fogStart = value; },
+  get fogEnd() { return renderSettings.fogEnd; },
+  set fogEnd(value) { renderSettings.fogEnd = value; },
+  get graphicsQuality() { return renderSettings.graphicsQuality; },
+  set graphicsQuality(value) { renderSettings.graphicsQuality = value; },
   releasePointerLock, updateCameraHint, updateTerrainFog, onResize, toast,
 });
 
@@ -1037,25 +1005,12 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 });
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
-document.querySelector('#inventoryButton')!.addEventListener('click', () => {
-  if (gameSession.paused || vehicleMotion.driving || constructionInput.buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
-    || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
-    || !document.querySelector('#storagePanel')!.classList.contains('hidden')
-    || !document.querySelector('#stationPanel')!.classList.contains('hidden')
-    || !document.querySelector('#smelterPanel')!.classList.contains('hidden')) return;
-  closeResourceDetails();
-  releasePointerLock();
-  setToolHub(false);
-  refreshEquipmentPanel();
-  document.querySelector('#craftPanel')!.classList.toggle('hidden');
-  if (!document.querySelector('#craftPanel')!.classList.contains('hidden') && onboarding.mode === 'guide' && !onboarding.openedPack) {
-    onboarding.openedPack = true;
-    updateObjective();
-    void saveGame(false);
-  }
-  clearMovement();
+installPackVisibility({
+  session: gameSession, vehicleMotion, constructionInput, playerMotion,
+  get onboarding() { return onboarding; },
+  closeResourceDetails, releasePointerLock, setToolHub, refreshEquipmentPanel: () => refreshEquipmentPanel(),
+  updateObjective, saveGame, clearMovement,
 });
-document.querySelector('#closeCraft')!.addEventListener('click', () => document.querySelector('#craftPanel')!.classList.add('hidden'));
 document.querySelector('#terrainTool')!.addEventListener('click', enterTerrainTool);
 document.querySelector('#paintTool')!.addEventListener('click', enterPaintTool);
 document.querySelector('#terrainExit')!.addEventListener('click', exitToolModes);
@@ -1245,8 +1200,8 @@ function resetWorld() {
   exitToolModes();
   scene.remove(world.group);
   world.dispose();
-  world = new World(seed, renderDistance, foliageAlphaCoverage);
-  world.setVegetationQuality(graphicsQuality);
+  world = new World(seed, renderSettings.renderDistance, foliageAlphaCoverage);
+  world.setVegetationQuality(renderSettings.graphicsQuality);
   scene.add(world.group);
   detachHeldStone();
   scene.remove(player);
@@ -1387,7 +1342,7 @@ const stationRuntime = createStationRuntime({
   scene,
   get world() { return world; },
   get seed() { return seed; },
-  get renderDistance() { return renderDistance; },
+  get renderDistance() { return renderSettings.renderDistance; },
   get player() { return player; },
   get npc() { return npc; },
   vehicle, buildingRecords, structures, roads, cameraGlobalPosition,
@@ -2030,7 +1985,7 @@ const performancePanel = installPerformancePanel({
   renderer,
   get world() { return world; },
   get gameStarted() { return gameSession.gameStarted; },
-  get graphicsQuality() { return graphicsQuality; },
+  get graphicsQuality() { return renderSettings.graphicsQuality; },
   gameplayBlocked,
   resetFrameClock() { airClockActive = false; last = performance.now(); },
   toast,
@@ -2071,6 +2026,7 @@ const gameContext: GameContext = {
   combat,
   pointerInput,
   roof: roofState,
+  renderSettings,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -2196,10 +2152,10 @@ const updateEnvironment = createEnvironmentRuntime({
   get gameMinutes() { return gameSession.gameMinutes; },
   get day() { return gameSession.day; },
   get seed() { return seed; },
-  get renderDistance() { return renderDistance; },
-  get graphicsQuality() { return graphicsQuality; },
-  get fogStart() { return fogStart; },
-  get fogEnd() { return fogEnd; },
+  get renderDistance() { return renderSettings.renderDistance; },
+  get graphicsQuality() { return renderSettings.graphicsQuality; },
+  get fogStart() { return renderSettings.fogStart; },
+  get fogEnd() { return renderSettings.fogEnd; },
   atlasPosition,
 });
 
@@ -2247,7 +2203,7 @@ function updateGame(dt: number) {
   updateRuntimeFrame();
   survivalRuntime.updateNeeds(dt);
   const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameSession.gameMinutes / 1440 * Math.PI * 2));
-  effects.update(dt, player.position, wind, graphicsQuality);
+  effects.update(dt, player.position, wind, renderSettings.graphicsQuality);
   waterEffects.update(dt);
   updateMelee(dt);
   buildingUtilities.updateSmelting(dt);

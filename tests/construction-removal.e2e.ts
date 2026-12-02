@@ -230,6 +230,22 @@ async function aimRemoval(page: Page, label: string, key: string, position: { x:
   }, { label, key, position, touch });
 }
 
+async function waitForStableProjection(page: Page, position: { x: number; y: number; z: number }) {
+  await page.evaluate(async position => {
+    const debug = window as unknown as { __newDawnProject(p: typeof position): Point };
+    let previous = debug.__newDawnProject(position);
+    let stableFrames = 0;
+    const start = performance.now();
+    while (stableFrames < 6) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const current = debug.__newDawnProject(position);
+      stableFrames = Math.hypot(current.x - previous.x, current.y - previous.y) < 0.01 ? stableFrames + 1 : 0;
+      previous = current;
+      if (performance.now() - start > 3000) throw new Error('The removal target projection did not settle');
+    }
+  }, position);
+}
+
 async function enterRemoveFromHub(page: Page, layout: Layout) {
   await press(page, layout, '#toolHubButton');
   await press(page, layout, '#toolHubRemove');
@@ -725,6 +741,7 @@ for (const layout of layouts) {
       expect((await state(page)).player.z).toBeGreaterThan(wall.z + 0.3);
       const before = await saveWhilePaused(page, layout);
       await press(page, layout, '#resumeGame');
+      await waitForStableProjection(page, { x: wall.x, y: wall.y + 1, z: wall.z });
       point = await aimRemoval(page, 'Wood wall', `piece:${wall.id}`, { x: wall.x, y: wall.y + 1, z: wall.z }, layout.touch);
       expect(point).not.toBeNull();
       await tapAt(page, layout, point!);

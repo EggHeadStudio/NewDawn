@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyMinerals } from '../../../economy';
 import type { Tool } from '../../../gameplay';
 import type { StoneHand } from '../../../handled-stones';
+import type { OnboardingState } from '../../../onboarding';
 import { packStock, stockTotal } from '../../../storage';
-import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './pack';
+import { createPackInventoryRefresh, installPackEquipment, installPackSurvival, installPackVisibility } from './pack';
 
 class PanelElement {
   textContent = '';
@@ -14,6 +15,16 @@ class PanelElement {
   style = { width: '' };
   dataset: Record<string, string> = {};
   attributes = new Map<string, string>();
+  classes = new Set<string>();
+  classList = {
+    add: (name: string) => { this.classes.add(name); },
+    contains: (name: string) => this.classes.has(name),
+    toggle: (name: string) => {
+      if (this.classes.has(name)) { this.classes.delete(name); return false; }
+      this.classes.add(name);
+      return true;
+    },
+  };
   private children = new Map<string, PanelElement>();
   private listeners = new Map<string, Array<() => void>>();
 
@@ -104,6 +115,41 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Pack equipment controller', () => {
+  it('opens the Pack only when allowed and saves the guided step once per live onboarding state', () => {
+    const f = fixture();
+    for (const selector of ['#npcPanel', '#ainoPanel', '#storagePanel', '#stationPanel', '#smelterPanel', '#craftPanel']) {
+      f.element(selector).classList.add('hidden');
+    }
+    const session = { paused: false };
+    let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: false };
+    const saveGame = vi.fn(async () => true);
+    const clearMovement = vi.fn();
+    const updateObjective = vi.fn();
+    installPackVisibility({
+      session, vehicleMotion: { driving: false }, constructionInput: { buildMode: false }, playerMotion: { climbing: null },
+      get onboarding() { return onboarding; },
+      closeResourceDetails() {}, releasePointerLock() {}, setToolHub() {}, refreshEquipmentPanel() {},
+      updateObjective, saveGame, clearMovement,
+    });
+
+    f.element('#inventoryButton').click();
+    expect(f.element('#craftPanel').classList.contains('hidden')).toBe(false);
+    expect(onboarding.openedPack).toBe(true);
+    expect(saveGame).toHaveBeenCalledOnce();
+    expect(saveGame).toHaveBeenCalledWith(false);
+    f.element('#closeCraft').click();
+    session.paused = true;
+    f.element('#inventoryButton').click();
+    expect(f.element('#craftPanel').classList.contains('hidden')).toBe(true);
+    expect(clearMovement).toHaveBeenCalledOnce();
+    session.paused = false;
+    onboarding = { mode: 'guide', gathered: false, openedPack: false };
+    f.element('#inventoryButton').click();
+    expect(onboarding.openedPack).toBe(true);
+    expect(saveGame).toHaveBeenCalledTimes(2);
+    expect(updateObjective).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the backpack on when the carried repair part exceeds pocket capacity', () => {
     const f = fixture();
     f.resources.wood = 40;

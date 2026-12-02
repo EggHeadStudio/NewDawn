@@ -10,6 +10,7 @@ import type { VehicleMotionState } from './vehicle-motion';
 import type { CombatState } from './combat-state';
 import type { PointerInputState } from './pointer-input';
 import type { RoofState } from './roof-state';
+import type { RenderSettings } from './render-settings';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -23,6 +24,7 @@ export interface GameContext {
   readonly combat: CombatState;
   readonly pointerInput: PointerInputState;
   readonly roof: RoofState;
+  readonly renderSettings: RenderSettings;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

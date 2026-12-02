@@ -1,6 +1,11 @@
 import type { MineralInventory } from '../../../economy';
+import type { ConstructionInputState } from '../../../game/construction-input';
+import type { PlayerMotionState } from '../../../game/player-motion';
+import type { GameSessionState } from '../../../game/session';
+import type { VehicleMotionState } from '../../../game/vehicle-motion';
 import { craftTool, type Inventory, type Tool } from '../../../gameplay';
 import type { HandledStones } from '../../../handled-stones';
+import type { OnboardingState } from '../../../onboarding';
 import type { Ingots } from '../../../smelting';
 import { canRemoveBackpack, carryingCapacity, PACK_CAPACITY, POCKET_CAPACITY, type ResourceStock } from '../../../storage';
 import { consume, distillWater, type Needs } from '../../../survival';
@@ -39,6 +44,44 @@ export function renderPackPanel() {
     <h3>MINERALS &amp; MATERIALS</h3><div id="mineralInventory" class="pack-grid pack-items"></div>
   </div>
 `;
+}
+
+interface PackVisibilityDependencies {
+  session: Pick<GameSessionState, 'paused'>;
+  vehicleMotion: Pick<VehicleMotionState, 'driving'>;
+  constructionInput: Pick<ConstructionInputState, 'buildMode'>;
+  playerMotion: Pick<PlayerMotionState, 'climbing'>;
+  readonly onboarding: OnboardingState;
+  closeResourceDetails(): void;
+  releasePointerLock(): void;
+  setToolHub(open: boolean): void;
+  refreshEquipmentPanel(): void;
+  updateObjective(): void;
+  saveGame(notify: boolean): Promise<boolean>;
+  clearMovement(): void;
+}
+
+export function installPackVisibility(deps: PackVisibilityDependencies) {
+  document.querySelector('#inventoryButton')!.addEventListener('click', () => {
+    if (deps.session.paused || deps.vehicleMotion.driving || deps.constructionInput.buildMode || deps.playerMotion.climbing
+      || !document.querySelector('#npcPanel')!.classList.contains('hidden')
+      || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
+      || !document.querySelector('#storagePanel')!.classList.contains('hidden')
+      || !document.querySelector('#stationPanel')!.classList.contains('hidden')
+      || !document.querySelector('#smelterPanel')!.classList.contains('hidden')) return;
+    (0, deps.closeResourceDetails)();
+    (0, deps.releasePointerLock)();
+    (0, deps.setToolHub)(false);
+    (0, deps.refreshEquipmentPanel)();
+    document.querySelector('#craftPanel')!.classList.toggle('hidden');
+    if (!document.querySelector('#craftPanel')!.classList.contains('hidden') && deps.onboarding.mode === 'guide' && !deps.onboarding.openedPack) {
+      deps.onboarding.openedPack = true;
+      (0, deps.updateObjective)();
+      void (0, deps.saveGame)(false);
+    }
+    (0, deps.clearMovement)();
+  });
+  document.querySelector('#closeCraft')!.addEventListener('click', () => document.querySelector('#craftPanel')!.classList.add('hidden'));
 }
 
 interface PackEquipmentDependencies {
