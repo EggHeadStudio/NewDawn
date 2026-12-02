@@ -24,6 +24,8 @@ import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
 import { createRemovalSelection } from './systems/construction/removal-selection';
 import { createBuildPlacement } from './systems/construction/placement';
+import { createPaintRuntime, type PaintHistoryEntry } from './systems/construction/paint-runtime';
+import { createDemolitionRuntime } from './systems/construction/demolition-runtime';
 import { createRoofRuntime, roofKey } from './systems/construction/roof-runtime';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
@@ -98,8 +100,8 @@ import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees,
   planetDistanceMeters, planetPositionToGeographic,
 } from './planet';
-import { roadSlots, type RoadKind, type RoadSegment } from './roads';
-import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
+import type { RoadKind, RoadSegment } from './roads';
+import { paintColors, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
 import { geographicDistanceMeters,
@@ -110,7 +112,7 @@ import { addPiece, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorSurface, isEdgePiece, 
 import { coverRoofWithClay, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages } from './construction-animation';
-import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
+import { planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals } from './economy';
 import type { SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
@@ -733,7 +735,12 @@ let residenceSaveBarrier: Promise<void> | null = null;
 let residenceMarkerPosition = { x: Infinity, z: Infinity };
 let residenceMarkerTimer = 0;
 const surfacePaint: SurfacePaint[] = [];
-const paintHistory: Array<{ paints: SurfacePaint[]; building?: { record: BuildingRecord; model: THREE.Group; color?: string } }> = [];
+const paintHistory: PaintHistoryEntry<BuildingRecord>[] = [];
+const paintRuntime = createPaintRuntime({
+  input: constructionInput, surfacePaint, paintHistory, buildingRecords,
+  getStatusElement: () => document.querySelector('#paintStatus')!,
+  paintBuilding, refreshConstruction, toast, saveGame,
+});
 let paintGesture: { id: number; x: number; y: number; target: string | null; dragged: boolean } | null = null;
 let paintAimTarget: string | null = null;
 
@@ -1343,19 +1350,7 @@ document.querySelector('#paintErase')!.addEventListener('click', () => {
 document.querySelector('#paintPalette')!.addEventListener('click', () => {
   setPaintPalette(document.querySelector('#paintToolbar')!.classList.contains('palette-collapsed'));
 });
-document.querySelector('#paintUndo')!.addEventListener('click', () => {
-  const previous = paintHistory.pop();
-  if (!previous) { toast('No paint edit to undo'); return; }
-  surfacePaint.splice(0, surfacePaint.length, ...previous.paints);
-  if (previous.building && buildingRecords.includes(previous.building.record)) {
-    const { record, model, color } = previous.building;
-    if (color) record.paintColor = color;
-    else delete record.paintColor;
-    paintBuilding(model, color);
-  }
-  refreshConstruction();
-  void saveGame(false);
-});
+document.querySelector('#paintUndo')!.addEventListener('click', () => paintRuntime.undoPaint());
 const { refresh: refreshEquipmentPanel } = installPackEquipment({
   resources,
   minerals: mineralInventory,
@@ -2044,32 +2039,7 @@ function endRemovalPointer(event: PointerEvent) {
 }
 
 function paintTarget(target: RemovalTarget) {
-  if (target.category === 'road') {
-    document.querySelector('#paintStatus')!.textContent = 'Roads cannot be painted';
-    return;
-  }
-  const paints = surfacePaint.map(item => ({ ...item, strokes: item.strokes.map(stroke => ({ ...stroke })) }));
-  const building = target.category === 'building'
-    ? { record: target.record, model: target.model, color: target.record.paintColor } : undefined;
-  paintHistory.push({ paints, building });
-  if (paintHistory.length > 20) paintHistory.shift();
-  if (target.category === 'piece') {
-    const piece = target.piece;
-    let paint = surfacePaint.find(item => item.pieceId === piece.id);
-    if (!paint) {
-      paint = { pieceId: piece.id, surface: isFloorPiece(piece.kind) || piece.kind === 'roof' ? 'floor' : 'front',
-        color: paintColors[constructionInput.paintPreset].color, strokes: [] };
-      surfacePaint.push(paint);
-    }
-    paint.wholeColor = constructionInput.paintErase ? null : paintColors[constructionInput.paintPreset].color;
-  } else {
-    if (constructionInput.paintErase) delete target.record.paintColor;
-    else target.record.paintColor = paintColors[constructionInput.paintPreset].color;
-    paintBuilding(target.model, target.record.paintColor);
-  }
-  refreshConstruction();
-  document.querySelector('#paintStatus')!.textContent = constructionInput.paintErase ? 'Original color restored' : `Painted ${paintColors[constructionInput.paintPreset].label}`;
-  void saveGame(false);
+  paintRuntime.paintTarget(target);
 }
 
 function gameplayBlocked() {
@@ -2162,87 +2132,23 @@ function newPieceId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8, '0')).join('');
 }
 
-function dismantlePiece(piece: StructuralPiece) {
-  const plan = planPieceRemoval(piece.id, structures, packRoom());
-  if (!plan.ok) {
-    showRemovalFeedback({ category: 'piece', piece }, plan.reason, true);
-    return false;
-  }
-  propagateNearbyOwnership(piece);
-  structures.splice(0, structures.length, ...plan.remaining);
-  applyRemovalRefund(plan.refund, resources, ingots, mineralInventory);
-  for (const removed of plan.removed) {
-    const paint = surfacePaint.find(item => item.pieceId === removed.id);
-    constructionStages.startPiece(removed, 'remove', surfaceColor(paint, '') || undefined);
-  }
-  if (piece.kind === 'roof') {
-    const key = roofKey(piece);
-    const pending = pendingRoofs.get(key);
-    if (pending && !pending.excludedCells?.some(cell => cell.x === piece.x && cell.z === piece.z)) {
-      pendingRoofs.set(key, { ...pending, excludedCells: [...(pending.excludedCells ?? []), { x: piece.x, z: piece.z }] });
-    }
-  }
-  structureCollisionDirty = true;
-  const removedIds = new Set(plan.removed.map(removed => removed.id));
-  surfacePaint.splice(0, surfacePaint.length, ...surfacePaint.filter(paint => !removedIds.has(paint.pieceId)));
-  for (let index = 0; index < paintHistory.length; index++) {
-    paintHistory[index].paints = paintHistory[index].paints.filter(paint => !removedIds.has(paint.pieceId));
-  }
-  refreshConstruction();
-  if (roads.some(road => road.kind === 'paving')) refreshRoads();
-  if (plan.removed.some(removed => isFloorPiece(removed.kind))) world.setFloorCover(structures, roads);
-  updateResources(false);
-  updateObjective();
-  updatePlacement();
-  showRemovalFeedback(null, Object.values(plan.refund).some(amount => amount > 0)
-    ? 'Removed; materials returned' : 'Removed; no materials returned', false);
-  void saveGame(false);
-  return true;
-}
+const demolitionRuntime = createDemolitionRuntime<BuildingRecord>({
+  structures, roads, buildings, buildingRecords, resources, ingots, mineralInventory,
+  surfacePaint, paintHistory, pendingRoofs, constructionStages,
+  get world() { return world; },
+  packRoom, createRoadVisual: roadMesh, propagateNearbyOwnership, showRemovalFeedback,
+  markStructureCollisionDirty: () => { structureCollisionDirty = true; },
+  refreshConstruction, refreshRoads, syncConstructionStages, updateResources, updateObjective, updatePlacement, updatePowerLines,
+  isStorageActive: record => storagePanel.isActive(record),
+  closeStorage,
+  isSmelterActive: record => smelterPanel.isActive(record),
+  clearSmelter: () => smelterPanel.clear(),
+  forgetFire: record => firePresentation.forget(record),
+  saveGame,
+});
 
 function dismantleTarget(target: RemovalTarget) {
-  if (target.category === 'piece') {
-    if (structures.includes(target.piece)) dismantlePiece(target.piece);
-    return;
-  }
-  if (target.category === 'road') {
-    const index = roads.indexOf(target.road);
-    if (index < 0) return;
-    const plan = planRoadRemoval(target.road, packRoom());
-    if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
-    const visual = roadMesh({ ...target.road }, roadSlots(roads), structures);
-    roads.splice(index, 1);
-    world.setFloorCover(structures, roads);
-    applyRemovalRefund(plan.refund, resources, ingots, mineralInventory);
-    constructionStages.startRoad(target.road, 'remove', visual);
-    refreshRoads();
-    syncConstructionStages();
-    updateResources(false);
-    showRemovalFeedback(null, 'Road removed; graded ground remains', false);
-    void saveGame(false);
-    return;
-  }
-  const index = buildings.indexOf(target.model);
-  if (index < 0 || buildingRecords[index] !== target.record) return;
-  const plan = planBuildingRemoval(target.record, packRoom());
-  if (!plan.ok) { showRemovalFeedback(target, plan.reason, true); return; }
-  if (storagePanel.isActive(target.record)) closeStorage();
-  if (smelterPanel.isActive(target.record)) smelterPanel.clear();
-  buildings.splice(index, 1);
-  buildingRecords.splice(index, 1);
-  firePresentation.forget(target.record);
-  target.model.traverse(object => { if (object instanceof THREE.Light) object.visible = false; });
-  const fire = target.model.getObjectByName('post-flame');
-  if (fire) fire.visible = false;
-  constructionStages.startBuilding(target.record.kind, target.model, 'remove');
-  structureCollisionDirty = true;
-  applyRemovalRefund(plan.refund, resources, ingots, mineralInventory);
-  updatePowerLines();
-  updateResources(false);
-  updateObjective();
-  showRemovalFeedback(null, Object.values(plan.refund).some(amount => amount > 0)
-    ? 'Removed; materials returned' : 'Removed; no materials returned', false);
-  void saveGame(false);
+  demolitionRuntime.dismantleTarget(target);
 }
 
 function reconcileRoofs(changed: RoofRequest) {
