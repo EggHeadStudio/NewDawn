@@ -38,7 +38,9 @@ Commit `7c513410bc60bc8072e34a2144ed6af5114c2f9a` extracts serialized primary-sa
 
 Commit `f2735e279468b107ae8caa2935338e4a3c6497cf` extracts door/hatch and rover entry/exit interactions with live resettable dependencies and unchanged target priority. `main.ts` was 4,816 lines; TypeScript, 709 units, the build, 12/12 focused Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46804369254](https://github.com/EggHeadStudio/NewDawn/actions/runs/46804369254) succeeded and its live bundle matched CI.
 
-The fire and building-utility continuation moves torch presentation, smelting, Storage visuals, turbine motion and power visuals while retaining reset and update ordering. `main.ts` is 4,757 lines; TypeScript, 715 units, the build, 18/18 focused serial Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `0003bbf69ecede9308fdbd1500b44cf74650bed4` moves torch presentation, smelting, Storage visuals, turbine motion and power visuals while retaining reset and update ordering. `main.ts` was 4,757 lines; TypeScript, 715 units, the build, 18/18 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46806020004](https://github.com/EggHeadStudio/NewDawn/actions/runs/46806020004) succeeded and the live bundle matched CI.
+
+The survival and pause-settings continuation moves needs, underwater air and paid rest, plus graphics, camera and mobile-button settings, into their respective modules. Live player/world references, reset and update positions, and save fields remain unchanged; unreadable saved graphics now logs a warning. `main.ts` is 4,650 lines. TypeScript, 722 units, the build, 14/14 affected serial Chrome cases and 32/32 pre-push smoke pass. The final full regression and substantial runtime extraction remain open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

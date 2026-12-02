@@ -23,6 +23,7 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
+import { createSurvivalRuntime } from './systems/survival/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
@@ -30,6 +31,7 @@ import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
+import { installPauseSettings } from './systems/ui/panels/pause';
 import { installResidencePanel } from './systems/ui/panels/residence';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
 import { installStationPanel } from './systems/ui/panels/station';
@@ -54,7 +56,7 @@ import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from
 import { createPopulationRuntime } from './systems/npc/population';
 import { createWorkerSurface } from './systems/npc/surface';
 import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
-import { advanceAir, constrainSwimHeight, MAX_AIR_SECONDS, type DivingState } from './diving';
+import { constrainSwimHeight, MAX_AIR_SECONDS, type DivingState } from './diving';
 import type { PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
 import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
@@ -92,7 +94,7 @@ import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemo
 import { emptyMinerals } from './economy';
 import type { SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
-import { advanceNeeds, advanceRest, initialNeeds } from './survival';
+import { initialNeeds } from './survival';
 import { STATION_RADIUS, type ServiceStation } from './service-station';
 import { serviceStationWall } from './service-station-render';
 import { atmosphericFogRange } from './environment-lighting';
@@ -273,10 +275,6 @@ const runtimeFrame = new PlanetaryRuntimeFrame(player.position);
 const resources: Resources = { wood: 0, stone: 0, food: 3, water: 3 };
 const needs = initialNeeds();
 const rest = { stillSeconds: 0, healingCredit: 0 };
-let restMessage = '';
-let restSaveTimer = 0;
-let restWasHealing = false;
-let needsDisplayTimer = 0;
 let serviceStation: ServiceStation | null = null;
 let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: false };
 const mineralInventory = emptyMinerals();
@@ -389,7 +387,6 @@ const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
 const divingState: DivingState = { diving: false, air: MAX_AIR_SECONDS };
 let surfacing = false;
 let diveStartTime = 0;
-let airSaveTimer = 0;
 let swimmingBlend = 0;
 let playerRunning = false;
 let prone = false;
@@ -1279,80 +1276,26 @@ document.querySelector('#tileRoof')!.addEventListener('click', () => {
 document.querySelector('#confirmBuild')!.addEventListener('click', placeBuilding);
 document.querySelector('#cancelBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#changeBuild')!.addEventListener('click', showBuildCatalog);
-document.querySelector('#cameraFollow')!.addEventListener('change', event => { cameraSettings.autoFollow = (event.target as HTMLInputElement).checked; });
-document.querySelector('#cameraDistance')!.addEventListener('input', event => { cameraSettings.distance = clampCameraDistance(Number((event.target as HTMLInputElement).value)); });
-document.querySelector('#cameraSpeed')!.addEventListener('input', event => { cameraSettings.rotationSpeed = Number((event.target as HTMLInputElement).value); });
-document.querySelector('#cameraSmoothing')!.addEventListener('input', event => { cameraSettings.smoothing = Number((event.target as HTMLInputElement).value); });
-document.querySelector('#mouseSensitivity')!.addEventListener('input', event => { mouseSensitivity = Number((event.target as HTMLInputElement).value); });
-document.querySelector('#invertMouse')!.addEventListener('change', event => { invertMouse = (event.target as HTMLInputElement).checked; });
-document.querySelector('#legacyCamera')!.addEventListener('change', event => {
-  legacyCamera = (event.target as HTMLInputElement).checked;
-  if (legacyCamera) releasePointerLock();
-  updateCameraHint();
-});
-document.querySelector('#gameSpeed')!.addEventListener('input', event => { gameSpeed = Number((event.target as HTMLInputElement).value); });
-const renderDistanceInput = document.querySelector<HTMLInputElement>('#renderDistance')!;
-renderDistanceInput.value = String(renderDistance);
-renderDistanceInput.addEventListener('input', () => {
-  renderDistance = Number(renderDistanceInput.value);
-  world.setRenderDistance(renderDistance);
-  updateTerrainFog();
-});
-const fogStartInput = document.querySelector<HTMLInputElement>('#fogStart')!;
-const fogEndInput = document.querySelector<HTMLInputElement>('#fogEnd')!;
-const graphicsQualityInput = document.querySelector<HTMLSelectElement>('#graphicsQuality')!;
-const buttonSizeInput = document.querySelector<HTMLSelectElement>('#buttonSize')!;
-try {
-  buttonSizeInput.value = localStorage.getItem('new-dawn-button-size') === 'large' ? 'large' : 'normal';
-} catch (error) {
-  console.warn('Could not read mobile button size', error);
-}
-document.body.classList.toggle('large-controls', buttonSizeInput.value === 'large');
-buttonSizeInput.addEventListener('change', () => {
-  document.body.classList.toggle('large-controls', buttonSizeInput.value === 'large');
-  try {
-    localStorage.setItem('new-dawn-button-size', buttonSizeInput.value);
-  } catch (error) {
-    console.error('Could not save mobile button size', error);
-    toast('Could not save mobile button size');
-  }
-});
-try {
-  const savedGraphics = JSON.parse(localStorage.getItem('new-dawn-graphics') ?? '{}') as {
-    fogStart?: number; fogEnd?: number; quality?: string;
-  };
-  fogStart = typeof savedGraphics.fogStart === 'number' ? savedGraphics.fogStart : fogStart;
-  fogEnd = typeof savedGraphics.fogEnd === 'number' ? savedGraphics.fogEnd : fogEnd;
-  graphicsQuality = savedGraphics.quality === 'low' || savedGraphics.quality === 'high' ? savedGraphics.quality : 'medium';
-} catch {}
-fogStartInput.value = String(fogStart);
-fogEndInput.value = String(fogEnd);
-graphicsQualityInput.value = graphicsQuality;
-world.setVegetationQuality(graphicsQuality);
-sky.setQuality(graphicsQuality);
-renderer.shadowMap.enabled = graphicsQuality !== 'low';
-sun.shadow.mapSize.set(graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512, graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512);
-moon.shadow.mapSize.copy(sun.shadow.mapSize);
-onResize();
-function persistGraphics() {
-  localStorage.setItem('new-dawn-graphics', JSON.stringify({ fogStart, fogEnd, quality: graphicsQuality }));
-  updateTerrainFog();
-}
-fogStartInput.addEventListener('input', () => { fogStart = Number(fogStartInput.value); persistGraphics(); });
-fogEndInput.addEventListener('input', () => { fogEnd = Number(fogEndInput.value); persistGraphics(); });
-graphicsQualityInput.addEventListener('change', () => {
-  graphicsQuality = graphicsQualityInput.value as typeof graphicsQuality;
-  world.setVegetationQuality(graphicsQuality);
-  sky.setQuality(graphicsQuality);
-  renderer.shadowMap.enabled = graphicsQuality !== 'low';
-  sun.shadow.mapSize.set(graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512, graphicsQuality === 'high' ? 2048 : graphicsQuality === 'medium' ? 1024 : 512);
-  moon.shadow.mapSize.copy(sun.shadow.mapSize);
-  for (const light of [sun, moon]) {
-    light.shadow.map?.dispose();
-    light.shadow.map = null;
-  }
-  onResize();
-  persistGraphics();
+installPauseSettings({
+  cameraSettings, sky, shadowMap: renderer.shadowMap, sun, moon,
+  get world() { return world; },
+  get mouseSensitivity() { return mouseSensitivity; },
+  set mouseSensitivity(value) { mouseSensitivity = value; },
+  get invertMouse() { return invertMouse; },
+  set invertMouse(value) { invertMouse = value; },
+  get legacyCamera() { return legacyCamera; },
+  set legacyCamera(value) { legacyCamera = value; },
+  get gameSpeed() { return gameSpeed; },
+  set gameSpeed(value) { gameSpeed = value; },
+  get renderDistance() { return renderDistance; },
+  set renderDistance(value) { renderDistance = value; },
+  get fogStart() { return fogStart; },
+  set fogStart(value) { fogStart = value; },
+  get fogEnd() { return fogEnd; },
+  set fogEnd(value) { fogEnd = value; },
+  get graphicsQuality() { return graphicsQuality; },
+  set graphicsQuality(value) { graphicsQuality = value; },
+  releasePointerLock, updateCameraHint, updateTerrainFog, onResize, toast,
 });
 
 document.querySelectorAll<HTMLButtonElement>('#outfits button').forEach(button => button.addEventListener('click', () => {
@@ -1885,11 +1828,7 @@ function resetWorld() {
   Object.assign(resources, { wood: 0, stone: 0, food: 3, water: 3 });
   Object.assign(needs, initialNeeds());
   Object.assign(rest, { stillSeconds: 0, healingCredit: 0 });
-  restSaveTimer = 0;
-  restWasHealing = false;
-  restMessage = '';
-  document.querySelector('#restStatus')!.classList.add('hidden');
-  needsDisplayTimer = 0;
+  survivalRuntime.resetRest();
   stationRuntime.reset();
   stationPanel.close();
   Object.assign(mineralInventory, emptyMinerals());
@@ -1929,7 +1868,7 @@ function resetWorld() {
   Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
   surfacing = false;
   diveStartTime = 0;
-  airSaveTimer = 0;
+  survivalRuntime.resetAir();
   setJumpLabel();
   player = createPlayer(appearance);
   useAuthoredCharacter(player, appearance, true);
@@ -3546,6 +3485,14 @@ const { refresh: updateNeedsUi } = installPackSurvival({
   toast,
   save: () => { void saveGame(false); },
 });
+const survivalRuntime = createSurvivalRuntime({
+  get player() { return player; },
+  get driving() { return driving; },
+  waterLevel: WATER_LEVEL, divingState, needs, rest, resources,
+  get health() { return health; },
+  set health(value) { health = value; },
+  updateNeedsUi, updateResources, rescuePlayer, saveGame,
+});
 function nearWaterAt({ x, z }: { x: number; z: number }) {
   return [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
     .some(([dx, dz]) => world.heightAt(x + dx, z + dz) <= 0);
@@ -3726,26 +3673,6 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) cancelBenchmark('page hidden');
 });
 window.addEventListener('resize', () => cancelBenchmark('viewport changed'));
-function updateDivingAir(seconds: number) {
-  const underwater = !driving && divingState.diving && player.position.y < WATER_LEVEL - 0.35;
-  const damage = advanceAir(divingState, underwater, seconds);
-  if (damage > 0) {
-    rest.stillSeconds = 0;
-    health = Math.max(0, health - damage);
-    if (health === 0) rescuePlayer();
-    else (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
-  }
-  document.querySelector('#healthVital')!.classList.toggle('hidden', underwater);
-  const airVital = document.querySelector<HTMLElement>('#airVital')!;
-  airVital.classList.toggle('hidden', !underwater);
-  airVital.classList.toggle('critical', underwater && divingState.air <= 5);
-  document.querySelector<HTMLElement>('#airBar')!.style.width = `${divingState.air / MAX_AIR_SECONDS * 100}%`;
-  document.querySelector('#airSeconds')!.textContent = `${Math.ceil(divingState.air)}s`;
-  if (underwater && seconds > 0) {
-    airSaveTimer += seconds;
-    if (airSaveTimer >= 5) { airSaveTimer = 0; void saveGame(false); }
-  } else airSaveTimer = 0;
-}
 document.querySelector('#copyPerformance')!.addEventListener('click', () => {
   if (!navigator.clipboard) { toast('Clipboard unavailable; select the report text'); return; }
   void navigator.clipboard.writeText(performanceData.textContent ?? '').then(
@@ -3767,7 +3694,7 @@ function animate(now: number) {
     renderer.render(scene, camera);
     return;
   }
-  updateDivingAir(airClockActive ? elapsedSeconds : 0);
+  survivalRuntime.updateAir(airClockActive ? elapsedSeconds : 0);
   airClockActive = true;
   if (!performanceMonitor.classList.contains('hidden')) frameSamples.record(now);
   if (benchmark) {
@@ -4044,15 +3971,7 @@ const updateEnvironment = createEnvironmentRuntime({
 function updateGame(dt: number) {
   if (pendingGroundJump !== null && performance.now() >= pendingGroundJump) commitGroundJump();
   updateRuntimeFrame();
-  const deprivation = advanceNeeds(needs, dt);
-  if (deprivation > 0) {
-    rest.stillSeconds = 0;
-    health = Math.max(0, health - deprivation);
-    if (health === 0) rescuePlayer();
-    else (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
-  }
-  needsDisplayTimer -= dt;
-  if (needsDisplayTimer <= 0) { updateNeedsUi(); needsDisplayTimer = 1; }
+  survivalRuntime.updateNeeds(dt);
   const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameMinutes / 1440 * Math.PI * 2));
   effects.update(dt, player.position, wind, graphicsQuality);
   waterEffects.update(dt);
@@ -4435,33 +4354,7 @@ function updateGame(dt: number) {
   const restingInShelter = !driving && !swimming && grounded && !buildMode && toolMode === 'normal'
     && length <= 0.08 && actualMovement === 0 && animationActionTime <= 0 && enemyHitCooldown === 0
     && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
-  const previousHealth = health;
-  const recovery = advanceRest(rest, needs, resources, health, dt, restingInShelter);
-  health = recovery.health;
-  if (recovery.consumed) {
-    updateResources();
-    updateNeedsUi();
-    void saveGame(false);
-  } else if (health !== previousHealth) {
-    (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
-  }
-  const resting = recovery.status === 'healing' && health > previousHealth;
-  if (resting) restSaveTimer += dt;
-  if (restSaveTimer >= 5 || restWasHealing && !resting) {
-    restSaveTimer = 0;
-    void saveGame(false);
-  }
-  restWasHealing = resting;
-  const nextRestMessage = recovery.status === 'settling' ? 'Resting: 1 food and 1 water per meal'
-    : recovery.status === 'supplies' ? 'Rest needs 1 food and 1 water in Pack'
-      : recovery.status === 'nourishment' ? 'Eat and drink before resting'
-      : recovery.status === 'healing' ? 'Resting: healing' : '';
-  if (nextRestMessage !== restMessage) {
-    restMessage = nextRestMessage;
-    const indicator = document.querySelector<HTMLElement>('#restStatus')!;
-    indicator.textContent = restMessage;
-    indicator.classList.toggle('hidden', !restMessage);
-  }
+  survivalRuntime.updateRest(dt, restingInShelter);
   gameSystems.update(dt);
   autoSaveTimer += dt;
   if (autoSaveTimer > 60) { autoSaveTimer = 0; saveGame(false); }
