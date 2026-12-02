@@ -27,6 +27,9 @@ import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
 import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
 import { captureSaveSnapshot } from './systems/save/snapshot';
+import { createSaveController } from './systems/save/controller';
+import { createLoadController } from './systems/save/load-controller';
+import { createWorldRestore } from './systems/save/restore-world';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
@@ -47,7 +50,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'saveGame', 'loadGame'];
+const runtimeNames = ['roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'captureCurrentSnapshot', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -188,7 +191,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
     restoreAtlasState, restoreRoofSettings,
-    syncRoofControls: (state: Parameters<typeof syncRoofControls>[0]) => syncRoofControls(state, ctx.document),
+    syncRoofControls: () => syncRoofControls(ctx.roofState, ctx.document),
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition, projectGeographicPosition, worldDistance, sampleRoverSurface,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
@@ -197,7 +200,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     setAuthoredBackpackVisible: (character: THREE.Group, visible: boolean) => {
       character.userData.backpackVisible = visible;
     },
-    animateCharacter() {}, disposeCharacter() {}, updateResources() {}, updateObjective() {},
+    animateCharacter() {}, disposeCharacter() {}, updateResources() {}, updateObjective() {}, setJumpLabel() {},
     refreshRoads() {}, refreshPaintMarkers() {}, updatePowerLines() {}, rebaseWorld() {}, updateRoverVisual() {},
     refreshDroppedStoneModels() {}, updateHeldStoneVisual() {}, refreshResidenceMarkers() {}, refreshResidencePanel() {},
     initializeServiceStation(saved: unknown) { ctx.serviceStation = saved ? structuredClone(saved) : null; },
@@ -277,6 +280,32 @@ function fixture(requiredRemainder?: 1 | 2) {
     toast: message => ctx.toast(message),
   });
   runtimeScript.runInContext(ctx);
+  ctx.saveController = createSaveController({
+    session: ctx.gameSession, playerMotion: ctx.playerMotion,
+    get residenceSaveBarrier() { return ctx.residenceSaveBarrier; },
+    captureSnapshot: () => ctx.captureCurrentSnapshot(),
+    onSave: snapshot => ctx.gameSystems.onSave(snapshot),
+    write: snapshot => ctx.saveQueue.write(snapshot),
+    toast: message => ctx.toast(message),
+    logError: error => ctx.console.error('Could not save world', error),
+  });
+  ctx.waterLevel = ctx.WATER_LEVEL;
+  ctx.surfaceSwimY = ctx.SURFACE_SWIM_Y;
+  ctx.setBackpackVisible = (visible: boolean) => ctx.setAuthoredBackpackVisible(ctx.player, visible);
+  ctx.setGameSpeedInput = (value: number) => { ctx.document.querySelector('#gameSpeed').value = String(value); };
+  ctx.onLoad = (save: SaveData) => ctx.gameSystems.onLoad(save);
+  ctx.restoreSavedWorld = createWorldRestore(ctx);
+  ctx.loadController = createLoadController({
+    get residenceSaveBarrier() { return ctx.residenceSaveBarrier; },
+    whenIdle: () => ctx.saveQueue.whenIdle(),
+    read: () => ctx.readSaveRecord('primary'),
+    markLoaded: save => ctx.saveQueue.markLoaded(save),
+    restoreDive: save => ctx.diveRecovery.restore(save),
+    backupLegacy: save => backupLegacySave(save, ctx.openDatabase),
+    restoreWorld: save => ctx.restoreSavedWorld(save),
+    toast: message => ctx.toast(message),
+    logError: error => ctx.console.error('Could not load world', error),
+  });
   Object.assign(ctx, createWorkerSurface({
     get world() { return ctx.world; },
     get structures() { return ctx.structures; },
@@ -391,6 +420,46 @@ function deliver(ctx: any) {
 }
 
 describe('Mira timber conservation audit', () => {
+  it('restores into the reset world before persisting a deceased owner vacancy', async () => {
+    const f = fixture();
+    const { ctx } = f;
+    try {
+      const owner = newAutonomousNpc(1847, 0, 0);
+      owner.health = 0;
+      ctx.autonomousNpcState = owner;
+      ctx.population.push({ state: owner, actor: new THREE.Group(), runtime: {} });
+      ctx.structures.push({ id: 'owned-floor', kind: 'floor', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false, owner: 'aino' });
+      expect(await ctx.saveGame(false)).toBe(true);
+
+      const previousWorld = ctx.world;
+      const previousPlayer = ctx.player;
+      const reset = ctx.resetWorld;
+      const start = ctx.startGame;
+      const events: string[] = [];
+      ctx.resetWorld = () => { events.push('reset'); reset(); ctx.population.length = 0; };
+      ctx.initializeAutonomousNpc = (saved: typeof owner) => {
+        events.push('people');
+        ctx.autonomousNpcState = structuredClone(saved);
+        ctx.population.push({ state: ctx.autonomousNpcState, actor: new THREE.Group(), runtime: {} });
+      };
+      ctx.rebaseWorld = () => { events.push('rebase'); };
+      ctx.gameSystems.onLoad = () => {
+        events.push('onLoad');
+        expect(ctx.world).not.toBe(previousWorld);
+        expect(ctx.player).not.toBe(previousPlayer);
+        expect(ctx.structures[0].owner).toBe('vacant');
+      };
+      ctx.startGame = () => { events.push('start'); start(); };
+
+      expect(await ctx.loadGame()).toBe(true);
+      await ctx.saveQueue.whenIdle();
+      expect(events).toEqual(['reset', 'people', 'rebase', 'onLoad', 'start']);
+      expect(f.primaryWrites.at(-1)?.structures?.[0].owner).toBe('vacant');
+      expect(isSaveData(f.primaryWrites.at(-1))).toBe(true);
+      expect(f.errors).toEqual([]);
+    } finally { f.dispose(); }
+  });
+
   it('resettles a stationary worker when their supporting floor is removed', () => {
     const f = fixture();
     const { ctx, location } = f;

@@ -14,7 +14,7 @@ import { createPointerInputState } from './game/pointer-input';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
-import { resetAtlasState, restoreAtlasState } from './systems/atlas/state';
+import { resetAtlasState } from './systems/atlas/state';
 import { createAtlasTravel } from './systems/atlas/travel';
 import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
@@ -90,12 +90,14 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { buildingRadius, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
-import { isSaveData, toolsFromSave, type SaveData } from './save';
+import type { SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
-import { restoreRoofSettings } from './systems/save/migrations/roof';
 import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
+import { createSaveController } from './systems/save/controller';
+import { createLoadController } from './systems/save/load-controller';
+import { createWorldRestore } from './systems/save/restore-world';
 import { captureSaveSnapshot } from './systems/save/snapshot';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
@@ -103,7 +105,7 @@ import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from
 import { createPopulationRuntime } from './systems/npc/population';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
-import { isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
+import { workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { MAX_AIR_SECONDS, type DivingState } from './diving';
 import { Effects, Precipitation } from './effects';
 import { appearanceFromSeed, defaultAppearance, type CharacterAppearance } from './appearance';
@@ -113,7 +115,6 @@ import { disposeCharacter } from './characters';
 import { attachAuthoredCharacter, setAuthoredBackpackVisible } from './authored-character';
 import type { EnemyKind } from './enemies';
 import type { AlienAmbush, AlienTarget } from './alien';
-import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
@@ -2339,172 +2340,70 @@ const diveRecovery = createDiveSessionRecovery({
 function clearDiveRecovery() { diveRecovery.clear(); }
 window.addEventListener('pagehide', diveRecovery.capture);
 
-async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void) {
-  if (!gameSession.gameStarted) return false;
-  try {
-    if (residenceSaveBarrier && !amendSnapshot) await residenceSaveBarrier;
-    if (!gameSession.gameStarted) return false;
-    // A save made on a ladder recovers to the actual grounded mount point.
-    const snapshot = captureSaveSnapshot({
-      playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
-      seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
-      autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
-      divingState, resources, buildingRecords, structures,
-      autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
-      roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon, backpackEquipped, onboarding,
-      mineralInventory, ingots, ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
-      gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
-    });
-    gameSystems.onSave(snapshot);
-    amendSnapshot?.(snapshot);
-    if (!isSaveData(snapshot)) throw new Error('Invalid world state; the previous save was retained');
-    await saveQueue.write(snapshot);
-    if (notify) toast(playerMotion.climbing ? 'World saved · reload returns to the ladder landing' : 'World saved');
-    return true;
-  } catch (error) {
-    console.error('Could not save world', error);
-    toast('Could not save world. Check browser storage and console.');
-    return false;
-  }
+function captureCurrentSnapshot() {
+  return captureSaveSnapshot({
+    playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
+    seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
+    autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
+    divingState, resources, buildingRecords, structures,
+    autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
+    roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon, backpackEquipped, onboarding,
+    mineralInventory, ingots, ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
+    gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
+  });
 }
 
-async function loadGame() {
-  try {
-    if (residenceSaveBarrier) await residenceSaveBarrier;
-    await saveQueue.whenIdle();
-    const saved = await readSaveRecord('primary');
-    if (!saved) { toast('No saved world found'); return false; }
-    if (!isSaveData(saved)) { toast('Save is invalid or from an unsupported version'); return false; }
-    saveQueue.markLoaded(saved);
-    diveRecovery.restore(saved);
-    if (!saved.axeRequiresCrafting || saved.version < 13) {
-      await backupLegacySave(saved, openDatabase);
-    }
-      const save = saved;
-      seed = save.seed;
-      outfit = save.outfit;
-      appearance = save.appearance ?? defaultAppearance(save.outfit);
-      characterName = save.playerName ?? 'Survivor';
-      npcAppearanceSeed = save.npcAppearanceSeed ?? (((seed >>> 0) + 53917) >>> 0);
-      resetWorld();
-      seededFounders = save.seededFounders === true || (save.additionalWorkers?.some(worker =>
-        !isWandererId(worker.id) && worker.generatedIdentity !== undefined) ?? false);
-      backpackEquipped = save.backpackEquipped ?? true;
-      setAuthoredBackpackVisible(player, backpackEquipped);
-      onboarding = save.onboarding ? { ...save.onboarding } : { mode: 'free', gathered: false, openedPack: false };
-      if (save.wildlife) resetWildlife(save.wildlife);
-      Object.assign(resources, save.resources);
-      Object.assign(mineralInventory, save.version >= 8 ? save.minerals : emptyMinerals());
-      Object.assign(ingots, { iron: save.version >= 8 ? save.ingots?.iron ?? 0 : 0,
-        copper: save.version >= 8 ? save.ingots?.copper ?? 0 : 0, glass: save.version >= 9 ? save.ingots?.glass ?? 0 : 0 });
-      ironPickaxe = save.version >= 8 && Boolean(save.ironPickaxe);
-      if (save.npcState) Object.assign(npcState, save.npcState);
-      if (npcState.carrying && npcState.carryingAmount === undefined) {
-        npcState.carryingAmount = npcState.carrying === 'wood' ? 3 : 2;
-      }
-      combat.health = save.health ?? 100;
-      Object.assign(needs, save.needs ?? initialNeeds());
-      rest.healingCredit = save.healingCredit ?? 0;
-      tools.push(...toolsFromSave(save));
-      Object.assign(torch, save.torch ?? { crafted: false, equipped: false, lit: false });
-      combat.stones = save.stones ?? 0;
-      combat.selectedWeapon = save.selectedWeapon ?? 'fists';
-      if (save.handledStones) {
-        handledStones.hand = save.handledStones.hand;
-        handledStones.dropped.push(...save.handledStones.dropped.map(stone => ({ ...stone })));
-      }
-      playerGeographic = save.version >= 12 && save.planetPositions
-        ? { ...save.planetPositions.player }
-        : planetPositionToGeographic(save.player.x, save.player.z, save.player.y ?? 0);
-      const savedPlayerPosition = projectGeographicPosition(playerGeographic, new THREE.Vector3(save.player.x, 0, save.player.z));
-      vehicleGeographic = save.version >= 12 && save.planetPositions
-        ? { ...save.planetPositions.vehicle }
-        : planetPositionToGeographic(save.vehicle.x, save.vehicle.z);
-      const savedVehiclePosition = projectGeographicPosition(vehicleGeographic, new THREE.Vector3(save.vehicle.x, 0, save.vehicle.z));
-      npcGeographic = save.version >= 12 && save.planetPositions?.npc
-        ? { ...save.planetPositions.npc }
-        : planetPositionToGeographic(save.npc.x, save.npc.z);
-      const savedNpcPosition = projectGeographicPosition(npcGeographic, new THREE.Vector3(save.npc.x, 0, save.npc.z));
-      world.updateChunks(savedPlayerPosition.x, savedPlayerPosition.z, true);
-      world.restore(save.terrain);
-      world.restoreDepleted(save.depleted ?? []);
-      world.restoreTreeHarvest(save.version >= 13 ? save.treeHarvest ?? {} : {});
-      world.restoreMining(save.version >= 8 ? (save.mining ?? {}) : {});
-      player.position.set(savedPlayerPosition.x, world.heightAt(savedPlayerPosition.x, savedPlayerPosition.z), savedPlayerPosition.z);
-      updateHeldStoneVisual();
-      npc.position.set(savedNpcPosition.x, world.heightAt(savedNpcPosition.x, savedNpcPosition.z), savedNpcPosition.z);
-      vehicle.position.set(savedVehiclePosition.x, world.heightAt(savedVehiclePosition.x, savedVehiclePosition.z), savedVehiclePosition.z);
-      vehicle.rotation.y = THREE.MathUtils.euclideanModulo((save.vehicle.yaw ?? 0) + Math.PI, Math.PI * 2) - Math.PI;
-      gameSession.gameMinutes = save.calendar.minute;
-      gameSession.day = save.calendar.day;
-      gameSession.gameSpeed = save.calendar.speed ?? 2.2;
-      (document.querySelector('#gameSpeed') as HTMLInputElement).value = String(gameSession.gameSpeed);
-      save.buildings.forEach(record => {
-        const building = createBuilding(record.kind);
-        if (record.paintColor) paintBuilding(building, record.paintColor);
-        building.position.set(record.x, world.heightAt(record.x, record.z), record.z);
-        building.rotation.y = record.rotation;
-        scene.add(building);
-        buildings.push(building);
-        buildingRecords.push({ ...record, charge: record.charge ?? 0, powered: false });
-      });
-      structures.push(...(save.structures ?? []).map(piece => ({ ...piece })));
-      refreshDroppedStoneModels();
-      structureCollisionDirty = true;
-      roads.splice(0, roads.length, ...(save.roads ?? []).map(road => ({ ...road })));
-      world.setFloorCover(structures, roads);
-      surfacePaint.splice(0, surfacePaint.length, ...(save.paint ?? []).map(paint => ({ ...paint, strokes: paint.strokes.map(stroke => ({ ...stroke })) })));
-      restoreAtlasState(atlasState, save.atlas);
-      refreshRoads();
-      world.setDepositExclusions([
-        ...buildingRecords.map(record => ({ x: record.x, z: record.z, radius: buildingRadius(record.kind) + 0.45 })),
-        ...structures.map(piece => ({ x: piece.x, z: piece.z, radius: 1 })),
-      ]);
-      restoreRoofSettings(roofState, save);
-      syncRoofControls(roofState);
-      refreshConstruction();
-      if (save.player.y !== undefined) {
-        const ground = world.heightAt(player.position.x, player.position.z);
-        const support = floorSurface(structures, player.position.x, player.position.z, save.player.y, ground);
-        const restoringDive = save.diving?.diving && ground < WATER_LEVEL - 1.2 && save.player.y <= SURFACE_SWIM_Y;
-        const restoringSwim = !save.diving?.diving && ground < WATER_LEVEL - 1.2
-          && save.player.y >= SURFACE_SWIM_Y - 0.5 && save.player.y <= WATER_LEVEL + 0.45
-          && !(support > WATER_LEVEL - 1.2 && save.player.y >= support - 0.02);
-        player.position.y = restoringDive ? Math.max(ground + 0.3, save.player.y) : restoringSwim ? SURFACE_SWIM_Y : support;
-        if (restoringDive || restoringSwim) {
-          if (restoringDive) Object.assign(divingState, save.diving);
-          playerMotion.swimming = true;
-          playerMotion.grounded = false;
-          setJumpLabel();
-        }
-      }
-      initializeServiceStation(save.serviceStation);
-      initializeAutonomousNpc(save.autonomousNpc, [
-        ...(save.additionalWorkers ?? []), ...(save.secondSurvivor ? [save.secondSurvivor] : []),
-      ]);
-      initializeSecondSurvivor(save.secondSurvivor, save.additionalWorkers);
-      initializeAdditionalWorkers(save.additionalWorkers, save.pendingAdditionalWorkers, save.expandedPopulation);
-      let vacated = false;
-      for (const { state } of workerEntries()) vacated = vacateDeadOwner(structures, state) || vacated;
-      refreshResidenceMarkers();
-      vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
-      vehicleGeographic.altitude = vehicle.position.y;
-      vehicleMotion.roverSteeringYaw = 0;
-      updateRoverVisual(0, 0, 0, true);
-      updatePowerLines();
-      rebaseWorld();
-      gameSystems.onLoad(save);
-      startGame();
-      if (vacated) void saveGame(false);
-      updateResources();
-      updateObjective();
-      return true;
-  } catch (error) {
-    console.error('Could not load world', error);
-    toast('Could not load local save');
-    return false;
-  }
+const saveController = createSaveController({
+  session: gameSession, playerMotion,
+  get residenceSaveBarrier() { return residenceSaveBarrier; },
+  captureSnapshot: captureCurrentSnapshot,
+  onSave: snapshot => gameSystems.onSave(snapshot),
+  write: snapshot => saveQueue.write(snapshot),
+  toast, logError: error => console.error('Could not save world', error),
+});
+
+function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void) {
+  return saveController.saveGame(notify, amendSnapshot);
 }
+
+const restoreSavedWorld = createWorldRestore({
+  get seed() { return seed; }, set seed(value) { seed = value; },
+  get outfit() { return outfit; }, set outfit(value) { outfit = value; },
+  get appearance() { return appearance; }, set appearance(value) { appearance = value; },
+  get characterName() { return characterName; }, set characterName(value) { characterName = value; },
+  get npcAppearanceSeed() { return npcAppearanceSeed; }, set npcAppearanceSeed(value) { npcAppearanceSeed = value; },
+  get seededFounders() { return seededFounders; }, set seededFounders(value) { seededFounders = value; },
+  get backpackEquipped() { return backpackEquipped; }, set backpackEquipped(value) { backpackEquipped = value; },
+  get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
+  get ironPickaxe() { return ironPickaxe; }, set ironPickaxe(value) { ironPickaxe = value; },
+  get playerGeographic() { return playerGeographic; }, set playerGeographic(value) { playerGeographic = value; },
+  get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
+  get npcGeographic() { return npcGeographic; }, set npcGeographic(value) { npcGeographic = value; },
+  get structureCollisionDirty() { return structureCollisionDirty; }, set structureCollisionDirty(value) { structureCollisionDirty = value; },
+  scene, get world() { return world; }, get player() { return player; }, get npc() { return npc; }, vehicle,
+  resources, mineralInventory, ingots, npcState, combat, needs, rest, tools, torch, handledStones,
+  gameSession, buildings, buildingRecords, structures, roads, surfacePaint, atlasState, roofState, divingState,
+  playerMotion, vehicleMotion, waterLevel: WATER_LEVEL, surfaceSwimY: SURFACE_SWIM_Y,
+  resetWorld, setBackpackVisible: visible => setAuthoredBackpackVisible(player, visible), resetWildlife,
+  updateHeldStoneVisual, setGameSpeedInput: value => { (document.querySelector('#gameSpeed') as HTMLInputElement).value = String(value); },
+  createBuilding, refreshDroppedStoneModels, refreshRoads, syncRoofControls: () => syncRoofControls(roofState),
+  refreshConstruction, setJumpLabel, initializeServiceStation, initializeAutonomousNpc, initializeSecondSurvivor,
+  initializeAdditionalWorkers, workerEntries, refreshResidenceMarkers, roverSurfaceAt, updateRoverVisual,
+  updatePowerLines, rebaseWorld, onLoad: save => gameSystems.onLoad(save), startGame, saveGame, updateResources, updateObjective,
+});
+
+const loadController = createLoadController({
+  get residenceSaveBarrier() { return residenceSaveBarrier; },
+  whenIdle: () => saveQueue.whenIdle(),
+  read: () => readSaveRecord('primary'),
+  markLoaded: save => saveQueue.markLoaded(save),
+  restoreDive: save => diveRecovery.restore(save),
+  backupLegacy: save => backupLegacySave(save, openDatabase),
+  restoreWorld: restoreSavedWorld,
+  toast, logError: error => console.error('Could not load world', error),
+});
+
+function loadGame() { return loadController.loadGame(); }
 
 setupPwa({
   hasActiveGame: () => gameSession.gameStarted,
