@@ -8,6 +8,7 @@ import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
 import { isWandererId, newAutonomousNpc } from './systems/npc/workers';
+import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { dampAngle } from './camera';
 import { floorSurface, pieceBlocks, type StructuralPiece } from './construction';
 import { emptyMinerals } from './economy';
@@ -32,7 +33,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'npcDeliveryAmount', 'deliveryStorageIndex', 'updateNpc', 'saveResidenceChange', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'saveResidenceChange', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -223,6 +224,23 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.runtimeFrame = new PlanetaryRuntimeFrame(ctx.player.position);
   };
   runtimeScript.runInContext(ctx);
+  Object.assign(ctx, createTaruRuntime({
+    get world() { return ctx.world; },
+    get npc() { return ctx.npc; },
+    get npcState() { return ctx.npcState; },
+    get npcGeographic() { return ctx.npcGeographic; },
+    set npcGeographic(value) { ctx.npcGeographic = value; },
+    get buildings() { return ctx.buildings; },
+    get buildingRecords() { return ctx.buildingRecords; },
+    get structures() { return ctx.structures; },
+    get enemies() { return ctx.enemies; },
+    get runtimeFrame() { return ctx.runtimeFrame; },
+    worldDistance: (a, b) => ctx.worldDistance(a, b),
+    updateResources: () => ctx.updateResources(),
+    updateObjective: () => ctx.updateObjective(),
+    saveGame: notify => ctx.saveGame(notify),
+    animateCharacter: (...args) => ctx.animateCharacter(...args),
+  }));
 
   return {
     ctx, tree, location, records, primaryWrites, errors, toastMessages,

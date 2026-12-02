@@ -5,6 +5,7 @@ import type { GameContext } from './game/context';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { AtlasRenderer } from './systems/atlas/renderer';
+import { createCharacterAnimator } from './systems/character/animation';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
@@ -16,6 +17,7 @@ import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
 import { installStationPanel } from './systems/ui/panels/station';
 import { installStoragePanel } from './systems/ui/panels/storage';
+import { installTaruPanel } from './systems/ui/panels/taru';
 import { createToastNotifier } from './systems/ui/panels/toast';
 import { icon, icons, type IconName } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn, seededNoise } from './world';
@@ -30,7 +32,8 @@ import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { exportSave, importSave } from './systems/save/import-export';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
-import { chooseNpcActivity, type NpcJob, type NpcState } from './systems/npc/taru';
+import type { NpcState } from './systems/npc/taru';
+import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
 import { EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
@@ -42,7 +45,7 @@ import { CharacterPreview } from './character-preview';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
-import { attachAuthoredCharacter, setAuthoredBackpackVisible, updateAuthoredCharacter, visibleCharacterTool } from './authored-character';
+import { attachAuthoredCharacter, setAuthoredBackpackVisible } from './authored-character';
 import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, type EnemyKind } from './enemies';
 import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, selectAlienTarget, type AlienAmbush, type AlienTarget } from './alien';
 import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
@@ -54,7 +57,7 @@ import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates,
-  planetDistanceMeters, planetOffset, planetPositionToGeographic,
+  planetDistanceMeters, planetPositionToGeographic,
 } from './planet';
 import { connectionLayout, pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
@@ -73,7 +76,7 @@ import { ConstructionStages, type StageTarget } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, type SmeltingJob } from './smelting';
-import { PACK_CAPACITY, POCKET_CAPACITY, STORAGE_CAPACITY, canRemoveBackpack, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
+import { PACK_CAPACITY, POCKET_CAPACITY, canRemoveBackpack, carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { advanceNeeds, advanceRest, consume, distillWater, initialNeeds } from './survival';
 import { createServiceStation, findServiceSite, STATION_RADIUS, type ServiceStation } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
@@ -395,6 +398,32 @@ let lastJumpPress = -Infinity;
 let waterContact = false;
 let rippleTimer = 0;
 let selectedWeapon: SelectedWeapon = 'fists';
+const animateCharacter = createCharacterAnimator({
+  get player() { return player; },
+  get selectedWeapon() { return selectedWeapon; },
+  get prone() { return prone; },
+  get proneBlend() { return proneBlend; },
+  get swimming() { return swimming; },
+  get climbing() { return Boolean(climbing); },
+  get animationActionTime() { return animationActionTime; },
+});
+const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime({
+  get world() { return world; },
+  get npc() { return npc; },
+  npcState,
+  get npcGeographic() { return npcGeographic; },
+  set npcGeographic(value) { npcGeographic = value; },
+  buildings,
+  buildingRecords,
+  structures,
+  enemies,
+  runtimeFrame,
+  worldDistance,
+  updateResources,
+  updateObjective,
+  saveGame,
+  animateCharacter,
+});
 let stones = 0;
 let pendingMelee: { target: THREE.Group | AnimalState; kind: 'enemy' | 'animal' | 'worker'; damage: number; time: number } | null = null;
 let lastStoneImpact: { x: number; y: number; z: number; kind: string } | null = null;
@@ -1582,19 +1611,15 @@ const smelterPanel = installSmelterPanel<BuildingRecord>({
   toast,
   save: () => { void saveGame(false); },
 });
-document.querySelector('#npcRecruit')!.addEventListener('click', async () => {
-  npcState.recruited = true;
-  refreshNpcPanel();
-  updateObjective();
-  if (await saveGame(false)) toast('Taru joined your settlement');
+const { refresh: refreshNpcPanel } = installTaruPanel({
+  npcState,
+  get serviceStation() { return serviceStation; },
+  npcDeliveryAmount,
+  deliveryStorageIndex,
+  updateObjective,
+  saveGame,
+  toast,
 });
-document.querySelectorAll<HTMLButtonElement>('[data-job]').forEach(button => button.addEventListener('click', () => {
-  if (!npcState.recruited) { toast('Recruit Taru first'); return; }
-  npcState.job = button.dataset.job as NpcJob;
-  refreshNpcPanel();
-  updateObjective();
-}));
-document.querySelector('#closeNpc')!.addEventListener('click', () => document.querySelector('#npcPanel')!.classList.add('hidden'));
 document.querySelector('#closeAino')!.addEventListener('click', () => document.querySelector('#ainoPanel')!.classList.add('hidden'));
 
 function workerEntries(): Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> {
@@ -1923,23 +1948,6 @@ document.querySelector('#ainoLootWater')!.addEventListener('click', async () => 
   refreshAinoPanel();
   if (await saveGame(false)) toast('Survivor water recovered');
 });
-
-function refreshNpcPanel() {
-  const cargo = npcState.carrying ? `Carrying ${npcDeliveryAmount()} ${npcState.carrying}. ${deliveryStorageIndex() < 0
-    ? 'No Storage has room for my delivery. I will keep it and deliver when space is available.'
-    : 'Storage has room for my delivery.'}` : 'Build storage for deliveries.';
-  const status = npcState.recruited
-    ? `Assigned: ${npcState.job}. ${cargo}`
-    : 'A friendly survivor. Recruit Taru to assign a gathering task.';
-  const element = document.querySelector('#npcStatus')!;
-  if (element.textContent !== status) element.textContent = status;
-  document.querySelector('#npcStationHint')!.textContent = !serviceStation ? ''
-    : serviceStation.part === 'installed' ? 'The water point is working. Its supply is limited, so we should also gather food and water.'
-      : serviceStation.part === 'carried' ? 'You have the repair part. I can gather wood and stone for Storage; take 4 wood and 2 stone to the station.'
-        : 'There is an old service station near camp. I can gather wood and stone for Storage; take them to the station with its repair part.';
-  (document.querySelector('#npcRecruit') as HTMLButtonElement).disabled = npcState.recruited;
-  document.querySelector('#npcTrust')!.textContent = `Trust: ${Math.round(npcState.trust ?? DEFAULT_TRUST)}`;
-}
 
 const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Resources>; icon: string }> = [
   { kind: 'floor', name: 'Wood floor', cost: pieceCosts.floor, icon: '▦' },
@@ -5987,114 +5995,6 @@ function updatePowerLines() {
   refreshPowerLines(powerLines, buildingRecords);
 }
 
-function npcDeliveryAmount(): number {
-  return npcState.carryingAmount ?? (npcState.carrying === 'wood' ? 3 : 2);
-}
-
-function deliveryStorageIndex(): number {
-  return buildingRecords.findIndex(b => b.kind === 'storage'
-    && (npcState.carrying === null || stockRoom(b.contents ?? emptyStock(), STORAGE_CAPACITY) >= npcDeliveryAmount()));
-}
-
-function updateNpc(dt: number) {
-  npc.userData.workTimer = Math.max(0, ((npc.userData.workTimer as number | undefined) ?? 0) - dt);
-  const storageIndex = deliveryStorageIndex();
-  const storage = buildings[storageIndex];
-  const threat = enemies.find(enemy => worldDistance(enemy.position, npc.position) < 6);
-  const activity = chooseNpcActivity(npcState, Boolean(storage), Boolean(threat));
-  let destination: THREE.Vector3 | undefined;
-  if (activity === 'gathering' && npcState.job !== 'idle') {
-    const target = world.findNearest(npc.position.x, npc.position.z, 40, npcState.job);
-    if (target) {
-      destination = world.resourcePosition(target);
-      if (geographicDistanceMeters(npcGeographic,
-        planetPositionToGeographic(destination.x, destination.z)) < 1.3) {
-        destination = undefined;
-        if (npc.userData.workTimer === 0) {
-          if (npcState.job === 'wood') {
-            const result = world.workTree(target, true, npc.position);
-            if (result && result.kind !== 'falling' && result.kind !== 'needs-saw'
-              && result.kind !== 'out-of-reach' && result.kind !== 'limit') {
-              npc.userData.workTimer = 0.75;
-              const target = nearestPlanetPosition(result.position.x, result.position.z, npc.position.x, npc.position.z);
-              if (Math.hypot(target.x - npc.position.x, target.z - npc.position.z) > 0.01) {
-                npc.rotation.y = Math.atan2(target.x - npc.position.x, target.z - npc.position.z);
-              }
-              if (result.kind !== 'collected') npc.userData.sawTarget = result.position.clone();
-              if (result.kind === 'collected') {
-                npcState.carrying = 'wood';
-                npcState.carryingAmount = result.amount;
-              }
-              void saveGame(false);
-            }
-          } else {
-            const found = world.gatherNearest(npc.position.x, npc.position.z, 1.4, 'stone');
-            if (found) {
-              npcState.carrying = 'stone';
-              npcState.carryingAmount = 2;
-              npc.userData.workTimer = 0.6;
-              void saveGame(false);
-            }
-          }
-        }
-      }
-    }
-  } else if (activity === 'delivering' && storage) {
-    destination = storage.position;
-    if (geographicDistanceMeters(npcGeographic,
-      planetPositionToGeographic(storage.position.x, storage.position.z)) < 2) {
-      if (npcState.carrying) {
-        const contents = buildingRecords[storageIndex].contents ??= emptyStock();
-        contents[npcState.carrying] += npcDeliveryAmount();
-      }
-      npcState.carrying = null;
-      npcState.carryingAmount = undefined;
-      destination = undefined;
-      updateResources();
-      updateObjective();
-      void saveGame(false);
-    }
-  } else if (activity === 'taking cover' && threat) {
-    const away = npc.position.clone().sub(threat.position).setY(0).normalize();
-    destination = npc.position.clone().addScaledVector(away, 3);
-  }
-  const cargo = npc.getObjectByName('cargo');
-  if (npcState.carrying && !cargo) {
-    const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.4, 0.35), new THREE.MeshStandardMaterial({ color: '#b69662' }));
-    parcel.position.set(0, 1.05, 0.48);
-    parcel.name = 'cargo';
-    npc.add(parcel);
-  } else if (!npcState.carrying && cargo) { npc.remove(cargo); disposeCharacter(cargo); }
-  if (destination) {
-    const destinationPosition = { x: destination.x, z: destination.z };
-    const destinationGeographic = planetPositionToGeographic(destinationPosition.x, destinationPosition.z);
-    const bearing = THREE.MathUtils.radToDeg(geographicBearing(npcGeographic, destinationGeographic));
-    const remaining = geographicDistanceMeters(npcGeographic, destinationGeographic);
-    const next = runtimeFrame.move(npc.position, npcGeographic, bearing, Math.min(remaining, 1.6 * dt));
-    const blocker = buildingRecords.find(b => geographicDistanceMeters(next.geographic,
-      planetPositionToGeographic(b.x, b.z)) < 1.65
-      && geographicDistanceMeters(destinationGeographic, planetPositionToGeographic(b.x, b.z)) > 2);
-    if (blocker) {
-      const offset = planetOffset(blocker, npc.position);
-      const tangentBearing = Math.atan2(-offset.z, offset.x) * 180 / Math.PI;
-      const tangentStep = runtimeFrame.move(npc.position, npcGeographic, tangentBearing, dt * 1.6);
-      npc.position.x = tangentStep.x;
-      npc.position.z = tangentStep.z;
-      npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
-    } else if (!structures.some(piece => pieceBlocks(piece, next.x, npc.position.y, next.z))) {
-      npc.position.x = next.x;
-      npc.position.z = next.z;
-      npcGeographic = next.geographic;
-    }
-    npc.rotation.y = dampAngle(npc.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
-  }
-  npc.position.y = world.heightAt(npc.position.x, npc.position.z);
-  npcGeographic = { ...npcGeographic, altitude: npc.position.y };
-  animateCharacter(npc, dt, destination ? 1 : 0, false, npc.userData.workTimer > 0
-    ? (npcState.job === 'stone' ? 'mine' : npcState.carrying ? 'gather' : 'saw') : undefined,
-  Boolean(npcState.carrying) && npc.userData.workTimer === 0, npc.userData.workTimer as number);
-}
-
 function findSurvivorSpawn(reserved: readonly { x: number; z: number }[] = []) {
   for (let radius = 4; radius <= 30; radius += 2) {
     for (let angle = 0; angle < 360; angle += 30) {
@@ -6243,77 +6143,6 @@ function updateWorkerReplacements(dt: number) {
   parent.replacement!.successor = successor.id;
   installAdditionalWorker(successor);
   void saveGame(false);
-}
-
-function animateCharacter(character: THREE.Group, dt: number, movement: number, running = false, action?: typeof animationAction, carrying = false, actionTime = animationActionTime) {
-  const attackTool = character === player ? selectedWeapon === 'axe' ? 'chop' : selectedWeapon === 'stick' ? 'stick'
-    : selectedWeapon === 'saw' ? 'saw' : selectedWeapon === 'pickaxe' ? 'mine' : null : character.userData.enemy ? 'weapon' : null;
-  const sawTarget: unknown = character.userData.sawTarget;
-  if (updateAuthoredCharacter(character, dt, movement, running, action, carrying, attackTool,
-    sawTarget instanceof THREE.Vector3 ? sawTarget : undefined, character === player && prone,
-    character === player ? proneBlend : 0, character === player && swimming, character === player && Boolean(climbing))) return;
-  const time = performance.now() * (running ? 0.011 : 0.007);
-  const legL = character.getObjectByName('legL');
-  const legR = character.getObjectByName('legR');
-  const armL = character.getObjectByName('armL');
-  const armR = character.getObjectByName('armR');
-  const torso = character.getObjectByName('torso');
-  const kneeL = character.getObjectByName('kneeL');
-  const kneeR = character.getObjectByName('kneeR');
-  const elbowL = character.getObjectByName('elbowL');
-  const elbowR = character.getObjectByName('elbowR');
-  if (character === player && climbing) {
-    const stroke = Math.sin(character.position.y / 0.3 * Math.PI);
-    if (armL && armR) { armL.rotation.set(-2.2 + stroke * 0.35, 0, -0.15); armR.rotation.set(-2.2 - stroke * 0.35, 0, 0.15); }
-    if (elbowL && elbowR) elbowL.rotation.x = elbowR.rotation.x = -0.45;
-    if (legL && legR) { legL.rotation.x = 0.3 + stroke * 0.35; legR.rotation.x = 0.3 - stroke * 0.35; }
-    if (kneeL && kneeR) { kneeL.rotation.x = 0.5 - stroke * 0.25; kneeR.rotation.x = 0.5 + stroke * 0.25; }
-    return;
-  }
-  if (character === player && swimming) {
-    const stroke = (1 + Math.sin(performance.now() * (movement > 0.1 ? 0.004 : 0.0015))) * 0.5;
-    if (armL && armR) {
-      armL.rotation.set(-2.5 + stroke * 0.8, 0, -stroke * 0.6);
-      armR.rotation.set(-2.5 + stroke * 0.8, 0, stroke * 0.6);
-    }
-    if (elbowL && elbowR) elbowL.rotation.x = elbowR.rotation.x = -stroke * 0.5;
-    if (legL && legR) {
-      legL.rotation.set(stroke * 0.25, 0, -stroke * 0.3);
-      legR.rotation.set(stroke * 0.25, 0, stroke * 0.3);
-    }
-    if (kneeL && kneeR) kneeL.rotation.x = kneeR.rotation.x = stroke * 0.6;
-    return;
-  }
-  const moving = movement > 0.1;
-  const swing = moving ? Math.sin(time) * (running ? 0.75 : 0.48) : 0;
-  const blend = 1 - Math.exp(-12 * dt);
-  if (legL && legR) {
-    legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, swing, blend);
-    legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -swing, blend);
-  }
-  if (kneeL && kneeR) {
-    kneeL.rotation.x = THREE.MathUtils.lerp(kneeL.rotation.x, Math.max(0, -swing) * 0.8, blend);
-    kneeR.rotation.x = THREE.MathUtils.lerp(kneeR.rotation.x, Math.max(0, swing) * 0.8, blend);
-  }
-  if (armL && armR) {
-    const actionSwing = action === 'hurt' ? -0.5 : action === 'saw'
-      ? -1.05 + Math.sin((0.75 - actionTime) * 15) * 0.3
-      : action ? -1.5 * Math.sin((1 - actionTime / 0.6) * Math.PI) : swing * 0.65;
-    const enemyPose = character.userData.enemyKind === 'undead' || character.userData.enemyKind === 'nightcreature' ? -0.55 : 0;
-    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, carrying ? -1.1 : enemyPose - swing * 0.65, blend);
-    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, carrying ? -1.1 : actionSwing, blend);
-  }
-  if (elbowL && elbowR) {
-    elbowL.rotation.x = THREE.MathUtils.lerp(elbowL.rotation.x, carrying ? -0.5 : -0.15, blend);
-    elbowR.rotation.x = THREE.MathUtils.lerp(elbowR.rotation.x, carrying ? -0.5 : action ? -0.4 : -0.15, blend);
-  }
-  if (!character.userData.enemy) {
-    for (const kind of ['chop', 'mine', 'weapon', 'stick', 'saw'] as const) {
-      const tool = character.getObjectByName(`tool-${kind}`);
-      if (tool) tool.visible = kind === visibleCharacterTool(action, attackTool);
-    }
-  }
-  if (torso) torso.scale.y = 1 + Math.sin(performance.now() * 0.002) * 0.012;
 }
 
 let saveQueue: Promise<void> = Promise.resolve();
