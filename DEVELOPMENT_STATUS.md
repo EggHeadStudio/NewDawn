@@ -34,7 +34,9 @@ Commit `9b81709ab3f14979ea179857ad58ec0c575fca47` extracts service-station initi
 
 Commit `963297efc09b125a8e723059edd6de60742776ca` extracts seasonal weather, lighting and shelter updates and the follow camera, preserving resettable dependencies and their original update positions. `main.ts` was 4,883 lines; TypeScript, 700 units, build and 32/32 pre-push smoke passed. Its first affected browser run failed 33/35 on two stale test interceptions; both failures and their neighboring sky case passed 3/3 after retargeting, with assertions unchanged. [Pages workflow 46801091359](https://github.com/EggHeadStudio/NewDawn/actions/runs/46801091359) succeeded and the live bundle matched CI.
 
-The next continuation extracts serialized primary-save writes and session dive recovery without changing save fields or load order. `main.ts` is 4,845 lines; TypeScript, 705 units, the build, 14/14 focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `7c513410bc60bc8072e34a2144ed6af5114c2f9a` extracts serialized primary-save writes and session dive recovery without changing save fields or load order. `main.ts` was 4,845 lines; TypeScript, 705 units, the build, 14/14 focused Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46802798081](https://github.com/EggHeadStudio/NewDawn/actions/runs/46802798081) succeeded and the live bundle matched CI.
+
+The next continuation extracts door/hatch and rover entry/exit interactions with live resettable dependencies and unchanged target priority. `main.ts` is 4,816 lines; TypeScript, 709 units, the build, 12/12 focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

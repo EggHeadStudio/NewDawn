@@ -13,6 +13,7 @@ import { createCharacterAnimator } from './systems/character/animation';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { createMeleeRuntime } from './systems/combat/melee';
+import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
@@ -21,6 +22,7 @@ import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { refreshStorageVisual } from './systems/storage/visual';
+import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
 import { renderGameLayout } from './systems/ui/layout';
@@ -77,7 +79,7 @@ import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from '
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
 import { geographicDistanceMeters,
-  geographicBearing, moveGeographic, transportBearing, type AtlasState, type GeographicPosition } from './geography';
+  geographicBearing, transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
@@ -99,7 +101,7 @@ import { Footprints, footprintSurface } from './footprints';
 import { FrameSamples, SustainedBenchmark } from './performance-monitor';
 import { renderPixelRatio } from './render-quality';
 import {
-  canExitRover, commitRoverDrive, getRoverVisual, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked, roverWheelSamplePoints,
+  commitRoverDrive, getRoverVisual, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked, roverWheelSamplePoints,
   type RoverFour, type RoverWheel,
 } from './rover';
 import {
@@ -3375,31 +3377,41 @@ function nearestPost() {
     .sort((a, b) => a.distance - b.distance)[0];
 }
 
+const interactWithDoor = createDoorInteraction({
+  get player() { return player; },
+  get npc() { return npc; },
+  get structureCollisionDirty() { return structureCollisionDirty; },
+  set structureCollisionDirty(value) { structureCollisionDirty = value; },
+  workerEntries, refreshConstruction, saveGame, toast,
+});
+
+const roverInteraction = createRoverInteraction({
+  scene, vehicle, actionA, actionB,
+  get player() { return player; },
+  get world() { return world; },
+  get vehicleGeographic() { return vehicleGeographic; },
+  get playerGeographic() { return playerGeographic; },
+  set playerGeographic(value) { playerGeographic = value; },
+  get driving() { return driving; },
+  set driving(value) { driving = value; },
+  get vehicleSpeed() { return vehicleSpeed; },
+  set vehicleSpeed(value) { vehicleSpeed = value; },
+  get pronePending() { return pronePending; },
+  set pronePending(value) { pronePending = value; },
+  get lastJumpPress() { return lastJumpPress; },
+  set lastJumpPress(value) { lastJumpPress = value; },
+  get gatherHint() { return gatherHint; },
+  set gatherHint(value) { gatherHint = value; },
+  get gatherHintTimer() { return gatherHintTimer; },
+  set gatherHintTimer(value) { gatherHintTimer = value; },
+  clearMovement, projectGeographicPosition, toast,
+});
+
 function interact() {
   if (!gameStarted || gameplayBlocked() || buildMode || climbing) return;
   if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (driving) {
-    if (!canExitRover(vehicleSpeed)) {
-      toast('⛔ Stop the rover before exiting');
-      return;
-    }
-    clearMovement();
-    playerGeographic = moveGeographic(vehicleGeographic, 90, 2);
-    const exitPosition = projectGeographicPosition(playerGeographic, vehicle.position);
-    player.position.set(exitPosition.x, world.heightAt(exitPosition.x, exitPosition.z), exitPosition.z);
-    playerGeographic.altitude = player.position.y;
-    scene.add(player);
-    driving = false;
-    vehicleSpeed = 0;
-    document.querySelector('#hud')!.classList.remove('driving');
-    document.querySelector('#vehicleIndicator')!.classList.add('hidden');
-    document.querySelector('#exitVehicle')!.classList.add('hidden');
-    document.querySelector('#actionA span')!.textContent = 'Gather';
-    actionA.setAttribute('aria-label', 'Primary action');
-    gatherHintTimer = 0;
-    document.querySelector('#actionB span')!.textContent = 'Interact';
-    actionB.setAttribute('aria-label', 'Interact');
-    toast('Exited vehicle');
+    roverInteraction.exit();
     return;
   }
   const door = structures.filter(piece => (piece.kind === 'door' && Math.abs(piece.y - player.position.y) < 2)
@@ -3425,33 +3437,7 @@ function interact() {
     return;
   }
   if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity, storage?.distance ?? Infinity)) {
-    if (door.piece.kind === 'hatch') {
-      if ([player, npc, ...workerEntries().map(entry => entry.actor)].some(actor => door.piece.open
-        ? hatchBlocksBody({ ...door.piece, open: false }, actor.position.x, actor.position.y, actor.position.z)
-        : pieceBlocks({ ...door.piece, open: true }, actor.position.x, actor.position.y, actor.position.z))) {
-        toast('Step clear of the hatch first');
-        return;
-      }
-      door.piece.open = !door.piece.open;
-      structureCollisionDirty = true;
-      refreshConstruction();
-      toast(door.piece.open ? 'Hatch opened' : 'Hatch closed');
-      void saveGame(false);
-      return;
-    }
-    if (door.piece.open && pieceBlocks({ ...door.piece, open: false }, player.position.x, player.position.y, player.position.z)) {
-      toast('Step out of the doorway first');
-      return;
-    }
-    if (door.piece.open && [npc, ...workerEntries().filter(entry => (entry.state.health ?? 100) > 0).map(entry => entry.actor)]
-      .some(actor => pieceBlocks({ ...door.piece, open: false }, actor.position.x, actor.position.y, actor.position.z))) {
-      toast('Someone is in the doorway');
-      return;
-    }
-    door.piece.open = !door.piece.open;
-    structureCollisionDirty = true;
-    toast(door.piece.open ? 'Door opened' : 'Door closed');
-    void saveGame(false);
+    interactWithDoor(door.piece);
     return;
   }
   if (post && post.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, storage?.distance ?? Infinity)) {
@@ -3471,22 +3457,7 @@ function interact() {
     clearMovement();
     smelterPanel.show();
   } else if (worldDistance(vehicle.position, player.position) < 3.2) {
-    pronePending = false;
-    lastJumpPress = -Infinity;
-    playerGeographic = { ...vehicleGeographic };
-    scene.remove(player);
-    driving = true;
-    vehicleSpeed = 0;
-    document.querySelector('#hud')!.classList.add('driving');
-    document.querySelector('#vehicleIndicator')!.classList.remove('hidden');
-    document.querySelector('#exitVehicle')!.classList.remove('hidden');
-    document.querySelector('#actionA span')!.textContent = 'Drive';
-    actionA.setAttribute('aria-label', 'Accelerate');
-    gatherHint = 'gather';
-    gatherHintTimer = 0;
-    document.querySelector('#actionB span')!.textContent = 'Brake';
-    actionB.setAttribute('aria-label', 'Brake or reverse');
-    toast('Driving rover');
+    roverInteraction.enter();
   } else if (worldDistance(npc.position, player.position) < 3) {
     releasePointerLock();
     refreshNpcPanel();
