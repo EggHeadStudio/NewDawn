@@ -15,7 +15,7 @@ function fixture() {
   const frame: StructuralPiece = { id: 'frame', kind: 'doorframe', x: 0, y: 0, z: 0, level: 0, rotation: 0, open: false };
   const door: StructuralPiece = { ...frame, id: 'door', kind: 'door' };
   const structures = [frame, door];
-  const state = { room: 12, revision: 1, time: 0, selected: null as Target | null, picked: null as Target | null, invalid: false };
+  const state = { room: 12, revision: 1, time: 0, picked: null as Target | null, invalid: false };
   const name = { textContent: '' };
   const status = { textContent: '', classList: { toggle: (_token: string, force?: boolean) => (state.invalid = Boolean(force)) } };
   const outline = new THREE.Group();
@@ -28,7 +28,6 @@ function fixture() {
     removalOutline: outline, removalOutlineLines: lines, removalOutlineFill: fill,
     renderOrigin: new THREE.Vector3(),
     get constructionRevision() { return state.revision; },
-    setSelectedTarget: target => { state.selected = target; },
     removalTargetKey, packRoom: () => state.room, planPieceRemoval: piecePlan, planBuildingRemoval, planRoadRemoval,
     pickRemovalTarget: pick, positionRemovalOutline, getNameElement: () => name, getStatusElement: () => status,
     now: () => state.time,
@@ -65,7 +64,7 @@ describe('removal selection', () => {
     f.structures.pop();
     const target: Target = { category: 'piece', piece: f.frame };
     f.selection.showRemovalFeedback(target, 'Temporary feedback', true);
-    expect(f.state.selected).toBe(target);
+    expect(f.selection.selectedTarget).toBe(target);
     expect(f.status.textContent).toBe('Temporary feedback');
     expect(f.state.invalid).toBe(true);
     expect(f.lines.material.color.getHexString()).toBe('ffe28a');
@@ -79,7 +78,7 @@ describe('removal selection', () => {
     expect(f.piecePlan).toHaveBeenCalledTimes(1);
     f.selection.setRemovalTarget(null);
     expect(f.outline.visible).toBe(false);
-    expect(f.state.selected).toBeNull();
+    expect(f.selection.selectedTarget).toBeNull();
   });
 
   it('rechecks Storage and paid roads and aims through the current picker', () => {

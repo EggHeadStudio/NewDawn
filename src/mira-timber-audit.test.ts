@@ -33,6 +33,7 @@ import { createWorldRestore } from './systems/save/restore-world';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
+import { createInventoryRuntime } from './systems/inventory/runtime';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createConstructionLifecycle } from './systems/construction/lifecycle';
 import { syncRoofControls } from './systems/construction/roof-controls';
@@ -43,14 +44,14 @@ import { projectGeographicPosition, worldDistance } from './systems/world/frame'
 import { sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
-import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
+import { PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, stockRoom } from './storage';
 import { initialNeeds } from './survival';
 
 // Exercise the actual, non-exported runtime functions without importing main.ts,
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'captureCurrentSnapshot', 'saveGame', 'loadGame'];
+const runtimeNames = ['roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'hostileWorkerInReach', 'captureCurrentSnapshot', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -192,7 +193,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
     restoreAtlasState, restoreRoofSettings,
     syncRoofControls: () => syncRoofControls(ctx.roofState, ctx.document),
-    PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
+    PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, stockRoom, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition, projectGeographicPosition, worldDistance, sampleRoverSurface,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
     gameplayBlocked: () => false,
@@ -221,9 +222,24 @@ function fixture(requiredRemainder?: 1 | 2) {
     get seededFounders() { return ctx.seededFounders; },
   };
   ctx.inventoryState = {
+    resources: ctx.resources, mineralInventory: ctx.mineralInventory, ingots: ctx.ingots,
+    tools: ctx.tools, torch: ctx.torch, handledStones: ctx.handledStones,
     get backpackEquipped() { return ctx.backpackEquipped; },
+    set backpackEquipped(value: boolean) { ctx.backpackEquipped = value; },
     get ironPickaxe() { return ctx.ironPickaxe; },
+    set ironPickaxe(value: boolean) { ctx.ironPickaxe = value; },
   };
+  const inventoryRuntime = createInventoryRuntime({
+    inventory: ctx.inventoryState, combat: ctx.combat,
+    get serviceStation() { return ctx.serviceStation; },
+    retryPendingRoofs() {}, updateWeaponControl() {}, refreshPackInventory() {},
+    refreshEquipmentPanel() {}, updateNeedsUi() {}, storagePanel: { refresh() {} },
+    toast: message => ctx.toast(message),
+  });
+  Object.assign(ctx, {
+    currentPack: inventoryRuntime.currentPack, stationPartLoad: inventoryRuntime.stationPartLoad,
+    packTotal: inventoryRuntime.packTotal, packRoom: inventoryRuntime.packRoom, packCanCollect: inventoryRuntime.packCanCollect,
+  });
   ctx.characterProfile = {
     get outfit() { return ctx.outfit; },
     get appearance() { return ctx.appearance; },
@@ -231,6 +247,8 @@ function fixture(requiredRemainder?: 1 | 2) {
     get npcAppearanceSeed() { return ctx.npcAppearanceSeed; },
   };
   ctx.gameSession = {
+    get onboarding() { return ctx.onboarding; },
+    set onboarding(value) { ctx.onboarding = value; },
     get gameStarted() { return ctx.gameStarted; },
     set gameStarted(value: boolean) { ctx.gameStarted = value; },
     get gameMinutes() { return ctx.gameMinutes; },

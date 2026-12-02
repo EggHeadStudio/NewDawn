@@ -12,6 +12,7 @@ export interface CameraInputState {
   pointerLockUnavailable: boolean;
   lastPointerUnlock: number;
   movementBasis: number;
+  cameraReady: boolean;
   previousInput: Vector2;
 }
 
@@ -28,6 +29,7 @@ export function createCameraInputState(canvas: { requestPointerLock?: HTMLCanvas
     pointerLockUnavailable: typeof canvas.requestPointerLock !== 'function',
     lastPointerUnlock: -Infinity,
     movementBasis: cameraAngle,
+    cameraReady: false,
     previousInput: new Vector2(),
   };
 }

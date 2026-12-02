@@ -17,7 +17,6 @@ export interface RemovalSelectionDependencies<T extends SelectionBuilding> {
   readonly removalOutlineLines: THREE.LineSegments;
   readonly removalOutlineFill: THREE.Mesh;
   readonly renderOrigin: THREE.Vector3;
-  setSelectedTarget(target: RemovalTarget<T> | null): void;
   removalTargetKey(target: RemovalTarget<T>): string;
   packRoom(): number;
   planPieceRemoval(id: string, pieces: readonly StructuralPiece[], room: number): RemovalDecision;
@@ -31,6 +30,7 @@ export interface RemovalSelectionDependencies<T extends SelectionBuilding> {
 }
 
 export function createRemovalSelection<T extends SelectionBuilding>(deps: RemovalSelectionDependencies<T>) {
+  let selectedTarget: RemovalTarget<T> | null = null;
   let removalFeedback: { key: string | null; message: string; until: number; invalid: boolean } | null = null;
   let removalPieceCheck: { piece: StructuralPiece; revision: number; room: number; problem: string | null } | null = null;
 
@@ -53,7 +53,7 @@ export function createRemovalSelection<T extends SelectionBuilding>(deps: Remova
   function setRemovalTarget(target: RemovalTarget<T> | null) {
     const key = target ? (0, deps.removalTargetKey)(target) : null;
     if (removalFeedback && (removalFeedback.key !== key || (0, deps.now)() >= removalFeedback.until)) removalFeedback = null;
-    (0, deps.setSelectedTarget)(target);
+    selectedTarget = target;
     const name = target ? target.category === 'road' ? `${target.road.kind[0].toUpperCase()}${target.road.kind.slice(1)} road`
       : target.category === 'piece' && target.piece.roofCover === 'clay' ? 'Clay-tiled roof'
       : deps.catalog.find(item => item.kind === (target.category === 'piece' ? target.piece.kind : target.record.kind))?.name ?? 'Construction'
@@ -87,5 +87,8 @@ export function createRemovalSelection<T extends SelectionBuilding>(deps: Remova
     removalFeedback = null;
   }
 
-  return { setRemovalTarget, showRemovalFeedback, aimRemoval, clearRemovalFeedback };
+  return {
+    get selectedTarget() { return selectedTarget; },
+    setRemovalTarget, showRemovalFeedback, aimRemoval, clearRemovalFeedback,
+  };
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { onboardingObjective, type OnboardingState } from './onboarding';
+import { onboardingObjective } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
 import { installGameDebug } from './game/debug';
@@ -59,6 +59,7 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { installUiTouchGuard } from './systems/input/ui-touch-guard';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
+import { createInventoryRuntime } from './systems/inventory/runtime';
 import { createInventoryState } from './systems/inventory/state';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createInteractionHint } from './systems/interaction/hint';
@@ -140,7 +141,7 @@ import type { RoofRequest } from './roof';
 import { ConstructionRenderer } from './construction-render';
 import { ConstructionStages } from './construction-animation';
 import { planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
-import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
+import type { ResourceStock } from './storage';
 import type { ServiceStation } from './service-station';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -170,8 +171,8 @@ const toolHubController = createToolHubController({
   set selectedWeapon(value) { combat.selectedWeapon = value; },
   get animationActionTime() { return combat.animationActionTime; },
   set animationActionTime(value) { combat.animationActionTime = value; },
-  get gatherHintTimer() { return gatherHintTimer; },
-  set gatherHintTimer(value) { gatherHintTimer = value; },
+  get gatherHintTimer() { return gameSession.interactionHint.timer; },
+  set gatherHintTimer(value) { gameSession.interactionHint.timer = value; },
   gameplayBlocked,
   refreshStoneHandling: () => refreshStoneHandling(),
   closeResourceDetails,
@@ -271,8 +272,8 @@ const runtimeFrame = new PlanetaryRuntimeFrame(player.position);
 
 const survivalState = createSurvivalState();
 const { needs, rest, diving: divingState } = survivalState;
+const gameSession = createGameSessionState();
 let serviceStation: ServiceStation | null = null;
-let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: false };
 const buildings: THREE.Group[] = [];
 const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
@@ -303,7 +304,7 @@ const {
   resources,
   tools,
   torch,
-  get onboarding() { return onboarding; },
+  get onboarding() { return gameSession.onboarding; },
   get selectedWeapon() { return combat.selectedWeapon; },
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
@@ -357,7 +358,6 @@ const buildAim = new THREE.Vector2();
 const buildTarget = new THREE.Vector3();
 const placementRay = new THREE.Raycaster();
 type RemovalTarget = RemovalTargetOf<BuildingRecord>;
-let removalTarget: RemovalTarget | null = null;
 const playerMotion = createPlayerMotionState();
 const WATER_LEVEL = -0.08;
 const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
@@ -470,7 +470,6 @@ const buildPreview = createBuildPreview({
   gameplayBlocked, createBuilding, updateBuildTarget, selectedPiece, placementIssue, pointerOverHud, terrainPoint, toast,
 });
 const roadModels = new Map<string, THREE.Group>();
-let residenceSaveBarrier: Promise<void> | null = null;
 const surfacePaint: SurfacePaint[] = [];
 const paintHistory: PaintHistoryEntry<BuildingRecord>[] = [];
 const paintRuntime = createPaintRuntime({
@@ -524,10 +523,9 @@ function reportCollisionUnavailable(reason: string) {
   toast('Collision area unavailable; movement stopped');
 }
 
-const gameSession = createGameSessionState();
 const gameplayBlocker = createGameplayBlocker({
   session: gameSession,
-  get residenceSaveBarrier() { return residenceSaveBarrier; },
+  get residenceSaveBarrier() { return gameSession.residenceSaveBarrier; },
   queryPanel: selector => document.querySelector(selector),
 });
 
@@ -587,7 +585,6 @@ const buildingUtilities = createBuildingUtilities({
   buildings, buildingRecords, ingots, updateResources, updateObjective, toast, saveGame,
 });
 const cameraGlobalPosition = new THREE.Vector3();
-let cameraReady = false;
 const characterPanel = installCharacterPanel({
   get appearance() { return characterProfile.appearance; },
   set appearance(value) { characterProfile.appearance = value; },
@@ -616,8 +613,6 @@ const keyboardInput = createKeyboardInput({
 addEventListener('keydown', keyboardInput.keydown);
 addEventListener('keyup', keyboardInput.keyup);
 
-let gatherHint = 'gather';
-let gatherHintTimer = 0;
 const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } = installMouseLook({
   canvas, previousInput: cameraInput.previousInput, playerMotion,
   get gameStarted() { return gameSession.gameStarted; },
@@ -626,7 +621,7 @@ const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } =
   get legacyCamera() { return cameraInput.legacyCamera; },
   get mouseSensitivity() { return cameraInput.mouseSensitivity; },
   get invertMouse() { return cameraInput.invertMouse; },
-  get gatherHint() { return gatherHint; },
+  get gatherHint() { return gameSession.interactionHint.text; },
   get pointerLockUnavailable() { return cameraInput.pointerLockUnavailable; },
   set pointerLockUnavailable(value) { cameraInput.pointerLockUnavailable = value; },
   get lastPointerUnlock() { return cameraInput.lastPointerUnlock; },
@@ -741,7 +736,7 @@ installMainMenu({
   get seed() { return seed; }, set seed(value) { seed = value; },
   get characterName() { return characterProfile.characterName; }, set characterName(value) { characterProfile.characterName = value; },
   get npcAppearanceSeed() { return characterProfile.npcAppearanceSeed; }, set npcAppearanceSeed(value) { characterProfile.npcAppearanceSeed = value; },
-  get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
+  get onboarding() { return gameSession.onboarding; }, set onboarding(value) { gameSession.onboarding = value; },
   get seededFounders() { return populationState.seededFounders; }, set seededFounders(value) { populationState.seededFounders = value; },
   safeSpawn, clearDiveRecovery, enterImmersiveMode, resetWorld, initializeServiceStation,
   initializeAutonomousNpc: () => initializeAutonomousNpc(),
@@ -754,12 +749,12 @@ document.querySelector('#closePause')!.addEventListener('click', togglePause);
 document.querySelector('#resumeGame')!.addEventListener('click', togglePause);
 document.querySelector('#saveGame')!.addEventListener('click', () => saveGame(true));
 document.querySelector('#skipIntroduction')!.addEventListener('click', async () => {
-  onboarding.mode = 'free';
+  gameSession.onboarding.mode = 'free';
   updateObjective();
   if (await saveGame(false)) toast('Introduction skipped');
 });
 document.querySelector('#restartIntroduction')!.addEventListener('click', async () => {
-  onboarding = { mode: 'guide', gathered: false, openedPack: false };
+  gameSession.onboarding = { mode: 'guide', gathered: false, openedPack: false };
   updateObjective();
   if (await saveGame(false)) toast('Introduction restarted');
 });
@@ -767,7 +762,7 @@ document.querySelector('#returnMenu')!.addEventListener('click', () => location.
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 installPackVisibility({
   session: gameSession, vehicleMotion, constructionInput, playerMotion,
-  get onboarding() { return onboarding; },
+  get onboarding() { return gameSession.onboarding; },
   closeResourceDetails, releasePointerLock, setToolHub, refreshEquipmentPanel: () => refreshEquipmentPanel(),
   updateObjective, saveGame, clearMovement,
 });
@@ -900,8 +895,8 @@ const { ownerName: residenceOwnerName, open: openResidence } = installResidenceP
   get npc() { return npc; },
   npcState,
   get characterName() { return characterProfile.characterName; },
-  get saveBarrier() { return residenceSaveBarrier; },
-  set saveBarrier(value) { residenceSaveBarrier = value; },
+  get saveBarrier() { return gameSession.residenceSaveBarrier; },
+  set saveBarrier(value) { gameSession.residenceSaveBarrier = value; },
   workerEntries,
   currentResidence,
   currentResidenceIndex,
@@ -948,7 +943,7 @@ const resetWorldRuntime = createWorldReset({
   get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
   get npcGeographic() { return npcGeographic; }, set npcGeographic(value) { npcGeographic = value; },
   get structureCollisionDirty() { return structureCollisionDirty; }, set structureCollisionDirty(value) { structureCollisionDirty = value; },
-  get cameraReady() { return cameraReady; }, set cameraReady(value) { cameraReady = value; },
+  get cameraReady() { return cameraInput.cameraReady; }, set cameraReady(value) { cameraInput.cameraReady = value; },
   createWorld: (worldSeed, distance, coverage) => new World(worldSeed, distance, coverage),
   useAuthoredCharacter, exitToolModes, detachHeldStone,
   resetFirePresentation: () => firePresentation.reset(), resetBuildingUtilities: () => buildingUtilities.reset(),
@@ -995,8 +990,8 @@ const followCamera = createFollowCamera({
   divingState,
   get cameraAngle() { return cameraInput.cameraAngle; },
   get cameraPitch() { return cameraInput.cameraPitch; },
-  get cameraReady() { return cameraReady; },
-  set cameraReady(value) { cameraReady = value; },
+  get cameraReady() { return cameraInput.cameraReady; },
+  set cameraReady(value) { cameraInput.cameraReady = value; },
   waterLevel: WATER_LEVEL,
 });
 
@@ -1007,7 +1002,7 @@ const sessionControls = createSessionControls({
   get autonomousNpcState() { return populationState.autonomousNpcState; },
   get secondSurvivorState() { return populationState.secondSurvivorState; },
   get serviceStation() { return serviceStation; },
-  get onboarding() { return onboarding; },
+  get onboarding() { return gameSession.onboarding; },
   workerEntries, saveGame, setToolHub, releasePointerLock, clearMovement, updateCameraHint, toast,
 });
 function startGame() { sessionControls.startGame(); }
@@ -1020,8 +1015,8 @@ function clearMovement() { clearMovementInput(); }
 
 const toolModes = createToolModes({
   input: constructionInput, session: gameSession, playerMotion, vehicleMotion, canvas, toolPointers: pointerInput.toolPointers, actionB,
-  get gatherHintTimer() { return gatherHintTimer; },
-  set gatherHintTimer(value) { gatherHintTimer = value; },
+  get gatherHintTimer() { return gameSession.interactionHint.timer; },
+  set gatherHintTimer(value) { gameSession.interactionHint.timer = value; },
   clearPaintGesture: () => { pointerInput.paintGesture = null; pointerInput.paintAimTarget = null; },
   clearMovement, clearRemovalFeedback, updateCameraHint, closeResourceDetails, releasePointerLock,
   cancelBuild, gameplayBlocked, setToolHub, clearRemovalTarget: () => setRemovalTarget(null), toast,
@@ -1083,7 +1078,6 @@ const removalSelection = createRemovalSelection<BuildingRecord>({
   structures, catalog, removalOutline, removalOutlineLines, removalOutlineFill,
   get constructionRevision() { return constructionLifecycle.revision; },
   get renderOrigin() { return renderOrigin; },
-  setSelectedTarget: target => { removalTarget = target; },
   removalTargetKey, packRoom, planPieceRemoval, planBuildingRemoval, planRoadRemoval,
   pickRemovalTarget, positionRemovalOutline,
   getNameElement: () => document.querySelector('#removeTargetName')!,
@@ -1131,10 +1125,10 @@ function gameplayBlocked() {
 const buildControls = createBuildControls({
   input: constructionInput, session: gameSession, playerMotion, vehicleMotion, pointerInput,
   buildPreview, buildAim, actionA,
-  get gatherHint() { return gatherHint; },
-  set gatherHint(value) { gatherHint = value; },
-  get gatherHintTimer() { return gatherHintTimer; },
-  set gatherHintTimer(value) { gatherHintTimer = value; },
+  get gatherHint() { return gameSession.interactionHint.text; },
+  set gatherHint(value) { gameSession.interactionHint.text = value; },
+  get gatherHintTimer() { return gameSession.interactionHint.timer; },
+  set gatherHintTimer(value) { gameSession.interactionHint.timer = value; },
   gameplayBlocked, exitToolModes, setToolHub, closeResourceDetails, releasePointerLock, clearMovement,
   showCatalogPath, removeGhost, updateBuildTarget, toast,
 });
@@ -1253,7 +1247,7 @@ const { updateGatherHint, gather } = createGatherRuntime({
   resources,
   mineralInventory,
   get ironPickaxe() { return inventoryState.ironPickaxe; },
-  get onboarding() { return onboarding; },
+  get onboarding() { return gameSession.onboarding; },
   effects,
   actionA,
   get gameStarted() { return gameSession.gameStarted; },
@@ -1262,10 +1256,10 @@ const { updateGatherHint, gather } = createGatherRuntime({
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
-  get gatherHintTimer() { return gatherHintTimer; },
-  set gatherHintTimer(value) { gatherHintTimer = value; },
-  get gatherHint() { return gatherHint; },
-  set gatherHint(value) { gatherHint = value; },
+  get gatherHintTimer() { return gameSession.interactionHint.timer; },
+  set gatherHintTimer(value) { gameSession.interactionHint.timer = value; },
+  get gatherHint() { return gameSession.interactionHint.text; },
+  set gatherHint(value) { gameSession.interactionHint.text = value; },
   get attackCooldown() { return combat.attackCooldown; },
   set attackCooldown(value) { combat.attackCooldown = value; },
   get animationAction() { return combat.animationAction; },
@@ -1291,9 +1285,9 @@ document.querySelector('#stonePack')!.addEventListener('click', transferHeldSton
 document.querySelector('#stoneDrop')!.addEventListener('click', dropHeldStone);
 
 function updateObjective() {
-  const objective = onboardingObjective(onboarding, resources.wood,
+  const objective = onboardingObjective(gameSession.onboarding, resources.wood,
     structures.some(piece => isFloorPiece(piece.kind)), npcState.recruited);
-  if (onboarding.mode === 'guide' && objective === null) onboarding.mode = 'complete';
+  if (gameSession.onboarding.mode === 'guide' && objective === null) gameSession.onboarding.mode = 'complete';
   document.querySelector('#objective')!.classList.toggle('hidden', objective === null);
   if (objective !== null) document.querySelector('#objectiveText')!.textContent = objective;
 }
@@ -1328,10 +1322,10 @@ const roverInteraction = createRoverInteraction({
   set pronePending(value) { playerMotion.pronePending = value; },
   get lastJumpPress() { return playerMotion.lastJumpPress; },
   set lastJumpPress(value) { playerMotion.lastJumpPress = value; },
-  get gatherHint() { return gatherHint; },
-  set gatherHint(value) { gatherHint = value; },
-  get gatherHintTimer() { return gatherHintTimer; },
-  set gatherHintTimer(value) { gatherHintTimer = value; },
+  get gatherHint() { return gameSession.interactionHint.text; },
+  set gatherHint(value) { gameSession.interactionHint.text = value; },
+  get gatherHintTimer() { return gameSession.interactionHint.timer; },
+  set gatherHintTimer(value) { gameSession.interactionHint.timer = value; },
   clearMovement, projectGeographicPosition, toast,
 });
 
@@ -1377,43 +1371,21 @@ function interact() {
   });
 }
 
-function updateResources(retryRoof = true) {
-  if (retryRoof) retryPendingRoofs();
-  updateWeaponControl();
-  refreshPackInventory();
-  refreshEquipmentPanel();
-  updateNeedsUi();
-  storagePanel.refresh();
-}
-
-function currentPack(): ResourceStock {
-  return packStock(resources, mineralInventory, ingots, combat.stones);
-}
-
-function stationPartLoad(): number {
-  return serviceStation?.part === 'carried' ? 1 : 0;
-}
-
-function packTotal(): number {
-  return stockTotal(currentPack()) + stationPartLoad();
-}
-
-function packRoom(): number {
-  return stockRoom(currentPack(), carryingCapacity(inventoryState.backpackEquipped) - stationPartLoad());
-}
-
-function packCanCollect(amount: number): boolean {
-  if (packRoom() >= amount) return true;
-  toast(`Pack full · Need ${amount} free units. Deposit resources in Storage${inventoryState.backpackEquipped ? '.' : ' or equip backpack.'}`);
-  return false;
-}
-
-function applyPack(stock: ResourceStock) {
-  for (const key of ['wood', 'stone', 'food', 'water'] as const) resources[key] = stock[key];
-  for (const key of ['clay', 'sand', 'coal', 'copperOre', 'ironOre', 'limestone'] as const) mineralInventory[key] = stock[key];
-  for (const key of ['iron', 'copper', 'glass'] as const) ingots[key] = stock[key];
-  combat.stones = stock.throwingStones;
-}
+const inventoryRuntime = createInventoryRuntime({
+  inventory: inventoryState, combat,
+  get serviceStation() { return serviceStation; },
+  retryPendingRoofs, updateWeaponControl, refreshPackInventory, refreshEquipmentPanel,
+  get updateNeedsUi() { return updateNeedsUi; },
+  get storagePanel() { return storagePanel; },
+  toast,
+});
+function updateResources(retryRoof = true) { inventoryRuntime.updateResources(retryRoof); }
+function currentPack(): ResourceStock { return inventoryRuntime.currentPack(); }
+function stationPartLoad(): number { return inventoryRuntime.stationPartLoad(); }
+function packTotal(): number { return inventoryRuntime.packTotal(); }
+function packRoom(): number { return inventoryRuntime.packRoom(); }
+function packCanCollect(amount: number): boolean { return inventoryRuntime.packCanCollect(amount); }
+function applyPack(stock: ResourceStock) { inventoryRuntime.applyPack(stock); }
 
 const storagePanel = installStoragePanel({
   buildings,
@@ -1569,8 +1541,8 @@ const travelFromAtlas = createAtlasTravel({
   set proneBlend(value) { playerMotion.proneBlend = value; },
   get pendingGroundJump() { return playerMotion.pendingGroundJump; },
   set pendingGroundJump(value) { playerMotion.pendingGroundJump = value; },
-  get cameraReady() { return cameraReady; },
-  set cameraReady(value) { cameraReady = value; },
+  get cameraReady() { return cameraInput.cameraReady; },
+  set cameraReady(value) { cameraInput.cameraReady = value; },
   controls: () => document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
     '#atlasPanel button, #atlasPanel input, #atlasPanel select'),
   landingProbe: atlasLandingProbe,
@@ -1855,7 +1827,7 @@ function captureCurrentSnapshot() {
     divingState, resources, buildingRecords, structures,
     autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
     roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon,
-    backpackEquipped: inventoryState.backpackEquipped, onboarding,
+    backpackEquipped: inventoryState.backpackEquipped, onboarding: gameSession.onboarding,
     mineralInventory, ingots, ironPickaxe: inventoryState.ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
     gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
   });
@@ -1863,7 +1835,7 @@ function captureCurrentSnapshot() {
 
 const saveController = createSaveController({
   session: gameSession, playerMotion,
-  get residenceSaveBarrier() { return residenceSaveBarrier; },
+  get residenceSaveBarrier() { return gameSession.residenceSaveBarrier; },
   captureSnapshot: captureCurrentSnapshot,
   onSave: snapshot => gameSystems.onSave(snapshot),
   write: snapshot => saveQueue.write(snapshot),
@@ -1882,7 +1854,7 @@ const restoreSavedWorld = createWorldRestore({
   get npcAppearanceSeed() { return characterProfile.npcAppearanceSeed; }, set npcAppearanceSeed(value) { characterProfile.npcAppearanceSeed = value; },
   get seededFounders() { return populationState.seededFounders; }, set seededFounders(value) { populationState.seededFounders = value; },
   get backpackEquipped() { return inventoryState.backpackEquipped; }, set backpackEquipped(value) { inventoryState.backpackEquipped = value; },
-  get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
+  get onboarding() { return gameSession.onboarding; }, set onboarding(value) { gameSession.onboarding = value; },
   get ironPickaxe() { return inventoryState.ironPickaxe; }, set ironPickaxe(value) { inventoryState.ironPickaxe = value; },
   get playerGeographic() { return playerGeographic; }, set playerGeographic(value) { playerGeographic = value; },
   get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
@@ -1901,7 +1873,7 @@ const restoreSavedWorld = createWorldRestore({
 });
 
 const loadController = createLoadController({
-  get residenceSaveBarrier() { return residenceSaveBarrier; },
+  get residenceSaveBarrier() { return gameSession.residenceSaveBarrier; },
   whenIdle: () => saveQueue.whenIdle(),
   read: () => readSaveRecord('primary'),
   markLoaded: save => saveQueue.markLoaded(save),
@@ -1919,7 +1891,7 @@ if (import.meta.env.DEV) {
     stationRuntime, renderer, foliageAlphaCoverage, animalModels, thrownStones, enemyProjectiles, roads, roadModels,
     buildingRecords, constructionStages, surfacePaint, powerLines, sun, moon, canvas,
     get npc() { return npc; }, get handTorch() { return handTorch; },
-    get serviceStation() { return serviceStation; }, get removalTarget() { return removalTarget; },
+    get serviceStation() { return serviceStation; }, get removalTarget() { return removalSelection.selectedTarget; },
     stoneHandlingSnapshot, workerEntries, atlasPosition, spawnEnemy,
   });
 }

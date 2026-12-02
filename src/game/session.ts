@@ -1,3 +1,5 @@
+import type { OnboardingState } from '../onboarding';
+
 export interface GameSessionState {
   paused: boolean;
   updatePending: boolean;
@@ -7,6 +9,9 @@ export interface GameSessionState {
   day: number;
   gameSpeed: number;
   autoSaveTimer: number;
+  onboarding: OnboardingState;
+  residenceSaveBarrier: Promise<void> | null;
+  readonly interactionHint: { text: string; timer: number };
 }
 
 export function createGameSessionState(): GameSessionState {
@@ -19,5 +24,8 @@ export function createGameSessionState(): GameSessionState {
     day: 1,
     gameSpeed: 2.2,
     autoSaveTimer: 0,
+    onboarding: { mode: 'guide', gathered: false, openedPack: false },
+    residenceSaveBarrier: null,
+    interactionHint: { text: 'gather', timer: 0 },
   };
 }
