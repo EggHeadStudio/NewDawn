@@ -32,6 +32,7 @@ import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createConstructionLifecycle } from './systems/construction/lifecycle';
+import { createRoofState } from './game/roof-state';
 import { roofKey } from './systems/construction/roof-runtime';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
@@ -76,6 +77,8 @@ function selectTree(world: World, requiredRemainder?: 1 | 2) {
 
 function fixture(requiredRemainder?: 1 | 2) {
   const world = new World(1847, 1);
+  const roofState = createRoofState();
+  roofState.roofStyle = 'flat';
   const tree = selectTree(world, requiredRemainder);
   const location = { ...world.resourceLocation(tree) };
   const records = new Map<string, SaveData>();
@@ -163,8 +166,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     ironPickaxe: false, tools: [], torch: { crafted: false, equipped: false, lit: false },
     buildings: [storage],
     buildingRecords: [{ kind: 'storage', x: storage.position.x, z: storage.position.z, y: storage.position.y, rotation: 0 }],
-    structures: [], roads: [], surfacePaint: [], pendingRoofs: new Map(),
-    autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
+    structures: [], roads: [], surfacePaint: [], roofState,
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
     npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null, autonomousNpc: null, secondSurvivorState: null, secondSurvivor: null, population: [], pendingAdditionalWorkers: [], seededFounders: false,
     divingState: { diving: false, air: 30 }, WATER_LEVEL: -0.08, SURFACE_SWIM_Y: -0.26,
@@ -242,7 +244,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.structures.length = 0;
     ctx.roads.length = 0;
     ctx.surfacePaint.length = 0;
-    ctx.pendingRoofs.clear();
+    ctx.roofState.pendingRoofs.clear();
     ctx.seededFounders = false;
     ctx.tools.length = 0;
     ctx.handledStones.hand = null;

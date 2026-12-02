@@ -1,3 +1,6 @@
+import type { ConstructionInputState } from '../../../game/construction-input';
+import type { RoadKind } from '../../../roads';
+
 export function renderRoadToolbar() {
   return `  <div id="roadToolbar" class="tool-toolbar hidden" aria-label="Road construction">
     <strong>ROAD</strong>
@@ -6,4 +9,11 @@ export function renderRoadToolbar() {
     <button id="roadExit" class="secondary">EXIT TOOL</button>
   </div>
 `;
+}
+
+export function installRoadToolbar(constructionInput: ConstructionInputState) {
+  document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach(button => button.addEventListener('click', () => {
+    constructionInput.roadKind = button.dataset.road as RoadKind;
+    document.querySelectorAll('[data-road]').forEach(candidate => candidate.classList.toggle('selected', candidate === button));
+  }));
 }

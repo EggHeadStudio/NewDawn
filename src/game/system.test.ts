@@ -10,6 +10,7 @@ import { createConstructionInputState } from './construction-input';
 import { createVehicleMotionState } from './vehicle-motion';
 import { createCombatState } from './combat-state';
 import { createPointerInputState } from './pointer-input';
+import { createRoofState } from './roof-state';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -25,6 +26,7 @@ function fixture() {
     vehicleMotion: createVehicleMotionState(),
     combat: createCombatState(),
     pointerInput: createPointerInputState(),
+    roof: createRoofState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
@@ -116,6 +118,7 @@ describe('game system registry', () => {
         id: 'selection', init() {},
         update(ctx) { ctx.constructionInput.toolMode = 'paint'; ctx.constructionInput.paintErase = true; },
       });
+
       registry.register({
         id: 'observer', init() {},
         update(ctx) { observed.push(`${ctx.constructionInput.toolMode}:${ctx.constructionInput.paintErase}`); },
@@ -123,6 +126,30 @@ describe('game system registry', () => {
       registry.init();
       registry.update(0.5);
       expect(observed).toEqual(['paint:true']);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('shares roof settings and pending requests between systems', () => {
+    const { context, world } = fixture();
+    try {
+      const observed: string[] = [];
+      const registry = new GameSystemRegistry(context);
+      registry.register({
+        id: 'planner', init() {},
+        update(ctx) {
+          ctx.roof.roofStyle = 'single';
+          ctx.roof.pendingRoofs.set('room', { y: 2, level: 0 });
+        },
+      });
+      registry.register({
+        id: 'observer', init() {},
+        update(ctx) { observed.push(`${ctx.roof.roofStyle}:${ctx.roof.pendingRoofs.get('room')?.y}`); },
+      });
+      registry.init();
+      registry.update(0.05);
+      expect(observed).toEqual(['single:2']);
     } finally {
       world.dispose();
     }

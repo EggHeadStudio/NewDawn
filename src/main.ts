@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
+import { createRoofState, NEW_GAME_ROOF_STYLE } from './game/roof-state';
 import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
@@ -26,6 +27,7 @@ import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
 import { createRemovalSelection } from './systems/construction/removal-selection';
 import { createRemovalGesture } from './systems/construction/removal-gesture';
+import { createClearMovement } from './systems/input/clear-movement';
 import { createBuildPlacement } from './systems/construction/placement';
 import { createBuildPreview } from './systems/construction/preview-runtime';
 import { createBuildControls } from './systems/construction/build-controls';
@@ -63,6 +65,9 @@ import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { catalog, installBuildCatalog, type BuildKind } from './systems/ui/panels/build';
 import { installCharacterPanel } from './systems/ui/panels/character';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
+import { installTerrainToolbar } from './systems/ui/panels/terrain-toolbar';
+import { installRoadToolbar } from './systems/ui/panels/road-toolbar';
+import { installPaintToolbar } from './systems/ui/panels/paint-toolbar';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
 import { installPauseSettings } from './systems/ui/panels/pause';
 import { createSessionControls } from './systems/ui/session-controls';
@@ -110,16 +115,16 @@ import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees,
   planetDistanceMeters, planetPositionToGeographic,
 } from './planet';
-import type { RoadKind, RoadSegment } from './roads';
-import { paintColors, type PaintPreset, type SurfacePaint } from './paint';
+import type { RoadSegment } from './roads';
+import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
 import { geographicDistanceMeters,
   transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { floorSurface, isFloorPiece, type RoofStyle, type StructuralPiece } from './construction';
-import type { RoofAxis, RoofRequest } from './roof';
+import { floorSurface, isFloorPiece, type StructuralPiece } from './construction';
+import type { RoofRequest } from './roof';
 import { ConstructionRenderer } from './construction-render';
 import { ConstructionStages } from './construction-animation';
 import { planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
@@ -402,16 +407,12 @@ const { animalModels, removeAnimal, resetWildlife, updateAnimalModels } = create
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
 const combat = createCombatState();
 const constructionInput = createConstructionInputState();
-let autoRoof = true;
-const newGameRoofStyle: RoofStyle = 'gable';
-let roofStyle: RoofStyle = newGameRoofStyle;
-let roofAxis: RoofAxis = 'auto';
-const pendingRoofs = new Map<string, RoofRequest>();
+const roofState = createRoofState();
 const roofRuntime = createRoofRuntime({
-  structures, resources, mineralInventory, pendingRoofs, constructionStages,
-  get autoRoof() { return autoRoof; },
-  get roofStyle() { return roofStyle; },
-  get roofAxis() { return roofAxis; },
+  structures, resources, mineralInventory, pendingRoofs: roofState.pendingRoofs, constructionStages,
+  get autoRoof() { return roofState.autoRoof; },
+  get roofStyle() { return roofState.roofStyle; },
+  get roofAxis() { return roofState.roofAxis; },
   newPieceId,
   propagateNearbyOwnership: (piece, indexed, inspectedFloors) => propagateNearbyOwnership(piece, indexed, inspectedFloors),
   refreshConstruction, updatePlacement, toast, saveGame,
@@ -982,12 +983,12 @@ document.querySelector('#toolHubRemove')!.addEventListener('click', () => {
 });
 installRoofControls({
   input: constructionInput, buildPreview, buildAim, buildTarget, structures, mineralInventory,
-  get autoRoof() { return autoRoof; },
-  set autoRoof(value) { autoRoof = value; },
-  get roofStyle() { return roofStyle; },
-  set roofStyle(value) { roofStyle = value; },
-  get roofAxis() { return roofAxis; },
-  set roofAxis(value) { roofAxis = value; },
+  get autoRoof() { return roofState.autoRoof; },
+  set autoRoof(value) { roofState.autoRoof = value; },
+  get roofStyle() { return roofState.roofStyle; },
+  set roofStyle(value) { roofState.roofStyle = value; },
+  get roofAxis() { return roofState.roofAxis; },
+  set roofAxis(value) { roofState.roofAxis = value; },
   gameplayBlocked, updateBuildTarget, updatePlacement, selectedPiece, reconcileRoofs,
   refreshConstruction, updateResources, toast, saveGame,
 });
@@ -1106,37 +1107,11 @@ document.querySelector('#resourceToggle')!.addEventListener('click', event => {
   document.querySelector('#resources')!.classList.toggle('expanded', expanded);
   toggle.setAttribute('aria-expanded', String(expanded));
 });
-document.querySelectorAll<HTMLButtonElement>('[data-terrain]').forEach(button => button.addEventListener('click', () => {
-  constructionInput.terrainOperation = button.dataset.terrain as typeof constructionInput.terrainOperation;
-  document.querySelectorAll('[data-terrain]').forEach(candidate => candidate.classList.toggle('selected', candidate === button));
-  if (constructionInput.terrainOperation === 'slope') document.querySelector('#terrainStatus')!.textContent = 'Slope smoothing: drag to shape a ramp';
-}));
-document.querySelector('#terrainBrush')!.addEventListener('input', event => {
-  constructionInput.terrainBrush = Number((event.target as HTMLInputElement).value);
-  document.querySelector('#terrainStatus')!.textContent = `Brush radius ${constructionInput.terrainBrush}`;
+installTerrainToolbar(constructionInput, () => undoTerrain());
+installRoadToolbar(constructionInput);
+installPaintToolbar({
+  input: constructionInput, updatePaintSelection, setPaintPalette, undoPaint: () => paintRuntime.undoPaint(),
 });
-document.querySelector('#terrainUndo')!.addEventListener('click', () => undoTerrain());
-document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach(button => button.addEventListener('click', () => {
-  constructionInput.roadKind = button.dataset.road as RoadKind;
-  document.querySelectorAll('[data-road]').forEach(candidate => candidate.classList.toggle('selected', candidate === button));
-}));
-document.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach(button => button.addEventListener('click', () => {
-  constructionInput.paintPreset = button.dataset.paint as PaintPreset;
-  constructionInput.paintErase = false;
-  updatePaintSelection();
-  setPaintPalette(false);
-  document.querySelector('#paintStatus')!.textContent = `${paintColors[constructionInput.paintPreset].label} selected`;
-}));
-document.querySelector('#paintErase')!.addEventListener('click', () => {
-  constructionInput.paintErase = true;
-  updatePaintSelection();
-  setPaintPalette(false);
-  document.querySelector('#paintStatus')!.textContent = 'Original color selected';
-});
-document.querySelector('#paintPalette')!.addEventListener('click', () => {
-  setPaintPalette(document.querySelector('#paintToolbar')!.classList.contains('palette-collapsed'));
-});
-document.querySelector('#paintUndo')!.addEventListener('click', () => paintRuntime.undoPaint());
 const { refresh: refreshEquipmentPanel } = installPackEquipment({
   resources,
   minerals: mineralInventory,
@@ -1356,7 +1331,7 @@ function resetWorld() {
   buildingUtilities.reset();
   structures.length = 0;
   structureCollisionDirty = true;
-  pendingRoofs.clear();
+  roofState.pendingRoofs.clear();
   roads.splice(0, roads.length);
   surfacePaint.splice(0, surfacePaint.length);
   paintHistory.length = 0;
@@ -1371,12 +1346,12 @@ function resetWorld() {
   delete atlasState.returnPosition;
   refreshRoads();
   refreshConstruction();
-  autoRoof = true;
-  roofStyle = newGameRoofStyle;
-  roofAxis = 'auto';
+  roofState.autoRoof = true;
+  roofState.roofStyle = NEW_GAME_ROOF_STYLE;
+  roofState.roofAxis = 'auto';
   (document.querySelector('#autoRoof') as HTMLInputElement).checked = true;
-  (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofStyle;
-  (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofAxis;
+  (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofState.roofStyle;
+  (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofState.roofAxis;
   refreshConstruction();
   updatePowerLines();
   enemies.forEach(enemy => { scene.remove(enemy); disposeCharacter(enemy); });
@@ -1501,27 +1476,10 @@ const sessionControls = createSessionControls({
 function startGame() { sessionControls.startGame(); }
 function togglePause() { sessionControls.togglePause(); }
 
-function clearMovement() {
-  playerMotion.pendingGroundJump = null;
-  keys.clear();
-  move.set(0, 0);
-  joystick.reset();
-  vehicleMotion.accelerateTouch = false;
-  vehicleMotion.brakeTouch = false;
-  const pointers = new Set([...pointerInput.cameraPointers.keys(), ...pointerInput.toolPointers]);
-  if (pointerInput.placementTouch) pointers.add(pointerInput.placementTouch.id);
-  if (pointerInput.removalGesture) pointers.add(pointerInput.removalGesture.id);
-  pointerInput.cameraPointers.clear();
-  pointerInput.toolPointers.clear();
-  pointerInput.placementTouch = null;
-  pointerInput.removalGesture = null;
-  pointerInput.removalMouseAim = null;
-  pointerInput.removalEpoch++;
-  setRemovalTarget(null);
-  pointerInput.leftClickStart = null;
-  for (const pointer of pointers) if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
-  touchActions.reset();
-}
+const clearMovementInput = createClearMovement({
+  playerMotion, keys, move, joystick, vehicleMotion, pointerInput, setRemovalTarget, canvas, touchActions,
+});
+function clearMovement() { clearMovementInput(); }
 
 const toolModes = createToolModes({
   input: constructionInput, session: gameSession, playerMotion, vehicleMotion, canvas, toolPointers: pointerInput.toolPointers, actionB,
@@ -1672,7 +1630,7 @@ function newPieceId() {
 
 const demolitionRuntime = createDemolitionRuntime<BuildingRecord>({
   structures, roads, buildings, buildingRecords, resources, ingots, mineralInventory,
-  surfacePaint, paintHistory, pendingRoofs, constructionStages,
+  surfacePaint, paintHistory, pendingRoofs: roofState.pendingRoofs, constructionStages,
   get world() { return world; },
   packRoom, createRoadVisual: roadMesh, propagateNearbyOwnership, showRemovalFeedback,
   markStructureCollisionDirty: () => { structureCollisionDirty = true; },
@@ -2158,6 +2116,7 @@ const gameContext: GameContext = {
   vehicleMotion,
   combat,
   pointerInput,
+  roof: roofState,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -2527,7 +2486,8 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
       playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
       seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
       autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
-      divingState, resources, buildingRecords, structures, autoRoof, roofStyle, roofAxis, pendingRoofs,
+      divingState, resources, buildingRecords, structures,
+      autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
       roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon, backpackEquipped, onboarding,
       mineralInventory, ingots, ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
       gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
@@ -2648,13 +2608,13 @@ async function loadGame() {
         ...buildingRecords.map(record => ({ x: record.x, z: record.z, radius: buildingRadius(record.kind) + 0.45 })),
         ...structures.map(piece => ({ x: piece.x, z: piece.z, radius: 1 })),
       ]);
-      autoRoof = save.autoRoof ?? true;
-      roofStyle = save.roofStyle ?? 'flat'; // Older saves omit the flat selection.
-      roofAxis = save.roofAxis ?? 'auto';
-      for (const request of save.pendingRoofs ?? []) pendingRoofs.set(roofKey(request), { ...request });
-      (document.querySelector('#autoRoof') as HTMLInputElement).checked = autoRoof;
-      (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofStyle;
-      (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofAxis;
+      roofState.autoRoof = save.autoRoof ?? true;
+      roofState.roofStyle = save.roofStyle ?? 'flat'; // Older saves omit the flat selection.
+      roofState.roofAxis = save.roofAxis ?? 'auto';
+      for (const request of save.pendingRoofs ?? []) roofState.pendingRoofs.set(roofKey(request), { ...request });
+      (document.querySelector('#autoRoof') as HTMLInputElement).checked = roofState.autoRoof;
+      (document.querySelector('#roofStyle') as HTMLSelectElement).value = roofState.roofStyle;
+      (document.querySelector('#roofAxis') as HTMLSelectElement).value = roofState.roofAxis;
       refreshConstruction();
       if (save.player.y !== undefined) {
         const ground = world.heightAt(player.position.x, player.position.z);
