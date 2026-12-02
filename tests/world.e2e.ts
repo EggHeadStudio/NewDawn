@@ -42,6 +42,34 @@ async function readRecord(page: Page, key: string) {
   }), key);
 }
 
+test('automatically resumes the saved world after an update', { tag: ['@world', '@save', '@ui'] }, async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await save(page);
+  const saved = await readRecord(page, 'primary');
+  await page.evaluate(() => sessionStorage.setItem('new-dawn-resume-after-update', '1'));
+
+  await page.reload();
+  await expect(page.locator('#pauseButton')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('new-dawn-resume-after-update'))).toBeNull();
+  const restored = await page.evaluate(() => (window as Window & {
+    __newDawnState: () => { player: { x: number; z: number }; resources: { wood: number } };
+  }).__newDawnState());
+  expect(restored.resources).toMatchObject(saved.resources);
+  expect(restored.player.x).toBeCloseTo(saved.player.x, 1);
+  expect(restored.player.z).toBeCloseTo(saved.player.z, 1);
+  expect((await readRecord(page, 'primary')).seed).toBe(saved.seed);
+});
+
+test('keeps the update marker when no saved world can be restored', { tag: ['@world', '@save', '@ui'] }, async ({ page }) => {
+  await page.goto('./');
+  await page.evaluate(() => sessionStorage.setItem('new-dawn-resume-after-update', '1'));
+  await page.reload();
+  await expect(page.locator('#toast')).toHaveText('Could not restore the world after updating. Try Continue.');
+  await expect(page.locator('#newGame')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('new-dawn-resume-after-update'))).toBe('1');
+});
+
 test('migrates version 8 economy without granting glass and preserves a backup', { tag: ['@world', '@save', '@smoke'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();
