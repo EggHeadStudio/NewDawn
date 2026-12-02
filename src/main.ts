@@ -5,6 +5,7 @@ import type { GameContext } from './game/context';
 import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
+import { createConstructionInputState } from './game/construction-input';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -18,6 +19,7 @@ import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { createMeleeRuntime } from './systems/combat/melee';
 import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
+import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
 import { createRoadRuntime } from './systems/construction/road-runtime';
@@ -29,11 +31,12 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
 import { createGatherRuntime } from './systems/interaction/gather';
+import { createInteractionHint } from './systems/interaction/hint';
 import { runInteract } from './systems/interaction/interact';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { createSurvivalRuntime } from './systems/survival/runtime';
-import { createTerrainRuntime, type TerrainOperation } from './systems/terrain/runtime';
+import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
@@ -98,7 +101,7 @@ import { geographicDistanceMeters,
   transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceIronCost, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
+import { addPiece, boundaryGroundIsSupported, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceIronCost, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
 import { ladderPassageProblem } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
@@ -138,7 +141,7 @@ app.innerHTML = renderGameLayout();
 const toolHubController = createToolHubController({
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
+  get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get player() { return player; },
   get handledStones() { return handledStones; },
@@ -348,9 +351,9 @@ const {
   get selectedWeapon() { return selectedWeapon; },
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
+  get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
-  get toolMode() { return toolMode; },
+  get toolMode() { return constructionInput.toolMode; },
   get stones() { return stones; },
   set stones(value) { stones = value; },
   gameplayBlocked,
@@ -388,12 +391,8 @@ let enemyHitCooldown = 0;
 let spawnCooldown = 0;
 let animationActionTime = 0;
 let animationAction: 'chop' | 'mine' | 'build' | 'gather' | 'attack' | 'hurt' | 'saw' = 'chop';
-let buildMode = false;
-let buildKind: BuildKind = 'shelter';
+const constructionInput = createConstructionInputState();
 let buildGhost: THREE.Group | null = null;
-let buildRotation = 0;
-let manualBuildOrientation = false;
-let buildLevel = 0;
 let autoRoof = true;
 const newGameRoofStyle: RoofStyle = 'gable';
 let roofStyle: RoofStyle = newGameRoofStyle;
@@ -404,7 +403,6 @@ const buildTarget = new THREE.Vector3();
 const placementRay = new THREE.Raycaster();
 let placementFootprint: THREE.Mesh | null = null;
 let ghostMaterial: THREE.MeshBasicMaterial | null = null;
-let targetOnTerrain = true;
 type RemovalTarget =
   | { category: 'piece'; piece: StructuralPiece }
   | { category: 'building'; model: THREE.Group; record: BuildingRecord }
@@ -455,7 +453,7 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   effects,
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
+  get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
@@ -488,7 +486,7 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
   handledStones,
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
+  get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
@@ -626,7 +624,7 @@ if (import.meta.env.DEV) {
           return item instanceof THREE.InstancedMesh ? item.count : -1;
         }) }];
       }),
-      removal: { active: toolMode === 'remove', target: removalTarget ? removalTargetKey(removalTarget) : null },
+      removal: { active: constructionInput.toolMode === 'remove', target: removalTarget ? removalTargetKey(removalTarget) : null },
       paintTarget: paintAimTarget,
       constructionStages: constructionStages.snapshot(),
       paint: surfacePaint.map(entry => ({ ...entry, strokes: entry.strokes.map(stroke => ({ ...stroke })) })),
@@ -708,11 +706,6 @@ if (import.meta.env.DEV) {
     },
   });
 }
-type ToolMode = 'normal' | 'terrain' | 'road' | 'paint' | 'remove';
-let toolMode: ToolMode = 'normal';
-let terrainOperation: TerrainOperation = 'lower';
-let terrainBrush = 3;
-let roadKind: RoadKind = 'dirt';
 const roads: RoadSegment[] = [];
 const roadModels = new Map<string, THREE.Group>();
 let hiddenConstructionPieces = new Set<string>();
@@ -723,8 +716,6 @@ let residenceMarkerPosition = { x: Infinity, z: Infinity };
 let residenceMarkerTimer = 0;
 const surfacePaint: SurfacePaint[] = [];
 const paintHistory: Array<{ paints: SurfacePaint[]; building?: { record: BuildingRecord; model: THREE.Group; color?: string } }> = [];
-let paintPreset: PaintPreset = 'natural';
-let paintErase = false;
 let paintGesture: { id: number; x: number; y: number; target: string | null; dragged: boolean } | null = null;
 let paintAimTarget: string | null = null;
 
@@ -813,8 +804,8 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get swimming() { return playerMotion.swimming; },
-  get buildMode() { return buildMode; },
-  get toolMode() { return toolMode; },
+  get buildMode() { return constructionInput.buildMode; },
+  get toolMode() { return constructionInput.toolMode; },
   get climbing() { return playerMotion.climbing; },
   set climbing(value) { playerMotion.climbing = value; },
   get grounded() { return playerMotion.grounded; },
@@ -876,9 +867,9 @@ const keyboardInput = createKeyboardInput({
   controlsGuide, canvas, keys, ladderHeldKeys,
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
-  get buildKind() { return buildKind; },
-  get toolMode() { return toolMode; },
+  get buildMode() { return constructionInput.buildMode; },
+  get buildKind() { return constructionInput.buildKind; },
+  get toolMode() { return constructionInput.toolMode; },
   get lastPointerUnlock() { return cameraInput.lastPointerUnlock; },
   gameplayBlocked, togglePause, closeAtlas, setToolHub, cancelBuild,
   closeSmelter: () => smelterPanel.close(),
@@ -905,8 +896,8 @@ let gatherHintTimer = 0;
 const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } = installMouseLook({
   canvas, previousInput: cameraInput.previousInput, playerMotion,
   get gameStarted() { return gameSession.gameStarted; },
-  get buildMode() { return buildMode; },
-  get toolMode() { return toolMode; },
+  get buildMode() { return constructionInput.buildMode; },
+  get toolMode() { return constructionInput.toolMode; },
   get legacyCamera() { return cameraInput.legacyCamera; },
   get mouseSensitivity() { return cameraInput.mouseSensitivity; },
   get invertMouse() { return cameraInput.invertMouse; },
@@ -926,18 +917,18 @@ const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } =
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 canvas.addEventListener('pointerdown', event => {
   if (!gameSession.gameStarted || gameplayBlocked() || pointerOverHud(event.clientX, event.clientY)) return;
-  if (toolMode === 'remove') {
+  if (constructionInput.toolMode === 'remove') {
     beginRemovalPointer(event);
     return;
   }
-  if (toolMode !== 'normal') {
-    if (toolMode === 'terrain') {
+  if (constructionInput.toolMode !== 'normal') {
+    if (constructionInput.toolMode === 'terrain') {
       applyTerrainAtClient(event.clientX, event.clientY);
       if (event.pointerType !== 'mouse') { toolPointers.add(event.pointerId); canvas.setPointerCapture(event.pointerId); }
-    } else if (toolMode === 'road') {
+    } else if (constructionInput.toolMode === 'road') {
       placeRoadAtClient(event.clientX, event.clientY);
       if (event.pointerType !== 'mouse') { toolPointers.add(event.pointerId); canvas.setPointerCapture(event.pointerId); }
-    } else if (toolMode === 'paint') {
+    } else if (constructionInput.toolMode === 'paint') {
       if (event.pointerType === 'mouse' && event.button !== 0) {
         if (event.button === 2) {
           cameraPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -952,7 +943,7 @@ canvas.addEventListener('pointerdown', event => {
     }
     return;
   }
-  if (event.pointerType === 'mouse' && !buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable
+  if (event.pointerType === 'mouse' && !constructionInput.buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable
     && (event.button === 0 || event.button === 2)) {
     if (document.pointerLockElement === canvas) {
       if (event.button === 2) releasePointerLock();
@@ -964,7 +955,7 @@ canvas.addEventListener('pointerdown', event => {
     return;
   }
   if (event.pointerType === 'mouse' && event.button !== 2) return;
-  if (event.pointerType === 'mouse' && !buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable) return;
+  if (event.pointerType === 'mouse' && !constructionInput.buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable) return;
   if (event.pointerType !== 'mouse' && buildGhost && cameraPointers.size === 0) {
     if (!placementTouch) {
       placementTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -982,8 +973,8 @@ canvas.addEventListener('pointerdown', event => {
 });
 canvas.addEventListener('pointermove', event => {
   if (gameplayBlocked()) return;
-  if (toolMode === 'remove' && moveRemovalPointer(event)) return;
-  if (toolMode === 'paint' && event.pointerType === 'mouse' && !event.buttons) {
+  if (constructionInput.toolMode === 'remove' && moveRemovalPointer(event)) return;
+  if (constructionInput.toolMode === 'paint' && event.pointerType === 'mouse' && !event.buttons) {
     const target = pickRemovalTarget(event.clientX, event.clientY);
     paintAimTarget = target ? removalTargetKey(target) : null;
     document.querySelector('#paintStatus')!.textContent = target
@@ -992,9 +983,9 @@ canvas.addEventListener('pointermove', event => {
       : 'Aim at your construction';
   }
   const toolPointerActive = event.pointerType === 'mouse' ? Boolean(event.buttons & 1) : toolPointers.has(event.pointerId);
-  if (toolMode === 'terrain' && toolPointerActive) applyTerrainAtClient(event.clientX, event.clientY);
-  if (toolMode === 'road' && toolPointerActive) placeRoadAtClient(event.clientX, event.clientY);
-  if (toolMode === 'paint' && paintGesture?.id === event.pointerId && !paintGesture.dragged
+  if (constructionInput.toolMode === 'terrain' && toolPointerActive) applyTerrainAtClient(event.clientX, event.clientY);
+  if (constructionInput.toolMode === 'road' && toolPointerActive) placeRoadAtClient(event.clientX, event.clientY);
+  if (constructionInput.toolMode === 'paint' && paintGesture?.id === event.pointerId && !paintGesture.dragged
     && Math.hypot(event.clientX - paintGesture.x, event.clientY - paintGesture.y) > (event.pointerType === 'mouse' ? 5 : 10)) {
     paintGesture.dragged = true;
     cameraPointers.set(event.pointerId, { x: paintGesture.x, y: paintGesture.y });
@@ -1021,22 +1012,22 @@ canvas.addEventListener('pointermove', event => {
     const after = Math.hypot(updated[0].x - updated[1].x, updated[0].y - updated[1].y);
     cameraInput.cameraSettings.distance = clampCameraDistance(cameraInput.cameraSettings.distance - (after - before) * 0.045);
     (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraInput.cameraSettings.distance);
-    if (buildMode) {
+    if (constructionInput.buildMode) {
       cameraInput.cameraAngle -= dx * 0.003 * cameraInput.cameraSettings.rotationSpeed;
       cameraInput.cameraPitch = clampCameraPitch(cameraInput.cameraPitch + dy * 0.002 * cameraInput.cameraSettings.rotationSpeed);
     }
-  } else if (!buildMode || event.pointerType === 'mouse') {
+  } else if (!constructionInput.buildMode || event.pointerType === 'mouse') {
     cameraInput.cameraAngle -= dx * 0.006 * cameraInput.cameraSettings.rotationSpeed;
     cameraInput.cameraPitch = clampCameraPitch(cameraInput.cameraPitch + dy * 0.004 * cameraInput.cameraSettings.rotationSpeed);
   }
   manualCamera();
 });
 function endCameraPointer(event: PointerEvent) {
-  if (toolMode === 'remove') {
+  if (constructionInput.toolMode === 'remove') {
     endRemovalPointer(event);
     return;
   }
-  if (toolMode === 'paint' && paintGesture?.id === event.pointerId) {
+  if (constructionInput.toolMode === 'paint' && paintGesture?.id === event.pointerId) {
     const gesture = paintGesture;
     paintGesture = null;
     if (event.type === 'pointerup' && !gameplayBlocked() && !gesture.dragged
@@ -1050,7 +1041,7 @@ function endCameraPointer(event: PointerEvent) {
   if (placementTouch?.id === event.pointerId) placementTouch = null;
   const wasCamera = cameraPointers.delete(event.pointerId);
   if (event.type !== 'pointerup' || gameplayBlocked()) { leftClickStart = null; return; }
-  if (wasCamera && event.pointerType === 'mouse' && event.button === 2 && rightDragDistance < 5 && buildMode) cancelBuild();
+  if (wasCamera && event.pointerType === 'mouse' && event.button === 2 && rightDragDistance < 5 && constructionInput.buildMode) cancelBuild();
   if (event.pointerType === 'mouse' && event.button === 0 && leftClickStart && buildGhost
     && Math.hypot(event.clientX - leftClickStart.x, event.clientY - leftClickStart.y) < 5) {
     aimBuilding(event.clientX, event.clientY);
@@ -1062,7 +1053,7 @@ canvas.addEventListener('pointerup', endCameraPointer);
 canvas.addEventListener('pointercancel', endCameraPointer);
 canvas.addEventListener('lostpointercapture', endCameraPointer);
 canvas.addEventListener('pointerleave', event => {
-  if (toolMode === 'remove' && event.pointerType === 'mouse' && !removalGesture && !cameraPointers.has(event.pointerId)) {
+  if (constructionInput.toolMode === 'remove' && event.pointerType === 'mouse' && !removalGesture && !cameraPointers.has(event.pointerId)) {
     removalMouseAim = null;
     setRemovalTarget(null);
   }
@@ -1084,7 +1075,7 @@ let suppressTouchClick = false;
 document.addEventListener('pointerdown', event => {
   suppressTouchClick = false;
   if (event.pointerType === 'touch' && event.target !== canvas) uiTouchPointers.add(event.pointerId);
-  if (toolMode === 'remove' && event.target !== canvas && removalGesture) {
+  if (constructionInput.toolMode === 'remove' && event.target !== canvas && removalGesture) {
     removalGesture.dragged = true;
     removalEpoch++;
     setRemovalTarget(null);
@@ -1110,8 +1101,8 @@ const touchActions = createTouchActions({
   driving: () => driving,
   suppressClick: () => { suppressTouchClick = true; },
 });
-touchActions.setupAction(actionA, () => buildMode ? placeBuilding() : gather(false), pressed => { accelerateTouch = pressed; });
-touchActions.setupAction(actionB, () => buildMode ? cancelBuild() : toolMode === 'remove' ? exitToolModes() : interact(), pressed => { brakeTouch = pressed; });
+touchActions.setupAction(actionA, () => constructionInput.buildMode ? placeBuilding() : gather(false), pressed => { accelerateTouch = pressed; });
+touchActions.setupAction(actionB, () => constructionInput.buildMode ? cancelBuild() : constructionInput.toolMode === 'remove' ? exitToolModes() : interact(), pressed => { brakeTouch = pressed; });
 touchActions.setupAction(document.querySelector<HTMLButtonElement>('#jumpButton')!, startJump);
 touchActions.setupAction(document.querySelector<HTMLButtonElement>('#weaponButton')!, useWeapon);
 document.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
@@ -1137,18 +1128,18 @@ document.querySelector('#floorDown')!.addEventListener('click', () => changeFloo
 document.querySelector('#floorUp')!.addEventListener('click', () => changeFloor(1));
 document.querySelector('#removeExit')!.addEventListener('click', exitToolModes);
 document.querySelector('#toolHubRemove')!.addEventListener('click', () => {
-  if (toolMode === 'remove') exitToolModes();
+  if (constructionInput.toolMode === 'remove') exitToolModes();
   else enterRemoveTool();
   setToolHub(false);
 });
 document.querySelector('#autoOrient')!.addEventListener('click', () => {
-  manualBuildOrientation = false;
+  constructionInput.manualBuildOrientation = false;
   updateBuildTarget(buildAim.x, buildAim.y);
   updatePlacement();
 });
 document.querySelector<HTMLInputElement>('#autoRoof')!.addEventListener('change', event => {
   autoRoof = (event.target as HTMLInputElement).checked;
-  if (autoRoof && buildGhost && isPieceKind(buildKind)) {
+  if (autoRoof && buildGhost && isPieceKind(constructionInput.buildKind)) {
     const result = reconcileRoofs(selectedPiece());
     refreshConstruction();
     updateResources();
@@ -1165,9 +1156,9 @@ document.querySelector<HTMLSelectElement>('#roofAxis')!.addEventListener('change
   void saveGame(false);
 });
 document.querySelector('#applyRoof')!.addEventListener('click', () => {
-  if (!buildGhost || gameplayBlocked() || !isPieceKind(buildKind)) return;
+  if (!buildGhost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
   const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
-  const result = reshapeRoof(structures, { y: buildTarget.y, level: buildLevel, style: roofStyle, axis: roofAxis }, cell.x, cell.z);
+  const result = reshapeRoof(structures, { y: buildTarget.y, level: constructionInput.buildLevel, style: roofStyle, axis: roofAxis }, cell.x, cell.z);
   if (result.status === 'changed') {
     refreshConstruction();
     toast(result.fallback ? 'Irregular room: using a connected single-slope roof · 0 wood' : 'Roof reshaped · 0 wood');
@@ -1180,7 +1171,7 @@ document.querySelector('#applyRoof')!.addEventListener('click', () => {
   }
 });
 document.querySelector('#tileRoof')!.addEventListener('click', () => {
-  if (!buildGhost || gameplayBlocked() || !isPieceKind(buildKind)) return;
+  if (!buildGhost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
   const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
   const roof = structures.find(piece => piece.kind === 'roof' && piece.x === cell.x && piece.z === cell.z
     && Math.abs(piece.y - buildTarget.y) < 0.05);
@@ -1267,7 +1258,7 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
-  if (gameSession.paused || driving || buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
+  if (gameSession.paused || driving || constructionInput.buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#stationPanel')!.classList.contains('hidden')
@@ -1309,28 +1300,28 @@ document.querySelector('#resourceToggle')!.addEventListener('click', event => {
   toggle.setAttribute('aria-expanded', String(expanded));
 });
 document.querySelectorAll<HTMLButtonElement>('[data-terrain]').forEach(button => button.addEventListener('click', () => {
-  terrainOperation = button.dataset.terrain as typeof terrainOperation;
+  constructionInput.terrainOperation = button.dataset.terrain as typeof constructionInput.terrainOperation;
   document.querySelectorAll('[data-terrain]').forEach(candidate => candidate.classList.toggle('selected', candidate === button));
-  if (terrainOperation === 'slope') document.querySelector('#terrainStatus')!.textContent = 'Slope smoothing: drag to shape a ramp';
+  if (constructionInput.terrainOperation === 'slope') document.querySelector('#terrainStatus')!.textContent = 'Slope smoothing: drag to shape a ramp';
 }));
 document.querySelector('#terrainBrush')!.addEventListener('input', event => {
-  terrainBrush = Number((event.target as HTMLInputElement).value);
-  document.querySelector('#terrainStatus')!.textContent = `Brush radius ${terrainBrush}`;
+  constructionInput.terrainBrush = Number((event.target as HTMLInputElement).value);
+  document.querySelector('#terrainStatus')!.textContent = `Brush radius ${constructionInput.terrainBrush}`;
 });
 document.querySelector('#terrainUndo')!.addEventListener('click', () => undoTerrain());
 document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach(button => button.addEventListener('click', () => {
-  roadKind = button.dataset.road as RoadKind;
+  constructionInput.roadKind = button.dataset.road as RoadKind;
   document.querySelectorAll('[data-road]').forEach(candidate => candidate.classList.toggle('selected', candidate === button));
 }));
 document.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach(button => button.addEventListener('click', () => {
-  paintPreset = button.dataset.paint as PaintPreset;
-  paintErase = false;
+  constructionInput.paintPreset = button.dataset.paint as PaintPreset;
+  constructionInput.paintErase = false;
   updatePaintSelection();
   setPaintPalette(false);
-  document.querySelector('#paintStatus')!.textContent = `${paintColors[paintPreset].label} selected`;
+  document.querySelector('#paintStatus')!.textContent = `${paintColors[constructionInput.paintPreset].label} selected`;
 }));
 document.querySelector('#paintErase')!.addEventListener('click', () => {
-  paintErase = true;
+  constructionInput.paintErase = true;
   updatePaintSelection();
   setPaintPalette(false);
   document.querySelector('#paintStatus')!.textContent = 'Original color selected';
@@ -1476,7 +1467,7 @@ const { ownerName: residenceOwnerName, open: openResidence } = installResidenceP
   workerEntries,
   currentResidence,
   currentResidenceIndex,
-  canOpen: () => gameSession.gameStarted && !gameplayBlocked() && !driving && !buildMode && !playerMotion.climbing && toolMode === 'normal',
+  canOpen: () => gameSession.gameStarted && !gameplayBlocked() && !driving && !constructionInput.buildMode && !playerMotion.climbing && constructionInput.toolMode === 'normal',
   isProne: () => playerMotion.prone || playerMotion.proneBlend >= 0.05,
   closeToolHub: () => setToolHub(false),
   releasePointerLock,
@@ -1767,8 +1758,8 @@ function clearToolPointers() {
 
 function exitToolModes() {
   clearToolPointers();
-  const removing = toolMode === 'remove';
-  if (toolMode === 'paint') {
+  const removing = constructionInput.toolMode === 'remove';
+  if (constructionInput.toolMode === 'paint') {
     paintGesture = null;
     paintAimTarget = null;
     clearMovement();
@@ -1777,7 +1768,7 @@ function exitToolModes() {
     clearMovement();
     removalFeedback = null;
   }
-  toolMode = 'normal';
+  constructionInput.toolMode = 'normal';
   document.querySelector('#terrainToolbar')!.classList.add('hidden');
   document.querySelector('#roadToolbar')!.classList.add('hidden');
   document.querySelector('#paintToolbar')!.classList.add('hidden');
@@ -1800,7 +1791,7 @@ function enterTerrainTool() {
   clearToolPointers();
   closeResourceDetails();
   releasePointerLock();
-  toolMode = 'terrain';
+  constructionInput.toolMode = 'terrain';
   document.querySelector('#roadToolbar')!.classList.add('hidden');
   document.querySelector('#paintToolbar')!.classList.add('hidden');
   document.querySelector('#terrainToolbar')!.classList.remove('hidden');
@@ -1814,7 +1805,7 @@ function enterRoadTool() {
   clearToolPointers();
   closeResourceDetails();
   releasePointerLock();
-  toolMode = 'road';
+  constructionInput.toolMode = 'road';
   document.querySelector('#terrainToolbar')!.classList.add('hidden');
   document.querySelector('#paintToolbar')!.classList.add('hidden');
   document.querySelector('#roadToolbar')!.classList.remove('hidden');
@@ -1828,7 +1819,7 @@ function enterPaintTool() {
   clearToolPointers();
   closeResourceDetails();
   releasePointerLock();
-  toolMode = 'paint';
+  constructionInput.toolMode = 'paint';
   document.querySelector('#terrainToolbar')!.classList.add('hidden');
   document.querySelector('#roadToolbar')!.classList.add('hidden');
   document.querySelector('#paintToolbar')!.classList.remove('hidden');
@@ -1839,11 +1830,11 @@ function enterPaintTool() {
 
 function updatePaintSelection() {
   document.querySelectorAll<HTMLButtonElement>('[data-paint], #paintErase').forEach(button => {
-    const selected = paintErase ? button.id === 'paintErase' : button.dataset.paint === paintPreset;
+    const selected = constructionInput.paintErase ? button.id === 'paintErase' : button.dataset.paint === constructionInput.paintPreset;
     button.classList.toggle('selected', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
-  document.querySelector('#paintPalette')!.textContent = paintErase ? 'ORIGINAL · COLORS' : `${paintColors[paintPreset].label} · COLORS`;
+  document.querySelector('#paintPalette')!.textContent = constructionInput.paintErase ? 'ORIGINAL · COLORS' : `${paintColors[constructionInput.paintPreset].label} · COLORS`;
 }
 
 function setPaintPalette(expanded: boolean) {
@@ -1856,14 +1847,14 @@ function setPaintPalette(expanded: boolean) {
 function enterRemoveTool() {
   if (!gameSession.gameStarted || driving || playerMotion.climbing || gameSession.paused || gameSession.updatePending) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (buildMode) cancelBuild();
+  if (constructionInput.buildMode) cancelBuild();
   else if (gameplayBlocked()) return;
   exitToolModes();
   clearMovement();
   setToolHub(false);
   closeResourceDetails();
   releasePointerLock();
-  toolMode = 'remove';
+  constructionInput.toolMode = 'remove';
   removalFeedback = null;
   document.querySelector('#hud')!.classList.add('removing');
   document.querySelector('#removeToolbar')!.classList.remove('hidden');
@@ -1885,8 +1876,8 @@ function terrainPoint(clientX: number, clientY: number) {
 const { applyTerrainAtClient, undoTerrain } = createTerrainRuntime({
   structures, buildingRecords, roads, effects,
   get world() { return world; },
-  get terrainOperation() { return terrainOperation; },
-  get terrainBrush() { return terrainBrush; },
+  get terrainOperation() { return constructionInput.terrainOperation; },
+  get terrainBrush() { return constructionInput.terrainBrush; },
   get terrainStatus() { return document.querySelector('#terrainStatus')!; },
   terrainPoint, stationDistance, refreshDroppedStoneModels, toast, saveGame,
 });
@@ -1896,7 +1887,7 @@ scene.add(roadMeshes);
 const { refreshRoads, placeRoadAtClient } = createRoadRuntime({
   roadMeshes, roadModels, roads, structures, buildingRecords, constructionStages, resources,
   get world() { return world; },
-  get roadKind() { return roadKind; },
+  get roadKind() { return constructionInput.roadKind; },
   terrainPoint, stationDistance, refreshDroppedStoneModels, syncConstructionStages, updateResources, saveGame,
 });
 
@@ -2018,43 +2009,6 @@ function removalTargetProblem(target: RemovalTarget) {
   return plan.ok ? null : plan.reason;
 }
 
-function showRemovalOutline(target: RemovalTarget) {
-  removalOutline.rotation.set(0, 0, 0);
-  if (target.category === 'building') {
-    const box = new THREE.Box3().setFromObject(target.model);
-    if (box.isEmpty()) {
-      const radius = buildingRadius(target.record.kind);
-      removalOutline.position.set(target.record.x, target.record.y + 1, target.record.z);
-      removalOutline.scale.set(radius * 2, 2, radius * 2);
-    } else {
-      box.getCenter(removalOutline.position).add(renderOrigin);
-      box.getSize(removalOutline.scale).addScalar(0.08);
-    }
-  } else if (target.category === 'road') {
-    removalOutline.position.set(target.road.x, target.road.height + 0.07, target.road.z);
-    removalOutline.rotation.y = target.road.rotation;
-    removalOutline.scale.set(2.05, 0.12, 2.05);
-  } else {
-    const piece = target.piece;
-    const roofHeight = piece.roofShape ? Math.max(...piece.roofShape.heights) : 0;
-    const horizontal = isFloorPiece(piece.kind) || piece.kind === 'roof';
-    const width = piece.kind === 'door' ? 1.55 : piece.kind === 'window' ? 1.35 : 2.02;
-    const height = isFloorPiece(piece.kind) ? 0.23 : piece.kind === 'roof' ? 0.22 + roofHeight
-      : piece.kind === 'stairs' ? FLOOR_HEIGHT : piece.kind === 'window' ? 1.12 : edgeHeight(piece.kind) + 0.05;
-    const centerY = isFloorPiece(piece.kind) ? piece.y + 0.1 : piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT + roofHeight / 2
-      : piece.kind === 'window' ? piece.y + 1.43 : piece.y + height / 2;
-    removalOutline.position.set(piece.x, centerY, piece.z);
-    removalOutline.rotation.y = piece.rotation * Math.PI / 2;
-    removalOutline.scale.set(width, height, horizontal || piece.kind === 'stairs' ? 2.02 : 0.26);
-    if (piece.kind === 'door' && piece.open) {
-      const offset = new THREE.Vector3(-0.725, 0, -0.725).applyAxisAngle(new THREE.Vector3(0, 1, 0), removalOutline.rotation.y);
-      removalOutline.position.add(offset);
-      removalOutline.rotation.y += Math.PI / 2;
-    }
-  }
-  removalOutline.visible = true;
-}
-
 function setRemovalTarget(target: RemovalTarget | null) {
   const key = target ? removalTargetKey(target) : null;
   if (removalFeedback && (removalFeedback.key !== key || performance.now() >= removalFeedback.until)) removalFeedback = null;
@@ -2071,7 +2025,7 @@ function setRemovalTarget(target: RemovalTarget | null) {
   if (status.textContent !== message) status.textContent = message;
   status.classList.toggle('invalid', removalFeedback?.invalid ?? Boolean(problem));
   if (!target) { removalOutline.visible = false; return; }
-  showRemovalOutline(target);
+  positionRemovalOutline(removalOutline, target, renderOrigin);
   const color = problem ? '#ff8b76' : '#ffe28a';
   (removalOutlineLines.material as THREE.LineBasicMaterial).color.set(color);
   (removalOutlineFill.material as THREE.MeshBasicMaterial).color.set(color);
@@ -2168,7 +2122,7 @@ function endRemovalPointer(event: PointerEvent) {
   const x = event.clientX, y = event.clientY, key = gesture.target;
   // A touch displays the highlight for a rendered frame before its one-tap action.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (epoch !== removalEpoch || toolMode !== 'remove' || gameplayBlocked() || !removalPointIsWorld(x, y)) return;
+    if (epoch !== removalEpoch || constructionInput.toolMode !== 'remove' || gameplayBlocked() || !removalPointIsWorld(x, y)) return;
     const current = pickRemovalTarget(x, y);
     if (current && removalTargetKey(current) === key) dismantleTarget(current);
   }));
@@ -2189,17 +2143,17 @@ function paintTarget(target: RemovalTarget) {
     let paint = surfacePaint.find(item => item.pieceId === piece.id);
     if (!paint) {
       paint = { pieceId: piece.id, surface: isFloorPiece(piece.kind) || piece.kind === 'roof' ? 'floor' : 'front',
-        color: paintColors[paintPreset].color, strokes: [] };
+        color: paintColors[constructionInput.paintPreset].color, strokes: [] };
       surfacePaint.push(paint);
     }
-    paint.wholeColor = paintErase ? null : paintColors[paintPreset].color;
+    paint.wholeColor = constructionInput.paintErase ? null : paintColors[constructionInput.paintPreset].color;
   } else {
-    if (paintErase) delete target.record.paintColor;
-    else target.record.paintColor = paintColors[paintPreset].color;
+    if (constructionInput.paintErase) delete target.record.paintColor;
+    else target.record.paintColor = paintColors[constructionInput.paintPreset].color;
     paintBuilding(target.model, target.record.paintColor);
   }
   refreshConstruction();
-  document.querySelector('#paintStatus')!.textContent = paintErase ? 'Original color restored' : `Painted ${paintColors[paintPreset].label}`;
+  document.querySelector('#paintStatus')!.textContent = constructionInput.paintErase ? 'Original color restored' : `Painted ${paintColors[constructionInput.paintPreset].label}`;
   void saveGame(false);
 }
 
@@ -2219,12 +2173,12 @@ function gameplayBlocked() {
 function toggleBuild() {
   if (!gameSession.gameStarted || driving || gameplayBlocked() || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (buildMode) { cancelBuild(); return; }
-  if (toolMode !== 'normal') exitToolModes();
+  if (constructionInput.buildMode) { cancelBuild(); return; }
+  if (constructionInput.toolMode !== 'normal') exitToolModes();
   setToolHub(false);
   closeResourceDetails();
   releasePointerLock();
-  buildMode = true;
+  constructionInput.buildMode = true;
   document.querySelector('#craftPanel')!.classList.add('hidden');
   document.querySelector('#npcPanel')!.classList.add('hidden');
   document.querySelector('#hud')!.classList.add('building');
@@ -2237,7 +2191,7 @@ function toggleBuild() {
 }
 
 function showBuildCatalog() {
-  if (!buildMode || gameplayBlocked()) return;
+  if (!constructionInput.buildMode || gameplayBlocked()) return;
   clearMovement();
   showCatalogPath('');
   document.querySelector('#buildPanel')!.classList.remove('hidden');
@@ -2246,7 +2200,7 @@ function showBuildCatalog() {
 }
 
 function cancelBuild() {
-  buildMode = false;
+  constructionInput.buildMode = false;
   clearMovement();
   placementTouch = null;
   cameraPointers.clear();
@@ -2263,63 +2217,63 @@ function cancelBuild() {
 
 function rotateBuild() {
   if (gameplayBlocked() || !buildGhost) return;
-  buildRotation += Math.PI / 2;
-  if (isPieceKind(buildKind) && (isLadder(buildKind) || buildKind === 'hatch')) {
-    const direction = Math.round(buildRotation / (Math.PI / 2)) % 4;
-    toast((isLadder(buildKind)
+  constructionInput.buildRotation += Math.PI / 2;
+  if (isPieceKind(constructionInput.buildKind) && (isLadder(constructionInput.buildKind) || constructionInput.buildKind === 'hatch')) {
+    const direction = Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 4;
+    toast((isLadder(constructionInput.buildKind)
       ? ['Ladder exit north', 'Ladder exit east', 'Ladder exit south', 'Ladder exit west']
       : ['Hatch hinge south', 'Hatch hinge west', 'Hatch hinge north', 'Hatch hinge east'])[direction]);
   }
-  if (isPieceKind(buildKind) && isEdgePiece(buildKind)) manualBuildOrientation = true;
-  if (isPieceKind(buildKind)) updateBuildTarget(buildAim.x, buildAim.y);
+  if (isPieceKind(constructionInput.buildKind) && isEdgePiece(constructionInput.buildKind)) constructionInput.manualBuildOrientation = true;
+  if (isPieceKind(constructionInput.buildKind)) updateBuildTarget(buildAim.x, buildAim.y);
 }
 
 function changeFloor(delta: number) {
-  if (gameplayBlocked() || !buildGhost || !isPieceKind(buildKind)) return;
-  buildLevel = THREE.MathUtils.clamp(buildLevel + delta, MIN_BUILD_LEVEL, MAX_BUILD_LEVEL);
-  document.querySelector('#floorLevel')!.textContent = `LEVEL ${buildLevel}`;
+  if (gameplayBlocked() || !buildGhost || !isPieceKind(constructionInput.buildKind)) return;
+  constructionInput.buildLevel = THREE.MathUtils.clamp(constructionInput.buildLevel + delta, MIN_BUILD_LEVEL, MAX_BUILD_LEVEL);
+  document.querySelector('#floorLevel')!.textContent = `LEVEL ${constructionInput.buildLevel}`;
   updateBuildTarget(buildAim.x, buildAim.y);
 }
 
 function updateBuildTarget(x: number, z: number) {
   buildAim.set(x, z);
-  if (!isPieceKind(buildKind)) {
+  if (!isPieceKind(constructionInput.buildKind)) {
     x = Math.round(x);
     z = Math.round(z);
     buildTarget.set(x, world.heightAt(x, z), z);
     return;
   }
-  if (isEdgePiece(buildKind) && !manualBuildOrientation) {
-    const targetKinds: PieceKind[] = buildKind === 'door' ? ['doorframe'] : buildKind === 'window' ? ['windowframe']
-      : (['wall', 'doorframe', 'windowframe'] as PieceKind[]).filter(kind => kind !== buildKind);
+  if (isEdgePiece(constructionInput.buildKind) && !constructionInput.manualBuildOrientation) {
+    const targetKinds: PieceKind[] = constructionInput.buildKind === 'door' ? ['doorframe'] : constructionInput.buildKind === 'window' ? ['windowframe']
+      : (['wall', 'doorframe', 'windowframe'] as PieceKind[]).filter(kind => kind !== constructionInput.buildKind);
     // Include the furthest terrain point that can snap to the frame's two-unit grid slot.
-    const targetRadius = buildKind === 'door' || buildKind === 'window' ? Math.SQRT2 + 0.01 : 0.75;
+    const targetRadius = constructionInput.buildKind === 'door' || constructionInput.buildKind === 'window' ? Math.SQRT2 + 0.01 : 0.75;
     const existing = structures
-      .filter(piece => targetKinds.includes(piece.kind) && piece.level === buildLevel && Math.hypot(piece.x - x, piece.z - z) <= targetRadius)
+      .filter(piece => targetKinds.includes(piece.kind) && piece.level === constructionInput.buildLevel && Math.hypot(piece.x - x, piece.z - z) <= targetRadius)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)
         || a.x - b.x || a.z - b.z || a.rotation - b.rotation)[0];
-    const edge = existing ?? suggestFloorEdge(x, z, buildLevel, structures);
+    const edge = existing ?? suggestFloorEdge(x, z, constructionInput.buildLevel, structures);
     if (edge) {
-      buildRotation = edge.rotation * Math.PI / 2;
+      constructionInput.buildRotation = edge.rotation * Math.PI / 2;
       buildTarget.set(edge.x, edge.y, edge.z);
       return;
     }
   }
-  const rotation = (Math.round(buildRotation / (Math.PI / 2)) % 2) as PieceRotation;
-  const snapped = snapPiece(buildKind, x, z, rotation);
+  const rotation = (Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 2) as PieceRotation;
+  const snapped = snapPiece(constructionInput.buildKind, x, z, rotation);
   const anchor = structures
     .filter(piece => Math.hypot(piece.x - snapped.x, piece.z - snapped.z) <= 3.1)
     .sort((a, b) => Math.hypot(a.x - snapped.x, a.z - snapped.z) - Math.hypot(b.x - snapped.x, b.z - snapped.z))[0];
   const base = anchor ? anchor.y - anchor.level * FLOOR_HEIGHT : Math.round(world.heightAt(snapped.x, snapped.z) * 4) / 4;
-  buildTarget.set(snapped.x, base + buildLevel * FLOOR_HEIGHT, snapped.z);
+  buildTarget.set(snapped.x, base + constructionInput.buildLevel * FLOOR_HEIGHT, snapped.z);
 }
 
 function selectedPiece(): StructuralPiece {
-  if (!isPieceKind(buildKind)) throw new Error('No structural piece selected');
+  if (!isPieceKind(constructionInput.buildKind)) throw new Error('No structural piece selected');
   return {
-    id: 'preview', kind: buildKind, x: buildTarget.x, z: buildTarget.z, y: buildTarget.y,
-    level: buildLevel, rotation: (isEdgePiece(buildKind) ? Math.round(buildRotation / (Math.PI / 2)) % 2
-      : buildKind === 'stairs' || buildKind === 'hatch' || isLadder(buildKind) ? Math.round(buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
+    id: 'preview', kind: constructionInput.buildKind, x: buildTarget.x, z: buildTarget.z, y: buildTarget.y,
+    level: constructionInput.buildLevel, rotation: (isEdgePiece(constructionInput.buildKind) ? Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 2
+      : constructionInput.buildKind === 'stairs' || constructionInput.buildKind === 'hatch' || isLadder(constructionInput.buildKind) ? Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
     open: false,
   };
 }
@@ -2462,10 +2416,10 @@ function retryPendingRoofs() {
 }
 
 function selectBuild(kind: BuildKind) {
-  if (!buildMode) return;
+  if (!constructionInput.buildMode) return;
   if (handledStones.hand === 'right') { toast('Move or put away the stone before building'); return; }
-  buildKind = kind;
-  manualBuildOrientation = false;
+  constructionInput.buildKind = kind;
+  constructionInput.manualBuildOrientation = false;
   removeGhost();
   buildGhost = isPieceKind(kind) ? createPieceGhost(kind) : createBuilding(kind);
   ghostMaterial = new THREE.MeshBasicMaterial({ color: '#85d6ad', transparent: true, opacity: 0.48, depthWrite: false, toneMapped: false });
@@ -2492,7 +2446,7 @@ function selectBuild(kind: BuildKind) {
   const z = Math.round(player.position.z + Math.cos(player.rotation.y) * 3.5);
   updateBuildTarget(x, z);
   buildGhost.position.copy(buildTarget);
-  targetOnTerrain = true;
+  constructionInput.targetOnTerrain = true;
   scene.add(buildGhost);
   if (document.activeElement instanceof HTMLElement && document.querySelector('#buildPanel')!.contains(document.activeElement)) document.activeElement.blur();
   document.querySelector('#buildPanel')!.classList.add('hidden');
@@ -2500,7 +2454,7 @@ function selectBuild(kind: BuildKind) {
   document.querySelector('#floorControls')!.classList.toggle('hidden', !isPieceKind(kind));
   document.querySelector('#roofControls')!.classList.toggle('hidden', !isPieceKind(kind));
   document.querySelector('#autoOrient')!.classList.toggle('hidden', !isPieceKind(kind) || !isEdgePiece(kind));
-  document.querySelector('#floorLevel')!.textContent = `LEVEL ${buildLevel}`;
+  document.querySelector('#floorLevel')!.textContent = `LEVEL ${constructionInput.buildLevel}`;
   const item = catalog.find(entry => entry.kind === kind)!;
   const costs = Object.entries(item.cost).map(([resource, amount]) => `${amount} ${resource}`);
   if (kind === 'window') costs.push('1 glass');
@@ -2526,17 +2480,17 @@ function removeGhost() {
 function aimBuilding(clientX: number, clientY: number) {
   if (!buildGhost || gameplayBlocked()) return false;
   if (pointerOverHud(clientX, clientY)) {
-    targetOnTerrain = false;
+    constructionInput.targetOnTerrain = false;
     updatePlacement();
     return false;
   }
   const point = terrainPoint(clientX, clientY);
-  targetOnTerrain = Boolean(point);
+  constructionInput.targetOnTerrain = Boolean(point);
   if (point) {
     updateBuildTarget(point.x, point.z);
   }
   updatePlacement();
-  return targetOnTerrain;
+  return constructionInput.targetOnTerrain;
 }
 
 function pointerOverHud(x: number, y: number) {
@@ -2549,8 +2503,8 @@ function pointerOverHud(x: number, y: number) {
 }
 
 function placementIssue() {
-  if (!targetOnTerrain) return 'Point at the terrain';
-  if (isPieceKind(buildKind)) {
+  if (!constructionInput.targetOnTerrain) return 'Point at the terrain';
+  if (isPieceKind(constructionInput.buildKind)) {
     const piece = selectedPiece();
     if (stationDistance(piece) < STATION_RADIUS + 1.5) return 'Too close to the service station';
     if (structures.length >= 10000 && !replacementTarget(piece, structures)) return 'Structural piece limit reached';
@@ -2588,9 +2542,9 @@ function placementIssue() {
     if (structuralProblem) return structuralProblem;
     return piece.kind === 'window' && ingots.glass < 1 ? 'Need 1 glass' : null;
   }
-  const problem = placementProblem(buildTarget, buildKind, buildTarget.y, buildingRecords, player.position);
+  const problem = placementProblem(buildTarget, constructionInput.buildKind, buildTarget.y, buildingRecords, player.position);
   if (problem) return problem;
-  const footprint = buildingRadius(buildKind);
+  const footprint = buildingRadius(constructionInput.buildKind);
   if (stationDistance(buildTarget) < STATION_RADIUS + footprint) return 'Too close to the service station';
   if (structures.some(piece => Math.hypot(piece.x - buildTarget.x, piece.z - buildTarget.z) < footprint + 1)) return 'Too close to another building';
   if (Math.hypot(buildTarget.x - npc.position.x, buildTarget.z - npc.position.z) < footprint + 0.6) return 'Move away from Taru';
@@ -2601,7 +2555,7 @@ function placementIssue() {
   const heights = [[radius, 0], [-radius, 0], [0, radius], [0, -radius]]
     .map(([x, z]) => world.heightAt(buildTarget.x + x, buildTarget.z + z));
   if (Math.max(...heights, buildTarget.y) - Math.min(...heights, buildTarget.y) > 1.5) return 'Ground is too steep';
-  if (!canAfford(resources, buildingCosts[buildKind])) return 'Not enough resources';
+  if (!canAfford(resources, buildingCosts[constructionInput.buildKind])) return 'Not enough resources';
   return null;
 }
 
@@ -2611,7 +2565,7 @@ function updatePlacement() {
   ghostMaterial.color.set(problem ? '#ed756e' : '#85d6ad');
   (placementFootprint.material as THREE.MeshBasicMaterial).color.set(problem ? '#ff8b82' : '#a6ffce');
   const status = document.querySelector<HTMLElement>('#placementStatus')!;
-  const replacement = isPieceKind(buildKind) ? replacementTarget(selectedPiece(), structures) : undefined;
+  const replacement = isPieceKind(constructionInput.buildKind) ? replacementTarget(selectedPiece(), structures) : undefined;
   const message = problem ?? (replacement ? `Replace ${replacement.kind} · cost 2 wood · refund 1 wood` : 'Ready to place');
   if (status.dataset.baseMessage !== message) {
     status.dataset.baseMessage = message;
@@ -2619,7 +2573,7 @@ function updatePlacement() {
   }
   status.classList.toggle('invalid', Boolean(problem));
   const coordinates = document.querySelector('#placementCoordinates')!;
-  const grid = `Grid ${buildTarget.x}, ${buildTarget.z}${isPieceKind(buildKind) ? ` · Level ${buildLevel} · Elev ${buildTarget.y.toFixed(2)}` : ''}`;
+  const grid = `Grid ${buildTarget.x}, ${buildTarget.z}${isPieceKind(constructionInput.buildKind) ? ` · Level ${constructionInput.buildLevel} · Elev ${buildTarget.y.toFixed(2)}` : ''}`;
   if (coordinates.textContent !== grid) coordinates.textContent = grid;
 }
 
@@ -2637,10 +2591,10 @@ function createBuilding(kind: BuildingKind) {
 
 function placeBuilding() {
   if (!buildGhost || gameplayBlocked()) return;
-  const item = catalog.find(entry => entry.kind === buildKind)!;
+  const item = catalog.find(entry => entry.kind === constructionInput.buildKind)!;
   const problem = placementIssue();
   if (problem) { toast(problem); return; }
-  if (isPieceKind(buildKind)) {
+  if (isPieceKind(constructionInput.buildKind)) {
     const piece = { ...selectedPiece(), id: newPieceId() };
     const replaced = replacementTarget(piece, structures);
     const replacing = Boolean(replaced);
@@ -2667,16 +2621,16 @@ function placeBuilding() {
     return;
   }
   if (!spend(resources, item.cost)) { toast('Not enough resources'); return; }
-  const building = createBuilding(buildKind);
+  const building = createBuilding(constructionInput.buildKind);
   animationAction = 'build';
   animationActionTime = 0.6;
   building.position.copy(buildTarget);
-  building.rotation.y = buildRotation;
+  building.rotation.y = constructionInput.buildRotation;
   scene.add(building);
   buildings.push(building);
-  buildingRecords.push({ kind: buildKind, x: building.position.x, z: building.position.z, y: building.position.y, rotation: buildRotation, charge: 0, powered: false,
-    ...(buildKind === 'torchpost' ? { id: newPieceId(), lit: false } : {}) });
-  constructionStages.startBuilding(buildKind, building, 'build');
+  buildingRecords.push({ kind: constructionInput.buildKind, x: building.position.x, z: building.position.z, y: building.position.y, rotation: constructionInput.buildRotation, charge: 0, powered: false,
+    ...(constructionInput.buildKind === 'torchpost' ? { id: newPieceId(), lit: false } : {}) });
+  constructionStages.startBuilding(constructionInput.buildKind, building, 'build');
   syncConstructionStages();
   structureCollisionDirty = true;
   firePresentation.invalidate();
@@ -2719,7 +2673,7 @@ const { updateGatherHint, gather } = createGatherRuntime({
   actionA,
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
+  get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
@@ -2800,7 +2754,7 @@ function interact() {
   runInteract({
     get gameStarted() { return gameSession.gameStarted; },
     get gameplayBlocked() { return gameplayBlocked; },
-    get buildMode() { return buildMode; },
+    get buildMode() { return constructionInput.buildMode; },
     get playerMotion() { return playerMotion; },
     get driving() { return driving; },
     get roverInteraction() { return roverInteraction; },
@@ -2966,8 +2920,8 @@ const atlasPanel = installAtlasPanel({
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
-  get buildMode() { return buildMode; },
-  get toolMode() { return toolMode; },
+  get buildMode() { return constructionInput.buildMode; },
+  get toolMode() { return constructionInput.toolMode; },
   gameplayBlocked,
   closeResourceDetails,
   setToolHub,
@@ -3001,8 +2955,8 @@ const travelFromAtlas = createAtlasTravel({
   get destination() { return atlasPanel.destination; },
   get driving() { return driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
-  get buildMode() { return buildMode; },
-  get toolMode() { return toolMode; },
+  get buildMode() { return constructionInput.buildMode; },
+  get toolMode() { return constructionInput.toolMode; },
   divingState,
   get panel() { return document.querySelector<HTMLElement>('#atlasPanel')!; },
   get confirmation() { return document.querySelector<HTMLElement>('#atlasTeleportConfirm')!; },
@@ -3089,6 +3043,7 @@ const gameContext: GameContext = {
   motion: playerMotion,
   cameraInput,
   session: gameSession,
+  constructionInput,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -3321,7 +3276,7 @@ const updateMovement = createMovementRuntime({
   get cameraPitch() { return cameraInput.cameraPitch; },
   get manualCameraUntil() { return cameraInput.manualCameraUntil; },
   get driving() { return driving; },
-  get buildMode() { return buildMode; },
+  get buildMode() { return constructionInput.buildMode; },
   get accelerateTouch() { return accelerateTouch; },
   get brakeTouch() { return brakeTouch; },
   get playerGeographic() { return playerGeographic; },
@@ -3338,6 +3293,16 @@ const updateMovement = createMovementRuntime({
   set roverSteeringYaw(value) { roverSteeringYaw = value; },
   gameplayBlocked, advanceLadder, proneSurface, enterProne, roverSurfaceAt,
   transportCameraAngle, transportCharacterYaw, reportCollisionUnavailable, setJumpLabel, saveGame,
+});
+
+const updateInteractionHint = createInteractionHint({
+  get driving() { return driving; },
+  get buildMode() { return constructionInput.buildMode; },
+  get toolMode() { return constructionInput.toolMode; },
+  playerMotion, structures, buildingRecords, vehicle,
+  get player() { return player; },
+  get npc() { return npc; },
+  nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,
 });
 
 function updateGame(dt: number) {
@@ -3430,10 +3395,10 @@ function updateGame(dt: number) {
     const blend = 1 - Math.exp(-14 * dt);
     buildGhost.position.x = THREE.MathUtils.lerp(buildGhost.position.x, buildTarget.x, blend);
     buildGhost.position.z = THREE.MathUtils.lerp(buildGhost.position.z, buildTarget.z, blend);
-    buildGhost.position.y = isPieceKind(buildKind)
+    buildGhost.position.y = isPieceKind(constructionInput.buildKind)
       ? THREE.MathUtils.lerp(buildGhost.position.y, buildTarget.y, blend)
       : world.heightAt(buildGhost.position.x, buildGhost.position.z);
-    buildGhost.rotation.y = buildRotation;
+    buildGhost.rotation.y = constructionInput.buildRotation;
     updatePlacement();
   }
 
@@ -3462,44 +3427,15 @@ function updateGame(dt: number) {
   updateHeldStoneVisual();
   firePresentation.update(dt, elapsed, wind);
   syncConstructionStages(dt);
-  if (toolMode === 'remove' && removalMouseAim && !removalGesture && cameraPointers.size === 0) {
+  if (constructionInput.toolMode === 'remove' && removalMouseAim && !removalGesture && cameraPointers.size === 0) {
     removalAimTimer -= dt;
     if (removalAimTimer <= 0) {
       aimRemoval(removalMouseAim.x, removalMouseAim.y);
       removalAimTimer = 0.2;
     }
   }
-  if (!driving && !buildMode && toolMode !== 'remove') {
-    setJumpLabel();
-    updateGatherHint(dt);
-    const post = nearestPost();
-    const nearestDoor = structures.filter(piece => (piece.kind === 'door' && Math.abs(piece.y - player.position.y) < 2)
-      || (piece.kind === 'hatch' && Math.abs(piece.y - player.position.y) < 2.7))
-      .map(piece => ({ piece, distance: planetDistanceMeters(piece, player.position) }))
-      .sort((a, b) => a.distance - b.distance)[0];
-    const closestDoor = nearestDoor?.distance ?? Infinity;
-    const closestSmelter = buildingRecords.filter(record => record.kind === 'smelter')
-      .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, player.position)), Infinity);
-    const closestStorage = buildingRecords.filter(record => record.kind === 'storage')
-      .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, player.position)), Infinity);
-    const closestStation = stationDistance(player.position);
-    const otherDistance = Math.min(closestDoor, closestSmelter, closestStation, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
-    const nearby = post && post.distance < Math.min(otherDistance, closestStorage);
-    const storageNearby = closestStorage < 3.2 && closestStorage < Math.min(otherDistance, post?.distance ?? Infinity);
-    const stationNearby = closestStation < 2.5 && closestStation < Math.min(closestDoor, closestSmelter, closestStorage,
-      post?.distance ?? Infinity, worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
-    const hatchNearby = nearestDoor?.piece.kind === 'hatch' && closestDoor < 2.5
-      && closestDoor < Math.min(closestSmelter, closestStorage, closestStation, post?.distance ?? Infinity,
-        worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position));
-    const workerNearby = nearestWorker();
-    const workerHint = workerNearby && worldDistance(npc.position, player.position) >= 3 && worldDistance(vehicle.position, player.position) >= 3.2
-      && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5 && !post;
-    const hint = playerMotion.climbing ? 'Climbing' : nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage'
-      : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : workerHint ? workerDisplayName(workerNearby.state) : 'Interact';
-    document.querySelector('#actionB span')!.textContent = hint;
-    updateCameraHint(playerMotion.climbing || nearby || storageNearby || stationNearby || hatchNearby || workerHint ? hint : undefined);
-  }
-  const restingInShelter = !driving && !playerMotion.swimming && playerMotion.grounded && !buildMode && toolMode === 'normal'
+  updateInteractionHint(dt);
+  const restingInShelter = !driving && !playerMotion.swimming && playerMotion.grounded && !constructionInput.buildMode && constructionInput.toolMode === 'normal'
     && length <= 0.08 && actualMovement === 0 && animationActionTime <= 0 && enemyHitCooldown === 0
     && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
   survivalRuntime.updateRest(dt, restingInShelter);

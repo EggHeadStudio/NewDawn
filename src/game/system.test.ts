@@ -6,6 +6,7 @@ import type { GameContext } from './context';
 import { createPlayerMotionState } from './player-motion';
 import { createCameraInputState } from './camera-input';
 import { createGameSessionState } from './session';
+import { createConstructionInputState } from './construction-input';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -17,6 +18,7 @@ function fixture() {
     motion: createPlayerMotionState(),
     cameraInput: createCameraInputState({}),
     session: createGameSessionState(),
+    constructionInput: createConstructionInputState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
@@ -94,6 +96,27 @@ describe('game system registry', () => {
       registry.init();
       registry.update(0.5);
       expect(observed).toEqual([initial + 0.5 * context.session.gameSpeed]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('shares construction input between systems', () => {
+    const { context, world } = fixture();
+    try {
+      const observed: string[] = [];
+      const registry = new GameSystemRegistry(context);
+      registry.register({
+        id: 'selection', init() {},
+        update(ctx) { ctx.constructionInput.toolMode = 'paint'; ctx.constructionInput.paintErase = true; },
+      });
+      registry.register({
+        id: 'observer', init() {},
+        update(ctx) { observed.push(`${ctx.constructionInput.toolMode}:${ctx.constructionInput.paintErase}`); },
+      });
+      registry.init();
+      registry.update(0.5);
+      expect(observed).toEqual(['paint:true']);
     } finally {
       world.dispose();
     }

@@ -5,6 +5,7 @@ import type { World } from '../world';
 import type { PlayerMotionState } from './player-motion';
 import type { CameraInputState } from './camera-input';
 import type { GameSessionState } from './session';
+import type { ConstructionInputState } from './construction-input';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -13,6 +14,7 @@ export interface GameContext {
   readonly motion: PlayerMotionState;
   readonly cameraInput: CameraInputState;
   readonly session: GameSessionState;
+  readonly constructionInput: ConstructionInputState;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

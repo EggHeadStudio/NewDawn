@@ -1,0 +1,62 @@
+import type { Vector3 } from 'three';
+import type { StructuralPiece } from '../../construction';
+import type { PlayerMotionState } from '../../game/player-motion';
+import { planetDistanceMeters } from '../../planet';
+import { workerDisplayName, type WorkerState } from '../npc/workers';
+import type { InteractionBuilding } from './interact';
+
+type Actor = { position: Vector3 };
+
+export interface InteractionHintDependencies {
+  readonly driving: boolean;
+  readonly buildMode: boolean;
+  readonly toolMode: 'normal' | 'terrain' | 'road' | 'paint' | 'remove';
+  readonly playerMotion: Pick<PlayerMotionState, 'climbing'>;
+  readonly structures: readonly StructuralPiece[];
+  readonly buildingRecords: readonly InteractionBuilding[];
+  readonly player: Actor;
+  readonly vehicle: Actor;
+  readonly npc: Actor;
+  nearestPost(): { record: { lit: boolean }; distance: number } | undefined;
+  stationDistance(position: { x: number; z: number }): number;
+  nearestWorker(): { state: WorkerState } | undefined;
+  worldDistance(a: Vector3, b: Vector3): number;
+  setJumpLabel(): void;
+  updateGatherHint(dt: number): void;
+  updateCameraHint(action?: string): void;
+}
+
+export function createInteractionHint(deps: InteractionHintDependencies) {
+  return function updateInteractionHint(dt: number) {
+    if (!deps.driving && !deps.buildMode && deps.toolMode !== 'remove') {
+      (0, deps.setJumpLabel)();
+      (0, deps.updateGatherHint)(dt);
+      const post = (0, deps.nearestPost)();
+      const nearestDoor = deps.structures.filter(piece => (piece.kind === 'door' && Math.abs(piece.y - deps.player.position.y) < 2)
+        || (piece.kind === 'hatch' && Math.abs(piece.y - deps.player.position.y) < 2.7))
+        .map(piece => ({ piece, distance: planetDistanceMeters(piece, deps.player.position) }))
+        .sort((a, b) => a.distance - b.distance)[0];
+      const closestDoor = nearestDoor?.distance ?? Infinity;
+      const closestSmelter = deps.buildingRecords.filter(record => record.kind === 'smelter')
+        .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, deps.player.position)), Infinity);
+      const closestStorage = deps.buildingRecords.filter(record => record.kind === 'storage')
+        .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, deps.player.position)), Infinity);
+      const closestStation = (0, deps.stationDistance)(deps.player.position);
+      const otherDistance = Math.min(closestDoor, closestSmelter, closestStation, (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+      const nearby = post && post.distance < Math.min(otherDistance, closestStorage);
+      const storageNearby = closestStorage < 3.2 && closestStorage < Math.min(otherDistance, post?.distance ?? Infinity);
+      const stationNearby = closestStation < 2.5 && closestStation < Math.min(closestDoor, closestSmelter, closestStorage,
+        post?.distance ?? Infinity, (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+      const hatchNearby = nearestDoor?.piece.kind === 'hatch' && closestDoor < 2.5
+        && closestDoor < Math.min(closestSmelter, closestStorage, closestStation, post?.distance ?? Infinity,
+          (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+      const workerNearby = (0, deps.nearestWorker)();
+      const workerHint = workerNearby && (0, deps.worldDistance)(deps.npc.position, deps.player.position) >= 3 && (0, deps.worldDistance)(deps.vehicle.position, deps.player.position) >= 3.2
+        && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5 && !post;
+      const hint = deps.playerMotion.climbing ? 'Climbing' : nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage'
+        : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : workerHint ? workerDisplayName(workerNearby.state) : 'Interact';
+      document.querySelector('#actionB span')!.textContent = hint;
+      (0, deps.updateCameraHint)(deps.playerMotion.climbing || nearby || storageNearby || stationNearby || hatchNearby || workerHint ? hint : undefined);
+    }
+  };
+}
