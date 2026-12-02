@@ -15,13 +15,14 @@ import { refreshStorageVisual } from './systems/storage/visual';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { renderGameLayout } from './systems/ui/layout';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
+import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
 import { installStationPanel } from './systems/ui/panels/station';
 import { installStoragePanel } from './systems/ui/panels/storage';
 import { installTaruPanel } from './systems/ui/panels/taru';
 import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
-import { icon, icons, type IconName } from './systems/ui/icons';
+import { icons } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn, seededNoise } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { TREE_WORK_REACH } from './tree-harvest';
@@ -29,7 +30,7 @@ import { atlasPointAt } from './atlas-detail';
 import { AtlasGesture } from './atlas-gesture';
 import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
-import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, craftTool, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, isNight, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { exportSave, importSave } from './systems/save/import-export';
@@ -77,8 +78,8 @@ import { ConstructionStages, type StageTarget } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
 import { advanceSmelting, type SmeltingJob } from './smelting';
-import { PACK_CAPACITY, POCKET_CAPACITY, canRemoveBackpack, carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
-import { advanceNeeds, advanceRest, consume, distillWater, initialNeeds } from './survival';
+import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
+import { advanceNeeds, advanceRest, initialNeeds } from './survival';
 import { createServiceStation, findServiceSite, STATION_RADIUS, type ServiceStation } from './service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth, serviceStationWall } from './service-station-render';
 import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
@@ -95,7 +96,7 @@ import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
   type CollisionQuery,
 } from './wildlife-collision';
-import { craftTorch, nearbyFireLights, togglePostFlame, toggleTorchEquipment, toggleTorchFlame, type TorchState } from './systems/fire/torch';
+import { nearbyFireLights, togglePostFlame, type TorchState } from './systems/fire/torch';
 import { attachHandTorch, createHandTorch, createTorchPost, FireSparks, fireLightIntensity, torchFirePosition, updateFireAnimation } from './systems/fire/renderer';
 import {
   createCharacter, createShelter, createStorage, createLamp, createGenerator,
@@ -1572,65 +1573,33 @@ document.querySelector('#paintUndo')!.addEventListener('click', () => {
   refreshConstruction();
   void saveGame(false);
 });
-document.querySelectorAll<HTMLButtonElement>('[data-craft]').forEach(button => button.addEventListener('click', () => {
-  const tool = button.dataset.craft as Tool;
-  if (tools.includes(tool)) { toast('Already crafted'); return; }
-  if (handledStones.hand === 'right') { toast('Move or put away the stone before crafting a tool'); return; }
-  if (!craftTool(resources, tools, tool)) { toast('Not enough resources'); return; }
-  equipWeapon(tool);
-  updateResources();
-  toast(`${tool} crafted`);
-  void saveGame(false);
-}));
-function refreshEquipmentPanel() {
-  const backpack = document.querySelector<HTMLButtonElement>('#equipBackpack')!;
-  backpack.setAttribute('aria-pressed', String(backpackEquipped));
-  backpack.querySelector('small')!.textContent = backpackEquipped ? 'Worn' : 'Not worn';
-  document.querySelector('#backpackStatus')!.textContent =
-    `Backpack: ${backpackEquipped ? 'worn' : 'not worn'}. Carrying limit: ${carryingCapacity(backpackEquipped)} resource units. Tools and equipment use no space.`;
-  document.querySelector('#torchStatus')!.textContent = !torch.crafted ? 'Torch: not crafted'
-    : !torch.equipped ? 'Torch: unequipped' : torch.lit ? 'Torch: equipped and burning' : 'Torch: equipped and extinguished';
-  const craft = document.querySelector<HTMLButtonElement>('#craftTorch')!;
-  const equip = document.querySelector<HTMLButtonElement>('#equipTorch')!;
-  const ignite = document.querySelector<HTMLButtonElement>('#igniteTorch')!;
-  craft.disabled = torch.crafted;
-  equip.disabled = !torch.crafted;
-  ignite.disabled = !torch.equipped;
-  equip.querySelector('strong')!.textContent = torch.equipped ? 'Unequip' : 'Equip';
-  ignite.querySelector('strong')!.textContent = torch.lit ? 'Extinguish' : 'Ignite';
-  equip.setAttribute('aria-pressed', String(torch.equipped));
-  ignite.setAttribute('aria-pressed', String(torch.lit));
-}
-document.querySelector('#equipBackpack')!.addEventListener('click', () => {
-  if (backpackEquipped && (!canRemoveBackpack(currentPack()) || packTotal() > POCKET_CAPACITY)) {
-    toast(`Cannot remove backpack · Carry ${POCKET_CAPACITY} units or fewer. Deposit resources in Storage.`);
-    return;
-  }
-  backpackEquipped = !backpackEquipped;
-  setAuthoredBackpackVisible(player, backpackEquipped);
-  updateResources();
-  toast(backpackEquipped ? 'Backpack equipped' : 'Backpack unequipped');
-  void saveGame(false);
+const { refresh: refreshEquipmentPanel } = installPackEquipment({
+  resources,
+  minerals: mineralInventory,
+  tools,
+  torch,
+  handledStones,
+  get backpackEquipped() { return backpackEquipped; },
+  set backpackEquipped(value) { backpackEquipped = value; },
+  currentPack,
+  packTotal,
+  setBackpackVisible: equipped => setAuthoredBackpackVisible(player, equipped),
+  equipWeapon,
+  updateResources,
+  toast,
+  save: () => { void saveGame(false); },
 });
-document.querySelector('#craftTorch')!.addEventListener('click', () => {
-  if (!craftTorch(torch, resources, mineralInventory)) { toast('Need 2 wood and 1 coal'); return; }
-  updateResources();
-  refreshEquipmentPanel();
-  toast('Torch crafted');
-  void saveGame(false);
-});
-document.querySelector('#equipTorch')!.addEventListener('click', () => {
-  if (!torch.equipped && handledStones.hand === 'left') { toast('Move or put away the stone before equipping the torch'); return; }
-  if (!toggleTorchEquipment(torch)) { toast('Craft a torch first'); return; }
-  refreshEquipmentPanel();
-  toast(torch.equipped ? 'Torch equipped' : 'Torch unequipped');
-  void saveGame(false);
-});
-document.querySelector('#igniteTorch')!.addEventListener('click', () => {
-  if (!toggleTorchFlame(torch)) { toast('Equip a torch first'); return; }
-  refreshEquipmentPanel();
-  toast(torch.lit ? 'Torch lit' : 'Torch extinguished');
-  void saveGame(false);
+const refreshPackInventory = createPackInventoryRefresh({
+  resources,
+  minerals: mineralInventory,
+  ingots,
+  tools,
+  get stones() { return stones; },
+  get ironPickaxe() { return ironPickaxe; },
+  get backpackEquipped() { return backpackEquipped; },
+  get health() { return health; },
+  get carryingStationPart() { return serviceStation?.part === 'carried'; },
+  packTotal,
 });
 const smelterPanel = installSmelterPanel<BuildingRecord>({
   minerals: mineralInventory,
@@ -4144,34 +4113,7 @@ function interact() {
 function updateResources(retryRoof = true) {
   if (retryRoof) retryPendingRoofs();
   updateWeaponControl();
-  document.querySelector('#resourceCounts')!.innerHTML =
-    `<div><b>🌲</b><span>${resources.wood}</span></div><div><b>◆</b><span>${resources.stone}</span></div><div><b>◒</b><span>${resources.food}</span></div><div><b>💧</b><span>${resources.water}</span></div>`;
-  document.querySelector('#resourceSummary')!.textContent = `🌲 ${resources.wood} · ◆ ${resources.stone}`;
-  const total = packTotal();
-  const capacity = carryingCapacity(backpackEquipped);
-  document.querySelector('#packCapacity')!.textContent = `Pack ${total}/${capacity} units${total > capacity ? ` · Over capacity: deposit resources${backpackEquipped ? '' : ' or equip backpack'} to collect more` : ''}`;
-  const fill = document.querySelector<HTMLProgressElement>('#packFill')!;
-  fill.max = capacity;
-  fill.value = total;
-  document.querySelector('#packHud')!.textContent = `${total}/${capacity}`;
-  document.querySelector('#packHud')!.setAttribute('aria-label', `Pack ${total} of ${capacity} resource units`);
-  (document.querySelector('#healthBar') as HTMLElement).style.width = `${health}%`;
-  const item = (name: string, count: number, image: IconName) =>
-    `<div class="pack-item">${icon(image)}<span>${name} <b>${count}</b></span></div>`;
-  document.querySelector('#basicInventory')!.innerHTML =
-    item('wood', resources.wood, 'wood') + item('stone', resources.stone, 'stone')
-    + item('food', resources.food, 'food') + item('water', resources.water, 'water') + item('throwing stones', stones, 'stones')
-    + (serviceStation?.part === 'carried' ? item('repair part', 1, 'mineral') : '');
-  document.querySelector('#mineralInventory')!.innerHTML =
-    item('clay', mineralInventory.clay, 'mineral') + item('sand', mineralInventory.sand, 'mineral')
-    + item('coal', mineralInventory.coal, 'mineral') + item('copper ore', mineralInventory.copperOre, 'mineral')
-    + item('iron ore', mineralInventory.ironOre, 'mineral') + item('limestone', mineralInventory.limestone, 'mineral')
-    + item('iron ingots', ingots.iron, 'ingot') + item('copper ingots', ingots.copper, 'ingot')
-    + item('glass', ingots.glass, 'glass') + (ironPickaxe ? item('iron pickaxe', 1, 'pickaxe') : '');
-  document.querySelector('#toolStatus')!.textContent = `Tools: saw${tools.length ? `, ${tools.join(', ')}` : ''}`;
-  document.querySelectorAll<HTMLButtonElement>('[data-craft]').forEach(button => {
-    button.disabled = tools.includes(button.dataset.craft as Tool);
-  });
+  refreshPackInventory();
   refreshEquipmentPanel();
   updateNeedsUi();
   storagePanel.refresh();
@@ -4223,27 +4165,14 @@ function closeStorage() {
   storagePanel.close();
 }
 
-function updateNeedsUi() {
-  const hunger = Math.ceil(needs.hunger);
-  const thirst = Math.ceil(needs.thirst);
-  const status = `Fullness ${hunger}% · Hydration ${thirst}%`;
-  document.querySelector('#needsHud')!.textContent = `◒ ${hunger}% · 💧 ${thirst}%`;
-  document.querySelector('#needsHud')!.setAttribute('aria-label', status);
-  document.querySelector('#needsStatus')!.textContent = status;
-}
-
-for (const [selector, kind] of [['#eatFood', 'food'], ['#drinkWater', 'water']] as const) {
-  document.querySelector(selector)!.addEventListener('click', () => {
-    if (!consume(needs, resources, kind)) {
-      toast(resources[kind] <= 0 ? (kind === 'food' ? 'No food in Pack' : 'No water in Pack')
-        : (kind === 'food' ? 'Not hungry' : 'Not thirsty'));
-      return;
-    }
-    updateResources();
-    toast(kind === 'food' ? 'Food eaten' : 'Water drunk');
-    void saveGame(false);
-  });
-}
+const { refresh: updateNeedsUi } = installPackSurvival({
+  needs,
+  resources,
+  nearWater: () => nearWaterAt(player.position),
+  updateResources,
+  toast,
+  save: () => { void saveGame(false); },
+});
 function nearWaterAt({ x, z }: { x: number; z: number }) {
   return [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
     .some(([dx, dz]) => world.heightAt(x + dx, z + dz) <= 0);
@@ -4271,17 +4200,6 @@ const { updateAutonomousNpc } = createAutonomousNpcRuntime({
   saveGame,
   animateCharacter,
 });
-document.querySelector('#distillWater')!.addEventListener('click', () => {
-  const nearWater = nearWaterAt(player.position);
-  if (!distillWater(resources, nearWater)) {
-    toast(nearWater ? 'Need 1 wood to distil water' : 'Move close to water to distil');
-    return;
-  }
-  updateResources();
-  toast('Distilled 1 water using 1 wood');
-  void saveGame(false);
-});
-
 const stationPanel = installStationPanel({
   station: () => serviceStation,
   resources,
