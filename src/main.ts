@@ -22,6 +22,8 @@ import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
+import { createRemovalSelection } from './systems/construction/removal-selection';
+import { createBuildPlacement } from './systems/construction/placement';
 import { createRoofRuntime, roofKey } from './systems/construction/roof-runtime';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
@@ -62,7 +64,7 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { clampCameraDistance, clampCameraPitch } from './camera';
-import { buildingCosts, buildingRadius, canAfford, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingRadius, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
@@ -104,8 +106,7 @@ import { geographicDistanceMeters,
   transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceIronCost, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
-import { ladderPassageProblem } from './ladder';
+import { addPiece, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorSurface, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceIronCost, replacePiece, replacementTarget, snapPiece, type RoofStyle, type StructuralPiece } from './construction';
 import { coverRoofWithClay, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages } from './construction-animation';
@@ -114,7 +115,7 @@ import { emptyMinerals } from './economy';
 import type { SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { initialNeeds } from './survival';
-import { STATION_RADIUS, type ServiceStation } from './service-station';
+import type { ServiceStation } from './service-station';
 import { atmosphericFogRange } from './environment-lighting';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -717,6 +718,13 @@ if (import.meta.env.DEV) {
   });
 }
 const roads: RoadSegment[] = [];
+const buildPlacement = createBuildPlacement({
+  constructionInput, buildAim, buildTarget, structures, roads, buildingRecords, vehicle, resources, ingots,
+  get world() { return world; },
+  get player() { return player; },
+  get npc() { return npc; },
+  stationDistance, workerEntries,
+});
 const roadModels = new Map<string, THREE.Group>();
 let hiddenConstructionPieces = new Set<string>();
 let hiddenConstructionRoads = new Set<string>();
@@ -1772,7 +1780,7 @@ function exitToolModes() {
   }
   if (removing) {
     clearMovement();
-    removalFeedback = null;
+    clearRemovalFeedback();
   }
   constructionInput.toolMode = 'normal';
   document.querySelector('#terrainToolbar')!.classList.add('hidden');
@@ -1861,7 +1869,7 @@ function enterRemoveTool() {
   closeResourceDetails();
   releasePointerLock();
   constructionInput.toolMode = 'remove';
-  removalFeedback = null;
+  clearRemovalFeedback();
   document.querySelector('#hud')!.classList.add('removing');
   document.querySelector('#removeToolbar')!.classList.remove('hidden');
   document.querySelector('#toolHubRemove')!.setAttribute('aria-pressed', 'true');
@@ -1916,59 +1924,37 @@ removalOutlineFill.frustumCulled = false;
 removalOutline.add(removalOutlineFill, removalOutlineLines);
 removalOutline.visible = false;
 scene.add(removalOutline);
-let removalFeedback: { key: string | null; message: string; until: number; invalid: boolean } | null = null;
-let removalPieceCheck: { piece: StructuralPiece; revision: number; room: number; problem: string | null } | null = null;
+const removalSelection = createRemovalSelection<BuildingRecord>({
+  structures, catalog, removalOutline, removalOutlineLines, removalOutlineFill,
+  get constructionRevision() { return constructionRevision; },
+  get renderOrigin() { return renderOrigin; },
+  setSelectedTarget: target => { removalTarget = target; },
+  removalTargetKey, packRoom, planPieceRemoval, planBuildingRemoval, planRoadRemoval,
+  pickRemovalTarget, positionRemovalOutline,
+  getNameElement: () => document.querySelector('#removeTargetName')!,
+  getStatusElement: () => document.querySelector<HTMLElement>('#removeStatus')!,
+  now: () => performance.now(),
+});
 
 function removalPointIsWorld(x: number, y: number) {
   return document.querySelector('#toolHub')!.classList.contains('hidden')
     && !pointerOverHud(x, y) && document.elementFromPoint(x, y) === canvas;
 }
 
-function removalTargetProblem(target: RemovalTarget) {
-  if (target.category === 'piece') {
-    const room = packRoom();
-    if (removalPieceCheck?.piece === target.piece && removalPieceCheck.revision === constructionRevision
-      && removalPieceCheck.room === room) return removalPieceCheck.problem;
-    const plan = planPieceRemoval(target.piece.id, structures, room);
-    const problem = plan.ok ? null : plan.reason;
-    removalPieceCheck = { piece: target.piece, revision: constructionRevision, room, problem };
-    return problem;
-  }
-  const plan = target.category === 'building' ? planBuildingRemoval(target.record, packRoom()) : planRoadRemoval(target.road, packRoom());
-  return plan.ok ? null : plan.reason;
-}
-
 function setRemovalTarget(target: RemovalTarget | null) {
-  const key = target ? removalTargetKey(target) : null;
-  if (removalFeedback && (removalFeedback.key !== key || performance.now() >= removalFeedback.until)) removalFeedback = null;
-  removalTarget = target;
-  const name = target ? target.category === 'road' ? `${target.road.kind[0].toUpperCase()}${target.road.kind.slice(1)} road`
-    : target.category === 'piece' && target.piece.roofCover === 'clay' ? 'Clay-tiled roof'
-    : catalog.find(item => item.kind === (target.category === 'piece' ? target.piece.kind : target.record.kind))?.name ?? 'Construction'
-    : 'Aim at your construction';
-  const problem = target ? removalTargetProblem(target) : null;
-  const message = removalFeedback?.message ?? (problem || (target ? 'Click or tap to remove' : 'Click or tap to remove · Drag to orbit'));
-  const nameElement = document.querySelector('#removeTargetName')!;
-  const status = document.querySelector<HTMLElement>('#removeStatus')!;
-  if (nameElement.textContent !== name) nameElement.textContent = name;
-  if (status.textContent !== message) status.textContent = message;
-  status.classList.toggle('invalid', removalFeedback?.invalid ?? Boolean(problem));
-  if (!target) { removalOutline.visible = false; return; }
-  positionRemovalOutline(removalOutline, target, renderOrigin);
-  const color = problem ? '#ff8b76' : '#ffe28a';
-  (removalOutlineLines.material as THREE.LineBasicMaterial).color.set(color);
-  (removalOutlineFill.material as THREE.MeshBasicMaterial).color.set(color);
+  removalSelection.setRemovalTarget(target);
 }
 
 function showRemovalFeedback(target: RemovalTarget | null, message: string, invalid: boolean) {
-  removalFeedback = { key: target ? removalTargetKey(target) : null, message, invalid, until: performance.now() + 4000 };
-  setRemovalTarget(target);
+  removalSelection.showRemovalFeedback(target, message, invalid);
 }
 
 function aimRemoval(clientX: number, clientY: number) {
-  const target = pickRemovalTarget(clientX, clientY);
-  setRemovalTarget(target);
-  return target;
+  return removalSelection.aimRemoval(clientX, clientY);
+}
+
+function clearRemovalFeedback() {
+  removalSelection.clearRemovalFeedback();
 }
 
 function beginRemovalPointer(event: PointerEvent) {
@@ -2165,46 +2151,11 @@ function changeFloor(delta: number) {
 }
 
 function updateBuildTarget(x: number, z: number) {
-  buildAim.set(x, z);
-  if (!isPieceKind(constructionInput.buildKind)) {
-    x = Math.round(x);
-    z = Math.round(z);
-    buildTarget.set(x, world.heightAt(x, z), z);
-    return;
-  }
-  if (isEdgePiece(constructionInput.buildKind) && !constructionInput.manualBuildOrientation) {
-    const targetKinds: PieceKind[] = constructionInput.buildKind === 'door' ? ['doorframe'] : constructionInput.buildKind === 'window' ? ['windowframe']
-      : (['wall', 'doorframe', 'windowframe'] as PieceKind[]).filter(kind => kind !== constructionInput.buildKind);
-    // Include the furthest terrain point that can snap to the frame's two-unit grid slot.
-    const targetRadius = constructionInput.buildKind === 'door' || constructionInput.buildKind === 'window' ? Math.SQRT2 + 0.01 : 0.75;
-    const existing = structures
-      .filter(piece => targetKinds.includes(piece.kind) && piece.level === constructionInput.buildLevel && Math.hypot(piece.x - x, piece.z - z) <= targetRadius)
-      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)
-        || a.x - b.x || a.z - b.z || a.rotation - b.rotation)[0];
-    const edge = existing ?? suggestFloorEdge(x, z, constructionInput.buildLevel, structures);
-    if (edge) {
-      constructionInput.buildRotation = edge.rotation * Math.PI / 2;
-      buildTarget.set(edge.x, edge.y, edge.z);
-      return;
-    }
-  }
-  const rotation = (Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 2) as PieceRotation;
-  const snapped = snapPiece(constructionInput.buildKind, x, z, rotation);
-  const anchor = structures
-    .filter(piece => Math.hypot(piece.x - snapped.x, piece.z - snapped.z) <= 3.1)
-    .sort((a, b) => Math.hypot(a.x - snapped.x, a.z - snapped.z) - Math.hypot(b.x - snapped.x, b.z - snapped.z))[0];
-  const base = anchor ? anchor.y - anchor.level * FLOOR_HEIGHT : Math.round(world.heightAt(snapped.x, snapped.z) * 4) / 4;
-  buildTarget.set(snapped.x, base + constructionInput.buildLevel * FLOOR_HEIGHT, snapped.z);
+  buildPlacement.updateBuildTarget(x, z);
 }
 
 function selectedPiece(): StructuralPiece {
-  if (!isPieceKind(constructionInput.buildKind)) throw new Error('No structural piece selected');
-  return {
-    id: 'preview', kind: constructionInput.buildKind, x: buildTarget.x, z: buildTarget.z, y: buildTarget.y,
-    level: constructionInput.buildLevel, rotation: (isEdgePiece(constructionInput.buildKind) ? Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 2
-      : constructionInput.buildKind === 'stairs' || constructionInput.buildKind === 'hatch' || isLadder(constructionInput.buildKind) ? Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
-    open: false,
-  };
+  return buildPlacement.selectedPiece();
 }
 
 function newPieceId() {
@@ -2390,60 +2341,7 @@ function pointerOverHud(x: number, y: number) {
 }
 
 function placementIssue() {
-  if (!constructionInput.targetOnTerrain) return 'Point at the terrain';
-  if (isPieceKind(constructionInput.buildKind)) {
-    const piece = selectedPiece();
-    if (stationDistance(piece) < STATION_RADIUS + 1.5) return 'Too close to the service station';
-    if (structures.length >= 10000 && !replacementTarget(piece, structures)) return 'Structural piece limit reached';
-    if ((isFloorPiece(piece.kind) || piece.kind === 'stairs') && roads.some(road => road.kind === 'paving'
-      && road.x === piece.x && road.z === piece.z && Math.abs(road.height - piece.y) < 0.25)) {
-      return 'Remove paving before building here';
-    }
-    const ground = world.heightAt(piece.x, piece.z);
-    if (ground <= 0.15) return 'Choose dry ground';
-    if (!excavatedPlacementClear(piece, (x, z) => world.heightAt(x, z))) return 'Clear the ground at this level first';
-    if (isLadder(piece.kind)) {
-      const lower = structures.some(other => isFloorPiece(other.kind) && other.x === piece.x && other.z === piece.z
-        && Math.abs(other.y - piece.y) < 0.05 && !(other.kind === 'hatch' && other.open));
-      if (!lower && Math.abs(ground - piece.y) > 0.25) return 'Build a floor under the ladder';
-      const problem = ladderPassageProblem(piece, structures, false);
-      if (problem) return problem;
-    }
-    if (isBoundaryPiece(piece.kind) && piece.level === 0) {
-      const supportedByFloor = structures.some(other => isFloorPiece(other.kind) && other.level === piece.level
-        && Math.abs(other.y - piece.y) < 0.05 && Math.hypot(other.x - piece.x, other.z - piece.z) <= 1.05);
-      if (!supportedByFloor) {
-        const heights = [-0.9, 0, 0.9].map(offset => world.heightAt(piece.x + (piece.rotation === 0 ? offset : 0),
-          piece.z + (piece.rotation === 1 ? offset : 0)));
-        if (!boundaryGroundIsSupported(piece, heights)) return 'Level the ground before building the fence';
-      }
-    }
-    if (buildingRecords.some(other => Math.hypot(piece.x - other.x, piece.z - other.z) < buildingRadius(other.kind) + 1)) return 'Too close to another building';
-    if ([player, npc, ...workerEntries().map(entry => entry.actor)].some(actor =>
-      pieceBlocks(piece, actor.position.x, actor.position.y, actor.position.z)
-      || hatchBlocksBody(piece, actor.position.x, actor.position.y, actor.position.z)
-      || (actor.position.y < piece.y - 0.05 && floorBlocksBody(piece, actor.position)))) return 'Move away from the character';
-    if (Math.hypot(piece.x - vehicle.position.x, piece.z - vehicle.position.z) < 1.5 && Math.abs(piece.y - vehicle.position.y) < 2) return 'Move away from the rover';
-    if (world.findNearest(piece.x, piece.z, 1) || world.findNearestDeposit(piece.x, piece.z, 1)) return 'Clear nearby resources';
-    const structuralProblem = replacementProblem(piece, structures, resources, ingots);
-    if (structuralProblem) return structuralProblem;
-    return piece.kind === 'window' && ingots.glass < 1 ? 'Need 1 glass' : null;
-  }
-  const problem = placementProblem(buildTarget, constructionInput.buildKind, buildTarget.y, buildingRecords, player.position);
-  if (problem) return problem;
-  const footprint = buildingRadius(constructionInput.buildKind);
-  if (stationDistance(buildTarget) < STATION_RADIUS + footprint) return 'Too close to the service station';
-  if (structures.some(piece => Math.hypot(piece.x - buildTarget.x, piece.z - buildTarget.z) < footprint + 1)) return 'Too close to another building';
-  if (Math.hypot(buildTarget.x - npc.position.x, buildTarget.z - npc.position.z) < footprint + 0.6) return 'Move away from Taru';
-  if (workerEntries().some(({ actor }) => planetDistanceMeters(buildTarget, actor.position) < footprint + 0.6)) return 'Move away from the character';
-  if (Math.hypot(buildTarget.x - vehicle.position.x, buildTarget.z - vehicle.position.z) < footprint + 1.2) return 'Move away from the rover';
-  if (world.findNearest(buildTarget.x, buildTarget.z, footprint + 0.45) || world.findNearestDeposit(buildTarget.x, buildTarget.z, footprint + 0.45)) return 'Clear nearby resources';
-  const radius = footprint * 0.7;
-  const heights = [[radius, 0], [-radius, 0], [0, radius], [0, -radius]]
-    .map(([x, z]) => world.heightAt(buildTarget.x + x, buildTarget.z + z));
-  if (Math.max(...heights, buildTarget.y) - Math.min(...heights, buildTarget.y) > 1.5) return 'Ground is too steep';
-  if (!canAfford(resources, buildingCosts[constructionInput.buildKind])) return 'Not enough resources';
-  return null;
+  return buildPlacement.placementIssue();
 }
 
 function updatePlacement() {
