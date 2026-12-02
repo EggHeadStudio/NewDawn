@@ -88,7 +88,9 @@ Commit `fa43f753c51eafaab01ab414fc11bdf7e290f032` shares inventory, survival and
 
 Commit `3222df4e16f4e0b614fb953b9c2c80fec0231520` moves development-only inspection hooks and PWA update/recovery coordination into modules. Live references, update order and save fields remain unchanged; `main.ts` was 2,083 lines versus 8,072 at Prompt #14's start. TypeScript, 948 units, build, 14/14 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46885705326](https://github.com/EggHeadStudio/NewDawn/actions/runs/46885705326) succeeded and live files matched CI.
 
-The world-reset continuation extracts reset coordination, footprint/water effects and player pose, preserving reset and simulation order, collection identities and save fields. `main.ts` is 1,995 lines. TypeScript, 954 units, build, 22/22 focused serial Chrome cases and 32/32 pre-push smoke passed. The earlier intermittent swipe, physical-device acceptance, further extraction and the final full gate remain open.
+Commit `133673bb83203f9fa3252a026b00bcde9f0ea0f5` extracts reset coordination, footprint/water effects and player pose, preserving reset and simulation order, collection identities and save fields. `main.ts` was 1,995 lines. TypeScript, 954 units, build, 22/22 focused serial Chrome cases and 32/32 pre-push smoke passed. Its [Pages workflow](https://github.com/EggHeadStudio/NewDawn/actions/runs/46890029916) succeeded and live files matched CI.
+
+The simulation continuation extracts fixed-step orchestration and autosaving into registered systems, retaining simulation → minimap → autosave ordering and deferred resettable dependencies. `main.ts` is 1,927 lines versus 8,072 at Prompt #14's start. TypeScript, 958 units, build, 33/33 focused serial Chrome cases and 32/32 pre-push smoke passed. The earlier intermittent swipe, physical-device acceptance, further extraction and the final full gate remain open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

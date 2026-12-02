@@ -110,7 +110,9 @@ Commit `fa43f75` shares inventory, survival and profile state through `GameConte
 
 Commit `3222df4` extracts development inspection hooks and PWA update/recovery coordination. TypeScript, 948 units, build, 14/14 focused serial Chrome cases and 32/32 pre-push smoke passed; its [Pages workflow](https://github.com/EggHeadStudio/NewDawn/actions/runs/46885705326) succeeded and live files matched CI.
 
-The world-reset continuation extracts reset coordination, footprint/water effects and player pose. TypeScript, 954 units, build, 22/22 focused serial Chrome cases and 32/32 pre-push smoke passed; the final full gate remains open.
+Commit `133673b` extracts reset coordination, footprint/water effects and player pose. TypeScript, 954 units, build, 22/22 focused serial Chrome cases and 32/32 pre-push smoke passed; its [Pages workflow](https://github.com/EggHeadStudio/NewDawn/actions/runs/46890029916) succeeded and live files matched CI.
+
+The simulation continuation extracts fixed-step orchestration and autosaving, preserving initialization, ordering and save fields. TypeScript, 958 units, build, 33/33 focused serial Chrome cases and 32/32 pre-push smoke passed; further extraction and the final full gate remain open.
 
 | ID | Parent system | Feature | Status | Current implementation / missing functionality | Dependencies | Tests / acceptance criteria | Target batch |
 |---|---|---|---|---|---|---|---|

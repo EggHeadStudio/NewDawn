@@ -16,6 +16,7 @@ import { createPopulationState } from '../systems/npc/population-state';
 import { createInventoryState } from '../systems/inventory/state';
 import { createSurvivalState } from '../systems/survival/state';
 import { createCharacterProfile } from '../systems/character/profile';
+import { autoSaveSystem } from '../systems/save/autosave';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -53,6 +54,24 @@ function fixture() {
 }
 
 describe('game system registry', () => {
+  it('autosaves only after the active timer exceeds one minute', () => {
+    const { context, world } = fixture();
+    try {
+      const notifications: boolean[] = [];
+      context.save.save = async notify => { notifications.push(notify); return true; };
+      context.session.autoSaveTimer = 59.5;
+
+      autoSaveSystem.update(context, 0.5);
+      expect(context.session.autoSaveTimer).toBe(60);
+      expect(notifications).toEqual([]);
+      autoSaveSystem.update(context, 0.1);
+      expect(context.session.autoSaveTimer).toBe(0);
+      expect(notifications).toEqual([false]);
+    } finally {
+      world.dispose();
+    }
+  });
+
   it('shares current player motion between systems in update order', () => {
     const { context, world } = fixture();
     try {

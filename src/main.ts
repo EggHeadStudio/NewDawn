@@ -4,6 +4,7 @@ import './style.css';
 import type { GameContext } from './game/context';
 import { installGameDebug } from './game/debug';
 import { createFrameLoop } from './game/frame-loop';
+import { createSimulationSystem } from './game/simulation';
 import { createRoofState } from './game/roof-state';
 import { createRenderSettings } from './game/render-settings';
 import { createPlayerMotionState } from './game/player-motion';
@@ -108,6 +109,7 @@ import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-que
 import { createSaveController } from './systems/save/controller';
 import { createLoadController } from './systems/save/load-controller';
 import { createWorldRestore } from './systems/save/restore-world';
+import { autoSaveSystem } from './systems/save/autosave';
 import { captureSaveSnapshot } from './systems/save/snapshot';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
@@ -1632,7 +1634,29 @@ const gameContext: GameContext = {
   },
 };
 const gameSystems = new GameSystemRegistry(gameContext);
+gameSystems.register(createSimulationSystem({
+  get seed() { return seed; },
+  get wildlife() { return wildlife; },
+  get playerGeographic() { return playerGeographic; },
+  get serviceStation() { return serviceStation; },
+  cameraGlobalPosition, renderOrigin, waterLevel: WATER_LEVEL, sun, moon, effects, waterEffects,
+  survival: survivalRuntime, utilities: buildingUtilities, construction: constructionRenderer,
+  markers: residenceMarkerRuntime, runtimeFrame, wildlifeCollision, preview: buildPreview,
+  camera: followCamera, sky, fire: firePresentation,
+  get updateEnvironment() { return updateEnvironment; },
+  get updateMovement() { return updateMovement; },
+  get updateSurfaceEffects() { return updateSurfaceEffects; },
+  get updateEnemies() { return updateEnemies; },
+  get updatePlayerPose() { return updatePlayerPose; },
+  get updateInteractionHint() { return updateInteractionHint; },
+  now: () => performance.now(), commitGroundJump, updateRuntimeFrame, rebaseWorld,
+  projectWorldEntities, updatePhysicalStones, stationDistance, updateRoverVisual,
+  updateNpc, spawnPendingAdditionalWorkers, workerEntries, updateAutonomousNpc,
+  updateWorkerReplacements, updateWildlife, damagePlayer, updateAnimalModels, updateMelee,
+  updateThrownStones, updateEnemyProjectiles, syncConstructionStages, aimRemoval,
+}));
 gameSystems.register(minimapSystem);
+gameSystems.register(autoSaveSystem);
 gameSystems.init();
 requestAnimationFrame(frameLoop.animate);
 
@@ -1801,99 +1825,7 @@ const updatePlayerPose = createPlayerPose({
 });
 
 function updateGame(dt: number) {
-  if (playerMotion.pendingGroundJump !== null && performance.now() >= playerMotion.pendingGroundJump) commitGroundJump();
-  updateRuntimeFrame();
-  survivalRuntime.updateNeeds(dt);
-  const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameSession.gameMinutes / 1440 * Math.PI * 2));
-  effects.update(dt, player.position, wind, renderSettings.graphicsQuality);
-  waterEffects.update(dt);
-  updateMelee(dt);
-  buildingUtilities.updateSmelting(dt);
-  combat.attackCooldown = Math.max(0, combat.attackCooldown - dt);
-  combat.enemyHitCooldown = Math.max(0, combat.enemyHitCooldown - dt);
-  combat.spawnCooldown = Math.max(0, combat.spawnCooldown - dt);
-  combat.animationActionTime = Math.max(0, combat.animationActionTime - dt);
-  gameSession.gameMinutes += dt * gameSession.gameSpeed;
-  if (gameSession.gameMinutes >= 1440) { gameSession.gameMinutes -= 1440; gameSession.day++; }
-  const { season, weather, celestial, lighting } = updateEnvironment(dt, wind);
-
-  const { actualMovement, roverTravel, roverTurn, length } = updateMovement(dt);
-  updateSurfaceEffects(dt, actualMovement, season, weather);
-  updateRuntimeFrame();
-  const lightingFocus = vehicleMotion.driving ? vehicle.position : player.position;
-  sun.position.copy(lightingFocus).addScaledVector(celestial.sun, 50);
-  sun.target.position.copy(lightingFocus);
-  moon.position.copy(lightingFocus).addScaledVector(celestial.moon, 50);
-  moon.target.position.copy(lightingFocus);
-  rebaseWorld();
-  world.updateChunks(player.position.x, player.position.z);
-  projectWorldEntities();
-  updatePhysicalStones(dt);
-  if (serviceStation && !serviceStation.discovered && stationDistance(player.position) < 9) {
-    serviceStation.discovered = true;
-    toast('Old service station discovered');
-    void saveGame(false);
-  }
-  updateRoverVisual(dt, roverTravel, roverTurn);
-  constructionRenderer.update(dt, player.position, cameraGlobalPosition, renderOrigin);
-  residenceMarkerRuntime.update(dt);
-
-  const elapsed = performance.now();
-  updateNpc(dt);
-  if (populationState.pendingAdditionalWorkers.length && (populationState.additionalSpawnRetry -= dt) <= 0) {
-    populationState.additionalSpawnRetry = 15;
-    if (spawnPendingAdditionalWorkers()) void saveGame(false);
-  }
-  for (const { actor, state, runtime } of workerEntries()) updateAutonomousNpc(dt, lighting.daylight, actor, state, runtime);
-  updateWorkerReplacements(dt);
-  buildingUtilities.updateStorageVisuals(dt);
-  updateWildlife(wildlife, dt, seed, {
-    x: player.position.x, z: player.position.z, geographic: playerGeographic,
-  }, (x, z) => world.heightAt(x, z), (damage, predator) => {
-    if (!vehicleMotion.driving) damagePlayer(damage, `A ${predator} attacked!`);
-  }, (position, bearing, distance, geographic) => runtimeFrame.move(position,
-    geographic ?? planetPositionToGeographic(position.x, position.z), bearing, distance), wildlifeCollision);
-  updateAnimalModels(elapsed, dt);
-
-  buildingUtilities.rotateTurbines(dt);
-  world.animate(elapsed, wind, dt);
-  buildingUtilities.updatePower(wind, dt);
-
-  updateEnemies(dt, elapsed, lighting, actualMovement, playerMotion.playerRunning);
-  updateThrownStones(dt);
-  updateEnemyProjectiles(dt);
-
-  buildPreview.update(dt);
-
-  const focus = followCamera.update(dt);
-  if (cameraGlobalPosition.y < WATER_LEVEL && scene.fog instanceof THREE.Fog) {
-    scene.fog.color.set('#315e68');
-    scene.fog.near = 2;
-    scene.fog.far = Math.min(scene.fog.far, 28);
-  }
-  if (scene.background instanceof THREE.Color) {
-    sky.update(cameraGlobalPosition, celestial, lighting.daylight, lighting.twilight, scene.background, weather, wind, dt);
-  }
-  world.updateTreeOcclusion(cameraGlobalPosition, focus, dt);
-
-  updatePlayerPose(dt, actualMovement);
-  firePresentation.update(dt, elapsed, wind);
-  syncConstructionStages(dt);
-  if (constructionInput.toolMode === 'remove' && pointerInput.removalMouseAim && !pointerInput.removalGesture && pointerInput.cameraPointers.size === 0) {
-    pointerInput.removalAimTimer -= dt;
-    if (pointerInput.removalAimTimer <= 0) {
-      aimRemoval(pointerInput.removalMouseAim.x, pointerInput.removalMouseAim.y);
-      pointerInput.removalAimTimer = 0.2;
-    }
-  }
-  updateInteractionHint(dt);
-  const restingInShelter = !vehicleMotion.driving && !playerMotion.swimming && playerMotion.grounded && !constructionInput.buildMode && constructionInput.toolMode === 'normal'
-    && length <= 0.08 && actualMovement === 0 && combat.animationActionTime <= 0 && combat.enemyHitCooldown === 0
-    && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
-  survivalRuntime.updateRest(dt, restingInShelter);
   gameSystems.update(dt);
-  gameSession.autoSaveTimer += dt;
-  if (gameSession.autoSaveTimer > 60) { gameSession.autoSaveTimer = 0; saveGame(false); }
 }
 
 function updatePowerLines() {
