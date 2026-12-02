@@ -24,7 +24,9 @@ Commit `d8922007461dc6f47d6b9f86400b692c0c38d786` extracts gathering/hints and p
 
 Commit `943e2b8daa4e2d610bc952b2214121070fd81eae` extracts survivor initialization, pending safe-site retries, replacement wanderers and floor placement. Live dependencies preserve resettable state; the save schema and update order are unchanged. `main.ts` was 5,551 lines. TypeScript, 673 units, build, 9/9 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46789944965](https://github.com/EggHeadStudio/NewDawn/actions/runs/46789944965) succeeded and the live bundle matched its CI artifact.
 
-The hostile-runtime continuation extracts spawn and simulation updates into `src/systems/aliens/` at their original fixed-step position. Live dependencies preserve resettable state. `main.ts` is 5,386 lines; TypeScript, 678 units, build, 11/11 focused serial Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `5eb88f4e6183d31f97424c021789612ea0652727` extracts hostile spawn and simulation updates into `src/systems/aliens/` at their original fixed-step position. Live dependencies preserve resettable state. `main.ts` was 5,386 lines; TypeScript, 678 units, build, 11/11 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46791979535](https://github.com/EggHeadStudio/NewDawn/actions/runs/46791979535) succeeded and the live bundle matched its CI artifact.
+
+The Atlas continuation extracts the landing probe and travel transaction into `src/systems/atlas/`. Live dependencies retain resettable state, collision refusal, return positions and save-failure rollback. `main.ts` is 5,293 lines; TypeScript, 687 units, build, 21/21 serial Atlas Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

@@ -5,6 +5,8 @@ import type { GameContext } from './game/context';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { AtlasRenderer } from './systems/atlas/renderer';
+import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
+import { createAtlasTravel } from './systems/atlas/travel';
 import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
 import { createCharacterAnimator } from './systems/character/animation';
@@ -33,7 +35,6 @@ import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { atlasPointAt } from './atlas-detail';
 import { AtlasGesture } from './atlas-gesture';
-import { findAtlasLanding, type LandingProbe } from './atlas-landing';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
@@ -72,7 +73,7 @@ import { connectionLayout, pavingBoundary, roadCosts, roadSlots, type RoadKind, 
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
-import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForCoordinates,
+import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTileId,
   geographicBearing, moveGeographic, normalizeLongitude, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
@@ -3866,163 +3867,69 @@ function confirmAtlasTravel(choice: 'selection' | 'return') {
   document.querySelector<HTMLElement>('#confirmTeleport')!.focus();
 }
 
-function atlasLandingProbe(destination: GeographicPosition, returning: boolean) {
-  const nearbyPieces = structures.filter(piece =>
-    geographicDistanceMeters(destination, planetPositionToGeographic(piece.x, piece.z)) <= 15);
-  return (position: GeographicPosition): LandingProbe => {
-    const raw = geographicToPlanetPosition(position.latitude, position.longitude);
-    const point = nearestPlanetPosition(raw.x, raw.z, player.position.x, player.position.z);
-    const ground = world.heightAt(point.x, point.z);
-    if (!Number.isFinite(ground)) return { status: 'unavailable' };
-    const projectedPieces = nearbyPieces.map(piece => {
-      const projected = nearestPlanetPosition(piece.x, piece.z, point.x, point.z);
-      let rotation = piece.rotation;
-      if (planetCoordinates(piece.x, piece.z).reflected !== planetCoordinates(projected.x, projected.z).reflected
-        && (piece.kind === 'stairs' || piece.kind === 'hatch' || isLadder(piece.kind))) {
-        if (rotation === 0) rotation = 2;
-        else if (rotation === 2) rotation = 0;
-      }
-      return { ...piece, ...projected, rotation };
-    });
-    const referenceY = returning ? destination.altitude : ground;
-    const support = floorSurface(projectedPieces, point.x, point.z, referenceY, ground);
-    const elevatedReturn = returning && support > ground + 0.1 && Math.abs(support - destination.altitude) < 0.35;
-    const water = !elevatedReturn && ground < WATER_LEVEL - 1.2;
-    const altitude = water ? SURFACE_SWIM_Y : support;
-    const body = { x: point.x, y: altitude, z: point.z };
-    if (!water && !elevatedReturn) {
-      for (const bearing of [0, 90, 180, 270]) {
-        const neighbor = moveGeographic(position, bearing, 0.45);
-        const projected = geographicToPlanetPosition(neighbor.latitude, neighbor.longitude);
-        const nearby = nearestPlanetPosition(projected.x, projected.z, point.x, point.z);
-        const height = world.heightAt(nearby.x, nearby.z);
-        if (!Number.isFinite(height)) return { status: 'unavailable' };
-        if (Math.abs(height - ground) > 0.8) return { status: 'blocked' };
-      }
-    }
-    if (projectedPieces.some(piece => pieceBlocks(piece, point.x, altitude, point.z, 0.35)
-      || hatchBlocksBody(piece, point.x, altitude, point.z, 1.8)
-      || floorBlocksBody(piece, body, 1.8)
-      || ((isFloorPiece(piece.kind) || piece.kind === 'roof')
-        && !(piece.kind === 'hatch' && piece.open)
-        && Math.abs(point.x - piece.x) < 1.3 && Math.abs(point.z - piece.z) < 1.3
-        && (piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y) > altitude + 0.02
-        && (piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y) < altitude + 1.8))) {
-      return { status: 'blocked' };
-    }
-    if (serviceStation && planetDistanceMeters(serviceStation, point) < STATION_RADIUS + 0.6) return { status: 'blocked' };
-    if (planetDistanceMeters(vehicle.position, point) < 2.6 && Math.abs(vehicle.position.y - altitude) < 2.5) {
-      return { status: 'blocked' };
-    }
-    if ((planetDistanceMeters(npc.position, point) < 0.8 && Math.abs(npc.position.y - altitude) < 1.8)
-      || workerEntries().some(({ actor, state }) => (state.health ?? 100) > 0
-        && planetDistanceMeters(actor.position, point) < 0.8 && Math.abs(actor.position.y - altitude) < 1.8)) {
-      return { status: 'blocked' };
-    }
-    const pose = { position: { ...point, geographic: position }, bottomY: altitude };
-    const collision = wildlifeCollision.moveBody({
-      body: { id: 'player', pose, radius: 0.35, height: 1.8 },
-      to: pose, dt: 0,
-    });
-    if (collision.status === 'incomplete') return { status: 'unavailable' };
-    if (collision.status !== 'clear') return { status: 'blocked' };
-    return { status: 'clear', surface: { altitude, water } };
-  };
-}
+const atlasLandingProbe = createAtlasLandingProbe({
+  get world() { return world; },
+  get player() { return player; },
+  structures,
+  get serviceStation() { return serviceStation; },
+  vehicle,
+  get npc() { return npc; },
+  wildlifeCollision,
+  waterLevel: WATER_LEVEL,
+  surfaceSwimY: SURFACE_SWIM_Y,
+  workerEntries,
+});
 
-async function travelFromAtlas() {
-  if (atlasTravelPending || !atlasTravelChoice) return;
-  if (driving || climbing || buildMode || toolMode !== 'normal') {
-    toast('Exit the vehicle, ladder or tool before map travel');
-    return;
-  }
-  const destination = atlasTravelChoice === 'return' ? atlasState.returnPosition
-    : atlasDestination && {
-      ...atlasDestination, altitude: 0, planetId: 'new-dawn-earth' as const,
-      regionId: regionIdForCoordinates(atlasDestination.latitude, atlasDestination.longitude),
-    };
-  if (!destination) return;
-  const previous = {
-    position: player.position.clone(),
-    geographic: { ...playerGeographic },
-    returnPosition: atlasState.returnPosition && { ...atlasState.returnPosition },
-    swimming, grounded, verticalVelocity: playerVerticalVelocity, diving: { ...divingState },
-    surfacing, diveStartTime, prone, pronePending, proneBlend, pendingGroundJump,
-  };
-  const disabled = new Map<HTMLInputElement | HTMLSelectElement | HTMLButtonElement, boolean>();
-  const controls = document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
-    '#atlasPanel button, #atlasPanel input, #atlasPanel select');
-  atlasTravelPending = true;
-  for (const control of controls) { disabled.set(control, control.disabled); control.disabled = true; }
-  document.querySelector('#atlasPanel')!.setAttribute('aria-busy', 'true');
-  let saved = false;
-  const restore = () => {
-    player.position.copy(previous.position);
-    playerGeographic = previous.geographic;
-    atlasState.returnPosition = previous.returnPosition;
-    swimming = previous.swimming;
-    grounded = previous.grounded;
-    playerVerticalVelocity = previous.verticalVelocity;
-    Object.assign(divingState, previous.diving);
-    surfacing = previous.surfacing;
-    diveStartTime = previous.diveStartTime;
-    prone = previous.prone;
-    pronePending = previous.pronePending;
-    proneBlend = previous.proneBlend;
-    pendingGroundJump = previous.pendingGroundJump;
-    world.updateChunks(previous.position.x, previous.position.z, true);
-    setJumpLabel();
-  };
-  try {
-    const landing = findAtlasLanding(destination, atlasLandingProbe(destination, atlasTravelChoice === 'return'));
-    if (landing.status !== 'clear') {
-      toast(landing.status === 'unavailable' ? 'Map travel unavailable: collision data could not be verified'
-        : 'No safe landing found near the selected point');
-      return;
-    }
-    const raw = geographicToPlanetPosition(landing.position.latitude, landing.position.longitude);
-    const point = nearestPlanetPosition(raw.x, raw.z, previous.position.x, previous.position.z);
-    world.updateChunks(point.x, point.z, true);
-    player.position.set(point.x, landing.position.altitude, point.z);
-    playerGeographic = { ...landing.position };
-    atlasState.returnPosition = planetPositionToGeographic(previous.position.x, previous.position.z, previous.position.y);
-    swimming = landing.water;
-    grounded = !landing.water;
-    playerVerticalVelocity = 0;
-    Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
-    surfacing = false;
-    diveStartTime = 0;
-    prone = false;
-    pronePending = false;
-    proneBlend = 0;
-    pendingGroundJump = null;
-    clearMovement();
-    setJumpLabel();
-    if (!await saveGame(false)) { restore(); return; }
-    saved = true;
-    updateRuntimeFrame();
-    rebaseWorld();
-    projectWorldEntities();
-    cameraReady = false;
-    atlasTravelChoice = null;
-    document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
-    document.querySelector('#atlasPanel')!.classList.add('hidden');
-    toast('Map travel complete');
-  } catch (error) {
-    console.error('Could not complete map travel', error);
-    if (!saved) {
-      restore();
-      toast('Map travel failed; the previous location was retained');
-    } else {
-      toast('Map travel was saved; reload to restore the destination');
-    }
-  } finally {
-    atlasTravelPending = false;
-    for (const [control, wasDisabled] of disabled) control.disabled = wasDisabled;
-    document.querySelector('#atlasPanel')!.removeAttribute('aria-busy');
-    updateAtlasDestination();
-  }
-}
+const travelFromAtlas = createAtlasTravel({
+  state: atlasState,
+  get player() { return player; },
+  get world() { return world; },
+  get destination() { return atlasDestination; },
+  get driving() { return driving; },
+  get climbing() { return Boolean(climbing); },
+  get buildMode() { return buildMode; },
+  get toolMode() { return toolMode; },
+  divingState,
+  get panel() { return document.querySelector<HTMLElement>('#atlasPanel')!; },
+  get confirmation() { return document.querySelector<HTMLElement>('#atlasTeleportConfirm')!; },
+  get pending() { return atlasTravelPending; },
+  set pending(value) { atlasTravelPending = value; },
+  get choice() { return atlasTravelChoice; },
+  set choice(value) { atlasTravelChoice = value; },
+  get playerGeographic() { return playerGeographic; },
+  set playerGeographic(value) { playerGeographic = value; },
+  get swimming() { return swimming; },
+  set swimming(value) { swimming = value; },
+  get grounded() { return grounded; },
+  set grounded(value) { grounded = value; },
+  get playerVerticalVelocity() { return playerVerticalVelocity; },
+  set playerVerticalVelocity(value) { playerVerticalVelocity = value; },
+  get surfacing() { return surfacing; },
+  set surfacing(value) { surfacing = value; },
+  get diveStartTime() { return diveStartTime; },
+  set diveStartTime(value) { diveStartTime = value; },
+  get prone() { return prone; },
+  set prone(value) { prone = value; },
+  get pronePending() { return pronePending; },
+  set pronePending(value) { pronePending = value; },
+  get proneBlend() { return proneBlend; },
+  set proneBlend(value) { proneBlend = value; },
+  get pendingGroundJump() { return pendingGroundJump; },
+  set pendingGroundJump(value) { pendingGroundJump = value; },
+  get cameraReady() { return cameraReady; },
+  set cameraReady(value) { cameraReady = value; },
+  controls: () => document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
+    '#atlasPanel button, #atlasPanel input, #atlasPanel select'),
+  landingProbe: atlasLandingProbe,
+  toast,
+  saveGame,
+  clearMovement,
+  setJumpLabel,
+  updateRuntimeFrame,
+  rebaseWorld,
+  projectWorldEntities,
+  updateAtlasDestination,
+});
 
 function drawAtlas() {
   atlasRenderer.draw();
