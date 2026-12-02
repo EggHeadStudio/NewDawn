@@ -3,6 +3,7 @@ import { Group, PerspectiveCamera, Scene } from 'three';
 import type { SaveData } from '../save';
 import { World } from '../world';
 import type { GameContext } from './context';
+import { createPlayerMotionState } from './player-motion';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -11,6 +12,7 @@ function fixture() {
     scene: new Scene(),
     camera: new PerspectiveCamera(),
     player: new Group(),
+    motion: createPlayerMotionState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
@@ -27,6 +29,28 @@ function fixture() {
 }
 
 describe('game system registry', () => {
+  it('shares current player motion between systems in update order', () => {
+    const { context, world } = fixture();
+    try {
+      const observed: boolean[] = [];
+      const registry = new GameSystemRegistry(context);
+      registry.register({
+        id: 'movement', init() {},
+        update(ctx) { ctx.motion.prone = !ctx.motion.prone; },
+      });
+      registry.register({
+        id: 'animation', init() {},
+        update(ctx) { observed.push(ctx.motion.prone); },
+      });
+      registry.init();
+      registry.update(0.05);
+      registry.update(0.05);
+      expect(observed).toEqual([true, false]);
+    } finally {
+      world.dispose();
+    }
+  });
+
   it('runs lifecycle hooks in registration order and disposes in reverse', () => {
     const { context, snapshot, world } = fixture();
     try {

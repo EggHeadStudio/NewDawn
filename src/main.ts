@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
+import { createPlayerMotionState } from './game/player-motion';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -17,14 +18,16 @@ import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
+import { createRoadRuntime } from './systems/construction/road-runtime';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
 import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createTouchActions, installJoystick } from './systems/input/touch';
-import { createTraversal, type LadderClimbState } from './systems/input/traversal';
+import { createTraversal } from './systems/input/traversal';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { createSurvivalRuntime } from './systems/survival/runtime';
+import { createTerrainRuntime, type TerrainOperation } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
@@ -80,7 +83,7 @@ import {
   geographicToPlanetPosition, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees,
   planetDistanceMeters, planetPositionToGeographic,
 } from './planet';
-import { pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
+import { roadSlots, type RoadKind, type RoadSegment } from './roads';
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
@@ -314,7 +317,7 @@ const {
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
-  get climbing() { return Boolean(climbing); },
+  get climbing() { return Boolean(playerMotion.climbing); },
   get toolMode() { return toolMode; },
   get stones() { return stones; },
   set stones(value) { stones = value; },
@@ -375,34 +378,18 @@ type RemovalTarget =
   | { category: 'building'; model: THREE.Group; record: BuildingRecord }
   | { category: 'road'; road: RoadSegment };
 let removalTarget: RemovalTarget | null = null;
-let playerVerticalVelocity = 0;
-let climbing: LadderClimbState | null = null;
-let grounded = true;
-let swimming = false;
+const playerMotion = createPlayerMotionState();
 const WATER_LEVEL = -0.08;
 const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
 const divingState: DivingState = { diving: false, air: MAX_AIR_SECONDS };
-let surfacing = false;
-let diveStartTime = 0;
-let swimmingBlend = 0;
-let playerRunning = false;
-let prone = false;
-let pronePending = false;
-let proneBlend = 0;
-let pendingGroundJump: number | null = null;
-let crawlBlock: string | null = null;
-let proneSlope = 0;
-let lastJumpPress = -Infinity;
-let waterContact = false;
-let rippleTimer = 0;
 let selectedWeapon: SelectedWeapon = 'fists';
 const animateCharacter = createCharacterAnimator({
   get player() { return player; },
   get selectedWeapon() { return selectedWeapon; },
-  get prone() { return prone; },
-  get proneBlend() { return proneBlend; },
-  get swimming() { return swimming; },
-  get climbing() { return Boolean(climbing); },
+  get prone() { return playerMotion.prone; },
+  get proneBlend() { return playerMotion.proneBlend; },
+  get swimming() { return playerMotion.swimming; },
+  get climbing() { return Boolean(playerMotion.climbing); },
   get animationActionTime() { return animationActionTime; },
 });
 const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime({
@@ -437,9 +424,9 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
-  get climbing() { return Boolean(climbing); },
-  get prone() { return prone; },
-  get proneBlend() { return proneBlend; },
+  get climbing() { return Boolean(playerMotion.climbing); },
+  get prone() { return playerMotion.prone; },
+  get proneBlend() { return playerMotion.proneBlend; },
   get selectedWeapon() { return selectedWeapon; },
   get attackCooldown() { return attackCooldown; },
   set attackCooldown(value) { attackCooldown = value; },
@@ -470,9 +457,9 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
-  get climbing() { return Boolean(climbing); },
-  get prone() { return prone; },
-  get proneBlend() { return proneBlend; },
+  get climbing() { return Boolean(playerMotion.climbing); },
+  get prone() { return playerMotion.prone; },
+  get proneBlend() { return playerMotion.proneBlend; },
   get stones() { return stones; },
   set stones(value) { stones = value; },
   get selectedWeapon() { return selectedWeapon; },
@@ -499,14 +486,14 @@ if (import.meta.env.DEV) {
       vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
         yaw: vehicle.rotation.y, speed: vehicleSpeed, driving },
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
-      cameraAngle, grounded, prone, pronePending, proneBlend, proneSlope, crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
-      climbing: climbing ? { ...climbing } : null,
+      cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
+      climbing: playerMotion.climbing ? { ...playerMotion.climbing } : null,
       stoneHandling: stoneHandlingSnapshot(),
       characterVisual: {
         authored: Boolean(player.getObjectByName('authored-character')),
         animation: (player.userData.authoredAvatar as { current?: string } | undefined)?.current ?? null,
         hat: player.getObjectByName('authored-character')?.getObjectByName('appearance-details')?.userData.hat ?? 'none',
-        running: playerRunning,
+        running: playerMotion.playerRunning,
         backpackBone: player.getObjectByName('survivor-backpack')?.parent?.name ?? null,
         backpackVisible: player.getObjectByName('survivor-backpack')?.visible ?? false,
         backpackEquipped,
@@ -530,7 +517,7 @@ if (import.meta.env.DEV) {
       homeMarkers: residenceMarkers.group.children.map(marker => ({
         x: marker.position.x, y: marker.position.y, z: marker.position.z, rotation: marker.rotation.y,
       })),
-      swimming, diving: { ...divingState, surfacing }, waterContact, waterEffects: waterEffects.activeCount,
+      swimming: playerMotion.swimming, diving: { ...divingState, surfacing: playerMotion.surfacing }, waterContact: playerMotion.waterContact, waterEffects: waterEffects.activeCount,
       footprints: footprints.activeCount,
       impactEffects: effects.activeCount,
       lastImpactEffect: effects.lastImpact,
@@ -691,11 +678,8 @@ if (import.meta.env.DEV) {
 }
 type ToolMode = 'normal' | 'terrain' | 'road' | 'paint' | 'remove';
 let toolMode: ToolMode = 'normal';
-let terrainOperation: 'lower' | 'raise' | 'flatten' | 'smooth' | 'slope' = 'lower';
+let terrainOperation: TerrainOperation = 'lower';
 let terrainBrush = 3;
-let terrainTargetHeight = 0;
-let terrainHistory: Array<{ key: string; previous: number; next: number }> = [];
-const terrainHistoryLimit: Array<Array<{ key: string; previous: number; next: number }>> = [];
 let roadKind: RoadKind = 'dirt';
 const roads: RoadSegment[] = [];
 const roadModels = new Map<string, THREE.Group>();
@@ -813,29 +797,29 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
   get serviceStation() { return serviceStation; },
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
-  get swimming() { return swimming; },
+  get swimming() { return playerMotion.swimming; },
   get buildMode() { return buildMode; },
   get toolMode() { return toolMode; },
-  get climbing() { return climbing; },
-  set climbing(value) { climbing = value; },
-  get grounded() { return grounded; },
-  set grounded(value) { grounded = value; },
-  get prone() { return prone; },
-  set prone(value) { prone = value; },
-  get pronePending() { return pronePending; },
-  set pronePending(value) { pronePending = value; },
-  get proneSlope() { return proneSlope; },
-  set proneSlope(value) { proneSlope = value; },
-  get pendingGroundJump() { return pendingGroundJump; },
-  set pendingGroundJump(value) { pendingGroundJump = value; },
-  get lastJumpPress() { return lastJumpPress; },
-  set lastJumpPress(value) { lastJumpPress = value; },
-  get surfacing() { return surfacing; },
-  set surfacing(value) { surfacing = value; },
-  get diveStartTime() { return diveStartTime; },
-  set diveStartTime(value) { diveStartTime = value; },
-  get playerVerticalVelocity() { return playerVerticalVelocity; },
-  set playerVerticalVelocity(value) { playerVerticalVelocity = value; },
+  get climbing() { return playerMotion.climbing; },
+  set climbing(value) { playerMotion.climbing = value; },
+  get grounded() { return playerMotion.grounded; },
+  set grounded(value) { playerMotion.grounded = value; },
+  get prone() { return playerMotion.prone; },
+  set prone(value) { playerMotion.prone = value; },
+  get pronePending() { return playerMotion.pronePending; },
+  set pronePending(value) { playerMotion.pronePending = value; },
+  get proneSlope() { return playerMotion.proneSlope; },
+  set proneSlope(value) { playerMotion.proneSlope = value; },
+  get pendingGroundJump() { return playerMotion.pendingGroundJump; },
+  set pendingGroundJump(value) { playerMotion.pendingGroundJump = value; },
+  get lastJumpPress() { return playerMotion.lastJumpPress; },
+  set lastJumpPress(value) { playerMotion.lastJumpPress = value; },
+  get surfacing() { return playerMotion.surfacing; },
+  set surfacing(value) { playerMotion.surfacing = value; },
+  get diveStartTime() { return playerMotion.diveStartTime; },
+  set diveStartTime(value) { playerMotion.diveStartTime = value; },
+  get playerVerticalVelocity() { return playerMotion.playerVerticalVelocity; },
+  set playerVerticalVelocity(value) { playerMotion.playerVerticalVelocity = value; },
   get playerGeographic() { return playerGeographic; },
   set playerGeographic(value) { playerGeographic = value; },
   get animationAction() { return animationAction; },
@@ -970,7 +954,7 @@ function requestMouseLook() {
 }
 function updateCameraHint(action?: string) {
   const hint = document.querySelector('#controlsHint')!;
-  if (climbing) {
+  if (playerMotion.climbing) {
     hint.textContent = 'Climbing · W/S or joystick up/down · reload returns to starting landing';
     return;
   }
@@ -1350,7 +1334,7 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
-  if (paused || driving || buildMode || climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
+  if (paused || driving || buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#stationPanel')!.classList.contains('hidden')
@@ -1380,7 +1364,7 @@ function setToolHub(open: boolean) {
   refreshStoneHandling();
 }
 document.querySelector('#toolHubButton')!.addEventListener('click', () => {
-  if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing) return;
+  if (!gameStarted || gameplayBlocked() || driving || buildMode || playerMotion.climbing) return;
   const open = document.querySelector('#toolHub')!.classList.contains('hidden');
   closeResourceDetails();
   releasePointerLock();
@@ -1389,7 +1373,7 @@ document.querySelector('#toolHubButton')!.addEventListener('click', () => {
 document.querySelector('#closeToolHub')!.addEventListener('click', () => setToolHub(false));
 document.querySelector('#residenceButton')!.addEventListener('click', openResidencePanel);
 function equipWeapon(weapon: SelectedWeapon): boolean {
-  if (climbing) return false;
+  if (playerMotion.climbing) return false;
   if (handledStones.hand === 'right' && weapon !== 'fists') {
     toast('Move or put away the stone before equipping a tool');
     return false;
@@ -1435,14 +1419,7 @@ document.querySelector('#terrainBrush')!.addEventListener('input', event => {
   terrainBrush = Number((event.target as HTMLInputElement).value);
   document.querySelector('#terrainStatus')!.textContent = `Brush radius ${terrainBrush}`;
 });
-document.querySelector('#terrainUndo')!.addEventListener('click', () => {
-  const changes = terrainHistoryLimit.pop();
-  if (!changes) { toast('No terrain edit to undo'); return; }
-  world.undoTerrain(changes);
-  refreshDroppedStoneModels(true);
-  toast('Terrain edit undone');
-  void saveGame(false);
-});
+document.querySelector('#terrainUndo')!.addEventListener('click', () => undoTerrain());
 document.querySelectorAll<HTMLButtonElement>('[data-road]').forEach(button => button.addEventListener('click', () => {
   roadKind = button.dataset.road as RoadKind;
   document.querySelectorAll('[data-road]').forEach(candidate => candidate.classList.toggle('selected', candidate === button));
@@ -1601,8 +1578,8 @@ const { ownerName: residenceOwnerName, open: openResidence } = installResidenceP
   workerEntries,
   currentResidence,
   currentResidenceIndex,
-  canOpen: () => gameStarted && !gameplayBlocked() && !driving && !buildMode && !climbing && toolMode === 'normal',
-  isProne: () => prone || proneBlend >= 0.05,
+  canOpen: () => gameStarted && !gameplayBlocked() && !driving && !buildMode && !playerMotion.climbing && toolMode === 'normal',
+  isProne: () => playerMotion.prone || playerMotion.proneBlend >= 0.05,
   closeToolHub: () => setToolHub(false),
   releasePointerLock,
   clearMovement,
@@ -1757,19 +1734,19 @@ function resetWorld() {
   vehicle.position.set(spawn.x + 8, world.heightAt(spawn.x + 8, spawn.z - 1), spawn.z - 1);
   vehicle.rotation.y = 0;
   vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
-  prone = false;
-  pronePending = false;
-  proneBlend = 0;
-  proneSlope = 0;
-  lastJumpPress = -Infinity;
-  swimming = false;
-  grounded = true;
-  playerVerticalVelocity = 0;
-  climbing = null;
-  swimmingBlend = 0;
+  playerMotion.prone = false;
+  playerMotion.pronePending = false;
+  playerMotion.proneBlend = 0;
+  playerMotion.proneSlope = 0;
+  playerMotion.lastJumpPress = -Infinity;
+  playerMotion.swimming = false;
+  playerMotion.grounded = true;
+  playerMotion.playerVerticalVelocity = 0;
+  playerMotion.climbing = null;
+  playerMotion.swimmingBlend = 0;
   Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
-  surfacing = false;
-  diveStartTime = 0;
+  playerMotion.surfacing = false;
+  playerMotion.diveStartTime = 0;
   survivalRuntime.resetAir();
   setJumpLabel();
   player = createPlayer(appearance);
@@ -1817,8 +1794,8 @@ const followCamera = createFollowCamera({
   get player() { return player; },
   vehicle, buildings,
   get driving() { return driving; },
-  get swimming() { return swimming; },
-  get prone() { return prone; },
+  get swimming() { return playerMotion.swimming; },
+  get prone() { return playerMotion.prone; },
   divingState,
   get cameraAngle() { return cameraAngle; },
   get cameraPitch() { return cameraPitch; },
@@ -1863,7 +1840,7 @@ function togglePause() {
 }
 
 function clearMovement() {
-  pendingGroundJump = null;
+  playerMotion.pendingGroundJump = null;
   keys.clear();
   move.set(0, 0);
   joystick.reset();
@@ -1919,8 +1896,8 @@ function exitToolModes() {
 }
 
 function enterTerrainTool() {
-  if (!gameStarted || driving || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  if (!gameStarted || driving || playerMotion.climbing) return;
+  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
   closeResourceDetails();
@@ -1933,8 +1910,8 @@ function enterTerrainTool() {
 }
 
 function enterRoadTool() {
-  if (!gameStarted || driving || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  if (!gameStarted || driving || playerMotion.climbing) return;
+  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
   closeResourceDetails();
@@ -1947,8 +1924,8 @@ function enterRoadTool() {
 }
 
 function enterPaintTool() {
-  if (!gameStarted || driving || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  if (!gameStarted || driving || playerMotion.climbing) return;
+  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
   closeResourceDetails();
@@ -1979,8 +1956,8 @@ function setPaintPalette(expanded: boolean) {
 }
 
 function enterRemoveTool() {
-  if (!gameStarted || driving || climbing || paused || updatePending) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  if (!gameStarted || driving || playerMotion.climbing || paused || updatePending) return;
+  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) cancelBuild();
   else if (gameplayBlocked()) return;
   exitToolModes();
@@ -2007,112 +1984,23 @@ function terrainPoint(clientX: number, clientY: number) {
   return hit ? runtimeFrame.renderToProjected(hit) : null;
 }
 
-let terrainApplyCooldown = 0;
-function applyTerrainAtClient(clientX: number, clientY: number) {
-  if (performance.now() - terrainApplyCooldown < 180) return;
-  const point = terrainPoint(clientX, clientY);
-  if (!point) { document.querySelector('#terrainStatus')!.textContent = 'Point at the terrain'; return; }
-  if (structures.some(piece => Math.hypot(piece.x - point.x, piece.z - point.z) < 2.2)
-    || buildingRecords.some(record => Math.hypot(record.x - point.x, record.z - point.z) < buildingRadius(record.kind) + 1)
-    || roads.some(road => Math.hypot(road.x - point.x, road.z - point.z) < 2)
-    || stationDistance(point) < STATION_RADIUS + terrainBrush + 1) {
-    document.querySelector('#terrainStatus')!.textContent = 'Protected construction or road';
-    return;
-  }
-  if (terrainOperation === 'flatten') terrainTargetHeight = world.heightAt(point.x, point.z);
-  const changes = world.editTerrain(point.x, point.z, terrainBrush, terrainOperation === 'slope' ? 'smooth' : terrainOperation, terrainTargetHeight);
-  if (changes.length) {
-    refreshDroppedStoneModels(true);
-    effects.burst(new THREE.Vector3(point.x, world.heightAt(point.x, point.z), point.z), 'soil');
-    terrainHistoryLimit.push(changes);
-    if (terrainHistoryLimit.length > 20) terrainHistoryLimit.shift();
-    document.querySelector('#terrainStatus')!.textContent = `${terrainOperation.toUpperCase()} · ${changes.length} vertices`;
-  } else {
-    document.querySelector('#terrainStatus')!.textContent = 'No terrain change at this elevation';
-  }
-  terrainApplyCooldown = performance.now();
-  void saveGame(false);
-}
+const { applyTerrainAtClient, undoTerrain } = createTerrainRuntime({
+  structures, buildingRecords, roads, effects,
+  get world() { return world; },
+  get terrainOperation() { return terrainOperation; },
+  get terrainBrush() { return terrainBrush; },
+  get terrainStatus() { return document.querySelector('#terrainStatus')!; },
+  terrainPoint, stationDistance, refreshDroppedStoneModels, toast, saveGame,
+});
 
 const roadMeshes = new THREE.Group();
 scene.add(roadMeshes);
-
-function refreshRoads() {
-  for (const model of roadModels.values()) {
-    roadMeshes.remove(model);
-    model.traverse(object => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry.dispose();
-      (Array.isArray(object.material) ? object.material : [object.material]).forEach(material => material.dispose());
-    });
-  }
-  roadModels.clear();
-  const slots = roadSlots(roads);
-  for (const segment of roads) {
-    const model = roadMesh(segment, slots, structures);
-    model.visible = !constructionStages.roadHidden(segment.id);
-    roadModels.set(segment.id, model);
-    roadMeshes.add(model);
-  }
-}
-
-function placeRoadAtClient(clientX: number, clientY: number) {
-  const point = terrainPoint(clientX, clientY);
-  if (!point) { document.querySelector('#roadStatus')!.textContent = 'Point at the terrain'; return; }
-  const x = Math.round(point.x / 2) * 2;
-  const z = Math.round(point.z / 2) * 2;
-  if (roads.some(segment => segment.x === x && segment.z === z)) { document.querySelector('#roadStatus')!.textContent = 'Road already placed here'; return; }
-  const touching = roadKind === 'paving' ? pavingBoundary(x, z, structures) : null;
-  if ((roadKind === 'paving' ? touching === null : structures.some(piece => Math.hypot(piece.x - x, piece.z - z) < 2))
-    || buildingRecords.some(record => Math.hypot(record.x - x, record.z - z) < buildingRadius(record.kind) + 0.5)
-    || stationDistance({ x, z }) < STATION_RADIUS + 2) {
-    document.querySelector('#roadStatus')!.textContent = 'Keep roads away from buildings';
-    return;
-  }
-  if (roadKind === 'paving') {
-    const point = { x, z };
-    const obstacles = world.collisionObstacles({ from: point, to: point, radius: Math.SQRT2, limit: 64 });
-    if (!obstacles.complete) {
-      console.warn(`Paving placement stopped: collision data ${obstacles.reason}`);
-      document.querySelector('#roadStatus')!.textContent = 'Paving collision area unavailable';
-      return;
-    }
-    if (obstacles.obstacles.length) {
-      document.querySelector('#roadStatus')!.textContent = 'Clear natural obstacles before paving';
-      return;
-    }
-  }
-  let targetHeight = world.heightAt(x, z);
-  if (touching?.length) {
-    targetHeight = touching[0].y;
-    const heights = [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => world.heightAt(x + dx, z + dz)));
-    if (touching.some(piece => Math.abs(piece.y - targetHeight) > 0.05)
-      || heights.some(height => height <= 0.15 || Math.abs(height - targetHeight) > 0.25)) {
-      document.querySelector('#roadStatus')!.textContent = 'Level the ground beside the wall first';
-      return;
-    }
-  }
-  const cost = roadCosts[roadKind];
-  if (resources.stone < cost.stone) { document.querySelector('#roadStatus')!.textContent = 'Not enough stone'; return; }
-  const changes = world.editTerrain(x, z, roadKind === 'paving' ? 1.5 : 1.4, 'flatten', targetHeight);
-  if (touching?.length && [-1, 0, 1].some(dx => [-1, 0, 1].some(dz =>
-    Math.abs(world.heightAt(x + dx, z + dz) - targetHeight) > 0.01))) {
-    world.undoTerrain(changes);
-    document.querySelector('#roadStatus')!.textContent = 'Level the ground beside the wall first';
-    return;
-  }
-  if (cost.stone) resources.stone -= cost.stone;
-  refreshDroppedStoneModels(true);
-  const segment: RoadSegment = { id: `road-${x}-${z}-${roads.length}`, kind: roadKind, x, z, height: world.heightAt(x, z), rotation: 0, width: 2 };
-  roads.push(segment);
-  world.setFloorCover(structures, roads);
-  constructionStages.startRoad(segment, 'build');
-  refreshRoads();
-  syncConstructionStages();
-  updateResources();
-  document.querySelector('#roadStatus')!.textContent = `${roadKind} road placed`;
-  void saveGame(false);
-}
+const { refreshRoads, placeRoadAtClient } = createRoadRuntime({
+  roadMeshes, roadModels, roads, structures, buildingRecords, constructionStages, resources,
+  get world() { return world; },
+  get roadKind() { return roadKind; },
+  terrainPoint, stationDistance, refreshDroppedStoneModels, syncConstructionStages, updateResources, saveGame,
+});
 
 const removalRay = new THREE.Raycaster();
 const removalOutline = new THREE.Group();
@@ -2431,8 +2319,8 @@ function gameplayBlocked() {
 }
 
 function toggleBuild() {
-  if (!gameStarted || driving || gameplayBlocked() || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  if (!gameStarted || driving || gameplayBlocked() || playerMotion.climbing) return;
+  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) { cancelBuild(); return; }
   if (toolMode !== 'normal') exitToolModes();
   setToolHub(false);
@@ -2958,9 +2846,9 @@ const { updateGatherHint, gather } = createGatherRuntime({
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
-  get climbing() { return Boolean(climbing); },
-  get prone() { return prone; },
-  get proneBlend() { return proneBlend; },
+  get climbing() { return Boolean(playerMotion.climbing); },
+  get prone() { return playerMotion.prone; },
+  get proneBlend() { return playerMotion.proneBlend; },
   get gatherHintTimer() { return gatherHintTimer; },
   set gatherHintTimer(value) { gatherHintTimer = value; },
   get gatherHint() { return gatherHint; },
@@ -3023,10 +2911,10 @@ const roverInteraction = createRoverInteraction({
   set driving(value) { driving = value; },
   get vehicleSpeed() { return vehicleSpeed; },
   set vehicleSpeed(value) { vehicleSpeed = value; },
-  get pronePending() { return pronePending; },
-  set pronePending(value) { pronePending = value; },
-  get lastJumpPress() { return lastJumpPress; },
-  set lastJumpPress(value) { lastJumpPress = value; },
+  get pronePending() { return playerMotion.pronePending; },
+  set pronePending(value) { playerMotion.pronePending = value; },
+  get lastJumpPress() { return playerMotion.lastJumpPress; },
+  set lastJumpPress(value) { playerMotion.lastJumpPress = value; },
   get gatherHint() { return gatherHint; },
   set gatherHint(value) { gatherHint = value; },
   get gatherHintTimer() { return gatherHintTimer; },
@@ -3035,8 +2923,8 @@ const roverInteraction = createRoverInteraction({
 });
 
 function interact() {
-  if (!gameStarted || gameplayBlocked() || buildMode || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
+  if (!gameStarted || gameplayBlocked() || buildMode || playerMotion.climbing) return;
+  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (driving) {
     roverInteraction.exit();
     return;
@@ -3236,7 +3124,7 @@ const atlasPanel = installAtlasPanel({
   get serviceStation() { return serviceStation; },
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
-  get climbing() { return Boolean(climbing); },
+  get climbing() { return Boolean(playerMotion.climbing); },
   get buildMode() { return buildMode; },
   get toolMode() { return toolMode; },
   gameplayBlocked,
@@ -3271,7 +3159,7 @@ const travelFromAtlas = createAtlasTravel({
   get world() { return world; },
   get destination() { return atlasPanel.destination; },
   get driving() { return driving; },
-  get climbing() { return Boolean(climbing); },
+  get climbing() { return Boolean(playerMotion.climbing); },
   get buildMode() { return buildMode; },
   get toolMode() { return toolMode; },
   divingState,
@@ -3283,24 +3171,24 @@ const travelFromAtlas = createAtlasTravel({
   set choice(value) { atlasPanel.choice = value; },
   get playerGeographic() { return playerGeographic; },
   set playerGeographic(value) { playerGeographic = value; },
-  get swimming() { return swimming; },
-  set swimming(value) { swimming = value; },
-  get grounded() { return grounded; },
-  set grounded(value) { grounded = value; },
-  get playerVerticalVelocity() { return playerVerticalVelocity; },
-  set playerVerticalVelocity(value) { playerVerticalVelocity = value; },
-  get surfacing() { return surfacing; },
-  set surfacing(value) { surfacing = value; },
-  get diveStartTime() { return diveStartTime; },
-  set diveStartTime(value) { diveStartTime = value; },
-  get prone() { return prone; },
-  set prone(value) { prone = value; },
-  get pronePending() { return pronePending; },
-  set pronePending(value) { pronePending = value; },
-  get proneBlend() { return proneBlend; },
-  set proneBlend(value) { proneBlend = value; },
-  get pendingGroundJump() { return pendingGroundJump; },
-  set pendingGroundJump(value) { pendingGroundJump = value; },
+  get swimming() { return playerMotion.swimming; },
+  set swimming(value) { playerMotion.swimming = value; },
+  get grounded() { return playerMotion.grounded; },
+  set grounded(value) { playerMotion.grounded = value; },
+  get playerVerticalVelocity() { return playerMotion.playerVerticalVelocity; },
+  set playerVerticalVelocity(value) { playerMotion.playerVerticalVelocity = value; },
+  get surfacing() { return playerMotion.surfacing; },
+  set surfacing(value) { playerMotion.surfacing = value; },
+  get diveStartTime() { return playerMotion.diveStartTime; },
+  set diveStartTime(value) { playerMotion.diveStartTime = value; },
+  get prone() { return playerMotion.prone; },
+  set prone(value) { playerMotion.prone = value; },
+  get pronePending() { return playerMotion.pronePending; },
+  set pronePending(value) { playerMotion.pronePending = value; },
+  get proneBlend() { return playerMotion.proneBlend; },
+  set proneBlend(value) { playerMotion.proneBlend = value; },
+  get pendingGroundJump() { return playerMotion.pendingGroundJump; },
+  set pendingGroundJump(value) { playerMotion.pendingGroundJump = value; },
   get cameraReady() { return cameraReady; },
   set cameraReady(value) { cameraReady = value; },
   controls: () => document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
@@ -3357,6 +3245,7 @@ const gameContext: GameContext = {
   scene,
   camera,
   get player() { return player; },
+  motion: playerMotion,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -3375,14 +3264,14 @@ gameSystems.init();
 requestAnimationFrame(animate);
 
 function rescuePlayer() {
-  climbing = null;
-  prone = false;
-  pronePending = false;
-  swimming = false;
-  swimmingBlend = 0;
+  playerMotion.climbing = null;
+  playerMotion.prone = false;
+  playerMotion.pronePending = false;
+  playerMotion.swimming = false;
+  playerMotion.swimmingBlend = 0;
   Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
-  surfacing = false;
-  lastJumpPress = -Infinity;
+  playerMotion.surfacing = false;
+  playerMotion.lastJumpPress = -Infinity;
   setJumpLabel();
   if (driving) {
     driving = false;
@@ -3448,7 +3337,7 @@ const { updateEnemies } = createEnemyRuntime({
   get day() { return day; },
   get gameMinutes() { return gameMinutes; },
   get seed() { return seed; },
-  get prone() { return prone; },
+  get prone() { return playerMotion.prone; },
   get animationAction() { return animationAction; },
   get animationActionTime() { return animationActionTime; },
   runtimeFrame,
@@ -3533,8 +3422,8 @@ function worldDistance(a: THREE.Vector3, b: THREE.Vector3) {
 }
 
 function playerDetectionPoint() {
-  const center = prone ? movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 1, playerGeographic) : player.position;
-  return { x: center.x, y: player.position.y + (prone ? 0.3 + Math.tan(proneSlope) : 1.2), z: center.z };
+  const center = playerMotion.prone ? movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 1, playerGeographic) : player.position;
+  return { x: center.x, y: player.position.y + (playerMotion.prone ? 0.3 + Math.tan(playerMotion.proneSlope) : 1.2), z: center.z };
 }
 
 function transportCameraAngle(angle: number, start: GeographicPosition, destination: GeographicPosition) {
@@ -3581,7 +3470,7 @@ const updateEnvironment = createEnvironmentRuntime({
 });
 
 function updateGame(dt: number) {
-  if (pendingGroundJump !== null && performance.now() >= pendingGroundJump) commitGroundJump();
+  if (playerMotion.pendingGroundJump !== null && performance.now() >= playerMotion.pendingGroundJump) commitGroundJump();
   updateRuntimeFrame();
   survivalRuntime.updateNeeds(dt);
   const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameMinutes / 1440 * Math.PI * 2));
@@ -3609,11 +3498,11 @@ function updateGame(dt: number) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) inputZ += 1;
   }
   const length = Math.hypot(inputX, inputZ);
-  playerRunning = !gameplayBlocked() && (keys.has('ShiftLeft') || keys.has('ShiftRight')
+  playerMotion.playerRunning = !gameplayBlocked() && (keys.has('ShiftLeft') || keys.has('ShiftRight')
     || joystick.active && move.length() >= 0.85);
-  if (prone) playerRunning = false;
-  const speed = swimming ? 2.4 : prone ? 0.9 : playerRunning ? 6.5 : 4;
-  if (climbing) {
+  if (playerMotion.prone) playerMotion.playerRunning = false;
+  const speed = playerMotion.swimming ? 2.4 : playerMotion.prone ? 0.9 : playerMotion.playerRunning ? 6.5 : 4;
+  if (playerMotion.climbing) {
     actualMovement = advanceLadder(inputZ, dt);
     previousInput.set(0, 0);
   } else if (driving) {
@@ -3656,7 +3545,7 @@ function updateGame(dt: number) {
       cameraAngle = dampAngle(cameraAngle, THREE.MathUtils.degToRad(transportedHeading) + Math.PI, 2.2, dt);
     }
     previousInput.set(0, 0);
-  } else if (prone && proneBlend > 0.95 && length > 0.08) {
+  } else if (playerMotion.prone && playerMotion.proneBlend > 0.95 && length > 0.08) {
     inputX /= Math.max(1, length);
     inputZ /= Math.max(1, length);
     const inputDirection = new THREE.Vector2(inputX, inputZ).normalize();
@@ -3673,7 +3562,7 @@ function updateGame(dt: number) {
     const oldCenter = movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 1);
     const newCenter = movePlanetPosition(next, THREE.MathUtils.radToDeg(yaw), 1);
     const slope = proneSurface({ x: next.x, y: nextY, z: next.z }, THREE.MathUtils.radToDeg(yaw));
-    crawlBlock = slope === undefined ? 'surface' : null;
+    playerMotion.crawlBlock = slope === undefined ? 'surface' : null;
     if (slope !== undefined) {
       const result = wildlifeCollision.moveBody({
         body: { id: 'player', pose: { position: oldCenter, bottomY: player.position.y,
@@ -3685,19 +3574,19 @@ function updateGame(dt: number) {
       const clear = result.status === 'clear' || (result.status === 'separating'
         && planetDistanceMeters(result.pose.position, newCenter) < 0.001
         && Math.abs(THREE.MathUtils.degToRad(result.pose.bearingDegrees ?? 0) - yaw) < 0.001);
-      if (!clear) crawlBlock = `${result.status}:${result.blocker ?? result.reason ?? ''}`;
+      if (!clear) playerMotion.crawlBlock = `${result.status}:${result.blocker ?? result.reason ?? ''}`;
       if (clear) {
         const oldGeographic = playerGeographic;
         player.position.set(next.x, nextY, next.z);
         playerGeographic = { ...next.geographic, altitude: nextY };
         player.rotation.y = yaw;
-        proneSlope = slope;
+        playerMotion.proneSlope = slope;
         cameraAngle = transportCameraAngle(cameraAngle, oldGeographic, next.geographic);
         movementBasis = transportCameraAngle(movementBasis, oldGeographic, next.geographic);
         actualMovement = length;
       }
     }
-  } else if (!prone && proneBlend < 0.05 && length > 0.08) {
+  } else if (!playerMotion.prone && playerMotion.proneBlend < 0.05 && length > 0.08) {
     inputX /= Math.max(1, length);
     inputZ /= Math.max(1, length);
     const inputDirection = new THREE.Vector2(inputX, inputZ).normalize();
@@ -3714,12 +3603,12 @@ function updateGame(dt: number) {
     const nextX = nextPosition.x;
     const nextZ = nextPosition.z;
     const stationCenter = serviceStation && nearestPlanetPosition(serviceStation.x, serviceStation.z, nextX, nextZ);
-    const nextSupport = grounded ? floorSurface(structures, nextX, nextZ, target.position.y, world.heightAt(nextX, nextZ)) : target.position.y;
+    const nextSupport = playerMotion.grounded ? floorSurface(structures, nextX, nextZ, target.position.y, world.heightAt(nextX, nextZ)) : target.position.y;
     const collides = buildingRecords.some(b => Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2 : b.kind === 'storage' ? 1.6 : 1))
       || structures.some(piece => pieceBlocks(piece, nextX, target.position.y, nextZ))
       || structures.some(piece => hatchBlocksBody(piece, nextX, nextSupport, nextZ))
-      || (!swimming && floorBlocksMove(structures, target.position, { x: nextX, y: nextSupport, z: nextZ }, grounded))
-      || (swimming && structures.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'stairs')
+      || (!playerMotion.swimming && floorBlocksMove(structures, target.position, { x: nextX, y: nextSupport, z: nextZ }, playerMotion.grounded))
+      || (playerMotion.swimming && structures.some(piece => (isFloorPiece(piece.kind) || piece.kind === 'stairs')
         && !(piece.kind === 'hatch' && piece.open)
         && Math.abs(nextX - piece.x) < 1.3 && Math.abs(nextZ - piece.z) < 1.3
         && target.position.y + 0.3 > piece.y && target.position.y - 0.3 < piece.y + 0.18))
@@ -3731,10 +3620,10 @@ function updateGame(dt: number) {
         // Retain legacy player/world collision until projected polar resource density is resolved.
         includeStatic: false,
         canOccupy: point => (!divingState.diving || world.heightAt(point.x, point.z) < target.position.y + 0.3)
-          && (swimming || !floorBlocksMove(structures, target.position, {
+          && (playerMotion.swimming || !floorBlocksMove(structures, target.position, {
             x: point.x, z: point.z,
-            y: grounded ? floorSurface(structures, point.x, point.z, target.position.y, world.heightAt(point.x, point.z)) : target.position.y,
-          }, grounded)),
+            y: playerMotion.grounded ? floorSurface(structures, point.x, point.z, target.position.y, world.heightAt(point.x, point.z)) : target.position.y,
+          }, playerMotion.grounded)),
       });
       if (result.status === 'incomplete') reportCollisionUnavailable(result.reason ?? 'unavailable');
       if (result.status !== 'incomplete' && result.travelledM > 1e-5) {
@@ -3756,19 +3645,19 @@ function updateGame(dt: number) {
         }
       }
     }
-    if (grounded) target.position.y = floorSurface(structures, target.position.x, target.position.z, target.position.y, world.heightAt(target.position.x, target.position.z));
+    if (playerMotion.grounded) target.position.y = floorSurface(structures, target.position.x, target.position.z, target.position.y, world.heightAt(target.position.x, target.position.z));
   } else previousInput.set(0, 0);
 
-  if (!driving && !climbing) {
+  if (!driving && !playerMotion.climbing) {
     const ground = world.heightAt(player.position.x, player.position.z);
     const support = floorSurface(structures, player.position.x, player.position.z, player.position.y, ground);
-    const wasSwimming = swimming;
-    swimming = ground < WATER_LEVEL - 1.2 && player.position.y <= WATER_LEVEL + 0.45
+    const wasSwimming = playerMotion.swimming;
+    playerMotion.swimming = ground < WATER_LEVEL - 1.2 && player.position.y <= WATER_LEVEL + 0.45
       && !(support > WATER_LEVEL - 1.2 && player.position.y >= support - 0.02);
-    if (swimming !== wasSwimming) setJumpLabel();
-    if (swimming) {
-      pronePending = false;
-      prone = false;
+    if (playerMotion.swimming !== wasSwimming) setJumpLabel();
+    if (playerMotion.swimming) {
+      playerMotion.pronePending = false;
+      playerMotion.prone = false;
       const barriers = structures.filter(piece => (isFloorPiece(piece.kind) || piece.kind === 'roof')
         && !(piece.kind === 'hatch' && piece.open)
         && Math.abs(piece.x - player.position.x) < 1.3 && Math.abs(piece.z - player.position.z) < 1.3)
@@ -3778,42 +3667,42 @@ function updateGame(dt: number) {
         });
       let nextY = THREE.MathUtils.damp(player.position.y, SURFACE_SWIM_Y, 4, dt);
       if (divingState.diving) {
-        diveStartTime = Math.max(0, diveStartTime - dt);
-        const vertical = surfacing ? 1 : diveStartTime > 0 ? -1
+        playerMotion.diveStartTime = Math.max(0, playerMotion.diveStartTime - dt);
+        const vertical = playerMotion.surfacing ? 1 : playerMotion.diveStartTime > 0 ? -1
           : -Math.sin(cameraPitch) * Math.max(0, -inputZ);
         nextY = player.position.y + vertical * 1.6 * dt;
       }
       player.position.y = constrainSwimHeight(player.position.y, nextY, ground, SURFACE_SWIM_Y, barriers);
-      if (divingState.diving && surfacing && player.position.y >= SURFACE_SWIM_Y - 0.01) {
+      if (divingState.diving && playerMotion.surfacing && player.position.y >= SURFACE_SWIM_Y - 0.01) {
         divingState.diving = false;
-        surfacing = false;
+        playerMotion.surfacing = false;
         setJumpLabel();
         void saveGame(false);
       }
-      playerVerticalVelocity = 0;
-      grounded = false;
+      playerMotion.playerVerticalVelocity = 0;
+      playerMotion.grounded = false;
     } else {
       if (divingState.diving) {
         divingState.diving = false;
-        surfacing = false;
+        playerMotion.surfacing = false;
         setJumpLabel();
       }
-      playerVerticalVelocity -= 16 * dt;
-      let nextY = player.position.y + playerVerticalVelocity * dt;
+      playerMotion.playerVerticalVelocity -= 16 * dt;
+      let nextY = player.position.y + playerMotion.playerVerticalVelocity * dt;
       const ceiling = floorCeiling(structures, player.position.x, player.position.z, player.position.y, nextY);
       if (ceiling !== undefined) {
         nextY = ceiling;
-        playerVerticalVelocity = 0;
+        playerMotion.playerVerticalVelocity = 0;
       }
       const walkedGround = floorSurface(structures, player.position.x, player.position.z, nextY, ground);
       if (nextY <= walkedGround) {
         player.position.y = walkedGround;
-        playerVerticalVelocity = 0;
-        grounded = true;
-        if (pronePending) enterProne();
+        playerMotion.playerVerticalVelocity = 0;
+        playerMotion.grounded = true;
+        if (playerMotion.pronePending) enterProne();
       } else {
         player.position.y = nextY;
-        grounded = false;
+        playerMotion.grounded = false;
       }
     }
   }
@@ -3826,20 +3715,20 @@ function updateGame(dt: number) {
     world.heightAt(player.position.x, player.position.z));
   const touchingWater = !driving && player.position.y <= 0.65 && player.position.y > WATER_LEVEL - 1
     && waterFloor < WATER_LEVEL;
-  footprints.update(dt, player.position, !driving && grounded && !touchingWater && !gameplayBlocked(), (x, z) => {
+  footprints.update(dt, player.position, !driving && playerMotion.grounded && !touchingWater && !gameplayBlocked(), (x, z) => {
     const height = world.heightAt(x, z);
     if (floorSurface(structures, x, z, player.position.y, height) > height + 0.05) return undefined;
     return footprintSurface(biomeAt(x, z, seed), season, weather, height);
   }, (x, z) => world.heightAt(x, z));
-  rippleTimer = Math.max(0, rippleTimer - dt);
-  if (touchingWater && !waterContact) {
+  playerMotion.rippleTimer = Math.max(0, playerMotion.rippleTimer - dt);
+  if (touchingWater && !playerMotion.waterContact) {
     waterEffects.emit(player.position.x, player.position.z, true);
-    rippleTimer = 0.55;
-  } else if (touchingWater && actualMovement > 0.08 && rippleTimer === 0) {
+    playerMotion.rippleTimer = 0.55;
+  } else if (touchingWater && actualMovement > 0.08 && playerMotion.rippleTimer === 0) {
     waterEffects.emit(player.position.x, player.position.z, false);
-    rippleTimer = 0.55;
+    playerMotion.rippleTimer = 0.55;
   }
-  waterContact = touchingWater;
+  playerMotion.waterContact = touchingWater;
   updateRuntimeFrame();
   const lightingFocus = driving ? vehicle.position : player.position;
   sun.position.copy(lightingFocus).addScaledVector(celestial.sun, 50);
@@ -3886,7 +3775,7 @@ function updateGame(dt: number) {
   world.animate(elapsed, wind, dt);
   buildingUtilities.updatePower(wind, dt);
 
-  updateEnemies(dt, elapsed, lighting, actualMovement, playerRunning);
+  updateEnemies(dt, elapsed, lighting, actualMovement, playerMotion.playerRunning);
   updateThrownStones(dt);
   updateEnemyProjectiles(dt);
 
@@ -3912,14 +3801,14 @@ function updateGame(dt: number) {
   }
   world.updateTreeOcclusion(cameraGlobalPosition, focus, dt);
 
-  animateCharacter(player, dt, actualMovement, playerRunning, animationActionTime > 0 ? animationAction : undefined);
-  proneBlend = THREE.MathUtils.damp(proneBlend, prone ? 1 : 0, 10, dt);
-  swimmingBlend = THREE.MathUtils.damp(swimmingBlend, swimming ? 1 : 0, 5, dt);
+  animateCharacter(player, dt, actualMovement, playerMotion.playerRunning, animationActionTime > 0 ? animationAction : undefined);
+  playerMotion.proneBlend = THREE.MathUtils.damp(playerMotion.proneBlend, playerMotion.prone ? 1 : 0, 10, dt);
+  playerMotion.swimmingBlend = THREE.MathUtils.damp(playerMotion.swimmingBlend, playerMotion.swimming ? 1 : 0, 5, dt);
   for (const name of ['player-fallback-visual', 'authored-character']) {
     const visual = player.getObjectByName(name);
     if (visual) {
-      visual.rotation.x = Math.max(proneBlend * (Math.PI / 2 - proneSlope), swimmingBlend * Math.PI / 2);
-      visual.position.y = Math.max(Math.sin(proneBlend * Math.PI / 2) * 0.16, swimmingBlend * 0.3);
+      visual.rotation.x = Math.max(playerMotion.proneBlend * (Math.PI / 2 - playerMotion.proneSlope), playerMotion.swimmingBlend * Math.PI / 2);
+      visual.position.y = Math.max(Math.sin(playerMotion.proneBlend * Math.PI / 2) * 0.16, playerMotion.swimmingBlend * 0.3);
     }
   }
   attachHandTorch(player, handTorch.group);
@@ -3958,12 +3847,12 @@ function updateGame(dt: number) {
     const workerNearby = nearestWorker();
     const workerHint = workerNearby && worldDistance(npc.position, player.position) >= 3 && worldDistance(vehicle.position, player.position) >= 3.2
       && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5 && !post;
-    const hint = climbing ? 'Climbing' : nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage'
+    const hint = playerMotion.climbing ? 'Climbing' : nearby ? (post.record.lit ? 'Extinguish torch' : 'Light torch') : storageNearby ? 'Storage'
       : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch') : workerHint ? workerDisplayName(workerNearby.state) : 'Interact';
     document.querySelector('#actionB span')!.textContent = hint;
-    updateCameraHint(climbing || nearby || storageNearby || stationNearby || hatchNearby || workerHint ? hint : undefined);
+    updateCameraHint(playerMotion.climbing || nearby || storageNearby || stationNearby || hatchNearby || workerHint ? hint : undefined);
   }
-  const restingInShelter = !driving && !swimming && grounded && !buildMode && toolMode === 'normal'
+  const restingInShelter = !driving && !playerMotion.swimming && playerMotion.grounded && !buildMode && toolMode === 'normal'
     && length <= 0.08 && actualMovement === 0 && animationActionTime <= 0 && enemyHitCooldown === 0
     && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
   survivalRuntime.updateRest(dt, restingInShelter);
@@ -3995,8 +3884,8 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
     if (residenceSaveBarrier && !amendSnapshot) await residenceSaveBarrier;
     if (!gameStarted) return false;
     // A save made on a ladder recovers to the actual grounded mount point.
-    const savedPlayer = climbing?.anchor ?? player.position;
-    const savedGeographic = climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
+    const savedPlayer = playerMotion.climbing?.anchor ?? player.position;
+    const savedGeographic = playerMotion.climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
     const snapshot: SaveData = structuredClone({
       version: 13,
       seed,
@@ -4067,7 +3956,7 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
     amendSnapshot?.(snapshot);
     if (!isSaveData(snapshot)) throw new Error('Invalid world state; the previous save was retained');
     await saveQueue.write(snapshot);
-    if (notify) toast(climbing ? 'World saved · reload returns to the ladder landing' : 'World saved');
+    if (notify) toast(playerMotion.climbing ? 'World saved · reload returns to the ladder landing' : 'World saved');
     return true;
   } catch (error) {
     console.error('Could not save world', error);
@@ -4197,8 +4086,8 @@ async function loadGame() {
         player.position.y = restoringDive ? Math.max(ground + 0.3, save.player.y) : restoringSwim ? SURFACE_SWIM_Y : support;
         if (restoringDive || restoringSwim) {
           if (restoringDive) Object.assign(divingState, save.diving);
-          swimming = true;
-          grounded = false;
+          playerMotion.swimming = true;
+          playerMotion.grounded = false;
           setJumpLabel();
         }
       }

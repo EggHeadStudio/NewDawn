@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FLOOR_HEIGHT, floorSurface, isLadder, pieceLocal, type StructuralPiece } from '../../construction';
 import type { DivingState } from '../../diving';
+import type { LadderClimbState } from '../../game/player-motion';
 import { buildingRadius, type BuildingKind } from '../../gameplay';
 import type { GeographicPosition } from '../../geography';
 import type { HandledStones } from '../../handled-stones';
@@ -13,7 +14,7 @@ import type { World } from '../../world';
 import type { CharacterAction } from '../character/animation';
 import type { TorchState } from '../fire/torch';
 
-export type LadderClimbState = { ladderId: string; anchor: LadderPoint; laneAlong: number; bottom: number };
+export type { LadderClimbState } from '../../game/player-motion';
 
 export interface TraversalDependencies {
   readonly player: THREE.Group;

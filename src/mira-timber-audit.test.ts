@@ -13,6 +13,7 @@ import { dampAngle } from './camera';
 import { floorSurface, pieceBlocks, type StructuralPiece } from './construction';
 import { emptyMinerals } from './economy';
 import { buildingRadius } from './gameplay';
+import { createPlayerMotionState } from './game/player-motion';
 import { geographicBearing, geographicDistanceMeters } from './geography';
 import { chooseNpcActivity } from './systems/npc/taru';
 import {
@@ -134,6 +135,7 @@ function fixture(requiredRemainder?: 1 | 2) {
   }
 
   const player = new THREE.Group();
+  const playerMotion = createPlayerMotionState();
   const npc = new THREE.Group();
   const vehicle = new THREE.Group();
   const storage = new THREE.Group();
@@ -145,8 +147,8 @@ function fixture(requiredRemainder?: 1 | 2) {
   const geo = (object: THREE.Object3D) =>
     planetPositionToGeographic(object.position.x, object.position.z, object.position.y);
   const ctx: any = createContext({
-    THREE, structuredClone, Promise, Math, world, player, npc, vehicle,
-    playerGeographic: geo(player), npcGeographic: geo(npc), vehicleGeographic: geo(vehicle), climbing: null,
+    THREE, structuredClone, Promise, Math, world, player, npc, vehicle, playerMotion,
+    playerGeographic: geo(player), npcGeographic: geo(npc), vehicleGeographic: geo(vehicle),
     runtimeFrame: new PlanetaryRuntimeFrame(player.position),
     seed: 1847, outfit: 'ember', appearance: defaultAppearance(), characterName: 'Survivor',
     npcAppearanceSeed: 55764, wildlife: [], enemies: [],
@@ -163,7 +165,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     health: 100, needs: initialNeeds(), rest: { stillSeconds: 0, healingCredit: 0 }, serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
-    gameStarted: true, driving: false, buildMode: false, prone: false, proneBlend: 0, attackCooldown: 0,
+    gameStarted: true, driving: false, buildMode: false, attackCooldown: 0,
     gatherHintTimer: 0, gatherHint: 'gather',
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
@@ -260,9 +262,9 @@ function fixture(requiredRemainder?: 1 | 2) {
     get gameStarted() { return ctx.gameStarted; },
     get driving() { return ctx.driving; },
     get buildMode() { return ctx.buildMode; },
-    get climbing() { return Boolean(ctx.climbing); },
-    get prone() { return ctx.prone; },
-    get proneBlend() { return ctx.proneBlend; },
+    get climbing() { return Boolean(ctx.playerMotion.climbing); },
+    get prone() { return ctx.playerMotion.prone; },
+    get proneBlend() { return ctx.playerMotion.proneBlend; },
     get gatherHintTimer() { return ctx.gatherHintTimer; },
     set gatherHintTimer(value) { ctx.gatherHintTimer = value; },
     get gatherHint() { return ctx.gatherHint; },
