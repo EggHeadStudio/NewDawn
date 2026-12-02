@@ -8,12 +8,14 @@ import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
 import { createAtlasTravel } from './systems/atlas/travel';
 import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
+import { createFollowCamera } from './systems/camera/follow';
 import { createCharacterAnimator } from './systems/character/animation';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { createMeleeRuntime } from './systems/combat/melee';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
+import { createEnvironmentRuntime } from './systems/environment/runtime';
 import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
@@ -35,7 +37,7 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { icons } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
+import { cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
@@ -50,7 +52,6 @@ import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName,
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
-import { seasonForDay, weatherForDay } from './calendar';
 import { appearanceFromSeed, appearanceLabels, appearanceOptions, defaultAppearance, type CharacterAppearance } from './appearance';
 import { CharacterPreview } from './character-preview';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
@@ -73,8 +74,8 @@ import { pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment }
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
-import { climateZone, geographicDistanceMeters,
-  geographicBearing, moveGeographic, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition } from './geography';
+import { geographicDistanceMeters,
+  geographicBearing, moveGeographic, transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
@@ -89,8 +90,8 @@ import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock 
 import { advanceNeeds, advanceRest, initialNeeds } from './survival';
 import { STATION_RADIUS, type ServiceStation } from './service-station';
 import { serviceStationWall } from './service-station-render';
-import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowSource } from './environment-lighting';
-import { celestialState, Sky } from './sky';
+import { atmosphericFogRange } from './environment-lighting';
+import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints, footprintSurface } from './footprints';
 import { FrameSamples, SustainedBenchmark } from './performance-monitor';
@@ -175,15 +176,6 @@ const postLights = Array.from({ length: 4 }, () => {
   return light;
 });
 const fireSparks = new FireSparks(scene);
-const nightSky = new THREE.Color();
-const dayAmbient = new THREE.Color('#dff4ff');
-const nightAmbient = new THREE.Color('#91a9d8');
-const dayGround = new THREE.Color('#55704a');
-const nightGround = new THREE.Color('#46556c');
-const twilightSky = new THREE.Color('#bd7865');
-const noonSun = new THREE.Color('#fff1c2');
-const twilightSun = new THREE.Color('#ffc184');
-
 let seed = 1847;
 let renderDistance = matchMedia('(pointer: coarse)').matches ? 1 : 2;
 let world = new World(seed, renderDistance, foliageAlphaCoverage);
@@ -821,12 +813,8 @@ let pointerLockUnavailable = typeof canvas.requestPointerLock !== 'function';
 let lastPointerUnlock = -Infinity;
 let movementBasis = cameraAngle;
 let previousInput = new THREE.Vector2();
-const cameraRay = new THREE.Raycaster();
 const renderOrigin = runtimeFrame.renderOrigin;
 const cameraGlobalPosition = new THREE.Vector3();
-const cameraFocus = new THREE.Vector3();
-const cameraAim = new THREE.Vector3();
-const cameraDesired = new THREE.Vector3();
 let cameraReady = false;
 let preview: CharacterPreview | undefined;
 
@@ -1975,31 +1963,29 @@ function initializeServiceStation(saved?: ServiceStation) { stationRuntime.initi
 function projectServiceStation() { stationRuntime.projectServiceStation(); }
 function stationDistance(position: { x: number; z: number }) { return stationRuntime.stationDistance(position); }
 
-function aimFollowCamera(slope: number) {
-  cameraAim.copy(cameraFocus);
-  cameraAim.y += Math.hypot(cameraGlobalPosition.x - cameraFocus.x, cameraGlobalPosition.z - cameraFocus.z) * slope;
-  camera.lookAt(runtimeFrame.projectedToRender(cameraAim));
-}
+const followCamera = createFollowCamera({
+  camera, cameraGlobalPosition, cameraSettings, runtimeFrame,
+  shelter: constructionRenderer.shelter,
+  get world() { return world; },
+  get player() { return player; },
+  vehicle, buildings,
+  get driving() { return driving; },
+  get swimming() { return swimming; },
+  get prone() { return prone; },
+  divingState,
+  get cameraAngle() { return cameraAngle; },
+  get cameraPitch() { return cameraPitch; },
+  get cameraReady() { return cameraReady; },
+  set cameraReady(value) { cameraReady = value; },
+  waterLevel: WATER_LEVEL,
+});
 
 function startGame() {
   preview?.dispose();
   preview = undefined;
   gameStarted = true;
   paused = false;
-  const focus = driving ? vehicle.position : player.position;
-  cameraFocus.set(focus.x, focus.y + (driving ? 1.9 : 1.8), focus.z);
-  const inRoom = !driving && Boolean(constructionRenderer.shelter.roomAt(focus.x, focus.y, focus.z));
-  const distance = Math.min(inRoom ? 6 : 24, cameraSettings.distance + (driving ? 2 : 0));
-  const pitch = cameraPitchView(cameraPitch);
-  const horizontal = distance * Math.cos(pitch.orbit);
-  cameraGlobalPosition.set(
-    cameraFocus.x + Math.sin(cameraAngle) * horizontal,
-    cameraFocus.y + distance * Math.sin(pitch.orbit),
-    cameraFocus.z + Math.cos(cameraAngle) * horizontal,
-  );
-  runtimeFrame.projectedToRender(cameraGlobalPosition, camera.position);
-  aimFollowCamera(pitch.aimSlope);
-  cameraReady = true;
+  followCamera.start();
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   document.querySelector('#menu')!.classList.remove('active');
   document.querySelector('#hud')!.classList.remove('hidden');
@@ -4064,6 +4050,23 @@ function rebaseWorld() {
   scene.position.set(-renderOrigin.x, 0, -renderOrigin.z);
 }
 
+const updateEnvironment = createEnvironmentRuntime({
+  scene, ambient, sun, moon, precipitation,
+  shelter: constructionRenderer.shelter,
+  get world() { return world; },
+  get player() { return player; },
+  vehicle,
+  get driving() { return driving; },
+  get gameMinutes() { return gameMinutes; },
+  get day() { return day; },
+  get seed() { return seed; },
+  get renderDistance() { return renderDistance; },
+  get graphicsQuality() { return graphicsQuality; },
+  get fogStart() { return fogStart; },
+  get fogEnd() { return fogEnd; },
+  atlasPosition,
+});
+
 function updateGame(dt: number) {
   if (pendingGroundJump !== null && performance.now() >= pendingGroundJump) commitGroundJump();
   updateRuntimeFrame();
@@ -4094,48 +4097,7 @@ function updateGame(dt: number) {
   animationActionTime = Math.max(0, animationActionTime - dt);
   gameMinutes += dt * gameSpeed;
   if (gameMinutes >= 1440) { gameMinutes -= 1440; day++; }
-  const hour = Math.floor(gameMinutes / 60);
-  const minute = Math.floor(gameMinutes % 60);
-  document.querySelector('#timeText')!.textContent = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  const mapPosition = atlasPosition();
-  const season = Math.abs(mapPosition.latitude) >= 23.5 ? seasonsForLatitude(mapPosition.latitude, day) : seasonForDay(day);
-  const weatherBase = weatherForDay(day, seed);
-  const positionHeight = world.heightAt(player.position.x, player.position.z);
-  const climate = climateZone(mapPosition.latitude, positionHeight, 800, 0.5, seed);
-  const weather = climate === 'hot-desert' || climate === 'savanna' || climate === 'steppe'
-    ? (weatherBase === 'Rain' || weatherBase === 'Storm' || weatherBase === 'Snow' ? 'Clear' : weatherBase)
-    : climate === 'polar-ice' || climate === 'tundra'
-      ? (weatherBase === 'Rain' || weatherBase === 'Storm' ? 'Snow' : weatherBase)
-      : weatherBase;
-  document.querySelector('#seasonText')!.textContent = `${season.toUpperCase()} · DAY ${day} · ${weather.toUpperCase()}`;
-  world.setSeason(season);
-  precipitation.update(weather, driving ? vehicle.position : player.position, dt, constructionRenderer.shelter, wind);
-  const shelterPosition = driving ? vehicle.position : player.position;
-  const shelter = constructionRenderer.shelter.status(shelterPosition.x, shelterPosition.y, shelterPosition.z);
-  const shelterStatus = document.querySelector<HTMLElement>('#shelterStatus')!;
-  shelterStatus.classList.toggle('hidden', shelter === 'outside');
-  if (shelterStatus.textContent !== shelter.toUpperCase()) shelterStatus.textContent = shelter.toUpperCase();
-  const celestial = celestialState(gameMinutes, day, mapPosition.latitude);
-  const lighting = environmentLighting(gameMinutes, weather, celestial.sun.y);
-  const moonlit = moonlitSceneLighting(lighting, celestial.illumination, celestial.moon.y);
-  if (scene.fog instanceof THREE.Fog) {
-    const fog = atmosphericFogRange(fogStart, fogEnd, renderDistance, graphicsQuality, weather, lighting.daylight, positionHeight);
-    scene.fog.near = THREE.MathUtils.damp(scene.fog.near, fog.near, 1.5, dt);
-    scene.fog.far = THREE.MathUtils.damp(scene.fog.far, fog.far, 1.5, dt);
-  }
-  ambient.intensity = THREE.MathUtils.damp(ambient.intensity, moonlit.hemisphere, 5, dt);
-  sun.intensity = THREE.MathUtils.damp(sun.intensity, lighting.sunlight, 5, dt);
-  moon.intensity = THREE.MathUtils.damp(moon.intensity, moonlit.moonlight, 5, dt);
-  const casting = shadowSource(celestial.sun.y, lighting.sunlight, celestial.moon.y, moonlit.moonlight);
-  sun.castShadow = casting === 'sun';
-  moon.castShadow = casting === 'moon';
-  ambient.color.lerpColors(nightAmbient, dayAmbient, lighting.daylight);
-  ambient.groundColor.lerpColors(nightGround, dayGround, lighting.daylight);
-  sun.color.lerpColors(noonSun, twilightSun, lighting.twilight);
-  nightSky.setHSL(0.60 - 0.07 * lighting.daylight, 0.38, lighting.skyBrightness);
-  nightSky.lerp(twilightSky, lighting.twilight * 0.35);
-  if (scene.background instanceof THREE.Color) scene.background.lerp(nightSky, 1 - Math.exp(-5 * dt));
-  if (scene.fog instanceof THREE.Fog && scene.background instanceof THREE.Color) scene.fog.color.copy(scene.background);
+  const { season, weather, celestial, lighting } = updateEnvironment(dt, wind);
 
   let actualMovement = 0;
   let roverTravel = 0;
@@ -4466,51 +4428,7 @@ function updateGame(dt: number) {
     updatePlacement();
   }
 
-  const focus = driving ? vehicle.position : player.position;
-  const look = new THREE.Vector3(focus.x, focus.y + (driving ? 1.9 : swimming ? 0.3 : prone ? 0.7 : 1.8), focus.z);
-  const resetCameraPosition = !cameraReady;
-  if (!cameraReady) { cameraFocus.copy(look); cameraReady = true; }
-  cameraFocus.lerp(look, 1 - Math.exp(-cameraSettings.smoothing * dt));
-  const inRoom = !driving && Boolean(constructionRenderer.shelter.roomAt(player.position.x, player.position.y, player.position.z));
-  const distance = Math.min(divingState.diving ? 3.5 : swimming ? 7 : inRoom ? 6 : 24, cameraSettings.distance + (driving ? 2 : 0));
-  const pitch = cameraPitchView(cameraPitch);
-  const horizontal = distance * Math.cos(pitch.orbit);
-  cameraDesired.set(
-    cameraFocus.x + Math.sin(cameraAngle) * horizontal,
-    cameraFocus.y + distance * Math.sin(pitch.orbit),
-    cameraFocus.z + Math.cos(cameraAngle) * horizontal,
-  );
-  const rayDirection = cameraDesired.clone().sub(cameraFocus);
-  const rayLength = rayDirection.length();
-  rayDirection.normalize();
-  cameraRay.set(runtimeFrame.projectedToRender(cameraFocus), rayDirection);
-  cameraRay.far = rayLength;
-  const buildingHit = cameraRay.intersectObjects(buildings, true)[0];
-  if (buildingHit && buildingHit.distance > 0.3) cameraDesired.copy(cameraFocus).addScaledVector(rayDirection, Math.max(0.5, buildingHit.distance - 0.35));
-  const unobstructedDistance = cameraDesired.distanceTo(cameraFocus);
-  cameraRay.far = unobstructedDistance;
-  for (let distanceAlongRay = 0.75; distanceAlongRay < unobstructedDistance; distanceAlongRay += 0.5) {
-    const sample = cameraFocus.clone().addScaledVector(rayDirection, distanceAlongRay);
-    if (sample.y < world.heightAt(sample.x, sample.z) + 0.35) {
-      cameraDesired.copy(cameraFocus).addScaledVector(rayDirection, Math.max(0.5, distanceAlongRay - 0.5));
-      break;
-    }
-  }
-  const underwaterCamera = divingState.diving && player.position.y < WATER_LEVEL - 0.5;
-  if (underwaterCamera) {
-    cameraDesired.y = Math.min(cameraDesired.y, WATER_LEVEL - 0.15);
-    for (let attempt = 0; attempt < 8 && world.heightAt(cameraDesired.x, cameraDesired.z) + 0.3 > WATER_LEVEL - 0.15; attempt++) {
-      cameraDesired.x = THREE.MathUtils.lerp(cameraDesired.x, cameraFocus.x, 0.5);
-      cameraDesired.z = THREE.MathUtils.lerp(cameraDesired.z, cameraFocus.z, 0.5);
-    }
-  }
-  const cameraGround = world.heightAt(cameraDesired.x, cameraDesired.z) + (underwaterCamera ? 0.3 : 0.7);
-  cameraDesired.y = Math.max(cameraDesired.y, cameraGround);
-  if (resetCameraPosition) cameraGlobalPosition.copy(cameraDesired);
-  else cameraGlobalPosition.lerp(cameraDesired, 1 - Math.exp(-cameraSettings.smoothing * dt));
-  cameraGlobalPosition.y = Math.max(cameraGlobalPosition.y, world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) + (underwaterCamera ? 0.3 : 0.5));
-  runtimeFrame.projectedToRender(cameraGlobalPosition, camera.position);
-  aimFollowCamera(pitch.aimSlope);
+  const focus = followCamera.update(dt);
   if (cameraGlobalPosition.y < WATER_LEVEL && scene.fog instanceof THREE.Fog) {
     scene.fog.color.set('#315e68');
     scene.fog.near = 2;

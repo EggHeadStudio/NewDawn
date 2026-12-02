@@ -502,7 +502,7 @@ test('a moonless storm keeps the player area visible without removing the weathe
       'weather === "Storm" ? 0.2 : weather === "Cloudy" ? 0.5 : weather === "Rain" ? 0.35') });
   };
   await page.route('**/src/environment-lighting.ts*', baseline);
-  await page.route('**/src/main.ts*', async route => {
+  await page.route('**/src/systems/environment/runtime.ts*', async route => {
     const response = await route.fetch();
     const body = await response.text();
     const weather = /const weather = climate[\s\S]+?: weatherBase;/;
@@ -623,11 +623,11 @@ test('moonlit fill improves the player area without changing the saved scene', {
   const baseline = async (route: import('@playwright/test').Route) => {
     const response = await route.fetch();
     const body = await response.text();
-    const needle = 'ambient.intensity, moonlit.hemisphere, 5, dt';
+    const needle = 'deps.ambient.intensity, moonlit.hemisphere, 5, dt';
     if (!body.includes(needle)) throw new Error('Moonlit fill baseline substitution did not match');
-    await route.fulfill({ response, body: body.replace(needle, 'ambient.intensity, lighting.hemisphere, 5, dt') });
+    await route.fulfill({ response, body: body.replace(needle, 'deps.ambient.intensity, lighting.hemisphere, 5, dt') });
   };
-  await page.route('**/src/main.ts*', baseline);
+  await page.route('**/src/systems/environment/runtime.ts*', baseline);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -663,7 +663,7 @@ test('moonlit fill improves the player area without changing the saved scene', {
   });
   const brightness: number[] = [];
   for (const withFill of [false, true]) {
-    if (withFill) await page.unroute('**/src/main.ts*', baseline);
+    if (withFill) await page.unroute('**/src/systems/environment/runtime.ts*', baseline);
     await page.reload();
     await page.locator('#continueGame').click();
     await expect(page.locator('#seasonText')).toContainText('DAY 15 · CLEAR');
