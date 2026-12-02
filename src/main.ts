@@ -22,6 +22,7 @@ import { createEnemyRuntime } from './systems/aliens/runtime';
 import { createFollowCamera } from './systems/camera/follow';
 import { createCharacterAnimator } from './systems/character/animation';
 import { createAuthoredCharacterLoader, createPlayer, taruAppearance } from './systems/character/avatar';
+import { createCharacterProfile } from './systems/character/profile';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { createMeleeRuntime } from './systems/combat/melee';
@@ -56,12 +57,14 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { installUiTouchGuard } from './systems/input/ui-touch-guard';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
+import { createInventoryState, resetBasicStock, resetEquipment, resetRefinedStock } from './systems/inventory/state';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createInteractionHint } from './systems/interaction/hint';
 import { runInteract } from './systems/interaction/interact';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { createSurvivalRuntime } from './systems/survival/runtime';
+import { createSurvivalState, resetSurvivalNeeds } from './systems/survival/state';
 import { createPlayerDamage } from './systems/survival/player-damage';
 import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
@@ -93,7 +96,7 @@ import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { buildingRadius, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingRadius, type HandTool } from './gameplay';
 import type { SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
@@ -111,9 +114,7 @@ import { createPopulationState, resetPopulationState } from './systems/npc/popul
 import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
 import { workerDisplayName, type WorkerState } from './systems/npc/workers';
-import { MAX_AIR_SECONDS, type DivingState } from './diving';
 import { Effects, Precipitation } from './effects';
-import { defaultAppearance, type CharacterAppearance } from './appearance';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
@@ -129,7 +130,6 @@ import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters, planetP
 import type { RoadSegment } from './roads';
 import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
-import type { HandledStones } from './handled-stones';
 import type { AtlasState, GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
@@ -138,9 +138,7 @@ import type { RoofRequest } from './roof';
 import { ConstructionRenderer } from './construction-render';
 import { ConstructionStages } from './construction-animation';
 import { planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
-import { emptyMinerals } from './economy';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
-import { initialNeeds } from './survival';
 import type { ServiceStation } from './service-station';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
@@ -150,11 +148,9 @@ import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
   type CollisionQuery,
 } from './wildlife-collision';
-import type { TorchState } from './systems/fire/torch';
 import { attachHandTorch, createHandTorch, FireSparks } from './systems/fire/renderer';
-import { createCharacter, createVehicle, type Outfit } from './assets';
+import { createCharacter, createVehicle } from './assets';
 
-type Resources = Inventory;
 type SelectedWeapon = HandTool;
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -242,21 +238,19 @@ scene.add(world.group);
 const { updateTerrainFog, onResize } = createViewportRuntime({ scene, camera, renderer, settings: renderSettings });
 updateTerrainFog();
 
-let outfit: Outfit = 'ember';
-let appearance: CharacterAppearance = defaultAppearance(outfit);
-let characterName = 'Survivor';
-let npcAppearanceSeed = ((seed >>> 0) + 53917) >>> 0;
-let backpackEquipped = true;
+const characterProfile = createCharacterProfile(seed);
+const inventoryState = createInventoryState();
+const { resources, mineralInventory, ingots, tools, torch, handledStones } = inventoryState;
 const useAuthoredCharacter = createAuthoredCharacterLoader(toast);
-let player = createPlayer(appearance);
-useAuthoredCharacter(player, appearance, true);
+let player = createPlayer(characterProfile.appearance);
+useAuthoredCharacter(player, characterProfile.appearance, true);
 let handTorch = createHandTorch();
 attachHandTorch(player, handTorch.group);
 player.position.set(0, world.heightAt(0, 0), 5);
 scene.add(player);
 
-let npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
-useAuthoredCharacter(npc, taruAppearance(npcAppearanceSeed), false, true);
+let npc = createCharacter(taruAppearance(characterProfile.npcAppearanceSeed), { highBun: true });
+useAuthoredCharacter(npc, taruAppearance(characterProfile.npcAppearanceSeed), false, true);
 npc.position.set(-4, world.heightAt(-4, 2), 2);
 scene.add(npc);
 const populationState = createPopulationState();
@@ -273,16 +267,10 @@ let vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.p
 let npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
 const runtimeFrame = new PlanetaryRuntimeFrame(player.position);
 
-const resources: Resources = { wood: 0, stone: 0, food: 3, water: 3 };
-const needs = initialNeeds();
-const rest = { stillSeconds: 0, healingCredit: 0 };
+const survivalState = createSurvivalState();
+const { needs, rest, diving: divingState } = survivalState;
 let serviceStation: ServiceStation | null = null;
 let onboarding: OnboardingState = { mode: 'guide', gathered: false, openedPack: false };
-const mineralInventory = emptyMinerals();
-const ingots = { iron: 0, copper: 0, glass: 0 };
-let ironPickaxe = false;
-const tools: Tool[] = [];
-const torch: TorchState = { crafted: false, equipped: false, lit: false };
 const buildings: THREE.Group[] = [];
 const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
@@ -300,7 +288,6 @@ scene.add(constructionStages.group);
 const powerLines = new THREE.Group();
 scene.add(powerLines);
 const enemies: THREE.Group[] = [];
-const handledStones: HandledStones = { hand: null, dropped: [] };
 const {
   refreshStoneHandling, updateHeldStoneVisual, refreshDroppedStoneModels,
   pickUpStone, swapStoneHand, transferHeldStone, dropHeldStone, updatePhysicalStones,
@@ -372,7 +359,6 @@ let removalTarget: RemovalTarget | null = null;
 const playerMotion = createPlayerMotionState();
 const WATER_LEVEL = -0.08;
 const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
-const divingState: DivingState = { diving: false, air: MAX_AIR_SECONDS };
 const animateCharacter = createCharacterAnimator({
   get player() { return player; },
   get selectedWeapon() { return combat.selectedWeapon; },
@@ -484,7 +470,7 @@ if (import.meta.env.DEV) {
         running: playerMotion.playerRunning,
         backpackBone: player.getObjectByName('survivor-backpack')?.parent?.name ?? null,
         backpackVisible: player.getObjectByName('survivor-backpack')?.visible ?? false,
-        backpackEquipped,
+        backpackEquipped: inventoryState.backpackEquipped,
         heldTools: ['chop', 'mine', 'weapon', 'stick', 'saw'].filter(kind =>
           (player.getObjectByName('authored-character') ?? player).getObjectByName(`tool-${kind}`)?.visible),
         torch: handTorch.group.visible,
@@ -798,10 +784,10 @@ const buildingUtilities = createBuildingUtilities({
 const cameraGlobalPosition = new THREE.Vector3();
 let cameraReady = false;
 const characterPanel = installCharacterPanel({
-  get appearance() { return appearance; },
-  set appearance(value) { appearance = value; },
-  get outfit() { return outfit; },
-  set outfit(value) { outfit = value; },
+  get appearance() { return characterProfile.appearance; },
+  set appearance(value) { characterProfile.appearance = value; },
+  get outfit() { return characterProfile.outfit; },
+  set outfit(value) { characterProfile.outfit = value; },
 });
 
 addEventListener('resize', onResize);
@@ -948,8 +934,8 @@ characterPanel.installOutfitButtons();
 
 installMainMenu({
   get seed() { return seed; }, set seed(value) { seed = value; },
-  get characterName() { return characterName; }, set characterName(value) { characterName = value; },
-  get npcAppearanceSeed() { return npcAppearanceSeed; }, set npcAppearanceSeed(value) { npcAppearanceSeed = value; },
+  get characterName() { return characterProfile.characterName; }, set characterName(value) { characterProfile.characterName = value; },
+  get npcAppearanceSeed() { return characterProfile.npcAppearanceSeed; }, set npcAppearanceSeed(value) { characterProfile.npcAppearanceSeed = value; },
   get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
   get seededFounders() { return populationState.seededFounders; }, set seededFounders(value) { populationState.seededFounders = value; },
   safeSpawn, clearDiveRecovery, enterImmersiveMode, resetWorld, initializeServiceStation,
@@ -1014,8 +1000,8 @@ const { refresh: refreshEquipmentPanel } = installPackEquipment({
   tools,
   torch,
   handledStones,
-  get backpackEquipped() { return backpackEquipped; },
-  set backpackEquipped(value) { backpackEquipped = value; },
+  get backpackEquipped() { return inventoryState.backpackEquipped; },
+  set backpackEquipped(value) { inventoryState.backpackEquipped = value; },
   currentPack,
   packTotal,
   setBackpackVisible: equipped => setAuthoredBackpackVisible(player, equipped),
@@ -1030,8 +1016,8 @@ const refreshPackInventory = createPackInventoryRefresh({
   ingots,
   tools,
   get stones() { return combat.stones; },
-  get ironPickaxe() { return ironPickaxe; },
-  get backpackEquipped() { return backpackEquipped; },
+  get ironPickaxe() { return inventoryState.ironPickaxe; },
+  get backpackEquipped() { return inventoryState.backpackEquipped; },
   get health() { return combat.health; },
   get carryingStationPart() { return serviceStation?.part === 'carried'; },
   packTotal,
@@ -1041,8 +1027,8 @@ const smelterPanel = installSmelterPanel<BuildingRecord>({
   ingots,
   resources,
   tools,
-  ironPickaxe: () => ironPickaxe,
-  setIronPickaxe: () => { ironPickaxe = true; },
+  ironPickaxe: () => inventoryState.ironPickaxe,
+  setIronPickaxe: () => { inventoryState.ironPickaxe = true; },
   updateResources,
   toast,
   save: () => { void saveGame(false); },
@@ -1108,7 +1094,7 @@ const { ownerName: residenceOwnerName, open: openResidence } = installResidenceP
   get player() { return player; },
   get npc() { return npc; },
   npcState,
-  get characterName() { return characterName; },
+  get characterName() { return characterProfile.characterName; },
   get saveBarrier() { return residenceSaveBarrier; },
   set saveBarrier(value) { residenceSaveBarrier = value; },
   workerEntries,
@@ -1159,8 +1145,8 @@ function resetWorld() {
   resetPopulationState(populationState, scene);
   disposeCharacter(player);
   disposeCharacter(npc);
-  npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
-  useAuthoredCharacter(npc, taruAppearance(npcAppearanceSeed), false, true);
+  npc = createCharacter(taruAppearance(characterProfile.npcAppearanceSeed), { highBun: true });
+  useAuthoredCharacter(npc, taruAppearance(characterProfile.npcAppearanceSeed), false, true);
   scene.add(npc);
   buildings.forEach((building, index) => {
     scene.remove(building);
@@ -1198,22 +1184,17 @@ function resetWorld() {
   combat.enemyHitCooldown = 0;
   combat.attackCooldown = 0;
   clearMelee();
-  Object.assign(resources, { wood: 0, stone: 0, food: 3, water: 3 });
-  Object.assign(needs, initialNeeds());
-  Object.assign(rest, { stillSeconds: 0, healingCredit: 0 });
+  resetBasicStock(inventoryState);
+  resetSurvivalNeeds(survivalState);
   survivalRuntime.resetRest();
   stationRuntime.reset();
   stationPanel.close();
-  Object.assign(mineralInventory, emptyMinerals());
-  Object.assign(ingots, { iron: 0, copper: 0, glass: 0 });
-  ironPickaxe = false;
+  resetRefinedStock(inventoryState);
   smelterPanel.clear();
   closeStorage();
   smelterPanel.close();
   closeStorage();
-  tools.length = 0;
-  Object.assign(torch, { crafted: false, equipped: false, lit: false });
-  backpackEquipped = true;
+  resetEquipment(inventoryState);
   combat.stones = 0;
   handledStones.hand = null;
   handledStones.dropped.length = 0;
@@ -1231,8 +1212,8 @@ function resetWorld() {
   resetPlayerMotionForWorld(playerMotion, divingState);
   survivalRuntime.resetAir();
   setJumpLabel();
-  player = createPlayer(appearance);
-  useAuthoredCharacter(player, appearance, true);
+  player = createPlayer(characterProfile.appearance);
+  useAuthoredCharacter(player, characterProfile.appearance, true);
   handTorch = createHandTorch();
   attachHandTorch(player, handTorch.group);
   player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
@@ -1289,7 +1270,7 @@ const followCamera = createFollowCamera({
 const sessionControls = createSessionControls({
   session: gameSession, characterPanel, followCamera, smelterPanel,
   get stationPanel() { return stationPanel; },
-  get characterName() { return characterName; },
+  get characterName() { return characterProfile.characterName; },
   get autonomousNpcState() { return populationState.autonomousNpcState; },
   get secondSurvivorState() { return populationState.secondSurvivorState; },
   get serviceStation() { return serviceStation; },
@@ -1538,7 +1519,7 @@ const { updateGatherHint, gather } = createGatherRuntime({
   get selectedWeapon() { return combat.selectedWeapon; },
   resources,
   mineralInventory,
-  get ironPickaxe() { return ironPickaxe; },
+  get ironPickaxe() { return inventoryState.ironPickaxe; },
   get onboarding() { return onboarding; },
   effects,
   actionA,
@@ -1685,12 +1666,12 @@ function packTotal(): number {
 }
 
 function packRoom(): number {
-  return stockRoom(currentPack(), carryingCapacity(backpackEquipped) - stationPartLoad());
+  return stockRoom(currentPack(), carryingCapacity(inventoryState.backpackEquipped) - stationPartLoad());
 }
 
 function packCanCollect(amount: number): boolean {
   if (packRoom() >= amount) return true;
-  toast(`Pack full · Need ${amount} free units. Deposit resources in Storage${backpackEquipped ? '.' : ' or equip backpack.'}`);
+  toast(`Pack full · Need ${amount} free units. Deposit resources in Storage${inventoryState.backpackEquipped ? '.' : ' or equip backpack.'}`);
   return false;
 }
 
@@ -1705,7 +1686,7 @@ const storagePanel = installStoragePanel({
   buildings,
   buildingRecords,
   playerPosition: () => player.position,
-  backpackEquipped: () => backpackEquipped,
+  backpackEquipped: () => inventoryState.backpackEquipped,
   currentPack,
   stationPartLoad,
   applyPack,
@@ -1904,6 +1885,9 @@ const gameContext: GameContext = {
   roof: roofState,
   renderSettings,
   population: populationState,
+  inventory: inventoryState,
+  survival: survivalState,
+  characterProfile,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -2219,13 +2203,15 @@ window.addEventListener('pagehide', diveRecovery.capture);
 function captureCurrentSnapshot() {
   return captureSaveSnapshot({
     playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
-    seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
+    seed, outfit: characterProfile.outfit, appearance: characterProfile.appearance,
+    characterName: characterProfile.characterName, npcAppearanceSeed: characterProfile.npcAppearanceSeed, wildlife, world,
     autonomousNpcState: populationState.autonomousNpcState, secondSurvivorState: populationState.secondSurvivorState,
     workerEntries, pendingAdditionalWorkers: populationState.pendingAdditionalWorkers, seededFounders: populationState.seededFounders,
     divingState, resources, buildingRecords, structures,
     autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
-    roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon, backpackEquipped, onboarding,
-    mineralInventory, ingots, ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
+    roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon,
+    backpackEquipped: inventoryState.backpackEquipped, onboarding,
+    mineralInventory, ingots, ironPickaxe: inventoryState.ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
     gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
   });
 }
@@ -2245,14 +2231,14 @@ function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void)
 
 const restoreSavedWorld = createWorldRestore({
   get seed() { return seed; }, set seed(value) { seed = value; },
-  get outfit() { return outfit; }, set outfit(value) { outfit = value; },
-  get appearance() { return appearance; }, set appearance(value) { appearance = value; },
-  get characterName() { return characterName; }, set characterName(value) { characterName = value; },
-  get npcAppearanceSeed() { return npcAppearanceSeed; }, set npcAppearanceSeed(value) { npcAppearanceSeed = value; },
+  get outfit() { return characterProfile.outfit; }, set outfit(value) { characterProfile.outfit = value; },
+  get appearance() { return characterProfile.appearance; }, set appearance(value) { characterProfile.appearance = value; },
+  get characterName() { return characterProfile.characterName; }, set characterName(value) { characterProfile.characterName = value; },
+  get npcAppearanceSeed() { return characterProfile.npcAppearanceSeed; }, set npcAppearanceSeed(value) { characterProfile.npcAppearanceSeed = value; },
   get seededFounders() { return populationState.seededFounders; }, set seededFounders(value) { populationState.seededFounders = value; },
-  get backpackEquipped() { return backpackEquipped; }, set backpackEquipped(value) { backpackEquipped = value; },
+  get backpackEquipped() { return inventoryState.backpackEquipped; }, set backpackEquipped(value) { inventoryState.backpackEquipped = value; },
   get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
-  get ironPickaxe() { return ironPickaxe; }, set ironPickaxe(value) { ironPickaxe = value; },
+  get ironPickaxe() { return inventoryState.ironPickaxe; }, set ironPickaxe(value) { inventoryState.ironPickaxe = value; },
   get playerGeographic() { return playerGeographic; }, set playerGeographic(value) { playerGeographic = value; },
   get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
   get npcGeographic() { return npcGeographic; }, set npcGeographic(value) { npcGeographic = value; },

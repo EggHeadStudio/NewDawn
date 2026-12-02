@@ -220,6 +220,16 @@ function fixture(requiredRemainder?: 1 | 2) {
     get pendingAdditionalWorkers() { return ctx.pendingAdditionalWorkers; },
     get seededFounders() { return ctx.seededFounders; },
   };
+  ctx.inventoryState = {
+    get backpackEquipped() { return ctx.backpackEquipped; },
+    get ironPickaxe() { return ctx.ironPickaxe; },
+  };
+  ctx.characterProfile = {
+    get outfit() { return ctx.outfit; },
+    get appearance() { return ctx.appearance; },
+    get characterName() { return ctx.characterName; },
+    get npcAppearanceSeed() { return ctx.npcAppearanceSeed; },
+  };
   ctx.gameSession = {
     get gameStarted() { return ctx.gameStarted; },
     set gameStarted(value: boolean) { ctx.gameStarted = value; },

@@ -12,6 +12,9 @@ import type { PointerInputState } from './pointer-input';
 import type { RoofState } from './roof-state';
 import type { RenderSettings } from './render-settings';
 import type { PopulationState } from '../systems/npc/population-state';
+import type { InventoryState } from '../systems/inventory/state';
+import type { SurvivalState } from '../systems/survival/state';
+import type { CharacterProfile } from '../systems/character/profile';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -27,6 +30,9 @@ export interface GameContext {
   readonly roof: RoofState;
   readonly renderSettings: RenderSettings;
   readonly population: PopulationState;
+  readonly inventory: InventoryState;
+  readonly survival: SurvivalState;
+  readonly characterProfile: CharacterProfile;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

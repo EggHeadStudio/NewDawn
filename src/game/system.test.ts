@@ -13,6 +13,9 @@ import { createPointerInputState } from './pointer-input';
 import { createRoofState } from './roof-state';
 import { createRenderSettings } from './render-settings';
 import { createPopulationState } from '../systems/npc/population-state';
+import { createInventoryState } from '../systems/inventory/state';
+import { createSurvivalState } from '../systems/survival/state';
+import { createCharacterProfile } from '../systems/character/profile';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -31,6 +34,9 @@ function fixture() {
     roof: createRoofState(),
     renderSettings: createRenderSettings(false),
     population: createPopulationState(),
+    inventory: createInventoryState(),
+    survival: createSurvivalState(),
+    characterProfile: createCharacterProfile(1847),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
