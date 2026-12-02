@@ -31,6 +31,7 @@ import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createWorkerSurface } from './systems/npc/surface';
+import { createConstructionLifecycle } from './systems/construction/lifecycle';
 import { roofKey } from './systems/construction/roof-runtime';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
@@ -172,7 +173,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     onboarding: { mode: 'free', gathered: false, openedPack: false },
     gameStarted: true, driving: false, vehicleSpeed: 0, accelerateTouch: false, brakeTouch: false, buildMode: false,
     gatherHintTimer: 0, gatherHint: 'gather',
-    structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
+    structureCollisionDirty: false, roverSteeringYaw: 0,
     gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: null, residenceSaveBarrier: null,
     diveRecovery: null, sessionStorage: { getItem: () => null, removeItem: () => {} },
@@ -272,6 +273,17 @@ function fixture(requiredRemainder?: 1 | 2) {
     get world() { return ctx.world; },
     get structures() { return ctx.structures; },
   }));
+  ctx.constructionLifecycle = createConstructionLifecycle({
+    constructionStages: ctx.constructionStages,
+    constructionRenderer: ctx.constructionRenderer,
+    structures: ctx.structures,
+    surfacePaint: ctx.surfacePaint,
+    roadModels: new Map(),
+    refreshDroppedStoneModels: force => ctx.refreshDroppedStoneModels(force),
+    workerEntries: () => ctx.workerEntries(),
+    placeWorkerOnSurface: (actor, state) => ctx.placeWorkerOnSurface(actor, state),
+    refreshResidenceMarkers: () => ctx.refreshResidenceMarkers(),
+  });
   Object.assign(ctx, createGatherRuntime({
     get world() { return ctx.world; },
     get player() { return ctx.player; },

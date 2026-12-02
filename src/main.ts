@@ -28,6 +28,9 @@ import { createRemovalSelection } from './systems/construction/removal-selection
 import { createRemovalGesture } from './systems/construction/removal-gesture';
 import { createBuildPlacement } from './systems/construction/placement';
 import { createBuildPreview } from './systems/construction/preview-runtime';
+import { createBuildControls } from './systems/construction/build-controls';
+import { createConstructionLifecycle } from './systems/construction/lifecycle';
+import { installRoofControls } from './systems/construction/roof-controls';
 import { createBuildAction, type BuildingRecord } from './systems/construction/build-runtime';
 import { createPaintRuntime, type PaintHistoryEntry } from './systems/construction/paint-runtime';
 import { createDemolitionRuntime } from './systems/construction/demolition-runtime';
@@ -57,7 +60,7 @@ import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
 import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
-import { catalog, installBuildCatalog, isPieceKind, type BuildKind } from './systems/ui/panels/build';
+import { catalog, installBuildCatalog, type BuildKind } from './systems/ui/panels/build';
 import { installCharacterPanel } from './systems/ui/panels/character';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
@@ -115,8 +118,8 @@ import { geographicDistanceMeters,
   transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorSurface, isEdgePiece, isFloorPiece, isLadder, snapPiece, type RoofStyle, type StructuralPiece } from './construction';
-import { coverRoofWithClay, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
+import { floorSurface, isFloorPiece, type RoofStyle, type StructuralPiece } from './construction';
+import type { RoofAxis, RoofRequest } from './roof';
 import { ConstructionRenderer } from './construction-render';
 import { ConstructionStages } from './construction-animation';
 import { planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
@@ -728,9 +731,6 @@ const buildPreview = createBuildPreview({
   gameplayBlocked, createBuilding, updateBuildTarget, selectedPiece, placementIssue, pointerOverHud, terrainPoint, toast,
 });
 const roadModels = new Map<string, THREE.Group>();
-let hiddenConstructionPieces = new Set<string>();
-let hiddenConstructionRoads = new Set<string>();
-let constructionRevision = 0;
 let residenceSaveBarrier: Promise<void> | null = null;
 let residenceMarkerPosition = { x: Infinity, z: Infinity };
 let residenceMarkerTimer = 0;
@@ -743,33 +743,12 @@ const paintRuntime = createPaintRuntime({
 });
 const pointerInput = createPointerInputState();
 
-function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>) {
-  return a.size === b.size && [...a].every(id => b.has(id));
-}
-
-function refreshConstruction() {
-  constructionRevision++;
-  hiddenConstructionPieces = constructionStages.hiddenPieceIds();
-  constructionRenderer.setHiddenPieceIds(hiddenConstructionPieces);
-  refreshDroppedStoneModels(true);
-  constructionRenderer.refresh(structures, surfacePaint);
-  for (const { actor, state } of workerEntries()) placeWorkerOnSurface(actor, state);
-  refreshResidenceMarkers();
-}
-
-function syncConstructionStages(dt = 0) {
-  constructionStages.update(dt);
-  const hidden = constructionStages.hiddenPieceIds();
-  if (!sameIds(hiddenConstructionPieces, hidden)) refreshConstruction();
-  const hiddenRoads = constructionStages.hiddenRoadIds();
-  if (!sameIds(hiddenConstructionRoads, hiddenRoads)) {
-    for (const id of new Set([...hiddenConstructionRoads, ...hiddenRoads])) {
-      const model = roadModels.get(id);
-      if (model) model.visible = !hiddenRoads.has(id);
-    }
-    hiddenConstructionRoads = hiddenRoads;
-  }
-}
+const constructionLifecycle = createConstructionLifecycle({
+  constructionStages, constructionRenderer, structures, surfacePaint, roadModels,
+  refreshDroppedStoneModels, workerEntries, placeWorkerOnSurface, refreshResidenceMarkers,
+});
+function refreshConstruction() { constructionLifecycle.refreshConstruction(); }
+function syncConstructionStages(dt = 0) { constructionLifecycle.syncConstructionStages(dt); }
 const atlasState: AtlasState = {
   explored: [],
   markers: [],
@@ -1001,57 +980,16 @@ document.querySelector('#toolHubRemove')!.addEventListener('click', () => {
   else enterRemoveTool();
   setToolHub(false);
 });
-document.querySelector('#autoOrient')!.addEventListener('click', () => {
-  constructionInput.manualBuildOrientation = false;
-  updateBuildTarget(buildAim.x, buildAim.y);
-  updatePlacement();
-});
-document.querySelector<HTMLInputElement>('#autoRoof')!.addEventListener('change', event => {
-  autoRoof = (event.target as HTMLInputElement).checked;
-  if (autoRoof && buildPreview.ghost && isPieceKind(constructionInput.buildKind)) {
-    const result = reconcileRoofs(selectedPiece());
-    refreshConstruction();
-    updateResources();
-    if (result) toast(result);
-  }
-  void saveGame(false);
-});
-document.querySelector<HTMLSelectElement>('#roofStyle')!.addEventListener('change', event => {
-  roofStyle = (event.target as HTMLSelectElement).value as RoofStyle;
-  void saveGame(false);
-});
-document.querySelector<HTMLSelectElement>('#roofAxis')!.addEventListener('change', event => {
-  roofAxis = (event.target as HTMLSelectElement).value as RoofAxis;
-  void saveGame(false);
-});
-document.querySelector('#applyRoof')!.addEventListener('click', () => {
-  if (!buildPreview.ghost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
-  const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
-  const result = reshapeRoof(structures, { y: buildTarget.y, level: constructionInput.buildLevel, style: roofStyle, axis: roofAxis }, cell.x, cell.z);
-  if (result.status === 'changed') {
-    refreshConstruction();
-    toast(result.fallback ? 'Irregular room: using a connected single-slope roof · 0 wood' : 'Roof reshaped · 0 wood');
-    void saveGame(false);
-  } else {
-    toast(result.status === 'upper-conflict' ? 'Upper structure blocks a pitched roof'
-      : result.status === 'adjacent-roof' ? 'Adjacent room roof blocks reshaping; remove it first'
-      : result.status === 'incomplete' ? 'Room needs a complete automatic roof before reshaping'
-        : result.status === 'too-large' ? 'Room too large for roof planning' : 'Aim inside an enclosed room');
-  }
-});
-document.querySelector('#tileRoof')!.addEventListener('click', () => {
-  if (!buildPreview.ghost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
-  const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
-  const roof = structures.find(piece => piece.kind === 'roof' && piece.x === cell.x && piece.z === cell.z
-    && Math.abs(piece.y - buildTarget.y) < 0.05);
-  const result = coverRoofWithClay(roof, mineralInventory);
-  if (result === 'covered') {
-    refreshConstruction();
-    updateResources(false);
-    toast('Roof tiled · 2 clay and 1 coal');
-    void saveGame(false);
-  } else toast(result === 'no-roof' ? 'Aim at an existing roof'
-    : result === 'already-covered' ? 'Roof already tiled' : 'Need 2 clay and 1 coal');
+installRoofControls({
+  input: constructionInput, buildPreview, buildAim, buildTarget, structures, mineralInventory,
+  get autoRoof() { return autoRoof; },
+  set autoRoof(value) { autoRoof = value; },
+  get roofStyle() { return roofStyle; },
+  set roofStyle(value) { roofStyle = value; },
+  get roofAxis() { return roofAxis; },
+  set roofAxis(value) { roofAxis = value; },
+  gameplayBlocked, updateBuildTarget, updatePlacement, selectedPiece, reconcileRoofs,
+  refreshConstruction, updateResources, toast, saveGame,
 });
 document.querySelector('#confirmBuild')!.addEventListener('click', placeBuilding);
 document.querySelector('#cancelBuild')!.addEventListener('click', cancelBuild);
@@ -1309,7 +1247,7 @@ const {
 
 const { currentResidenceIndex, currentResidence, propagateNearbyOwnership } = createResidenceRuntime({
   structures,
-  get revision() { return constructionRevision; },
+  get revision() { return constructionLifecycle.revision; },
   get playerPosition() { return player.position; },
 });
 
@@ -1648,7 +1586,7 @@ removalOutline.visible = false;
 scene.add(removalOutline);
 const removalSelection = createRemovalSelection<BuildingRecord>({
   structures, catalog, removalOutline, removalOutlineLines, removalOutlineFill,
-  get constructionRevision() { return constructionRevision; },
+  get constructionRevision() { return constructionLifecycle.revision; },
   get renderOrigin() { return renderOrigin; },
   setSelectedTarget: target => { removalTarget = target; },
   removalTargetKey, packRoom, planPieceRemoval, planBuildingRemoval, planRoadRemoval,
@@ -1704,70 +1642,21 @@ function gameplayBlocked() {
     || !document.querySelector('#atlasPanel')!.classList.contains('hidden');
 }
 
-function toggleBuild() {
-  if (!gameSession.gameStarted || vehicleMotion.driving || gameplayBlocked() || playerMotion.climbing) return;
-  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (constructionInput.buildMode) { cancelBuild(); return; }
-  if (constructionInput.toolMode !== 'normal') exitToolModes();
-  setToolHub(false);
-  closeResourceDetails();
-  releasePointerLock();
-  constructionInput.buildMode = true;
-  document.querySelector('#craftPanel')!.classList.add('hidden');
-  document.querySelector('#npcPanel')!.classList.add('hidden');
-  document.querySelector('#hud')!.classList.add('building');
-  document.querySelector('#actionA span')!.textContent = 'Place';
-  actionA.setAttribute('aria-label', 'Place building');
-  gatherHint = 'gather';
-  gatherHintTimer = 0;
-  document.querySelector('#actionB span')!.textContent = 'Cancel';
-  showBuildCatalog();
-}
-
-function showBuildCatalog() {
-  if (!constructionInput.buildMode || gameplayBlocked()) return;
-  clearMovement();
-  showCatalogPath('');
-  document.querySelector('#buildPanel')!.classList.remove('hidden');
-  document.querySelector('#placementToolbar')!.classList.add('hidden');
-  if (buildPreview.ghost) buildPreview.ghost.visible = false;
-}
-
-function cancelBuild() {
-  constructionInput.buildMode = false;
-  clearMovement();
-  pointerInput.placementTouch = null;
-  pointerInput.cameraPointers.clear();
-  pointerInput.leftClickStart = null;
-  document.querySelector('#buildPanel')!.classList.add('hidden');
-  document.querySelector('#placementToolbar')!.classList.add('hidden');
-  document.querySelector('#hud')!.classList.remove('building');
-  document.querySelector('#actionA span')!.textContent = 'Gather';
-  actionA.setAttribute('aria-label', 'Primary action');
-  gatherHintTimer = 0;
-  document.querySelector('#actionB span')!.textContent = 'Interact';
-  removeGhost();
-}
-
-function rotateBuild() {
-  if (gameplayBlocked() || !buildPreview.ghost) return;
-  constructionInput.buildRotation += Math.PI / 2;
-  if (isPieceKind(constructionInput.buildKind) && (isLadder(constructionInput.buildKind) || constructionInput.buildKind === 'hatch')) {
-    const direction = Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 4;
-    toast((isLadder(constructionInput.buildKind)
-      ? ['Ladder exit north', 'Ladder exit east', 'Ladder exit south', 'Ladder exit west']
-      : ['Hatch hinge south', 'Hatch hinge west', 'Hatch hinge north', 'Hatch hinge east'])[direction]);
-  }
-  if (isPieceKind(constructionInput.buildKind) && isEdgePiece(constructionInput.buildKind)) constructionInput.manualBuildOrientation = true;
-  if (isPieceKind(constructionInput.buildKind)) updateBuildTarget(buildAim.x, buildAim.y);
-}
-
-function changeFloor(delta: number) {
-  if (gameplayBlocked() || !buildPreview.ghost || !isPieceKind(constructionInput.buildKind)) return;
-  constructionInput.buildLevel = THREE.MathUtils.clamp(constructionInput.buildLevel + delta, MIN_BUILD_LEVEL, MAX_BUILD_LEVEL);
-  document.querySelector('#floorLevel')!.textContent = `LEVEL ${constructionInput.buildLevel}`;
-  updateBuildTarget(buildAim.x, buildAim.y);
-}
+const buildControls = createBuildControls({
+  input: constructionInput, session: gameSession, playerMotion, vehicleMotion, pointerInput,
+  buildPreview, buildAim, actionA,
+  get gatherHint() { return gatherHint; },
+  set gatherHint(value) { gatherHint = value; },
+  get gatherHintTimer() { return gatherHintTimer; },
+  set gatherHintTimer(value) { gatherHintTimer = value; },
+  gameplayBlocked, exitToolModes, setToolHub, closeResourceDetails, releasePointerLock, clearMovement,
+  showCatalogPath, removeGhost, updateBuildTarget, toast,
+});
+function toggleBuild() { buildControls.toggleBuild(); }
+function showBuildCatalog() { buildControls.showBuildCatalog(); }
+function cancelBuild() { buildControls.cancelBuild(); }
+function rotateBuild() { buildControls.rotateBuild(); }
+function changeFloor(delta: number) { buildControls.changeFloor(delta); }
 
 function updateBuildTarget(x: number, z: number) {
   buildPlacement.updateBuildTarget(x, z);
