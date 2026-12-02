@@ -22,6 +22,7 @@ import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
+import { createRoofRuntime, roofKey } from './systems/construction/roof-runtime';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
 import { createRoadRuntime } from './systems/construction/road-runtime';
@@ -74,7 +75,8 @@ import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
 import { createPopulationRuntime } from './systems/npc/population';
 import { createWorkerSurface } from './systems/npc/surface';
-import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
+import { createWorkerDamage } from './systems/npc/damage';
+import { isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { MAX_AIR_SECONDS, type DivingState } from './diving';
 import type { PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -86,7 +88,6 @@ import { attachAuthoredCharacter, setAuthoredBackpackVisible } from './authored-
 import type { EnemyKind } from './enemies';
 import type { AlienAmbush, AlienTarget } from './alien';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
-import { indexResidentialShelter } from './systems/ownership/residential-shelter';
 import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import type { EnemyAwareness } from './enemy-awareness';
@@ -105,7 +106,7 @@ import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { addPiece, boundaryGroundIsSupported, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceIronCost, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
 import { ladderPassageProblem } from './ladder';
-import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
+import { coverRoofWithClay, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
@@ -326,6 +327,7 @@ const { workerSurface, placeWorkerOnSurface } = createWorkerSurface({
   get world() { return world; },
   structures,
 });
+const workerDamage = createWorkerDamage({ structures, refreshConstruction, toast, saveGame });
 const constructionRenderer = new ConstructionRenderer();
 scene.add(constructionRenderer.group);
 const residenceMarkers = new ResidentialMarkers();
@@ -400,6 +402,15 @@ const newGameRoofStyle: RoofStyle = 'gable';
 let roofStyle: RoofStyle = newGameRoofStyle;
 let roofAxis: RoofAxis = 'auto';
 const pendingRoofs = new Map<string, RoofRequest>();
+const roofRuntime = createRoofRuntime({
+  structures, resources, mineralInventory, pendingRoofs, constructionStages,
+  get autoRoof() { return autoRoof; },
+  get roofStyle() { return roofStyle; },
+  get roofAxis() { return roofAxis; },
+  newPieceId,
+  propagateNearbyOwnership: (piece, indexed, inspectedFloors) => propagateNearbyOwnership(piece, indexed, inspectedFloors),
+  refreshConstruction, updatePlacement, toast, saveGame,
+});
 const buildAim = new THREE.Vector2();
 const buildTarget = new THREE.Vector3();
 const placementRay = new THREE.Raycaster();
@@ -2283,54 +2294,12 @@ function dismantleTarget(target: RemovalTarget) {
   void saveGame(false);
 }
 
-function roofKey(request: RoofRequest) {
-  return `${request.level}:${request.y.toFixed(4)}`;
-}
-
 function reconcileRoofs(changed: RoofRequest) {
-  const key = roofKey(changed);
-  const request = pendingRoofs.get(key) ?? { y: changed.y, level: changed.level, style: roofStyle, axis: roofAxis };
-  const before = structures.slice();
-  const result = reconcileRoof(structures, resources, request, autoRoof, newPieceId, mineralInventory);
-  const previous = new Set(before);
-  const current = new Set(structures);
-  for (const piece of before) if (!current.has(piece)) constructionStages.startPiece(piece, 'remove');
-  const added = structures.filter(piece => !previous.has(piece));
-  for (const piece of added) constructionStages.startPiece(piece, 'build');
-  if (added.length && structures.some(piece => piece.owner !== undefined)) {
-    const indexed = indexResidentialShelter(structures);
-    const inspectedFloors = new Set<string>();
-    for (const piece of added) propagateNearbyOwnership(piece, indexed, inspectedFloors);
-  }
-  if (result.status === 'insufficient' || result.status === 'limit') pendingRoofs.set(key, request);
-  else if (result.status !== 'disabled') pendingRoofs.delete(key);
-  if (result.status === 'too-large') return 'Room too large for automatic roofing';
-  if (result.status === 'limit') return 'Structural piece limit prevents roofing';
-  if (result.status === 'insufficient') return `Room enclosed; need ${result.required} wood for its roof`;
-  if (result.status === 'built') return result.flatFallback ? `Room roofed · ${result.spent} wood · flat fallback (existing structures)`
-    : result.fallback ? `Room roofed · ${result.spent} wood · irregular footprint uses single slope` : `Room roofed · ${result.spent} wood`;
-  return null;
+  return roofRuntime.reconcileRoofs(changed);
 }
 
 function retryPendingRoofs() {
-  if (!autoRoof || !pendingRoofs.size) return;
-  const pendingCount = pendingRoofs.size;
-  let changed = false;
-  for (const request of [...pendingRoofs.values()]) {
-    const before = structures.slice();
-    const message = reconcileRoofs(request);
-    if (structures.length !== before.length || structures.some((piece, index) => piece !== before[index])) {
-      changed = true;
-      if (message) toast(message);
-    }
-  }
-  if (changed) {
-    refreshConstruction();
-    updatePlacement();
-  }
-  if (changed || pendingRoofs.size !== pendingCount) {
-    void saveGame(false);
-  }
+  roofRuntime.retryPendingRoofs();
 }
 
 function selectBuild(kind: BuildKind) {
@@ -3074,23 +3043,11 @@ const { updateEnemies } = createEnemyRuntime({
 });
 
 function hurtWorker(entry: { state: WorkerState; runtime: WorkerRuntime }) {
-  if (!hitAutonomousNpc(entry.state)) return;
-  if (vacateDeadOwner(structures, entry.state)) refreshConstruction();
-  entry.runtime.blockedTime = 0;
-  entry.runtime.attackCooldown = 0;
-  entry.runtime.grudgeSaveTimer = 0;
-  const name = workerDisplayName(entry.state);
-  toast((entry.state.health ?? 0) === 0 ? `${name} has died` : `${name} remembers your attack`);
-  void saveGame(false);
+  workerDamage.hurtWorker(entry);
 }
 
 function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }, damage: number) {
-  if (!damageAutonomousNpc(entry.state, damage)) return;
-  if (vacateDeadOwner(structures, entry.state)) refreshConstruction();
-  entry.runtime.blockedTime = 0;
-  const name = workerDisplayName(entry.state);
-  toast((entry.state.health ?? 0) === 0 ? `${name} has died` : `An alien attacked ${name}`);
-  void saveGame(false);
+  workerDamage.hurtWorkerByAlien(entry, damage);
 }
 
 const worldEntityProjection = createEntityProjection({

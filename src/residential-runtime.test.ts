@@ -1,24 +1,9 @@
-// @ts-ignore Node types are not installed for the browser project.
-import { readFileSync } from 'node:fs';
-// @ts-ignore Node types are not installed for the browser project.
-import { createContext, Script } from 'node:vm';
-import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { FLOOR_HEIGHT, type StructuralPiece } from './construction';
+import { createRoofRuntime } from './systems/construction/roof-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import { indexResidentialShelter } from './systems/ownership/residential-shelter';
-import { reconcileRoof, type RoofRequest } from './roof';
-
-const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
-const file = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeSource = ['roofKey', 'reconcileRoofs'].map(name => {
-  const declaration = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
-  if (!declaration) throw new Error(`Missing production function ${name}`);
-  return declaration.getText(file);
-}).join('\n');
-const script = new Script(ts.transpileModule(runtimeSource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText);
+import type { RoofRequest } from './roof';
 
 function piece(id: string, kind: StructuralPiece['kind'], x: number, z: number, rotation: 0 | 1 = 0): StructuralPiece {
   return { id, kind, x, z, y: 2, level: 0, rotation, open: false };
@@ -42,14 +27,14 @@ type Runtime = {
 function runtime(structures: StructuralPiece[], wood: number) {
   const ownership = createResidenceRuntime({ structures, revision: 0, playerPosition: { x: 0, y: 2.18, z: 0 } });
   let roofId = 0;
-  const context = createContext({
+  const roof = createRoofRuntime({
     structures, resources: { wood, stone: 0, food: 0, water: 0 }, mineralInventory: { clay: 0 },
     pendingRoofs: new Map(), autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     constructionStages: { startPiece() {} }, newPieceId: () => `automatic-${++roofId}`,
-    reconcileRoof, indexResidentialShelter, propagateNearbyOwnership: ownership.propagateNearbyOwnership,
+    propagateNearbyOwnership: ownership.propagateNearbyOwnership,
+    refreshConstruction() {}, updatePlacement() {}, toast() {}, async saveGame() { return true; },
   });
-  script.runInContext(context);
-  return context as Runtime;
+  return { reconcileRoofs: roof.reconcileRoofs, propagateNearbyOwnership: ownership.propagateNearbyOwnership } satisfies Runtime;
 }
 
 describe('residential ownership after structural completion', () => {

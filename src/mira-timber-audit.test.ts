@@ -30,6 +30,7 @@ import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createWorkerSurface } from './systems/npc/surface';
+import { roofKey } from './systems/construction/roof-runtime';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
 import { PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal } from './storage';
@@ -175,7 +176,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     openDatabase, backupLegacySave, captureSaveSnapshot,
     gameSystems: { onSave() {}, onLoad() {} },
     readSaveRecord: async (key: string) => records.get(key),
-    isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,
+    isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks, roofKey,
     PACK_CAPACITY, STORAGE_CAPACITY, carryingCapacity, emptyStock, packStock, stockRoom, stockTotal, initialNeeds,
     geographicBearing, geographicDistanceMeters, geographicToPlanetPosition, nearestPlanetPosition,
     planetDistanceMeters, planetOffset, planetPositionToGeographic, chooseNpcActivity, dampAngle,
