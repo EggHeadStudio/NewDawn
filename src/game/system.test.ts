@@ -4,6 +4,7 @@ import type { SaveData } from '../save';
 import { World } from '../world';
 import type { GameContext } from './context';
 import { createPlayerMotionState } from './player-motion';
+import { createCameraInputState } from './camera-input';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -13,6 +14,7 @@ function fixture() {
     camera: new PerspectiveCamera(),
     player: new Group(),
     motion: createPlayerMotionState(),
+    cameraInput: createCameraInputState({}),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
@@ -46,6 +48,28 @@ describe('game system registry', () => {
       registry.update(0.05);
       registry.update(0.05);
       expect(observed).toEqual([true, false]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('shares camera input state between systems', () => {
+    const { context, world } = fixture();
+    try {
+      const observed: number[] = [];
+      const registry = new GameSystemRegistry(context);
+      registry.register({
+        id: 'camera', init() {},
+        update(ctx) { ctx.cameraInput.cameraAngle += 0.1; },
+      });
+      registry.register({
+        id: 'movement', init() {},
+        update(ctx) { observed.push(ctx.cameraInput.cameraAngle); },
+      });
+      const original = context.cameraInput.cameraAngle;
+      registry.init();
+      registry.update(0.05);
+      expect(observed).toEqual([original + 0.1]);
     } finally {
       world.dispose();
     }

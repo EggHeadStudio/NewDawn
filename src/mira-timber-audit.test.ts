@@ -25,6 +25,7 @@ import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
 import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
+import { captureSaveSnapshot } from './systems/save/snapshot';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
 import { createGatherRuntime } from './systems/interaction/gather';
@@ -171,7 +172,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: null, residenceSaveBarrier: null,
     diveRecovery: null, sessionStorage: { getItem: () => null, removeItem: () => {} },
-    openDatabase, backupLegacySave,
+    openDatabase, backupLegacySave, captureSaveSnapshot,
     gameSystems: { onSave() {}, onLoad() {} },
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,

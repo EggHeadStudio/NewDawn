@@ -3,6 +3,7 @@ import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
 import { createPlayerMotionState } from './game/player-motion';
+import { createCameraInputState } from './game/camera-input';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -22,6 +23,7 @@ import { createRoadRuntime } from './systems/construction/road-runtime';
 import { createEnvironmentRuntime } from './systems/environment/runtime';
 import { createFirePresentation, isTorchPost } from './systems/fire/presentation';
 import { createKeyboardInput } from './systems/input/keyboard';
+import { installMouseLook } from './systems/input/mouse-look';
 import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
@@ -51,7 +53,7 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { icons } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { clampCameraDistance, clampCameraPitch, defaultCameraSettings } from './camera';
+import { clampCameraDistance, clampCameraPitch } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
@@ -59,6 +61,7 @@ import { createDiveSessionRecovery } from './systems/save/dive-recovery';
 import { exportSave, importSave } from './systems/save/import-export';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { createSaveWriteQueue, writePrimarySave } from './systems/save/write-queue';
+import { captureSaveSnapshot } from './systems/save/snapshot';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
@@ -487,7 +490,7 @@ if (import.meta.env.DEV) {
       vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
         yaw: vehicle.rotation.y, speed: vehicleSpeed, driving },
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
-      cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
+      cameraAngle: cameraInput.cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
       climbing: playerMotion.climbing ? { ...playerMotion.climbing } : null,
       stoneHandling: stoneHandlingSnapshot(),
       characterVisual: {
@@ -512,7 +515,7 @@ if (import.meta.env.DEV) {
       secondSurvivor: secondSurvivorState ? { ...secondSurvivorState, visible: secondSurvivor?.visible ?? false,
         authored: Boolean(secondSurvivor?.getObjectByName('authored-character')) } : null,
       population: workerEntries().map(({ state, actor }) => ({ ...state, visible: actor.visible })),
-      cameraView: { pitch: cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
+      cameraView: { pitch: cameraInput.cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
         distanceToPlayer: cameraGlobalPosition.distanceTo(player.position),
         groundClearance: cameraGlobalPosition.y - world.heightAt(cameraGlobalPosition.x, cameraGlobalPosition.z) },
       homeMarkers: residenceMarkers.group.children.map(marker => ({
@@ -779,22 +782,12 @@ const keys = new Set<string>();
 // Climb input must be released before it can become ordinary, camera-relative walking.
 const ladderHeldKeys = new Set<string>();
 const move = new THREE.Vector2();
-let cameraAngle = 0.78;
-const cameraSettings = { ...defaultCameraSettings };
-let cameraPitch = 0.48;
-let manualCameraUntil = 0;
-let mouseSensitivity = 1;
-let invertMouse = false;
-let legacyCamera = false;
-let pointerLockUnavailable = typeof canvas.requestPointerLock !== 'function';
-let lastPointerUnlock = -Infinity;
-let movementBasis = cameraAngle;
-let previousInput = new THREE.Vector2();
+const cameraInput = createCameraInputState(canvas);
 const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, enterProne } = createTraversal({
   get player() { return player; },
   get npc() { return npc; },
   get world() { return world; },
-  structures, buildingRecords, handledStones, torch, divingState, previousInput, keys, ladderHeldKeys,
+  structures, buildingRecords, handledStones, torch, divingState, previousInput: cameraInput.previousInput, keys, ladderHeldKeys,
   get serviceStation() { return serviceStation; },
   get gameStarted() { return gameStarted; },
   get driving() { return driving; },
@@ -865,7 +858,7 @@ const keyboardInput = createKeyboardInput({
   get buildMode() { return buildMode; },
   get buildKind() { return buildKind; },
   get toolMode() { return toolMode; },
-  get lastPointerUnlock() { return lastPointerUnlock; },
+  get lastPointerUnlock() { return cameraInput.lastPointerUnlock; },
   gameplayBlocked, togglePause, closeAtlas, setToolHub, cancelBuild,
   closeSmelter: () => smelterPanel.close(),
   closeStorage, closeStation: () => stationPanel.close(),
@@ -888,66 +881,26 @@ let rightDragDistance = 0;
 let leftClickStart: { x: number; y: number } | null = null;
 let gatherHint = 'gather';
 let gatherHintTimer = 0;
-function manualCamera() {
-  manualCameraUntil = performance.now() + 2000;
-  previousInput.set(0, 0);
-}
-function releasePointerLock() {
-  if (document.pointerLockElement === canvas) document.exitPointerLock();
-}
-function requestMouseLook() {
-  try {
-    const request = canvas.requestPointerLock();
-    if (request) void request.catch(error => {
-      console.warn('Mouse look could not be activated', error);
-      pointerLockUnavailable = true;
-      updateCameraHint();
-      toast('Mouse look unavailable; use right-drag camera');
-    });
-  } catch (error) {
-    console.warn('Mouse look could not be activated', error);
-    pointerLockUnavailable = true;
-    updateCameraHint();
-    toast('Mouse look unavailable; use right-drag camera');
-  }
-}
-function updateCameraHint(action?: string) {
-  const hint = document.querySelector('#controlsHint')!;
-  if (playerMotion.climbing) {
-    hint.textContent = 'Climbing · W/S or joystick up/down · reload returns to starting landing';
-    return;
-  }
-  if (toolMode === 'remove') {
-    hint.textContent = 'REMOVE MODE · Point and click · Right-drag camera · Esc exits';
-    return;
-  }
-  const text = document.pointerLockElement === canvas
-    ? 'MOUSE LOOK ACTIVE · Right-click releases cursor · WASD move · E interact · Space gather · B build'
-    : legacyCamera || pointerLockUnavailable
-      ? 'Right-drag camera · WASD move · E interact · Space gather · B build'
-      : 'Click or right-click world for mouse look · WASD move · E interact · Space gather · B build';
-  const primary = text.replace('Space gather', `Space ${gatherHint}`);
-  hint.textContent = action ? primary.replace('E interact', `E ${action}`) : primary;
-}
-document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas && (!gameStarted || gameplayBlocked() || buildMode || toolMode !== 'normal' || legacyCamera)) {
-    releasePointerLock();
-  } else if (document.pointerLockElement !== canvas) {
-    lastPointerUnlock = performance.now();
-    clearMovement();
-  }
-  updateCameraHint();
-});
-document.addEventListener('pointerlockerror', () => {
-  pointerLockUnavailable = true;
-  updateCameraHint();
-  toast('Mouse look unavailable; use right-drag camera');
-});
-document.addEventListener('mousemove', event => {
-  if (document.pointerLockElement !== canvas || gameplayBlocked() || buildMode) return;
-  cameraAngle -= event.movementX * 0.006 * mouseSensitivity;
-  cameraPitch = clampCameraPitch(cameraPitch + event.movementY * 0.004 * mouseSensitivity * (invertMouse ? -1 : 1));
-  manualCamera();
+const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } = installMouseLook({
+  canvas, previousInput: cameraInput.previousInput, playerMotion,
+  get gameStarted() { return gameStarted; },
+  get buildMode() { return buildMode; },
+  get toolMode() { return toolMode; },
+  get legacyCamera() { return cameraInput.legacyCamera; },
+  get mouseSensitivity() { return cameraInput.mouseSensitivity; },
+  get invertMouse() { return cameraInput.invertMouse; },
+  get gatherHint() { return gatherHint; },
+  get pointerLockUnavailable() { return cameraInput.pointerLockUnavailable; },
+  set pointerLockUnavailable(value) { cameraInput.pointerLockUnavailable = value; },
+  get lastPointerUnlock() { return cameraInput.lastPointerUnlock; },
+  set lastPointerUnlock(value) { cameraInput.lastPointerUnlock = value; },
+  get manualCameraUntil() { return cameraInput.manualCameraUntil; },
+  set manualCameraUntil(value) { cameraInput.manualCameraUntil = value; },
+  get cameraAngle() { return cameraInput.cameraAngle; },
+  set cameraAngle(value) { cameraInput.cameraAngle = value; },
+  get cameraPitch() { return cameraInput.cameraPitch; },
+  set cameraPitch(value) { cameraInput.cameraPitch = value; },
+  gameplayBlocked, clearMovement, toast,
 });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 canvas.addEventListener('pointerdown', event => {
@@ -978,7 +931,7 @@ canvas.addEventListener('pointerdown', event => {
     }
     return;
   }
-  if (event.pointerType === 'mouse' && !buildMode && !legacyCamera && !pointerLockUnavailable
+  if (event.pointerType === 'mouse' && !buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable
     && (event.button === 0 || event.button === 2)) {
     if (document.pointerLockElement === canvas) {
       if (event.button === 2) releasePointerLock();
@@ -990,7 +943,7 @@ canvas.addEventListener('pointerdown', event => {
     return;
   }
   if (event.pointerType === 'mouse' && event.button !== 2) return;
-  if (event.pointerType === 'mouse' && !buildMode && !legacyCamera && !pointerLockUnavailable) return;
+  if (event.pointerType === 'mouse' && !buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable) return;
   if (event.pointerType !== 'mouse' && buildGhost && cameraPointers.size === 0) {
     if (!placementTouch) {
       placementTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -1045,15 +998,15 @@ canvas.addEventListener('pointermove', event => {
   if (cameraPointers.size === 2) {
     const updated = [...cameraPointers.values()];
     const after = Math.hypot(updated[0].x - updated[1].x, updated[0].y - updated[1].y);
-    cameraSettings.distance = clampCameraDistance(cameraSettings.distance - (after - before) * 0.045);
-    (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraSettings.distance);
+    cameraInput.cameraSettings.distance = clampCameraDistance(cameraInput.cameraSettings.distance - (after - before) * 0.045);
+    (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraInput.cameraSettings.distance);
     if (buildMode) {
-      cameraAngle -= dx * 0.003 * cameraSettings.rotationSpeed;
-      cameraPitch = clampCameraPitch(cameraPitch + dy * 0.002 * cameraSettings.rotationSpeed);
+      cameraInput.cameraAngle -= dx * 0.003 * cameraInput.cameraSettings.rotationSpeed;
+      cameraInput.cameraPitch = clampCameraPitch(cameraInput.cameraPitch + dy * 0.002 * cameraInput.cameraSettings.rotationSpeed);
     }
   } else if (!buildMode || event.pointerType === 'mouse') {
-    cameraAngle -= dx * 0.006 * cameraSettings.rotationSpeed;
-    cameraPitch = clampCameraPitch(cameraPitch + dy * 0.004 * cameraSettings.rotationSpeed);
+    cameraInput.cameraAngle -= dx * 0.006 * cameraInput.cameraSettings.rotationSpeed;
+    cameraInput.cameraPitch = clampCameraPitch(cameraInput.cameraPitch + dy * 0.004 * cameraInput.cameraSettings.rotationSpeed);
   }
   manualCamera();
 });
@@ -1096,8 +1049,8 @@ canvas.addEventListener('pointerleave', event => {
 canvas.addEventListener('wheel', event => {
   if (!gameStarted || gameplayBlocked()) return;
   event.preventDefault();
-  cameraSettings.distance = clampCameraDistance(cameraSettings.distance + event.deltaY * 0.012);
-  (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraSettings.distance);
+  cameraInput.cameraSettings.distance = clampCameraDistance(cameraInput.cameraSettings.distance + event.deltaY * 0.012);
+  (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraInput.cameraSettings.distance);
 }, { passive: false });
 
 const stickArea = document.querySelector<HTMLDivElement>('#joystick')!;
@@ -1223,14 +1176,14 @@ document.querySelector('#confirmBuild')!.addEventListener('click', placeBuilding
 document.querySelector('#cancelBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#changeBuild')!.addEventListener('click', showBuildCatalog);
 installPauseSettings({
-  cameraSettings, sky, shadowMap: renderer.shadowMap, sun, moon,
+  cameraSettings: cameraInput.cameraSettings, sky, shadowMap: renderer.shadowMap, sun, moon,
   get world() { return world; },
-  get mouseSensitivity() { return mouseSensitivity; },
-  set mouseSensitivity(value) { mouseSensitivity = value; },
-  get invertMouse() { return invertMouse; },
-  set invertMouse(value) { invertMouse = value; },
-  get legacyCamera() { return legacyCamera; },
-  set legacyCamera(value) { legacyCamera = value; },
+  get mouseSensitivity() { return cameraInput.mouseSensitivity; },
+  set mouseSensitivity(value) { cameraInput.mouseSensitivity = value; },
+  get invertMouse() { return cameraInput.invertMouse; },
+  set invertMouse(value) { cameraInput.invertMouse = value; },
+  get legacyCamera() { return cameraInput.legacyCamera; },
+  set legacyCamera(value) { cameraInput.legacyCamera = value; },
   get gameSpeed() { return gameSpeed; },
   set gameSpeed(value) { gameSpeed = value; },
   get renderDistance() { return renderDistance; },
@@ -1714,7 +1667,7 @@ function resetWorld() {
   attachHandTorch(player, handTorch.group);
   player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
   playerGeographic = planetPositionToGeographic(player.position.x, player.position.z, player.position.y);
-  player.rotation.y = Math.PI + cameraAngle;
+  player.rotation.y = Math.PI + cameraInput.cameraAngle;
   scene.add(player);
   cameraReady = false;
   driving = false;
@@ -1747,7 +1700,7 @@ function projectServiceStation() { stationRuntime.projectServiceStation(); }
 function stationDistance(position: { x: number; z: number }) { return stationRuntime.stationDistance(position); }
 
 const followCamera = createFollowCamera({
-  camera, cameraGlobalPosition, cameraSettings, runtimeFrame,
+  camera, cameraGlobalPosition, cameraSettings: cameraInput.cameraSettings, runtimeFrame,
   shelter: constructionRenderer.shelter,
   get world() { return world; },
   get player() { return player; },
@@ -1756,8 +1709,8 @@ const followCamera = createFollowCamera({
   get swimming() { return playerMotion.swimming; },
   get prone() { return playerMotion.prone; },
   divingState,
-  get cameraAngle() { return cameraAngle; },
-  get cameraPitch() { return cameraPitch; },
+  get cameraAngle() { return cameraInput.cameraAngle; },
+  get cameraPitch() { return cameraInput.cameraPitch; },
   get cameraReady() { return cameraReady; },
   set cameraReady(value) { cameraReady = value; },
   waterLevel: WATER_LEVEL,
@@ -3205,6 +3158,7 @@ const gameContext: GameContext = {
   camera,
   get player() { return player; },
   motion: playerMotion,
+  cameraInput,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -3430,12 +3384,12 @@ const updateEnvironment = createEnvironmentRuntime({
 
 const updateMovement = createMovementRuntime({
   playerMotion, vehicle, runtimeFrame, buildingRecords, structures, divingState, wildlifeCollision,
-  keys, move, previousInput, joystick, canvas, cameraSettings, WATER_LEVEL, SURFACE_SWIM_Y,
+  keys, move, previousInput: cameraInput.previousInput, joystick, canvas, cameraSettings: cameraInput.cameraSettings, WATER_LEVEL, SURFACE_SWIM_Y,
   get player() { return player; },
   get world() { return world; },
   get serviceStation() { return serviceStation; },
-  get cameraPitch() { return cameraPitch; },
-  get manualCameraUntil() { return manualCameraUntil; },
+  get cameraPitch() { return cameraInput.cameraPitch; },
+  get manualCameraUntil() { return cameraInput.manualCameraUntil; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
   get accelerateTouch() { return accelerateTouch; },
@@ -3444,10 +3398,10 @@ const updateMovement = createMovementRuntime({
   set playerGeographic(value) { playerGeographic = value; },
   get vehicleGeographic() { return vehicleGeographic; },
   set vehicleGeographic(value) { vehicleGeographic = value; },
-  get cameraAngle() { return cameraAngle; },
-  set cameraAngle(value) { cameraAngle = value; },
-  get movementBasis() { return movementBasis; },
-  set movementBasis(value) { movementBasis = value; },
+  get cameraAngle() { return cameraInput.cameraAngle; },
+  set cameraAngle(value) { cameraInput.cameraAngle = value; },
+  get movementBasis() { return cameraInput.movementBasis; },
+  set movementBasis(value) { cameraInput.movementBasis = value; },
   get vehicleSpeed() { return vehicleSpeed; },
   set vehicleSpeed(value) { vehicleSpeed = value; },
   get roverSteeringYaw() { return roverSteeringYaw; },
@@ -3647,73 +3601,14 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
     if (residenceSaveBarrier && !amendSnapshot) await residenceSaveBarrier;
     if (!gameStarted) return false;
     // A save made on a ladder recovers to the actual grounded mount point.
-    const savedPlayer = playerMotion.climbing?.anchor ?? player.position;
-    const savedGeographic = playerMotion.climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
-    const snapshot: SaveData = structuredClone({
-      version: 13,
-      seed,
-      outfit,
-      appearance: { ...appearance },
-      playerName: characterName,
-      npcAppearanceSeed,
-      wildlife: wildlife.map(animal => ({ ...animal })),
-      player: { x: savedPlayer.x, y: savedPlayer.y, z: savedPlayer.z },
-      planetPositions: {
-        player: { ...savedGeographic, altitude: savedPlayer.y },
-        vehicle: { ...vehicleGeographic, altitude: world.heightAt(vehicle.position.x, vehicle.position.z) },
-        npc: { ...npcGeographic, altitude: world.heightAt(npc.position.x, npc.position.z) },
-      },
-      npc: { x: npc.position.x, z: npc.position.z },
-      ...(autonomousNpcState ? { autonomousNpc: { ...autonomousNpcState } } : {}),
-      ...(secondSurvivorState ? { secondSurvivor: { ...secondSurvivorState } } : {}),
-      additionalWorkers: workerEntries().map(entry => entry.state)
-        .filter((state): state is AdditionalWorkerState => state.id !== 'aino' && state.id !== 'leena')
-        .map(state => ({ ...state })),
-      pendingAdditionalWorkers: [...pendingAdditionalWorkers],
-      expandedPopulation: true,
-      ...(seededFounders ? { seededFounders: true as const } : {}),
-      diving: { ...divingState },
-      resources,
-      buildings: buildingRecords,
-      structures,
-      autoRoof,
-      ...(roofStyle !== 'flat' ? { roofStyle } : {}),
-      ...(roofAxis !== 'auto' ? { roofAxis } : {}),
-      ...(pendingRoofs.size ? { pendingRoofs: [...pendingRoofs.values()] } : {}),
-      terrain: world.snapshot(),
-      roads: roads.map(road => ({ ...road })),
-      paint: surfacePaint.map(paint => ({ ...paint, strokes: paint.strokes.map(stroke => ({ ...stroke })) })),
-      atlas: {
-        explored: [...atlasState.explored],
-        markers: atlasState.markers.map(marker => ({ ...marker })),
-        zoom: atlasState.zoom,
-        centerLatitude: atlasState.centerLatitude,
-        centerLongitude: atlasState.centerLongitude,
-        level: atlasState.level,
-        ...(atlasState.detailZoom === undefined ? {} : { detailZoom: atlasState.detailZoom }),
-        ...(atlasState.returnPosition === undefined ? {} : { returnPosition: { ...atlasState.returnPosition } }),
-      },
-      stones,
-      handledStones,
-      selectedWeapon,
-      axeRequiresCrafting: true,
-      backpackEquipped,
-      onboarding: { ...onboarding },
-      depleted: world.depletedSnapshot(),
-      treeHarvest: world.treeHarvestSnapshot(),
-      minerals: { ...mineralInventory },
-      mining: world.miningSnapshot(),
-      ingots: { ...ingots },
-      ironPickaxe,
-      npcState: { ...npcState },
-      health,
-      needs: { ...needs },
-      healingCredit: rest.healingCredit,
-      ...(serviceStation ? { serviceStation: { ...serviceStation } } : {}),
-      tools: [...tools],
-      ...(torch.crafted ? { torch: { ...torch } } : {}),
-      calendar: { minute: gameMinutes, day, speed: gameSpeed },
-      vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
+    const snapshot = captureSaveSnapshot({
+      playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
+      seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
+      autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
+      divingState, resources, buildingRecords, structures, autoRoof, roofStyle, roofAxis, pendingRoofs,
+      roads, surfacePaint, atlasState, stones, handledStones, selectedWeapon, backpackEquipped, onboarding,
+      mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch,
+      gameMinutes, day, gameSpeed,
     });
     gameSystems.onSave(snapshot);
     amendSnapshot?.(snapshot);
