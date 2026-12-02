@@ -198,6 +198,16 @@ function fixture(requiredRemainder?: 1 | 2) {
     toast: (message: string) => toastMessages.push(message),
     console: { error: (...args: unknown[]) => errors.push(args.map(String).join(' ')) },
   });
+  ctx.gameSession = {
+    get gameStarted() { return ctx.gameStarted; },
+    set gameStarted(value: boolean) { ctx.gameStarted = value; },
+    get gameMinutes() { return ctx.gameMinutes; },
+    set gameMinutes(value: number) { ctx.gameMinutes = value; },
+    get day() { return ctx.day; },
+    set day(value: number) { ctx.day = value; },
+    get gameSpeed() { return ctx.gameSpeed; },
+    set gameSpeed(value: number) { ctx.gameSpeed = value; },
+  };
   ctx.createBuilding = (kind: string) => {
     const building = new THREE.Group();
     building.userData.building = kind;

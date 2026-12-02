@@ -4,6 +4,7 @@ import './style.css';
 import type { GameContext } from './game/context';
 import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
+import { createGameSessionState } from './game/session';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -28,6 +29,7 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
 import { createGatherRuntime } from './systems/interaction/gather';
+import { runInteract } from './systems/interaction/interact';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { createSurvivalRuntime } from './systems/survival/runtime';
@@ -48,13 +50,13 @@ import { installSmelterPanel } from './systems/ui/panels/smelter';
 import { installStationPanel } from './systems/ui/panels/station';
 import { installStoragePanel } from './systems/ui/panels/storage';
 import { installTaruPanel } from './systems/ui/panels/taru';
+import { createToolHubController } from './systems/ui/panels/tool-hub-controller';
 import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
-import { icons } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { clampCameraDistance, clampCameraPitch } from './camera';
-import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingCosts, buildingRadius, canAfford, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
@@ -120,7 +122,7 @@ import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
   type CollisionQuery,
 } from './wildlife-collision';
-import { togglePostFlame, type TorchState } from './systems/fire/torch';
+import type { TorchState } from './systems/fire/torch';
 import { attachHandTorch, createHandTorch, createTorchPost, FireSparks } from './systems/fire/renderer';
 import {
   createCharacter, createShelter, createStorage, createLamp, createGenerator,
@@ -133,6 +135,32 @@ type SelectedWeapon = HandTool;
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = renderGameLayout();
+const toolHubController = createToolHubController({
+  get gameStarted() { return gameSession.gameStarted; },
+  get driving() { return driving; },
+  get buildMode() { return buildMode; },
+  get climbing() { return Boolean(playerMotion.climbing); },
+  get player() { return player; },
+  get handledStones() { return handledStones; },
+  get tools() { return tools; },
+  get stones() { return stones; },
+  get selectedWeapon() { return selectedWeapon; },
+  set selectedWeapon(value) { selectedWeapon = value; },
+  get animationActionTime() { return animationActionTime; },
+  set animationActionTime(value) { animationActionTime = value; },
+  get gatherHintTimer() { return gatherHintTimer; },
+  set gatherHintTimer(value) { gatherHintTimer = value; },
+  gameplayBlocked,
+  refreshStoneHandling: () => refreshStoneHandling(),
+  closeResourceDetails,
+  releasePointerLock: () => releasePointerLock(),
+  updateGatherHint: dt => updateGatherHint(dt),
+  animateCharacter: (character, dt, movement) => animateCharacter(character, dt, movement),
+  toast,
+  saveGame,
+  enterTerrainTool,
+  enterPaintTool,
+});
 const controlsGuide = installControlsGuide(app);
 
 installLanguageSelection(app, message => toast(message));
@@ -318,7 +346,7 @@ const {
   torch,
   get onboarding() { return onboarding; },
   get selectedWeapon() { return selectedWeapon; },
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
@@ -425,7 +453,7 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   get wildlife() { return wildlife; },
   resources,
   effects,
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
@@ -458,7 +486,7 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
   enemies,
   effects,
   handledStones,
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
@@ -609,7 +637,7 @@ if (import.meta.env.DEV) {
           second: { x: points.getX(1), y: points.getY(1), z: points.getZ(1) } };
       }),
       lighting: {
-        minute: gameMinutes, day, latitude: atlasPosition().latitude,
+        minute: gameSession.gameMinutes, day: gameSession.day, latitude: atlasPosition().latitude,
         sun: { x: sun.position.x, y: sun.position.y, z: sun.position.z, targetX: sun.target.position.x, targetY: sun.target.position.y, targetZ: sun.target.position.z,
           targetInScene: sun.target.parent === scene, castsShadow: sun.castShadow },
         moon: { x: moon.position.x, y: moon.position.y, z: moon.position.z, targetX: moon.target.position.x, targetY: moon.target.position.y, targetZ: moon.target.position.z,
@@ -769,14 +797,7 @@ function reportCollisionUnavailable(reason: string) {
   toast('Collision area unavailable; movement stopped');
 }
 
-let paused = false;
-let updatePending = false;
-let pausedBeforeUpdate = false;
-let gameStarted = false;
-let gameMinutes = 360;
-let day = 1;
-let gameSpeed = 2.2;
-let autoSaveTimer = 0;
+const gameSession = createGameSessionState();
 
 const keys = new Set<string>();
 // Climb input must be released before it can become ordinary, camera-relative walking.
@@ -789,7 +810,7 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
   get world() { return world; },
   structures, buildingRecords, handledStones, torch, divingState, previousInput: cameraInput.previousInput, keys, ladderHeldKeys,
   get serviceStation() { return serviceStation; },
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get swimming() { return playerMotion.swimming; },
   get buildMode() { return buildMode; },
@@ -853,7 +874,7 @@ onResize();
 
 const keyboardInput = createKeyboardInput({
   controlsGuide, canvas, keys, ladderHeldKeys,
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
   get buildKind() { return buildKind; },
@@ -883,7 +904,7 @@ let gatherHint = 'gather';
 let gatherHintTimer = 0;
 const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } = installMouseLook({
   canvas, previousInput: cameraInput.previousInput, playerMotion,
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get buildMode() { return buildMode; },
   get toolMode() { return toolMode; },
   get legacyCamera() { return cameraInput.legacyCamera; },
@@ -904,7 +925,7 @@ const { manualCamera, releasePointerLock, requestMouseLook, updateCameraHint } =
 });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 canvas.addEventListener('pointerdown', event => {
-  if (!gameStarted || gameplayBlocked() || pointerOverHud(event.clientX, event.clientY)) return;
+  if (!gameSession.gameStarted || gameplayBlocked() || pointerOverHud(event.clientX, event.clientY)) return;
   if (toolMode === 'remove') {
     beginRemovalPointer(event);
     return;
@@ -1047,7 +1068,7 @@ canvas.addEventListener('pointerleave', event => {
   }
 });
 canvas.addEventListener('wheel', event => {
-  if (!gameStarted || gameplayBlocked()) return;
+  if (!gameSession.gameStarted || gameplayBlocked()) return;
   event.preventDefault();
   cameraInput.cameraSettings.distance = clampCameraDistance(cameraInput.cameraSettings.distance + event.deltaY * 0.012);
   (document.querySelector('#cameraDistance') as HTMLInputElement).value = String(cameraInput.cameraSettings.distance);
@@ -1184,8 +1205,8 @@ installPauseSettings({
   set invertMouse(value) { cameraInput.invertMouse = value; },
   get legacyCamera() { return cameraInput.legacyCamera; },
   set legacyCamera(value) { cameraInput.legacyCamera = value; },
-  get gameSpeed() { return gameSpeed; },
-  set gameSpeed(value) { gameSpeed = value; },
+  get gameSpeed() { return gameSession.gameSpeed; },
+  set gameSpeed(value) { gameSession.gameSpeed = value; },
   get renderDistance() { return renderDistance; },
   set renderDistance(value) { renderDistance = value; },
   get fogStart() { return fogStart; },
@@ -1246,7 +1267,7 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
-  if (paused || driving || buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
+  if (gameSession.paused || driving || buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#stationPanel')!.classList.contains('hidden')
@@ -1270,52 +1291,17 @@ document.querySelector('#terrainExit')!.addEventListener('click', exitToolModes)
 document.querySelector('#roadExit')!.addEventListener('click', exitToolModes);
 document.querySelector('#paintExit')!.addEventListener('click', exitToolModes);
 function setToolHub(open: boolean) {
-  document.querySelector('#toolHub')!.classList.toggle('hidden', !open);
-  document.querySelector('#hud')!.classList.toggle('tool-hub-open', open);
-  document.querySelector('#toolHubButton')!.setAttribute('aria-expanded', String(open));
-  refreshStoneHandling();
+  toolHubController.setToolHub(open);
 }
-document.querySelector('#toolHubButton')!.addEventListener('click', () => {
-  if (!gameStarted || gameplayBlocked() || driving || buildMode || playerMotion.climbing) return;
-  const open = document.querySelector('#toolHub')!.classList.contains('hidden');
-  closeResourceDetails();
-  releasePointerLock();
-  setToolHub(open);
-});
-document.querySelector('#closeToolHub')!.addEventListener('click', () => setToolHub(false));
+toolHubController.installToggleListeners();
 document.querySelector('#residenceButton')!.addEventListener('click', openResidencePanel);
 function equipWeapon(weapon: SelectedWeapon): boolean {
-  if (playerMotion.climbing) return false;
-  if (handledStones.hand === 'right' && weapon !== 'fists') {
-    toast('Move or put away the stone before equipping a tool');
-    return false;
-  }
-  if (!canEquipTool(weapon, tools)) {
-    toast(weapon === 'axe' ? 'Craft an axe in Pack first' : 'Craft a pickaxe in Pack first');
-    return false;
-  }
-  selectedWeapon = weapon;
-  animationActionTime = 0;
-  gatherHintTimer = 0;
-  updateWeaponControl();
-  updateGatherHint(0);
-  animateCharacter(player, 0, 0);
-  return true;
+  return toolHubController.equipWeapon(weapon);
 }
 function selectWeapon(weapon: SelectedWeapon) {
-  if (!equipWeapon(weapon)) return;
-  setToolHub(false);
-  closeResourceDetails();
-  toast(`${weapon === 'stones' ? 'Throwing stones' : weapon} selected`);
-  void saveGame(false);
+  toolHubController.selectWeapon(weapon);
 }
-document.querySelectorAll<HTMLButtonElement>('[data-hub]').forEach(button => button.addEventListener('click', () => {
-  const mode = button.dataset.hub!;
-  if (mode === 'terrain' || mode === 'paint') setToolHub(false);
-  if (mode === 'terrain') enterTerrainTool();
-  else if (mode === 'paint') enterPaintTool();
-  else selectWeapon(mode as SelectedWeapon);
-}));
+toolHubController.installSelectionListeners();
 document.querySelector('#resourceToggle')!.addEventListener('click', event => {
   const toggle = event.currentTarget as HTMLButtonElement;
   const expanded = toggle.getAttribute('aria-expanded') !== 'true';
@@ -1490,7 +1476,7 @@ const { ownerName: residenceOwnerName, open: openResidence } = installResidenceP
   workerEntries,
   currentResidence,
   currentResidenceIndex,
-  canOpen: () => gameStarted && !gameplayBlocked() && !driving && !buildMode && !playerMotion.climbing && toolMode === 'normal',
+  canOpen: () => gameSession.gameStarted && !gameplayBlocked() && !driving && !buildMode && !playerMotion.climbing && toolMode === 'normal',
   isProne: () => playerMotion.prone || playerMotion.proneBlend >= 0.05,
   closeToolHub: () => setToolHub(false),
   releasePointerLock,
@@ -1678,8 +1664,8 @@ function resetWorld() {
   document.querySelector('#vehicleIndicator')!.classList.add('hidden');
   updateResources();
   updateObjective();
-  day = 1;
-  gameMinutes = 360;
+  gameSession.day = 1;
+  gameSession.gameMinutes = 360;
 }
 
 const stationRuntime = createStationRuntime({
@@ -1718,8 +1704,8 @@ const followCamera = createFollowCamera({
 
 function startGame() {
   characterPanel.dispose();
-  gameStarted = true;
-  paused = false;
+  gameSession.gameStarted = true;
+  gameSession.paused = false;
   followCamera.start();
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   document.querySelector('#menu')!.classList.remove('active');
@@ -1734,9 +1720,9 @@ function startGame() {
 }
 
 function togglePause() {
-  if (!gameStarted || updatePending) return;
-  paused = !paused;
-  if (paused) {
+  if (!gameSession.gameStarted || gameSession.updatePending) return;
+  gameSession.paused = !gameSession.paused;
+  if (gameSession.paused) {
     if (workerEntries().some(entry => (entry.state.grudgeSeconds ?? 0) > 0)) void saveGame(false);
     setToolHub(false);
     releasePointerLock();
@@ -1748,7 +1734,7 @@ function togglePause() {
     stationPanel.close();
   }
   clearMovement();
-  document.querySelector('#pausePanel')!.classList.toggle('hidden', !paused);
+  document.querySelector('#pausePanel')!.classList.toggle('hidden', !gameSession.paused);
 }
 
 function clearMovement() {
@@ -1808,7 +1794,7 @@ function exitToolModes() {
 }
 
 function enterTerrainTool() {
-  if (!gameStarted || driving || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || driving || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
@@ -1822,7 +1808,7 @@ function enterTerrainTool() {
 }
 
 function enterRoadTool() {
-  if (!gameStarted || driving || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || driving || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
@@ -1836,7 +1822,7 @@ function enterRoadTool() {
 }
 
 function enterPaintTool() {
-  if (!gameStarted || driving || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || driving || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
@@ -1868,7 +1854,7 @@ function setPaintPalette(expanded: boolean) {
 }
 
 function enterRemoveTool() {
-  if (!gameStarted || driving || playerMotion.climbing || paused || updatePending) return;
+  if (!gameSession.gameStarted || driving || playerMotion.climbing || gameSession.paused || gameSession.updatePending) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) cancelBuild();
   else if (gameplayBlocked()) return;
@@ -2218,7 +2204,7 @@ function paintTarget(target: RemovalTarget) {
 }
 
 function gameplayBlocked() {
-  return paused || updatePending || residenceSaveBarrier !== null || !document.querySelector('#buildPanel')!.classList.contains('hidden')
+  return gameSession.paused || gameSession.updatePending || residenceSaveBarrier !== null || !document.querySelector('#buildPanel')!.classList.contains('hidden')
     || !document.querySelector('#craftPanel')!.classList.contains('hidden')
     || !document.querySelector('#smelterPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
@@ -2231,7 +2217,7 @@ function gameplayBlocked() {
 }
 
 function toggleBuild() {
-  if (!gameStarted || driving || gameplayBlocked() || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || driving || gameplayBlocked() || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (buildMode) { cancelBuild(); return; }
   if (toolMode !== 'normal') exitToolModes();
@@ -2704,31 +2690,7 @@ function placeBuilding() {
 }
 
 function updateWeaponControl() {
-  document.querySelector('#weaponIcon')!.innerHTML = icons[selectedWeapon];
-  document.querySelector('#toolHubIcon')!.innerHTML = icons[selectedWeapon];
-  document.querySelector('#toolHubButton')!.setAttribute('aria-label', `Open tools, ${selectedWeapon} selected`);
-  document.querySelectorAll<HTMLButtonElement>('[data-hub][aria-pressed]').forEach(button => {
-    const selected = button.dataset.hub === selectedWeapon;
-    button.classList.toggle('selected', selected);
-    button.setAttribute('aria-pressed', String(selected));
-  });
-  for (const tool of ['axe', 'pickaxe'] as const) {
-    const button = document.querySelector<HTMLButtonElement>(`[data-hub="${tool}"]`)!;
-    const needsCrafting = !tools.includes(tool);
-    const name = tool === 'axe' ? 'Axe' : 'Pickaxe';
-    button.classList.toggle('needs-crafting', needsCrafting);
-    button.setAttribute('aria-label', needsCrafting ? `${name}, craft in Pack first` : name);
-    button.querySelector('span')!.textContent = needsCrafting ? `Craft ${tool}` : name;
-  }
-  document.querySelector('#weaponLabel')!.textContent = selectedWeapon === 'stones' ? 'Stone'
-    : selectedWeapon === 'saw' ? 'Attack' : selectedWeapon[0].toUpperCase() + selectedWeapon.slice(1);
-  const ammo = document.querySelector<HTMLElement>('#weaponAmmo')!;
-  ammo.textContent = String(stones);
-  ammo.classList.toggle('hidden', selectedWeapon !== 'stones');
-  document.querySelector('#weaponButton')!.setAttribute('aria-label',
-    selectedWeapon === 'stones' ? `Throw stone, ${stones} remaining`
-      : selectedWeapon === 'saw' ? 'Attack with saw; use primary action to saw' : `Attack with ${selectedWeapon}`);
-  document.querySelector('#stoneHubCount')!.textContent = `Stones ${stones}`;
+  toolHubController.updateWeaponControl();
 }
 
 function useWeapon() {
@@ -2755,7 +2717,7 @@ const { updateGatherHint, gather } = createGatherRuntime({
   get onboarding() { return onboarding; },
   effects,
   actionA,
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get buildMode() { return buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
@@ -2835,78 +2797,45 @@ const roverInteraction = createRoverInteraction({
 });
 
 function interact() {
-  if (!gameStarted || gameplayBlocked() || buildMode || playerMotion.climbing) return;
-  if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (driving) {
-    roverInteraction.exit();
-    return;
-  }
-  const door = structures.filter(piece => (piece.kind === 'door' && Math.abs(piece.y - player.position.y) < 2)
-    || (piece.kind === 'hatch' && Math.abs(piece.y - player.position.y) < 2.7))
-    .map(piece => ({ piece, distance: planetDistanceMeters(piece, player.position) }))
-    .filter(candidate => candidate.distance < 2.5)
-    .sort((a, b) => a.distance - b.distance)[0];
-  const smelter = buildingRecords.filter(record => record.kind === 'smelter')
-    .map(record => ({ record, distance: planetDistanceMeters(record, player.position) }))
-    .filter(candidate => candidate.distance < 3.2).sort((a, b) => a.distance - b.distance)[0];
-  const storage = buildingRecords.filter(record => record.kind === 'storage')
-    .map(record => ({ record, distance: planetDistanceMeters(record, player.position) }))
-    .filter(candidate => candidate.distance < 3.2).sort((a, b) => a.distance - b.distance)[0];
-  const post = nearestPost();
-  const stationRange = stationDistance(player.position);
-  const worker = nearestWorker();
-  if (stationRange < 2.5 && stationRange <= Math.min(worldDistance(vehicle.position, player.position),
-    worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity,
-    storage?.distance ?? Infinity, door?.distance ?? Infinity)) {
-    releasePointerLock();
-    clearMovement();
-    stationPanel.open();
-    return;
-  }
-  if (door && door.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, post?.distance ?? Infinity, storage?.distance ?? Infinity)) {
-    interactWithDoor(door.piece);
-    return;
-  }
-  if (post && post.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity, storage?.distance ?? Infinity)) {
-    if (!togglePostFlame(post.record, torch)) { toast('Equip and ignite your torch first'); return; }
-    firePresentation.invalidate();
-    toast(post.record.lit ? 'Torch post lit' : 'Torch post extinguished');
-    void saveGame(false);
-    return;
-  }
-  if (storage && storage.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position), smelter?.distance ?? Infinity)) {
-    releasePointerLock();
-    clearMovement();
-    storagePanel.open(storage.record);
-  } else if (smelter && smelter.distance <= Math.min(worldDistance(vehicle.position, player.position), worldDistance(npc.position, player.position))) {
-    releasePointerLock();
-    smelterPanel.select(smelter.record);
-    clearMovement();
-    smelterPanel.show();
-  } else if (worldDistance(vehicle.position, player.position) < 3.2) {
-    roverInteraction.enter();
-  } else if (worldDistance(npc.position, player.position) < 3) {
-    releasePointerLock();
-    refreshNpcPanel();
-    clearMovement();
-    document.querySelector('#npcPanel')!.classList.remove('hidden');
-  } else if (worker) {
-    releasePointerLock();
-    clearMovement();
-    selectedWorker = worker.state.id;
-    refreshAinoPanel();
-    document.querySelector('#ainoPanel')!.classList.remove('hidden');
-    document.querySelector<HTMLButtonElement>('#closeAino')!.focus();
-  } else if (currentResidence()?.status === 'complete') {
-    openResidencePanel();
-  } else {
-    if (stationRange < STATION_RADIUS + 1) { toast('The service station ground is protected'); return; }
-    world.dig(player.position.x, player.position.z);
-    animationAction = 'mine';
-    animationActionTime = 0.6;
-    effects.burst(player.position, 'soil');
-    toast('Excavated terrain');
-  }
+  runInteract({
+    get gameStarted() { return gameSession.gameStarted; },
+    get gameplayBlocked() { return gameplayBlocked; },
+    get buildMode() { return buildMode; },
+    get playerMotion() { return playerMotion; },
+    get driving() { return driving; },
+    get roverInteraction() { return roverInteraction; },
+    get structures() { return structures; },
+    get buildingRecords() { return buildingRecords; },
+    get player() { return player; },
+    get npc() { return npc; },
+    get vehicle() { return vehicle; },
+    get nearestPost() { return nearestPost; },
+    get stationDistance() { return stationDistance; },
+    get nearestWorker() { return nearestWorker; },
+    get worldDistance() { return worldDistance; },
+    get releasePointerLock() { return releasePointerLock; },
+    get clearMovement() { return clearMovement; },
+    get stationPanel() { return stationPanel; },
+    get interactWithDoor() { return interactWithDoor; },
+    get torch() { return torch; },
+    get firePresentation() { return firePresentation; },
+    get toast() { return toast; },
+    get saveGame() { return saveGame; },
+    get storagePanel() { return storagePanel; },
+    get smelterPanel() { return smelterPanel; },
+    get refreshNpcPanel() { return refreshNpcPanel; },
+    get selectedWorker() { return selectedWorker; },
+    set selectedWorker(value) { selectedWorker = value; },
+    get refreshAinoPanel() { return refreshAinoPanel; },
+    get currentResidence() { return currentResidence; },
+    get openResidencePanel() { return openResidencePanel; },
+    get world() { return world; },
+    get animationAction() { return animationAction; },
+    set animationAction(value) { animationAction = value; },
+    get animationActionTime() { return animationActionTime; },
+    set animationActionTime(value) { animationActionTime = value; },
+    get effects() { return effects; },
+  });
 }
 
 function updateResources(retryRoof = true) {
@@ -2989,7 +2918,7 @@ const { updateAutonomousNpc } = createAutonomousNpcRuntime({
   get player() { return player; },
   vehicle,
   get seed() { return seed; },
-  get gameMinutes() { return gameMinutes; },
+  get gameMinutes() { return gameSession.gameMinutes; },
   get driving() { return driving; },
   get serviceStation() { return serviceStation; },
   buildingRecords,
@@ -3030,11 +2959,11 @@ const atlasPanel = installAtlasPanel({
   state: atlasState,
   get seed() { return seed; },
   get world() { return world; },
-  get day() { return day; },
+  get day() { return gameSession.day; },
   get player() { return player; },
   get playerGeographic() { return playerGeographic; },
   get serviceStation() { return serviceStation; },
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get driving() { return driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get buildMode() { return buildMode; },
@@ -3123,7 +3052,7 @@ const simulationStep = 1 / 30;
 const performancePanel = installPerformancePanel({
   renderer,
   get world() { return world; },
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get graphicsQuality() { return graphicsQuality; },
   gameplayBlocked,
   resetFrameClock() { airClockActive = false; last = performance.now(); },
@@ -3135,7 +3064,7 @@ function animate(now: number) {
   const dt = Math.min(0.05, elapsedSeconds);
   last = now;
   characterPanel.render(now);
-  if (!gameStarted || gameplayBlocked() || document.hidden) {
+  if (!gameSession.gameStarted || gameplayBlocked() || document.hidden) {
     airClockActive = false;
     accumulator = 0;
     performancePanel.interrupt();
@@ -3159,6 +3088,7 @@ const gameContext: GameContext = {
   get player() { return player; },
   motion: playerMotion,
   cameraInput,
+  session: gameSession,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -3247,8 +3177,8 @@ const { updateEnemies } = createEnemyRuntime({
   get serviceStation() { return serviceStation; },
   enemies,
   torch,
-  get day() { return day; },
-  get gameMinutes() { return gameMinutes; },
+  get day() { return gameSession.day; },
+  get gameMinutes() { return gameSession.gameMinutes; },
   get seed() { return seed; },
   get prone() { return playerMotion.prone; },
   get animationAction() { return animationAction; },
@@ -3372,8 +3302,8 @@ const updateEnvironment = createEnvironmentRuntime({
   get player() { return player; },
   vehicle,
   get driving() { return driving; },
-  get gameMinutes() { return gameMinutes; },
-  get day() { return day; },
+  get gameMinutes() { return gameSession.gameMinutes; },
+  get day() { return gameSession.day; },
   get seed() { return seed; },
   get renderDistance() { return renderDistance; },
   get graphicsQuality() { return graphicsQuality; },
@@ -3414,7 +3344,7 @@ function updateGame(dt: number) {
   if (playerMotion.pendingGroundJump !== null && performance.now() >= playerMotion.pendingGroundJump) commitGroundJump();
   updateRuntimeFrame();
   survivalRuntime.updateNeeds(dt);
-  const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameMinutes / 1440 * Math.PI * 2));
+  const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameSession.gameMinutes / 1440 * Math.PI * 2));
   effects.update(dt, player.position, wind, graphicsQuality);
   waterEffects.update(dt);
   updateMelee(dt);
@@ -3423,8 +3353,8 @@ function updateGame(dt: number) {
   enemyHitCooldown = Math.max(0, enemyHitCooldown - dt);
   spawnCooldown = Math.max(0, spawnCooldown - dt);
   animationActionTime = Math.max(0, animationActionTime - dt);
-  gameMinutes += dt * gameSpeed;
-  if (gameMinutes >= 1440) { gameMinutes -= 1440; day++; }
+  gameSession.gameMinutes += dt * gameSession.gameSpeed;
+  if (gameSession.gameMinutes >= 1440) { gameSession.gameMinutes -= 1440; gameSession.day++; }
   const { season, weather, celestial, lighting } = updateEnvironment(dt, wind);
 
   const { actualMovement, roverTravel, roverTurn, length } = updateMovement(dt);
@@ -3574,8 +3504,8 @@ function updateGame(dt: number) {
     && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
   survivalRuntime.updateRest(dt, restingInShelter);
   gameSystems.update(dt);
-  autoSaveTimer += dt;
-  if (autoSaveTimer > 60) { autoSaveTimer = 0; saveGame(false); }
+  gameSession.autoSaveTimer += dt;
+  if (gameSession.autoSaveTimer > 60) { gameSession.autoSaveTimer = 0; saveGame(false); }
 }
 
 function updatePowerLines() {
@@ -3584,7 +3514,7 @@ function updatePowerLines() {
 
 const saveQueue = createSaveWriteQueue(snapshot => writePrimarySave(snapshot, openDatabase));
 const diveRecovery = createDiveSessionRecovery({
-  get gameStarted() { return gameStarted; },
+  get gameStarted() { return gameSession.gameStarted; },
   get divingState() { return divingState; },
   get health() { return health; },
   storage: () => sessionStorage,
@@ -3596,10 +3526,10 @@ function clearDiveRecovery() { diveRecovery.clear(); }
 window.addEventListener('pagehide', diveRecovery.capture);
 
 async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void) {
-  if (!gameStarted) return false;
+  if (!gameSession.gameStarted) return false;
   try {
     if (residenceSaveBarrier && !amendSnapshot) await residenceSaveBarrier;
-    if (!gameStarted) return false;
+    if (!gameSession.gameStarted) return false;
     // A save made on a ladder recovers to the actual grounded mount point.
     const snapshot = captureSaveSnapshot({
       playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
@@ -3608,7 +3538,7 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
       divingState, resources, buildingRecords, structures, autoRoof, roofStyle, roofAxis, pendingRoofs,
       roads, surfacePaint, atlasState, stones, handledStones, selectedWeapon, backpackEquipped, onboarding,
       mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch,
-      gameMinutes, day, gameSpeed,
+      gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
     });
     gameSystems.onSave(snapshot);
     amendSnapshot?.(snapshot);
@@ -3690,10 +3620,10 @@ async function loadGame() {
       npc.position.set(savedNpcPosition.x, world.heightAt(savedNpcPosition.x, savedNpcPosition.z), savedNpcPosition.z);
       vehicle.position.set(savedVehiclePosition.x, world.heightAt(savedVehiclePosition.x, savedVehiclePosition.z), savedVehiclePosition.z);
       vehicle.rotation.y = THREE.MathUtils.euclideanModulo((save.vehicle.yaw ?? 0) + Math.PI, Math.PI * 2) - Math.PI;
-      gameMinutes = save.calendar.minute;
-      day = save.calendar.day;
-      gameSpeed = save.calendar.speed ?? 2.2;
-      (document.querySelector('#gameSpeed') as HTMLInputElement).value = String(gameSpeed);
+      gameSession.gameMinutes = save.calendar.minute;
+      gameSession.day = save.calendar.day;
+      gameSession.gameSpeed = save.calendar.speed ?? 2.2;
+      (document.querySelector('#gameSpeed') as HTMLInputElement).value = String(gameSession.gameSpeed);
       save.buildings.forEach(record => {
         const building = createBuilding(record.kind);
         if (record.paintColor) paintBuilding(building, record.paintColor);
@@ -3778,20 +3708,20 @@ async function loadGame() {
 }
 
 setupPwa({
-  hasActiveGame: () => gameStarted,
+  hasActiveGame: () => gameSession.gameStarted,
   prepareUpdate: async () => {
-    if (!gameStarted) return true;
+    if (!gameSession.gameStarted) return true;
     releasePointerLock();
-    pausedBeforeUpdate = paused;
-    updatePending = true;
-    paused = true;
+    gameSession.pausedBeforeUpdate = gameSession.paused;
+    gameSession.updatePending = true;
+    gameSession.paused = true;
     keys.clear();
     move.set(0, 0);
     return saveGame(false);
   },
   cancelUpdate: () => {
-    if (updatePending) paused = pausedBeforeUpdate;
-    updatePending = false;
+    if (gameSession.updatePending) gameSession.paused = gameSession.pausedBeforeUpdate;
+    gameSession.updatePending = false;
   },
   notify: toast,
 });

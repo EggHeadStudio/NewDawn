@@ -5,6 +5,7 @@ import { World } from '../world';
 import type { GameContext } from './context';
 import { createPlayerMotionState } from './player-motion';
 import { createCameraInputState } from './camera-input';
+import { createGameSessionState } from './session';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -15,6 +16,7 @@ function fixture() {
     player: new Group(),
     motion: createPlayerMotionState(),
     cameraInput: createCameraInputState({}),
+    session: createGameSessionState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
@@ -70,6 +72,28 @@ describe('game system registry', () => {
       registry.init();
       registry.update(0.05);
       expect(observed).toEqual([original + 0.1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('shares the active session clock between systems', () => {
+    const { context, world } = fixture();
+    try {
+      const observed: number[] = [];
+      const registry = new GameSystemRegistry(context);
+      registry.register({
+        id: 'clock', init() {},
+        update(ctx, dt) { ctx.session.gameMinutes += dt * ctx.session.gameSpeed; },
+      });
+      registry.register({
+        id: 'observer', init() {},
+        update(ctx) { observed.push(ctx.session.gameMinutes); },
+      });
+      const initial = context.session.gameMinutes;
+      registry.init();
+      registry.update(0.5);
+      expect(observed).toEqual([initial + 0.5 * context.session.gameSpeed]);
     } finally {
       world.dispose();
     }
