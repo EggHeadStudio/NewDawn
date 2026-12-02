@@ -12,7 +12,9 @@ Commit `399107f7305c69ca8acdfe18eeb14c56b6f7a689` moves autonomous-worker update
 
 Commit `16dbfab07c592e15daa4e80fd54ec95c0a926084` extracts wildlife presentation, enemy projectile handling and power-line rendering without changing their update order or save schema. `main.ts` was 6,642 lines. TypeScript, 647 units, the production build, 14/14 affected serial Chrome journeys and a 32/32 pre-push smoke passed. [Pages workflow 46772875864](https://github.com/EggHeadStudio/NewDawn/actions/runs/46772875864) succeeded for that commit; the live page and service worker reference its CI-built `index-D15XrmJu.js`.
 
-The current continuation extracts character animation, Taru's runtime and her panel controller. `main.ts` is 6,471 lines. TypeScript and 651 units pass after each move, and the production build and 20/20 affected serial Chrome journeys pass. Its first pre-push smoke failed 31/32 on the intermittent portrait smelter touch scroll; focused reruns and a later 32/32 smoke passed without a code change, so the cause remains unknown. The final full regression remains open.
+Commit `b720b902b1c9a7d969f3f5bb3884f801a97d921a` extracts character animation, Taru's runtime and her panel controller. `main.ts` was 6,471 lines. TypeScript and 651 units passed after each move, and the production build and 20/20 affected serial Chrome journeys passed. Its first pre-push smoke failed 31/32 on the intermittent portrait smelter touch scroll; focused reruns and a later 32/32 smoke passed without a code change, so the cause remains unknown. [Pages workflow 46778254570](https://github.com/EggHeadStudio/NewDawn/actions/runs/46778254570) succeeded, and the live page and service worker referenced its CI-built `index-DD4RJkwO.js`.
+
+The worker-panel continuation extracts its controller and player-thrown stone handling, preserving live selected-worker, player and world references and the original update and save order. `main.ts` is 6,281 lines. TypeScript, 656 units, the production build, 16/16 affected serial Chrome journeys and a 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

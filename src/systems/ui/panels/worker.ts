@@ -1,4 +1,126 @@
+import type { Inventory } from '../../../gameplay';
+import { DEFAULT_TRUST } from '../../../residence-ownership';
+import type { WorkerRuntime } from '../../npc/runtime';
+import { recruitAutonomousNpc, workerDisplayName, workerIdentity, type AutonomousOrder, type WorkerState } from '../../npc/workers';
+
 export function renderWorkerPanel() {
   return `  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle"><div class="station-header"><h2 id="ainoTitle">AINO · SURVIVOR</h2><button id="closeAino" class="close" aria-label="Close Aino menu">×</button></div><p id="ainoStatus"></p><p id="workerDetails" class="hidden"></p><button id="ainoRecruit" class="primary">RECRUIT AINO</button><button id="ainoGiveWater" class="secondary">GIVE WATER</button><p id="workerTrust"></p><button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button><button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button><button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button><button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button><button id="ainoLootWater" class="secondary hidden">TAKE WATER</button><p id="workerPersonality" class="hidden"></p></div>
 `;
+}
+
+interface WorkerPanelDependencies {
+  selectedWorkerEntry(): { state: WorkerState; runtime: Pick<WorkerRuntime, 'blockedTime'> } | undefined;
+  resources: Inventory;
+  packCanCollect(amount: number): boolean;
+  updateResources(): void;
+  saveGame(notify: boolean): Promise<boolean>;
+  toast(message: string): void;
+}
+
+export function installWorkerPanel(deps: WorkerPanelDependencies) {
+  document.querySelector('#closeAino')!.addEventListener('click', () => document.querySelector('#ainoPanel')!.classList.add('hidden'));
+
+  function refresh() {
+    const state = deps.selectedWorkerEntry()?.state;
+    if (!state) return;
+    const name = workerDisplayName(state);
+    const messages = {
+      resting: `${name} is resting`, waiting: `${name} is waiting`, gathering: `${name} is gathering stone`, scouting: `${name} is exploring`,
+      delivering: `${name} is carrying stone to storage`, eating: `${name} is looking for food`,
+      drinking: `${name} is looking for water`, following: `${name} is following you`,
+    } as const;
+    const dead = (state.health ?? 100) <= 0;
+    const angry = (state.grudgeSeconds ?? 0) > 0;
+    document.querySelector('#ainoTitle')!.textContent = `${name.toUpperCase()} · SURVIVOR`;
+    document.querySelector('#closeAino')!.setAttribute('aria-label', `Close ${name} menu`);
+    document.querySelector('#ainoRecruit')!.textContent = `RECRUIT ${name.toUpperCase()}`;
+    document.querySelector('#ainoLoot')!.textContent = `TAKE ${name.toUpperCase()}'S STONE`;
+    document.querySelector('#ainoLootFood')!.textContent = `TAKE ${name.toUpperCase()}'S FOOD`;
+    document.querySelector('#ainoStatus')!.textContent = dead ? `${name} has died`
+      : angry ? `${name} remembers your attack and refuses to join` : messages[state.activity];
+    const details = document.querySelector('#workerDetails')!;
+    details.classList.remove('hidden');
+    details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0} · water ${state.inventory?.water ?? 0} · health ${Math.round(state.health ?? 100)}`;
+    document.querySelector('#workerTrust')!.textContent = `Trust: ${Math.round(state.trust ?? DEFAULT_TRUST)}`;
+    const personality = workerIdentity(state)?.personality;
+    const description = document.querySelector('#workerPersonality')!;
+    description.classList.toggle('hidden', !personality);
+    description.textContent = personality === 'prepared' ? 'Prepared: normally seeks food and water below 60'
+      : personality === 'patient' ? 'Patient: normally seeks food and water below 50' : '';
+    (document.querySelector('#ainoRecruit') as HTMLButtonElement).disabled = dead || angry || state.order !== undefined;
+    document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => {
+      button.disabled = dead || angry || state.order === undefined;
+      button.setAttribute('aria-pressed', String(button.dataset.ainoOrder === state.order));
+    });
+    document.querySelector('#ainoLoot')!.classList.toggle('hidden', !dead || state.carrying === 0);
+    document.querySelector('#ainoLootFood')!.classList.toggle('hidden', !dead || !state.inventory?.food);
+    document.querySelector('#ainoLootWater')!.classList.toggle('hidden', !dead || !state.inventory?.water);
+    const giveWater = document.querySelector<HTMLButtonElement>('#ainoGiveWater')!;
+    giveWater.classList.toggle('hidden', dead);
+    giveWater.disabled = angry || deps.resources.water < 1 || (state.inventory?.water ?? 0) >= 2;
+  }
+
+  document.querySelector('#ainoRecruit')!.addEventListener('click', async () => {
+    const state = deps.selectedWorkerEntry()?.state;
+    if (!state) return;
+    const name = workerDisplayName(state);
+    if (!recruitAutonomousNpc(state)) {
+      deps.toast((state.grudgeSeconds ?? 0) > 0
+        ? `${name} remembers your attack and refuses to join` : `${name} is too hungry to join`);
+      return;
+    }
+    refresh();
+    if (await deps.saveGame(false)) deps.toast(`${name} joined your settlement`);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => button.addEventListener('click', async () => {
+    const entry = deps.selectedWorkerEntry();
+    if (!entry || entry.state.order === undefined || (entry.state.health ?? 100) <= 0
+      || (entry.state.grudgeSeconds ?? 0) > 0) return;
+    entry.state.order = button.dataset.ainoOrder as AutonomousOrder;
+    entry.runtime.blockedTime = 0;
+    refresh();
+    await deps.saveGame(false);
+  }));
+  document.querySelector('#ainoLoot')!.addEventListener('click', async () => {
+    const state = deps.selectedWorkerEntry()?.state;
+    if (!state || (state.health ?? 100) > 0 || !state.carrying || !deps.packCanCollect(state.carrying)) return;
+    deps.resources.stone += state.carrying;
+    state.carrying = 0;
+    deps.updateResources();
+    refresh();
+    if (await deps.saveGame(false)) deps.toast(`${workerDisplayName(state)}'s stone recovered`);
+  });
+  document.querySelector('#ainoLootFood')!.addEventListener('click', async () => {
+    const state = deps.selectedWorkerEntry()?.state;
+    const food = state?.inventory?.food ?? 0;
+    if (!state || (state.health ?? 100) > 0 || !food || !deps.packCanCollect(food)) return;
+    deps.resources.food += food;
+    state.inventory!.food = 0;
+    deps.updateResources();
+    refresh();
+    if (await deps.saveGame(false)) deps.toast(`${workerDisplayName(state)}'s food recovered`);
+  });
+  document.querySelector('#ainoGiveWater')!.addEventListener('click', async () => {
+    const state = deps.selectedWorkerEntry()?.state;
+    if (!state || (state.health ?? 100) <= 0 || (state.grudgeSeconds ?? 0) > 0
+      || deps.resources.water < 1 || (state.inventory?.water ?? 0) >= 2) return;
+    deps.resources.water--;
+    state.inventory ??= { food: 0 };
+    state.inventory.water = (state.inventory.water ?? 0) + 1;
+    deps.updateResources();
+    refresh();
+    if (await deps.saveGame(false)) deps.toast('Water given to survivor');
+  });
+  document.querySelector('#ainoLootWater')!.addEventListener('click', async () => {
+    const state = deps.selectedWorkerEntry()?.state;
+    const water = state?.inventory?.water ?? 0;
+    if (!state || (state.health ?? 100) > 0 || !water || !deps.packCanCollect(water)) return;
+    deps.resources.water += water;
+    state.inventory!.water = 0;
+    deps.updateResources();
+    refresh();
+    if (await deps.saveGame(false)) deps.toast('Survivor water recovered');
+  });
+
+  return { refresh };
 }

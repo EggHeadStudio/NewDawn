@@ -7,6 +7,7 @@ import { minimapSystem } from './systems/atlas/minimap';
 import { AtlasRenderer } from './systems/atlas/renderer';
 import { createCharacterAnimator } from './systems/character/animation';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
+import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createTouchActions, installJoystick } from './systems/input/touch';
@@ -19,6 +20,7 @@ import { installStationPanel } from './systems/ui/panels/station';
 import { installStoragePanel } from './systems/ui/panels/storage';
 import { installTaruPanel } from './systems/ui/panels/taru';
 import { createToastNotifier } from './systems/ui/panels/toast';
+import { installWorkerPanel } from './systems/ui/panels/worker';
 import { icon, icons, type IconName } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn, seededNoise } from './world';
 import { TreeClearance } from './tree-occlusion';
@@ -35,7 +37,7 @@ import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
-import { EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, recruitAutonomousNpc, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type AutonomousOrder, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
+import { EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -50,7 +52,7 @@ import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, type EnemyKind } fr
 import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, selectAlienTarget, type AlienAmbush, type AlienTarget } from './alien';
 import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
 import { ShelterIndex } from './shelter';
-import { claimResidence, DEFAULT_TRUST, giftResidence, inspectIndexedResidenceOwnership, vacateDeadOwner, type HomeRecipient } from './residence-ownership';
+import { claimResidence, giftResidence, inspectIndexedResidenceOwnership, vacateDeadOwner, type HomeRecipient } from './residence-ownership';
 import { indexResidentialShelter, inspectIndexedResidentialShelter } from './residential-shelter';
 import { ResidentialMarkers } from './residential-markers';
 import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange, newEnemyAwareness, type EnemyAwareness } from './enemy-awareness';
@@ -66,7 +68,6 @@ import { availableStoneHand, MAX_DROPPED_STONES, type HandledStones } from './ha
 import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForCoordinates,
   geographicBearing, moveGeographic, normalizeLongitude, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
-import { PlanetaryProjectile } from './planetary-projectile';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
 import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from './ladder';
@@ -298,9 +299,6 @@ scene.add(constructionStages.group);
 const powerLines = new THREE.Group();
 scene.add(powerLines);
 const enemies: THREE.Group[] = [];
-const thrownStones: { mesh: THREE.Mesh; motion: PlanetaryProjectile; remaining: number }[] = [];
-const stoneGeometry = new THREE.IcosahedronGeometry(0.09, 1);
-const stoneMaterial = new THREE.MeshStandardMaterial({ color: '#cfd4ca', roughness: 0.9 });
 const handledStones: HandledStones = { hand: null, dropped: [] };
 const heldStoneGeometry = new THREE.IcosahedronGeometry(0.15, 1);
 const stoneVertices = heldStoneGeometry.getAttribute('position');
@@ -326,7 +324,6 @@ const stoneTargetMarker = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.36, 24),
 stoneTargetMarker.rotation.x = -Math.PI / 2;
 stoneTargetMarker.visible = false;
 scene.add(stoneTargetMarker);
-const stoneRay = new THREE.Raycaster();
 const { enemyProjectiles, spawnEnemyProjectile, updateEnemyProjectiles, clearEnemyProjectiles } = createEnemyProjectiles({
   scene,
   runtimeFrame,
@@ -427,6 +424,41 @@ const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime
 let stones = 0;
 let pendingMelee: { target: THREE.Group | AnimalState; kind: 'enemy' | 'animal' | 'worker'; damage: number; time: number } | null = null;
 let lastStoneImpact: { x: number; y: number; z: number; kind: string } | null = null;
+const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = createPlayerStoneProjectiles({
+  scene,
+  get player() { return player; },
+  get world() { return world; },
+  runtimeFrame,
+  structures,
+  buildingRecords,
+  enemies,
+  effects,
+  handledStones,
+  get gameStarted() { return gameStarted; },
+  get driving() { return driving; },
+  get buildMode() { return buildMode; },
+  get climbing() { return Boolean(climbing); },
+  get prone() { return prone; },
+  get proneBlend() { return proneBlend; },
+  get stones() { return stones; },
+  set stones(value) { stones = value; },
+  get selectedWeapon() { return selectedWeapon; },
+  set selectedWeapon(value) { selectedWeapon = value; },
+  get attackCooldown() { return attackCooldown; },
+  set attackCooldown(value) { attackCooldown = value; },
+  get animationAction() { return animationAction; },
+  set animationAction(value) { animationAction = value; },
+  get animationActionTime() { return animationActionTime; },
+  set animationActionTime(value) { animationActionTime = value; },
+  get lastStoneImpact() { return lastStoneImpact; },
+  set lastStoneImpact(value) { lastStoneImpact = value; },
+  gameplayBlocked,
+  updateRuntimeFrame,
+  updateWeaponControl,
+  workerEntries,
+  hurtWorker,
+  toast,
+});
 if (import.meta.env.DEV) {
   Object.defineProperty(window, '__newDawnState', {
     value: () => ({
@@ -1620,7 +1652,14 @@ const { refresh: refreshNpcPanel } = installTaruPanel({
   saveGame,
   toast,
 });
-document.querySelector('#closeAino')!.addEventListener('click', () => document.querySelector('#ainoPanel')!.classList.add('hidden'));
+const { refresh: refreshAinoPanel } = installWorkerPanel({
+  selectedWorkerEntry,
+  resources,
+  packCanCollect,
+  updateResources,
+  saveGame,
+  toast,
+});
 
 function workerEntries(): Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> {
   return population;
@@ -1847,108 +1886,6 @@ function nearestWorker() {
     .sort((a, b) => a.distance - b.distance)[0]?.entry;
 }
 
-function refreshAinoPanel() {
-  const state = selectedWorkerEntry()?.state;
-  if (!state) return;
-  const name = workerDisplayName(state);
-  const messages = {
-    resting: `${name} is resting`, waiting: `${name} is waiting`, gathering: `${name} is gathering stone`, scouting: `${name} is exploring`,
-    delivering: `${name} is carrying stone to storage`, eating: `${name} is looking for food`,
-    drinking: `${name} is looking for water`, following: `${name} is following you`,
-  } as const;
-  const dead = (state.health ?? 100) <= 0;
-  const angry = (state.grudgeSeconds ?? 0) > 0;
-  document.querySelector('#ainoTitle')!.textContent = `${name.toUpperCase()} · SURVIVOR`;
-  document.querySelector('#closeAino')!.setAttribute('aria-label', `Close ${name} menu`);
-  document.querySelector('#ainoRecruit')!.textContent = `RECRUIT ${name.toUpperCase()}`;
-  document.querySelector('#ainoLoot')!.textContent = `TAKE ${name.toUpperCase()}'S STONE`;
-  document.querySelector('#ainoLootFood')!.textContent = `TAKE ${name.toUpperCase()}'S FOOD`;
-  document.querySelector('#ainoStatus')!.textContent = dead ? `${name} has died`
-    : angry ? `${name} remembers your attack and refuses to join` : messages[state.activity];
-  const details = document.querySelector('#workerDetails')!;
-  details.classList.remove('hidden');
-  details.textContent = `${name} · ${state.activity} · fullness ${Math.round(state.hunger)} · hydration ${Math.round(state.thirst ?? 100)} · stone ${state.carrying} · food ${state.inventory?.food ?? 0} · water ${state.inventory?.water ?? 0} · health ${Math.round(state.health ?? 100)}`;
-  document.querySelector('#workerTrust')!.textContent = `Trust: ${Math.round(state.trust ?? DEFAULT_TRUST)}`;
-  const personality = workerIdentity(state)?.personality;
-  const description = document.querySelector('#workerPersonality')!;
-  description.classList.toggle('hidden', !personality);
-  description.textContent = personality === 'prepared' ? 'Prepared: normally seeks food and water below 60'
-    : personality === 'patient' ? 'Patient: normally seeks food and water below 50' : '';
-  (document.querySelector('#ainoRecruit') as HTMLButtonElement).disabled = dead || angry || state.order !== undefined;
-  document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => {
-    button.disabled = dead || angry || state.order === undefined;
-    button.setAttribute('aria-pressed', String(button.dataset.ainoOrder === state.order));
-  });
-  document.querySelector('#ainoLoot')!.classList.toggle('hidden', !dead || state.carrying === 0);
-  document.querySelector('#ainoLootFood')!.classList.toggle('hidden', !dead || !state.inventory?.food);
-  document.querySelector('#ainoLootWater')!.classList.toggle('hidden', !dead || !state.inventory?.water);
-  const giveWater = document.querySelector<HTMLButtonElement>('#ainoGiveWater')!;
-  giveWater.classList.toggle('hidden', dead);
-  giveWater.disabled = angry || resources.water < 1 || (state.inventory?.water ?? 0) >= 2;
-}
-
-document.querySelector('#ainoRecruit')!.addEventListener('click', async () => {
-  const state = selectedWorkerEntry()?.state;
-  if (!state) return;
-  const name = workerDisplayName(state);
-  if (!recruitAutonomousNpc(state)) {
-    toast((state.grudgeSeconds ?? 0) > 0
-      ? `${name} remembers your attack and refuses to join` : `${name} is too hungry to join`);
-    return;
-  }
-  refreshAinoPanel();
-  if (await saveGame(false)) toast(`${name} joined your settlement`);
-});
-document.querySelectorAll<HTMLButtonElement>('[data-aino-order]').forEach(button => button.addEventListener('click', async () => {
-  const entry = selectedWorkerEntry();
-  if (!entry || entry.state.order === undefined || (entry.state.health ?? 100) <= 0
-    || (entry.state.grudgeSeconds ?? 0) > 0) return;
-  entry.state.order = button.dataset.ainoOrder as AutonomousOrder;
-  entry.runtime.blockedTime = 0;
-  refreshAinoPanel();
-  await saveGame(false);
-}));
-document.querySelector('#ainoLoot')!.addEventListener('click', async () => {
-  const state = selectedWorkerEntry()?.state;
-  if (!state || (state.health ?? 100) > 0 || !state.carrying || !packCanCollect(state.carrying)) return;
-  resources.stone += state.carrying;
-  state.carrying = 0;
-  updateResources();
-  refreshAinoPanel();
-  if (await saveGame(false)) toast(`${workerDisplayName(state)}'s stone recovered`);
-});
-document.querySelector('#ainoLootFood')!.addEventListener('click', async () => {
-  const state = selectedWorkerEntry()?.state;
-  const food = state?.inventory?.food ?? 0;
-  if (!state || (state.health ?? 100) > 0 || !food || !packCanCollect(food)) return;
-  resources.food += food;
-  state.inventory!.food = 0;
-  updateResources();
-  refreshAinoPanel();
-  if (await saveGame(false)) toast(`${workerDisplayName(state)}'s food recovered`);
-});
-document.querySelector('#ainoGiveWater')!.addEventListener('click', async () => {
-  const state = selectedWorkerEntry()?.state;
-  if (!state || (state.health ?? 100) <= 0 || (state.grudgeSeconds ?? 0) > 0
-    || resources.water < 1 || (state.inventory?.water ?? 0) >= 2) return;
-  resources.water--;
-  state.inventory ??= { food: 0 };
-  state.inventory.water = (state.inventory.water ?? 0) + 1;
-  updateResources();
-  refreshAinoPanel();
-  if (await saveGame(false)) toast('Water given to survivor');
-});
-document.querySelector('#ainoLootWater')!.addEventListener('click', async () => {
-  const state = selectedWorkerEntry()?.state;
-  const water = state?.inventory?.water ?? 0;
-  if (!state || (state.health ?? 100) > 0 || !water || !packCanCollect(water)) return;
-  resources.water += water;
-  state.inventory!.water = 0;
-  updateResources();
-  refreshAinoPanel();
-  if (await saveGame(false)) toast('Survivor water recovered');
-});
-
 const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Resources>; icon: string }> = [
   { kind: 'floor', name: 'Wood floor', cost: pieceCosts.floor, icon: '▦' },
   { kind: 'stoneFloor', name: 'Stone floor', cost: pieceCosts.stoneFloor, icon: '▦' },
@@ -2133,8 +2070,7 @@ function resetWorld() {
   enemies.forEach(enemy => { scene.remove(enemy); disposeCharacter(enemy); });
   enemies.length = 0;
   clearEnemyProjectiles();
-  thrownStones.forEach(projectile => scene.remove(projectile.mesh));
-  thrownStones.length = 0;
+  clearThrownStones();
   lastStoneImpact = null;
   spawnCooldown = 0;
   enemyHitCooldown = 0;
@@ -3644,54 +3580,6 @@ function updateWeaponControl() {
   document.querySelector('#stoneHubCount')!.textContent = `Stones ${stones}`;
 }
 
-function throwStone() {
-  if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing || attackCooldown > 0) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (handledStones.hand === 'right') { toast('Move or put away the stone before throwing'); return; }
-  if (stones < 1) { toast('No stones remaining'); return; }
-  updateRuntimeFrame();
-  stones--;
-  selectedWeapon = 'stones';
-  updateWeaponControl();
-  attackCooldown = 0.6;
-  const stone = new THREE.Mesh(stoneGeometry, stoneMaterial);
-  stone.castShadow = true;
-  stone.position.copy(player.position).add(new THREE.Vector3(0, 1.25, 0));
-  const frame = runtimeFrame.tangent;
-  const localPlayer = frame.toLocal(player.position);
-  const facingX = Math.sin(player.rotation.y);
-  const facingZ = Math.cos(player.rotation.y);
-  const localFacing = frame.toLocal({ x: player.position.x + facingX, z: player.position.z + facingZ });
-  const forward = new THREE.Vector3(localFacing.x - localPlayer.x, 0, localFacing.z - localPlayer.z);
-  // Longitude has no projected eastward extent at the exact pole; use the local bearing there.
-  if (forward.lengthSq() < 1e-20) forward.set(facingX, 0, facingZ);
-  forward.normalize();
-  const target = enemies.find(enemy => {
-    const distance = planetDistanceMeters(player.position, enemy.position);
-    if (distance > 12 || distance <= 0.1) return false;
-    const local = frame.toLocal(enemy.position);
-    const offset = new THREE.Vector3(local.x - localPlayer.x, 0, local.z - localPlayer.z);
-    return offset.normalize().dot(forward) > 0.75
-      && !rayIsObstructed(player.position.x, player.position.y + 1.25, player.position.z,
-        enemy.position.x, enemy.position.y + 1, enemy.position.z, structures, buildingRecords);
-  });
-  let verticalSpeed = 2.4;
-  if (target) {
-    const local = frame.toLocal(target.position);
-    const offset = new THREE.Vector3(local.x - localPlayer.x, 0, local.z - localPlayer.z);
-    const time = offset.length() / 11;
-    player.rotation.y = Math.atan2(target.position.x - player.position.x, target.position.z - player.position.z);
-    forward.copy(offset.normalize());
-    verticalSpeed = (target.position.y + 1 - stone.position.y) / time + 4.9 * time;
-  }
-  const velocity = forward.multiplyScalar(11).add(new THREE.Vector3(0, verticalSpeed, 0));
-  thrownStones.push({ mesh: stone, motion: new PlanetaryProjectile(stone.position, velocity, frame), remaining: 3 });
-  scene.add(stone);
-  animationAction = 'attack';
-  animationActionTime = 0.45;
-  toast('Stone thrown');
-}
-
 function useWeapon() {
   if (selectedWeapon === 'stones') throwStone();
   else meleeAttack();
@@ -4982,84 +4870,6 @@ function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }
   const name = workerDisplayName(entry.state);
   toast((entry.state.health ?? 0) === 0 ? `${name} has died` : `An alien attacked ${name}`);
   void saveGame(false);
-}
-
-function updateThrownStones(dt: number) {
-  for (let i = thrownStones.length - 1; i >= 0; i--) {
-    const projectile = thrownStones[i];
-    const previous = projectile.mesh.position.clone();
-    const position = projectile.motion.step(dt);
-    projectile.mesh.position.set(position.x, position.y, position.z);
-    projectile.remaining -= dt;
-    const ground = world.heightAt(projectile.mesh.position.x, projectile.mesh.position.z);
-    const direction = projectile.mesh.position.clone().sub(previous);
-    stoneRay.set(runtimeFrame.projectedToRender(previous), direction.clone().normalize());
-    stoneRay.far = direction.length();
-    const naturalObjects = world.group.children.filter(object => {
-      if (!object.userData.resource && !object.userData.depositId) return false;
-      const position = world.resourceLocation(object);
-      return (position.x - previous.x) ** 2 + (object.position.y - previous.y) ** 2 + (position.z - previous.z) ** 2 < 16;
-    });
-    const terrainHit = projectile.mesh.position.y < ground;
-    const structureHit = rayIsObstructed(previous.x, previous.y, previous.z, projectile.mesh.position.x,
-      projectile.mesh.position.y, projectile.mesh.position.z, structures, buildingRecords);
-    const naturalIntersection = stoneRay.intersectObjects(naturalObjects, true)[0];
-    const naturalHit = Boolean(naturalIntersection);
-    const obstructed = terrainHit || structureHit || naturalHit;
-    let hitEnemy: THREE.Group | undefined;
-    let hitWorker: ReturnType<typeof workerEntries>[number] | undefined;
-    if (!obstructed) {
-      const segment = new THREE.Line3(previous, projectile.mesh.position);
-      let first = Infinity;
-      const workers = workerEntries().filter(entry => (entry.state.health ?? 100) > 0 && entry.actor.visible);
-      const candidates = [...enemies, ...workers.map(entry => entry.actor)];
-      for (const candidate of candidates) {
-        const worker = workers.find(entry => entry.actor === candidate);
-        const center = candidate.position.clone().add(new THREE.Vector3(0, 1, 0));
-        const horizontalLength = direction.x ** 2 + direction.z ** 2;
-        const t = worker && horizontalLength > 0
-          ? THREE.MathUtils.clamp(((center.x - previous.x) * direction.x + (center.z - previous.z) * direction.z) / horizontalLength, 0, 1)
-          : segment.closestPointToPointParameter(center, true);
-        const point = segment.at(t, new THREE.Vector3());
-        const hit = worker
-          ? Math.hypot(point.x - center.x, point.z - center.z) < 0.45
-            && point.y >= candidate.position.y + 0.1 && point.y <= candidate.position.y + 1.8
-          : point.distanceToSquared(center) < 0.65 ** 2;
-        if (!hit || t >= first) continue;
-        first = t;
-        hitWorker = worker;
-        hitEnemy = worker ? undefined : candidate;
-      }
-    }
-    if (obstructed || hitEnemy || hitWorker || projectile.remaining <= 0) {
-      if (import.meta.env.DEV) {
-        const { x, y, z } = projectile.mesh.position;
-        lastStoneImpact = { x, y, z, kind: terrainHit ? 'terrain' : structureHit ? 'structure' : naturalHit ? 'natural' : hitEnemy || hitWorker ? 'enemy' : 'expired' };
-      }
-      if (hitEnemy) {
-        hitEnemy.userData.health = (hitEnemy.userData.health as number) - 2;
-        hitEnemy.userData.hurtAnimation = 0.35;
-        if (hitEnemy.userData.health <= 0) {
-          scene.remove(hitEnemy);
-          disposeCharacter(hitEnemy);
-          enemies.splice(enemies.indexOf(hitEnemy), 1);
-        }
-        toast('Stone hit!');
-      }
-      if (hitWorker) hurtWorker(hitWorker);
-      if (hitEnemy || hitWorker) effects.burst(projectile.mesh.position, 'damage');
-      else if (terrainHit) effects.burst(new THREE.Vector3(projectile.mesh.position.x, ground, projectile.mesh.position.z), 'soil');
-      else if (structureHit) effects.burst(projectile.mesh.position, 'wood');
-      else if (naturalIntersection) {
-        let target: THREE.Object3D | null = naturalIntersection.object;
-        while (target && !target.userData.resource && !target.userData.depositId) target = target.parent;
-        const kind = target?.userData.resource === 'wood' ? 'wood' : target?.userData.resource === 'food' ? 'food' : 'stone';
-        effects.burst(runtimeFrame.renderToProjected(naturalIntersection.point), kind);
-      }
-      scene.remove(projectile.mesh);
-      thrownStones.splice(i, 1);
-    }
-  }
 }
 
 function projectWorldEntities() {
