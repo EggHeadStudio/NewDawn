@@ -2,6 +2,7 @@ import { DirectionalLight, Group, PerspectiveCamera, Scene, Vector3 } from 'thre
 import { describe, expect, it, vi } from 'vitest';
 import { PlanetaryRuntimeFrame } from '../runtime-frame';
 import { createCharacterProfile } from '../systems/character/profile';
+import { createHandTorch } from '../systems/fire/renderer';
 import { createInventoryState } from '../systems/inventory/state';
 import { createPopulationState } from '../systems/npc/population-state';
 import { createSurvivalState } from '../systems/survival/state';
@@ -17,19 +18,20 @@ import { createRenderSettings } from './render-settings';
 import { createRoofState } from './roof-state';
 import { createGameSessionState } from './session';
 import { createVehicleMotionState } from './vehicle-motion';
+import { createWorldRuntimeState } from './world-state';
+import { createActorState } from './actor-state';
 
 describe('development diagnostics', () => {
   it('reads replacement actors, world and shared state after a reset', () => {
     const firstWorld = new World(1847, 1);
     const secondWorld = new World(42, 1);
     try {
-      let world = firstWorld;
-      let player = new Group();
-      let npc = new Group();
-      let handTorch = { group: new Group() };
+      const worldState = createWorldRuntimeState(1847, firstWorld);
+      const vehicle = new Group();
+      const actorState = createActorState(new Group(), new Group(), createHandTorch(), vehicle);
       const context: GameContext = {
         scene: new Scene(), camera: new PerspectiveCamera(),
-        get player() { return player; }, get world() { return world; },
+        actorState, get player() { return actorState.player; }, worldState, get world() { return worldState.world; },
         motion: createPlayerMotionState(), cameraInput: createCameraInputState({}),
         session: createGameSessionState(), constructionInput: createConstructionInputState(),
         vehicleMotion: createVehicleMotionState(), combat: createCombatState(),
@@ -40,12 +42,12 @@ describe('development diagnostics', () => {
         save: { save: async () => true, load: async () => true },
         ui: { root: { querySelector: () => null }, toast() {} },
         events: new EventTarget(),
-        entities: { vehicle: new Group(), driving: false, buildings: [], enemies: [], wildlife: [] },
+        entities: { vehicle, driving: false, buildings: [], enemies: [], get wildlife() { return worldState.wildlife; } },
       };
       const spawnEnemy = vi.fn();
       const deps: DebugDependencies = {
-        context, runtimeFrame: new PlanetaryRuntimeFrame(player.position),
-        get npc() { return npc; }, get handTorch() { return handTorch; },
+        context, runtimeFrame: new PlanetaryRuntimeFrame(actorState.player.position),
+        get npc() { return actorState.npc; }, get handTorch() { return actorState.handTorch; },
         cameraGlobalPosition: new Vector3(), residenceMarkers: { group: new Group() },
         waterEffects: { activeCount: 0 }, footprints: { activeCount: 0 },
         effects: { activeCount: 0, lastImpact: null }, serviceStation: null, stationRuntime: { model: null },
@@ -74,14 +76,14 @@ describe('development diagnostics', () => {
       installGameDebug(hooks, deps);
       expect(hooks.__newDawnState!().player.x).toBe(0);
 
-      world = secondWorld;
+      worldState.world = secondWorld;
       vi.spyOn(secondWorld, 'heightAt').mockReturnValue(42);
-      player = new Group();
-      player.position.x = 7;
-      npc = new Group();
-      npc.position.x = 9;
-      handTorch = { group: new Group() };
-      handTorch.group.visible = false;
+      actorState.player = new Group();
+      actorState.player.position.x = 7;
+      actorState.npc = new Group();
+      actorState.npc.position.x = 9;
+      actorState.handTorch = createHandTorch();
+      actorState.handTorch.group.visible = false;
       context.inventory.backpackEquipped = false;
       expect(hooks.__newDawnState!()).toMatchObject({
         player: { x: 7 }, npcVisual: { x: 9 },

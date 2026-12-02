@@ -114,7 +114,9 @@ Commit `133673b` extracts reset coordination, footprint/water effects and player
 
 Commit `95365e6` extracts fixed-step orchestration and autosaving, preserving initialization, ordering and save fields. TypeScript, 958 units, build, 33/33 focused serial Chrome cases and 32/32 pre-push smoke passed; its [Pages workflow](https://github.com/EggHeadStudio/NewDawn/actions/runs/46895224032) succeeded and live files matched CI.
 
-The inventory continuation extracts Pack capacity, transfers and refresh, lets the removal module own selection, and shares onboarding, save-barrier, hint and camera-readiness state. TypeScript, 961 units, build and 24 focused browser cases passed; its first pre-push smoke failed 31/32 on the recurring smelter swipe, the unchanged failed case and viewport neighbors passed 6/6, and a later smoke passed 32/32. The cause remains unknown; further extraction and the final full gate remain open.
+Commit `f72ec26` extracts Pack capacity, transfers and refresh, lets the removal module own selection, and shares onboarding, save-barrier, hint and camera-readiness state. TypeScript, 961 units, build and 24 focused browser cases passed; its first pre-push smoke failed 31/32 on the recurring smelter swipe, the unchanged failed case and viewport neighbors passed 6/6, and a later smoke passed 32/32. [Pages workflow 46902127132](https://github.com/EggHeadStudio/NewDawn/actions/runs/46902127132) succeeded and live files matched CI. The cause remains unknown.
+
+The local world/actor continuation shares the active world, seed, station, wildlife, replaceable actors and geographic positions in `GameContext`, and moves collision caching and warning throttling to the world system. TypeScript, 966 units, build, 27/27 focused serial Chrome journeys and 32/32 serial pre-push smoke pass; further extraction and the final full gate remain open.
 
 | ID | Parent system | Feature | Status | Current implementation / missing functionality | Dependencies | Tests / acceptance criteria | Target batch |
 |---|---|---|---|---|---|---|---|

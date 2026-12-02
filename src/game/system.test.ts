@@ -17,14 +17,20 @@ import { createInventoryState } from '../systems/inventory/state';
 import { createSurvivalState } from '../systems/survival/state';
 import { createCharacterProfile } from '../systems/character/profile';
 import { autoSaveSystem } from '../systems/save/autosave';
+import { createHandTorch } from '../systems/fire/renderer';
 import { GameSystemRegistry, type GameSystem } from './system';
+import { createWorldRuntimeState } from './world-state';
+import { createActorState } from './actor-state';
 
 function fixture() {
   const world = new World(1847);
+  const worldState = createWorldRuntimeState(1847, world);
+  const vehicle = new Group();
+  const actorState = createActorState(new Group(), new Group(), createHandTorch(), vehicle);
   const context: GameContext = {
     scene: new Scene(),
     camera: new PerspectiveCamera(),
-    player: new Group(),
+    get player() { return actorState.player; },
     motion: createPlayerMotionState(),
     cameraInput: createCameraInputState({}),
     session: createGameSessionState(),
@@ -38,11 +44,13 @@ function fixture() {
     inventory: createInventoryState(),
     survival: createSurvivalState(),
     characterProfile: createCharacterProfile(1847),
-    world,
+    actorState,
+    worldState,
+    get world() { return worldState.world; },
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
     events: new EventTarget(),
-    entities: { vehicle: new Group(), driving: false, buildings: [], enemies: [], wildlife: [] },
+    entities: { vehicle, driving: false, buildings: [], enemies: [], get wildlife() { return worldState.wildlife; } },
   };
   const snapshot: SaveData = {
     version: 1, seed: 1847, outfit: 'ember',

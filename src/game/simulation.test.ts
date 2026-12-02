@@ -6,13 +6,14 @@ import { PlanetaryRuntimeFrame } from '../runtime-frame';
 import { createServiceStation } from '../service-station';
 import { celestialState } from '../sky';
 import { createCharacterProfile } from '../systems/character/profile';
+import { createHandTorch } from '../systems/fire/renderer';
 import { createInventoryState } from '../systems/inventory/state';
 import { createPopulationState } from '../systems/npc/population-state';
 import { newWorkerRuntime } from '../systems/npc/runtime';
 import { newAutonomousNpc } from '../systems/npc/workers';
 import { autoSaveSystem } from '../systems/save/autosave';
 import { createSurvivalState } from '../systems/survival/state';
-import type { AnimalState, updateWildlife } from '../wildlife';
+import type { updateWildlife } from '../wildlife';
 import { createWildlifeCollision } from '../wildlife-collision';
 import { World } from '../world';
 import { createCameraInputState } from './camera-input';
@@ -27,6 +28,8 @@ import { createGameSessionState } from './session';
 import { createSimulationSystem, type SimulationDependencies } from './simulation';
 import { GameSystemRegistry } from './system';
 import { createVehicleMotionState } from './vehicle-motion';
+import { createWorldRuntimeState } from './world-state';
+import { createActorState } from './actor-state';
 
 function fixture() {
   const calls: string[] = [];
@@ -35,21 +38,21 @@ function fixture() {
   vi.spyOn(world, 'updateChunks').mockImplementation(mark('chunks'));
   vi.spyOn(world, 'animate').mockImplementation(mark('animate'));
   vi.spyOn(world, 'updateTreeOcclusion').mockImplementation(mark('occlusion'));
-  const wildlife: AnimalState[] = [];
-  const live = {
-    player: new Group(), world, seed: 1847, wildlife,
-    playerGeographic: planetPositionToGeographic(0, 0), serviceStation: createServiceStation({ x: 2, z: 2 }),
-  };
+  const worldState = createWorldRuntimeState(1847, world);
+  const station = createServiceStation({ x: 2, z: 2 });
+  worldState.serviceStation = station;
+  const vehicle = new Group();
+  const actorState = createActorState(new Group(), new Group(), createHandTorch(), vehicle);
+  const live = { actorState, worldState };
   const scene = new Scene();
   scene.background = new Color('#92c7cf');
   scene.fog = new Fog('#92c7cf', 42, 92);
-  const vehicle = new Group();
   const save = vi.fn(async (_notify: boolean) => { calls.push('save'); return true; });
   const toast = vi.fn((_message: string) => { calls.push('toast'); });
   const context: GameContext = {
     scene, camera: new PerspectiveCamera(),
-    get player() { return live.player; },
-    get world() { return live.world; },
+    actorState, get player() { return live.actorState.player; },
+    worldState, get world() { return live.worldState.world; },
     motion: createPlayerMotionState(), cameraInput: createCameraInputState({}), session: createGameSessionState(),
     constructionInput: createConstructionInputState(), vehicleMotion: createVehicleMotionState(),
     combat: createCombatState(), pointerInput: createPointerInputState(), roof: createRoofState(),
@@ -57,7 +60,7 @@ function fixture() {
     survival: createSurvivalState(), characterProfile: createCharacterProfile(1847),
     save: { save, load: async () => true }, ui: { root: { querySelector: () => null }, toast },
     events: new EventTarget(),
-    entities: { vehicle, driving: false, buildings: [], enemies: [], get wildlife() { return live.wildlife; } },
+    entities: { vehicle, driving: false, buildings: [], enemies: [], get wildlife() { return live.worldState.wildlife; } },
   };
   const worker = { actor: new Group(), state: newAutonomousNpc(1847, 0, 0), runtime: newWorkerRuntime() };
   const celestial = celestialState(360, 1, 0);
@@ -72,15 +75,13 @@ function fixture() {
   const damagePlayer = vi.fn((_damage: number, _message: string) => { calls.push('damage'); });
   const effects = { update: vi.fn((_dt: number, _focus?: Vector3, _wind?: number, _quality?: 'low' | 'medium' | 'high') => { calls.push('effects'); }) };
   const cameraGlobalPosition = new Vector3(0, -1, 0);
-  const runtimeFrame = new PlanetaryRuntimeFrame(live.player.position);
+  const runtimeFrame = new PlanetaryRuntimeFrame(live.actorState.player.position);
   const wildlifeCollision = createWildlifeCollision({
-    animals: () => live.wildlife,
-    player: () => ({ body: { id: 'player', pose: { position: live.player.position, bottomY: 0 }, radius: 0.3, height: 1.8 }, driving: false }),
+    animals: () => live.worldState.wildlife,
+    player: () => ({ body: { id: 'player', pose: { position: live.actorState.player.position, bottomY: 0 }, radius: 0.3, height: 1.8 }, driving: false }),
     rover: () => null, groundY: () => 0, obstacles: () => ({ complete: true, obstacles: [] }),
   });
   const deps: SimulationDependencies = {
-    get seed() { return live.seed; }, get wildlife() { return live.wildlife; },
-    get playerGeographic() { return live.playerGeographic; }, get serviceStation() { return live.serviceStation; },
     cameraGlobalPosition, renderOrigin: new Vector3(), waterLevel: 0,
     sun: new DirectionalLight(), moon: new DirectionalLight(), effects,
     waterEffects: { update: mark('water') },
@@ -95,7 +96,7 @@ function fixture() {
     },
     markers: { update: mark('markers') }, runtimeFrame, wildlifeCollision,
     preview: { update: mark('preview') },
-    camera: { update: () => { calls.push('camera'); return live.player.position; } },
+    camera: { update: () => { calls.push('camera'); return live.actorState.player.position; } },
     sky: { update: mark('sky') }, fire: { update: mark('fire') },
     updateEnvironment: () => { calls.push('environment'); return environment; },
     updateMovement, updateSurfaceEffects: mark('surface'),
@@ -111,7 +112,7 @@ function fixture() {
     updateMelee: mark('melee'), updateThrownStones: mark('thrown'),
     updateEnemyProjectiles: mark('projectiles'), syncConstructionStages: mark('stages'), aimRemoval: mark('aim'),
   };
-  return { calls, context, deps, live, world, save, toast, worker, environment, updateMovement,
+  return { calls, context, deps, live, world, station, save, toast, worker, environment, updateMovement,
     updateWildlifeSpy, updateRest, damagePlayer, effects, runtimeFrame };
 }
 
@@ -147,7 +148,7 @@ describe('fixed-step simulation', () => {
       expect(f.context.session.gameMinutes).toBeCloseTo(0.05);
       expect(f.context.session.day).toBe(2);
       expect(f.context.population.additionalSpawnRetry).toBe(15);
-      expect(f.live.serviceStation.discovered).toBe(true);
+      expect(f.station.discovered).toBe(true);
       expect(f.save).toHaveBeenCalledTimes(3);
       expect(f.save).toHaveBeenCalledWith(false);
       expect(f.context.pointerInput.removalAimTimer).toBe(0.2);
@@ -181,6 +182,23 @@ describe('fixed-step simulation', () => {
     }
   });
 
+  it('discovers a station replaced in shared world state', () => {
+    const f = fixture();
+    try {
+      f.station.discovered = true;
+      const replacement = createServiceStation({ x: 3, z: 3 });
+      f.context.worldState.serviceStation = replacement;
+
+      createSimulationSystem(f.deps).update(f.context, 0.1);
+
+      expect(replacement.discovered).toBe(true);
+      expect(f.toast).toHaveBeenCalledWith('Old service station discovered');
+      expect(f.save).toHaveBeenCalledWith(false);
+    } finally {
+      f.world.dispose();
+    }
+  });
+
   it('uses the replacement world and player and retains resting and predator rules', () => {
     const f = fixture();
     const nextWorld = new World(77);
@@ -189,24 +207,24 @@ describe('fixed-step simulation', () => {
       vi.spyOn(nextWorld, 'animate').mockImplementation(() => {});
       vi.spyOn(nextWorld, 'updateTreeOcclusion').mockImplementation(() => {});
       const heightAt = vi.spyOn(nextWorld, 'heightAt').mockReturnValue(3);
-      f.live.world = nextWorld;
-      f.live.player = new Group();
-      f.live.player.position.set(12, 4, 17);
-      f.live.seed = 77;
-      f.live.wildlife = [];
-      f.live.playerGeographic = planetPositionToGeographic(12, 17, 4);
-      f.live.serviceStation.discovered = true;
+      f.live.worldState.world = nextWorld;
+      f.live.actorState.player = new Group();
+      f.live.actorState.player.position.set(12, 4, 17);
+      f.live.worldState.seed = 77;
+      f.live.worldState.wildlife = [];
+      f.live.actorState.playerGeographic = planetPositionToGeographic(12, 17, 4);
+      f.station.discovered = true;
       const system = createSimulationSystem(f.deps);
 
       system.update(f.context, 0.1);
 
-      expect(f.effects.update).toHaveBeenCalledWith(0.1, f.live.player.position, expect.any(Number), f.context.renderSettings.graphicsQuality);
+      expect(f.effects.update).toHaveBeenCalledWith(0.1, f.live.actorState.player.position, expect.any(Number), f.context.renderSettings.graphicsQuality);
       expect(chunks).toHaveBeenCalledWith(12, 17);
       expect(f.updateRest).toHaveBeenCalledWith(0.1, true);
       const wildlifeCall = f.updateWildlifeSpy.mock.calls[0];
-      expect(wildlifeCall[0]).toBe(f.live.wildlife);
+      expect(wildlifeCall[0]).toBe(f.live.worldState.wildlife);
       expect(wildlifeCall[2]).toBe(77);
-      expect(wildlifeCall[3]).toEqual({ x: 12, z: 17, geographic: f.live.playerGeographic });
+      expect(wildlifeCall[3]).toEqual({ x: 12, z: 17, geographic: f.live.actorState.playerGeographic });
       expect(wildlifeCall[4](9, 8)).toBe(3);
       expect(heightAt).toHaveBeenCalledWith(9, 8);
       wildlifeCall[5](4, 'wolf');

@@ -15,6 +15,8 @@ import type { PopulationState } from '../systems/npc/population-state';
 import type { InventoryState } from '../systems/inventory/state';
 import type { SurvivalState } from '../systems/survival/state';
 import type { CharacterProfile } from '../systems/character/profile';
+import type { WorldRuntimeState } from './world-state';
+import type { ActorState } from './actor-state';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -33,6 +35,8 @@ export interface GameContext {
   readonly inventory: InventoryState;
   readonly survival: SurvivalState;
   readonly characterProfile: CharacterProfile;
+  readonly actorState: ActorState;
+  readonly worldState: WorldRuntimeState;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

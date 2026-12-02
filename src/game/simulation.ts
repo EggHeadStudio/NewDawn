@@ -1,10 +1,8 @@
 import { Color, Fog, type DirectionalLight, type Vector3 } from 'three';
 import type { ConstructionRenderer } from '../construction-render';
 import type { Effects } from '../effects';
-import type { GeographicPosition } from '../geography';
 import { planetPositionToGeographic } from '../planet';
 import type { PlanetaryRuntimeFrame } from '../runtime-frame';
-import type { ServiceStation } from '../service-station';
 import type { ShelterIndex } from '../shelter';
 import type { Sky } from '../sky';
 import type { createEnemyRuntime } from '../systems/aliens/runtime';
@@ -22,15 +20,11 @@ import type { createResidenceMarkerRuntime } from '../systems/ownership/marker-r
 import type { createSurvivalRuntime } from '../systems/survival/runtime';
 import type { createSurfaceEffects } from '../systems/survival/surface-effects';
 import type { WaterEffects } from '../water-effects';
-import type { AnimalState, updateWildlife } from '../wildlife';
+import type { updateWildlife } from '../wildlife';
 import type { WildlifeCollision } from '../wildlife-collision';
 import type { GameSystem } from './system';
 
 export interface SimulationDependencies {
-  readonly seed: number;
-  readonly wildlife: AnimalState[];
-  readonly playerGeographic: GeographicPosition;
-  readonly serviceStation: ServiceStation | null;
   readonly cameraGlobalPosition: Vector3;
   readonly renderOrigin: Vector3;
   readonly waterLevel: number;
@@ -83,7 +77,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
     init() {},
     update(context, dt) {
       const { motion: playerMotion, session: gameSession, renderSettings, combat, vehicleMotion,
-        constructionInput, pointerInput, population: populationState } = context;
+        constructionInput, pointerInput, population: populationState, actorState, worldState } = context;
       if (playerMotion.pendingGroundJump !== null && (0, deps.now)() >= playerMotion.pendingGroundJump) (0, deps.commitGroundJump)();
       (0, deps.updateRuntimeFrame)();
       deps.survival.updateNeeds(dt);
@@ -112,8 +106,8 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
       context.world.updateChunks(context.player.position.x, context.player.position.z);
       (0, deps.projectWorldEntities)();
       (0, deps.updatePhysicalStones)(dt);
-      if (deps.serviceStation && !deps.serviceStation.discovered && (0, deps.stationDistance)(context.player.position) < 9) {
-        deps.serviceStation.discovered = true;
+      if (worldState.serviceStation && !worldState.serviceStation.discovered && (0, deps.stationDistance)(context.player.position) < 9) {
+        worldState.serviceStation.discovered = true;
         (0, context.ui.toast)('Old service station discovered');
         void (0, context.save.save)(false);
       }
@@ -130,8 +124,8 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
       for (const { actor, state, runtime } of (0, deps.workerEntries)()) (0, deps.updateAutonomousNpc)(dt, lighting.daylight, actor, state, runtime);
       (0, deps.updateWorkerReplacements)(dt);
       deps.utilities.updateStorageVisuals(dt);
-      (0, deps.updateWildlife)(deps.wildlife, dt, deps.seed, {
-        x: context.player.position.x, z: context.player.position.z, geographic: deps.playerGeographic,
+      (0, deps.updateWildlife)(worldState.wildlife, dt, worldState.seed, {
+        x: context.player.position.x, z: context.player.position.z, geographic: actorState.playerGeographic,
       }, (x, z) => context.world.heightAt(x, z), (damage, predator) => {
         if (!vehicleMotion.driving) (0, deps.damagePlayer)(damage, `A ${predator} attacked!`);
       }, (position, bearing, distance, geographic) => deps.runtimeFrame.move(position,

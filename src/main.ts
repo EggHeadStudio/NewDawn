@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { onboardingObjective } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
+import { createActorState } from './game/actor-state';
 import { installGameDebug } from './game/debug';
 import { createFrameLoop } from './game/frame-loop';
 import { createSimulationSystem } from './game/simulation';
@@ -15,6 +16,7 @@ import { createVehicleMotionState } from './game/vehicle-motion';
 import { createCombatState } from './game/combat-state';
 import { createPointerInputState } from './game/pointer-input';
 import { GameSystemRegistry } from './game/system';
+import { createWorldRuntimeState } from './game/world-state';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
 import { createAtlasTravel } from './systems/atlas/travel';
@@ -77,6 +79,7 @@ import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
 import { createWorldFrameRuntime, projectGeographicPosition, transportAngle, worldDistance } from './systems/world/frame';
 import { createWorldReset } from './systems/world/reset';
+import { createCollisionCache } from './systems/world/collision-cache';
 import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { catalog, installBuildCatalog, type BuildKind } from './systems/ui/panels/build';
@@ -121,7 +124,7 @@ import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
 import { workerDisplayName, type WorkerState } from './systems/npc/workers';
 import { Effects, Precipitation } from './effects';
-import { updateWildlife, type AnimalState } from './wildlife';
+import { updateWildlife } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
 import { setAuthoredBackpackVisible } from './authored-character';
@@ -129,7 +132,7 @@ import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import { enterImmersiveMode } from './pwa';
-import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic } from './planet';
+import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters } from './planet';
 import type { RoadSegment } from './roads';
 import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
@@ -147,10 +150,7 @@ import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints } from './footprints';
 import { getRoverVisual } from './rover';
-import {
-  combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
-  type CollisionQuery,
-} from './wildlife-collision';
+import { createWildlifeCollision } from './wildlife-collision';
 import { attachHandTorch, createHandTorch, FireSparks } from './systems/fire/renderer';
 import { createCharacter, createVehicle } from './assets';
 
@@ -163,7 +163,7 @@ const toolHubController = createToolHubController({
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
-  get player() { return player; },
+  get player() { return actorState.player; },
   get handledStones() { return handledStones; },
   get tools() { return tools; },
   get stones() { return combat.stones; },
@@ -234,51 +234,49 @@ const postLights = Array.from({ length: 4 }, () => {
   return light;
 });
 const fireSparks = new FireSparks(scene);
-let seed = 1847;
+const initialSeed = 1847;
 const renderSettings = createRenderSettings(matchMedia('(pointer: coarse)').matches);
-let world = new World(seed, renderSettings.renderDistance, foliageAlphaCoverage);
-scene.add(world.group);
+const worldState = createWorldRuntimeState(initialSeed, new World(initialSeed, renderSettings.renderDistance, foliageAlphaCoverage));
+scene.add(worldState.world.group);
 const { updateTerrainFog, onResize } = createViewportRuntime({ scene, camera, renderer, settings: renderSettings });
 updateTerrainFog();
 
-const characterProfile = createCharacterProfile(seed);
+const characterProfile = createCharacterProfile(worldState.seed);
 const inventoryState = createInventoryState();
 const { resources, mineralInventory, ingots, tools, torch, handledStones } = inventoryState;
 const useAuthoredCharacter = createAuthoredCharacterLoader(toast);
-let player = createPlayer(characterProfile.appearance);
-useAuthoredCharacter(player, characterProfile.appearance, true);
-let handTorch = createHandTorch();
-attachHandTorch(player, handTorch.group);
-player.position.set(0, world.heightAt(0, 0), 5);
-scene.add(player);
+const { actorState, vehicle, roverVisual, populationState, population } = (() => {
+  const player = createPlayer(characterProfile.appearance);
+  useAuthoredCharacter(player, characterProfile.appearance, true);
+  const handTorch = createHandTorch();
+  attachHandTorch(player, handTorch.group);
+  player.position.set(0, worldState.world.heightAt(0, 0), 5);
+  scene.add(player);
 
-let npc = createCharacter(taruAppearance(characterProfile.npcAppearanceSeed), { highBun: true });
-useAuthoredCharacter(npc, taruAppearance(characterProfile.npcAppearanceSeed), false, true);
-npc.position.set(-4, world.heightAt(-4, 2), 2);
-scene.add(npc);
-const populationState = createPopulationState();
-const population = populationState.population;
+  const npc = createCharacter(taruAppearance(characterProfile.npcAppearanceSeed), { highBun: true });
+  useAuthoredCharacter(npc, taruAppearance(characterProfile.npcAppearanceSeed), false, true);
+  npc.position.set(-4, worldState.world.heightAt(-4, 2), 2);
+  scene.add(npc);
+  const populationState = createPopulationState();
+  const population = populationState.population;
 
-const vehicle = createVehicle();
-vehicle.position.set(8, world.heightAt(8, 4), 4);
-scene.add(vehicle);
-const roverController = getRoverVisual(vehicle);
-if (!roverController) throw new Error('Rover visual controller is unavailable');
-const roverVisual = roverController;
-let playerGeographic = planetPositionToGeographic(player.position.x, player.position.z, player.position.y);
-let vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
-let npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
-const runtimeFrame = new PlanetaryRuntimeFrame(player.position);
+  const vehicle = createVehicle();
+  vehicle.position.set(8, worldState.world.heightAt(8, 4), 4);
+  scene.add(vehicle);
+  const roverVisual = getRoverVisual(vehicle);
+  if (!roverVisual) throw new Error('Rover visual controller is unavailable');
+  return { actorState: createActorState(player, npc, handTorch, vehicle), vehicle, roverVisual, populationState, population };
+})();
+const runtimeFrame = new PlanetaryRuntimeFrame(actorState.player.position);
 
 const survivalState = createSurvivalState();
 const { needs, rest, diving: divingState } = survivalState;
 const gameSession = createGameSessionState();
-let serviceStation: ServiceStation | null = null;
 const buildings: THREE.Group[] = [];
 const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
 const { workerSurface, placeWorkerOnSurface } = createWorkerSurface({
-  get world() { return world; },
+  get world() { return worldState.world; },
   structures,
 });
 const workerDamage = createWorkerDamage({ structures, refreshConstruction, toast, saveGame });
@@ -297,8 +295,8 @@ const {
   stoneHandlingSnapshot, detachHeldStone, clearDroppedStoneModels,
 } = createPhysicalStoneRuntime({
   scene,
-  get world() { return world; },
-  get player() { return player; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
   structures,
   handledStones,
   resources,
@@ -324,8 +322,8 @@ const {
 const { enemyProjectiles, spawnEnemyProjectile, updateEnemyProjectiles, clearEnemyProjectiles } = createEnemyProjectiles({
   scene,
   runtimeFrame,
-  get world() { return world; },
-  get serviceStation() { return serviceStation; },
+  get world() { return worldState.world; },
+  get serviceStation() { return worldState.serviceStation; },
   structures,
   buildingRecords,
   effects,
@@ -333,13 +331,12 @@ const { enemyProjectiles, spawnEnemyProjectile, updateEnemyProjectiles, clearEne
   playerDetectionPoint,
   damagePlayer,
 });
-let wildlife: AnimalState[] = [];
 const { animalModels, removeAnimal, resetWildlife, updateAnimalModels } = createWildlifePresentation({
   scene,
-  get world() { return world; },
-  get playerGeographic() { return playerGeographic; },
-  get wildlife() { return wildlife; },
-  set wildlife(value) { wildlife = value; },
+  get world() { return worldState.world; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  get wildlife() { return worldState.wildlife; },
+  set wildlife(value) { worldState.wildlife = value; },
 });
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
 const combat = createCombatState();
@@ -362,7 +359,7 @@ const playerMotion = createPlayerMotionState();
 const WATER_LEVEL = -0.08;
 const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
 const animateCharacter = createCharacterAnimator({
-  get player() { return player; },
+  get player() { return actorState.player; },
   get selectedWeapon() { return combat.selectedWeapon; },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
@@ -371,11 +368,11 @@ const animateCharacter = createCharacterAnimator({
   get animationActionTime() { return combat.animationActionTime; },
 });
 const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime({
-  get world() { return world; },
-  get npc() { return npc; },
+  get world() { return worldState.world; },
+  get npc() { return actorState.npc; },
   npcState,
-  get npcGeographic() { return npcGeographic; },
-  set npcGeographic(value) { npcGeographic = value; },
+  get npcGeographic() { return actorState.npcGeographic; },
+  set npcGeographic(value) { actorState.npcGeographic = value; },
   buildings,
   buildingRecords,
   structures,
@@ -389,13 +386,13 @@ const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime
 });
 const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   scene,
-  get player() { return player; },
-  get playerGeographic() { return playerGeographic; },
-  get world() { return world; },
+  get player() { return actorState.player; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  get world() { return worldState.world; },
   structures,
   buildingRecords,
   enemies,
-  get wildlife() { return wildlife; },
+  get wildlife() { return worldState.wildlife; },
   resources,
   effects,
   get gameStarted() { return gameSession.gameStarted; },
@@ -422,8 +419,8 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
 });
 const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = createPlayerStoneProjectiles({
   scene,
-  get player() { return player; },
-  get world() { return world; },
+  get player() { return actorState.player; },
+  get world() { return worldState.world; },
   runtimeFrame,
   structures,
   buildingRecords,
@@ -458,15 +455,15 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
 const roads: RoadSegment[] = [];
 const buildPlacement = createBuildPlacement({
   constructionInput, buildAim, buildTarget, structures, roads, buildingRecords, vehicle, resources, ingots,
-  get world() { return world; },
-  get player() { return player; },
-  get npc() { return npc; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
   stationDistance, workerEntries,
 });
 const buildPreview = createBuildPreview({
   scene, input: constructionInput, buildTarget, structures, handledStones,
-  get player() { return player; },
-  get world() { return world; },
+  get player() { return actorState.player; },
+  get world() { return worldState.world; },
   gameplayBlocked, createBuilding, updateBuildTarget, selectedPiece, placementIssue, pointerOverHud, terrainPoint, toast,
 });
 const roadModels = new Map<string, THREE.Group>();
@@ -494,33 +491,25 @@ const atlasState: AtlasState = {
   level: 'world',
 };
 const vehicleMotion = createVehicleMotionState();
-let structureCollisionDirty = true;
-let structureCollision = createStructureCollisionQuery(structures, buildingRecords);
-let collisionWarningAt = -Infinity;
+const collisionCache = createCollisionCache({
+  structures, buildings: buildingRecords, world: () => worldState.world,
+  now: () => performance.now(), warn: message => console.warn(message), toast,
+});
 const wildlifeCollision = createWildlifeCollision({
-  animals: () => wildlife,
+  animals: () => worldState.wildlife,
   player: () => ({
-    body: { id: 'player', pose: { position: { x: player.position.x, z: player.position.z, geographic: playerGeographic },
-      bottomY: player.position.y }, radius: 0.35, height: 1.8 },
+    body: { id: 'player', pose: { position: { x: actorState.player.position.x, z: actorState.player.position.z, geographic: actorState.playerGeographic },
+      bottomY: actorState.player.position.y }, radius: 0.35, height: 1.8 },
     driving: vehicleMotion.driving,
   }),
   rover: () => null,
-  groundY: (_animal, point) => world.heightAt(point.x, point.z),
+  groundY: (_animal, point) => worldState.world.heightAt(point.x, point.z),
   flightHeight: id => animalModels.get(id)?.userData.flightHeight ?? 0,
-  obstacles: (query: CollisionQuery) => {
-    if (structureCollisionDirty) {
-      structureCollision = createStructureCollisionQuery(structures, buildingRecords);
-      structureCollisionDirty = false;
-    }
-    return combineCollisionQueries(query, world.collisionObstacles(query), structureCollision(query));
-  },
+  obstacles: query => collisionCache.obstacles(query),
 });
 
 function reportCollisionUnavailable(reason: string) {
-  if (performance.now() - collisionWarningAt < 10000) return;
-  collisionWarningAt = performance.now();
-  console.warn(`Movement stopped: collision data ${reason}`);
-  toast('Collision area unavailable; movement stopped');
+  collisionCache.reportUnavailable(reason);
 }
 
 const gameplayBlocker = createGameplayBlocker({
@@ -535,11 +524,11 @@ const ladderHeldKeys = new Set<string>();
 const move = new THREE.Vector2();
 const cameraInput = createCameraInputState(canvas);
 const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, enterProne } = createTraversal({
-  get player() { return player; },
-  get npc() { return npc; },
-  get world() { return world; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
+  get world() { return worldState.world; },
   structures, buildingRecords, handledStones, torch, divingState, previousInput: cameraInput.previousInput, keys, ladderHeldKeys,
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get swimming() { return playerMotion.swimming; },
@@ -565,8 +554,8 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
   set diveStartTime(value) { playerMotion.diveStartTime = value; },
   get playerVerticalVelocity() { return playerMotion.playerVerticalVelocity; },
   set playerVerticalVelocity(value) { playerMotion.playerVerticalVelocity = value; },
-  get playerGeographic() { return playerGeographic; },
-  set playerGeographic(value) { playerGeographic = value; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  set playerGeographic(value) { actorState.playerGeographic = value; },
   get animationAction() { return combat.animationAction; },
   set animationAction(value) { combat.animationAction = value; },
   get animationActionTime() { return combat.animationActionTime; },
@@ -576,8 +565,8 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
 const renderOrigin = runtimeFrame.renderOrigin;
 const firePresentation = createFirePresentation({
   buildings, buildingRecords, postLights, fireSparks, torch, renderOrigin,
-  get player() { return player; },
-  get handTorch() { return handTorch; },
+  get player() { return actorState.player; },
+  get handTorch() { return actorState.handTorch; },
   get driving() { return vehicleMotion.driving; },
   get renderDistance() { return renderSettings.renderDistance; },
 });
@@ -710,7 +699,7 @@ document.querySelector('#cancelBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#changeBuild')!.addEventListener('click', showBuildCatalog);
 installPauseSettings({
   cameraSettings: cameraInput.cameraSettings, sky, shadowMap: renderer.shadowMap, sun, moon,
-  get world() { return world; },
+  get world() { return worldState.world; },
   get mouseSensitivity() { return cameraInput.mouseSensitivity; },
   set mouseSensitivity(value) { cameraInput.mouseSensitivity = value; },
   get invertMouse() { return cameraInput.invertMouse; },
@@ -733,7 +722,7 @@ installPauseSettings({
 characterPanel.installOutfitButtons();
 
 installMainMenu({
-  get seed() { return seed; }, set seed(value) { seed = value; },
+  get seed() { return worldState.seed; }, set seed(value) { worldState.seed = value; },
   get characterName() { return characterProfile.characterName; }, set characterName(value) { characterProfile.characterName = value; },
   get npcAppearanceSeed() { return characterProfile.npcAppearanceSeed; }, set npcAppearanceSeed(value) { characterProfile.npcAppearanceSeed = value; },
   get onboarding() { return gameSession.onboarding; }, set onboarding(value) { gameSession.onboarding = value; },
@@ -804,7 +793,7 @@ const { refresh: refreshEquipmentPanel } = installPackEquipment({
   set backpackEquipped(value) { inventoryState.backpackEquipped = value; },
   currentPack,
   packTotal,
-  setBackpackVisible: equipped => setAuthoredBackpackVisible(player, equipped),
+  setBackpackVisible: equipped => setAuthoredBackpackVisible(actorState.player, equipped),
   equipWeapon,
   updateResources,
   toast,
@@ -819,7 +808,7 @@ const refreshPackInventory = createPackInventoryRefresh({
   get ironPickaxe() { return inventoryState.ironPickaxe; },
   get backpackEquipped() { return inventoryState.backpackEquipped; },
   get health() { return combat.health; },
-  get carryingStationPart() { return serviceStation?.part === 'carried'; },
+  get carryingStationPart() { return worldState.serviceStation?.part === 'carried'; },
   packTotal,
 });
 const smelterPanel = installSmelterPanel<BuildingRecord>({
@@ -835,7 +824,7 @@ const smelterPanel = installSmelterPanel<BuildingRecord>({
 });
 const { refresh: refreshNpcPanel } = installTaruPanel({
   npcState,
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   npcDeliveryAmount,
   deliveryStorageIndex,
   updateObjective,
@@ -864,15 +853,15 @@ const {
   spawnPendingAdditionalWorkers, updateWorkerReplacements,
 } = createPopulationRuntime({
   scene,
-  get world() { return world; },
-  get player() { return player; },
-  get playerGeographic() { return playerGeographic; },
-  get npc() { return npc; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  get npc() { return actorState.npc; },
   vehicle,
-  get seed() { return seed; },
+  get seed() { return worldState.seed; },
   structures,
   buildingRecords,
-  get wildlife() { return wildlife; },
+  get wildlife() { return worldState.wildlife; },
   enemies,
   state: populationState,
   workerEntries,
@@ -886,13 +875,13 @@ const {
 const { currentResidenceIndex, currentResidence, propagateNearbyOwnership } = createResidenceRuntime({
   structures,
   get revision() { return constructionLifecycle.revision; },
-  get playerPosition() { return player.position; },
+  get playerPosition() { return actorState.player.position; },
 });
 
 const { ownerName: residenceOwnerName, open: openResidence } = installResidencePanel({
   structures,
-  get player() { return player; },
-  get npc() { return npc; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
   npcState,
   get characterName() { return characterProfile.characterName; },
   get saveBarrier() { return gameSession.residenceSaveBarrier; },
@@ -916,13 +905,13 @@ function openResidencePanel() {
 
 const residenceMarkerRuntime = createResidenceMarkerRuntime({
   structures, markers: residenceMarkers,
-  get playerPosition() { return player.position; },
+  get playerPosition() { return actorState.player.position; },
   currentResidenceIndex, ownerName: residenceOwnerName, toast,
 });
 function refreshResidenceMarkers() { residenceMarkerRuntime.refresh(); }
 
 function nearestWorker() {
-  return workerEntries().map(entry => ({ entry, distance: worldDistance(entry.actor.position, player.position) }))
+  return workerEntries().map(entry => ({ entry, distance: worldDistance(entry.actor.position, actorState.player.position) }))
     .filter(candidate => candidate.distance < 3)
     .sort((a, b) => a.distance - b.distance)[0]?.entry;
 }
@@ -934,15 +923,15 @@ const resetWorldRuntime = createWorldReset({
   playerMotion, cameraInput, vehicleMotion, combat, pointerInput, gameSession, npcState, atlasState, roofState,
   buildings, buildingRecords, structures, roads, surfacePaint, paintHistory, enemies, effects, footprints,
   constructionStages, vehicle,
-  get seed() { return seed; },
-  get world() { return world; }, set world(value) { world = value; },
-  get player() { return player; }, set player(value) { player = value; },
-  get npc() { return npc; }, set npc(value) { npc = value; },
-  get handTorch() { return handTorch; }, set handTorch(value) { handTorch = value; },
-  get playerGeographic() { return playerGeographic; }, set playerGeographic(value) { playerGeographic = value; },
-  get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
-  get npcGeographic() { return npcGeographic; }, set npcGeographic(value) { npcGeographic = value; },
-  get structureCollisionDirty() { return structureCollisionDirty; }, set structureCollisionDirty(value) { structureCollisionDirty = value; },
+  get seed() { return worldState.seed; },
+  get world() { return worldState.world; }, set world(value) { worldState.world = value; },
+  get player() { return actorState.player; }, set player(value) { actorState.player = value; },
+  get npc() { return actorState.npc; }, set npc(value) { actorState.npc = value; },
+  get handTorch() { return actorState.handTorch; }, set handTorch(value) { actorState.handTorch = value; },
+  get playerGeographic() { return actorState.playerGeographic; }, set playerGeographic(value) { actorState.playerGeographic = value; },
+  get vehicleGeographic() { return actorState.vehicleGeographic; }, set vehicleGeographic(value) { actorState.vehicleGeographic = value; },
+  get npcGeographic() { return actorState.npcGeographic; }, set npcGeographic(value) { actorState.npcGeographic = value; },
+  get structureCollisionDirty() { return collisionCache.dirty; }, set structureCollisionDirty(value) { collisionCache.dirty = value; },
   get cameraReady() { return cameraInput.cameraReady; }, set cameraReady(value) { cameraInput.cameraReady = value; },
   createWorld: (worldSeed, distance, coverage) => new World(worldSeed, distance, coverage),
   useAuthoredCharacter, exitToolModes, detachHeldStone,
@@ -963,14 +952,14 @@ function resetWorld() { resetWorldRuntime(); }
 
 const stationRuntime = createStationRuntime({
   scene,
-  get world() { return world; },
-  get seed() { return seed; },
+  get world() { return worldState.world; },
+  get seed() { return worldState.seed; },
   get renderDistance() { return renderSettings.renderDistance; },
-  get player() { return player; },
-  get npc() { return npc; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
   vehicle, buildingRecords, structures, roads, cameraGlobalPosition,
-  get serviceStation() { return serviceStation; },
-  set serviceStation(value) { serviceStation = value; },
+  get serviceStation() { return worldState.serviceStation; },
+  set serviceStation(value) { worldState.serviceStation = value; },
   toast,
 });
 
@@ -981,8 +970,8 @@ function stationDistance(position: { x: number; z: number }) { return stationRun
 const followCamera = createFollowCamera({
   camera, cameraGlobalPosition, cameraSettings: cameraInput.cameraSettings, runtimeFrame,
   shelter: constructionRenderer.shelter,
-  get world() { return world; },
-  get player() { return player; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
   vehicle, buildings,
   get driving() { return vehicleMotion.driving; },
   get swimming() { return playerMotion.swimming; },
@@ -1001,7 +990,7 @@ const sessionControls = createSessionControls({
   get characterName() { return characterProfile.characterName; },
   get autonomousNpcState() { return populationState.autonomousNpcState; },
   get secondSurvivorState() { return populationState.secondSurvivorState; },
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   get onboarding() { return gameSession.onboarding; },
   workerEntries, saveGame, setToolHub, releasePointerLock, clearMovement, updateCameraHint, toast,
 });
@@ -1033,13 +1022,13 @@ function terrainPoint(clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
   const pointer = new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
   placementRay.setFromCamera(pointer, camera);
-  const hit = world.intersectTerrain(placementRay);
+  const hit = worldState.world.intersectTerrain(placementRay);
   return hit ? runtimeFrame.renderToProjected(hit) : null;
 }
 
 const { applyTerrainAtClient, undoTerrain } = createTerrainRuntime({
   structures, buildingRecords, roads, effects,
-  get world() { return world; },
+  get world() { return worldState.world; },
   get terrainOperation() { return constructionInput.terrainOperation; },
   get terrainBrush() { return constructionInput.terrainBrush; },
   get terrainStatus() { return document.querySelector('#terrainStatus')!; },
@@ -1050,7 +1039,7 @@ const roadMeshes = new THREE.Group();
 scene.add(roadMeshes);
 const { refreshRoads, placeRoadAtClient } = createRoadRuntime({
   roadMeshes, roadModels, roads, structures, buildingRecords, constructionStages, resources,
-  get world() { return world; },
+  get world() { return worldState.world; },
   get roadKind() { return constructionInput.roadKind; },
   terrainPoint, stationDistance, refreshDroppedStoneModels, syncConstructionStages, updateResources, saveGame,
 });
@@ -1058,7 +1047,7 @@ const { refreshRoads, placeRoadAtClient } = createRoadRuntime({
 const pickRemovalTarget = createRemovalPicker<BuildingRecord>({
   canvas, scene, camera, runtimeFrame, structures, buildings, buildingRecords, roads, roadModels,
   constructionRenderer, constructionStages, removalPointIsWorld,
-  get world() { return world; },
+  get world() { return worldState.world; },
   get stationModel() { return stationRuntime.model; },
 });
 const removalOutline = new THREE.Group();
@@ -1153,9 +1142,9 @@ function newPieceId() {
 const demolitionRuntime = createDemolitionRuntime<BuildingRecord>({
   structures, roads, buildings, buildingRecords, resources, ingots, mineralInventory,
   surfacePaint, paintHistory, pendingRoofs: roofState.pendingRoofs, constructionStages,
-  get world() { return world; },
+  get world() { return worldState.world; },
   packRoom, createRoadVisual: roadMesh, propagateNearbyOwnership, showRemovalFeedback,
-  markStructureCollisionDirty: () => { structureCollisionDirty = true; },
+  markStructureCollisionDirty: () => { collisionCache.dirty = true; },
   refreshConstruction, refreshRoads, syncConstructionStages, updateResources, updateObjective, updatePlacement, updatePowerLines,
   isStorageActive: record => storagePanel.isActive(record),
   closeStorage,
@@ -1210,9 +1199,9 @@ const buildAction = createBuildAction({
   scene, input: constructionInput, buildTarget, structures, roads, buildings, buildingRecords, resources, ingots,
   constructionStages, effects,
   get ghost() { return buildPreview.ghost; },
-  get world() { return world; },
+  get world() { return worldState.world; },
   gameplayBlocked, placementIssue, selectedPiece, newPieceId, currentResidenceIndex, propagateNearbyOwnership,
-  markStructureCollisionDirty: () => { structureCollisionDirty = true; },
+  markStructureCollisionDirty: () => { collisionCache.dirty = true; },
   reconcileRoofs, refreshConstruction, refreshResidenceMarkers, refreshRoads,
   animateBuild: () => { combat.animationAction = 'build'; combat.animationActionTime = 0.6; },
   updateResources, updateObjective, updatePlacement, createBuilding, syncConstructionStages,
@@ -1233,15 +1222,15 @@ function useWeapon() {
 
 function hostileWorkerInReach() {
   return workerEntries().find(({ actor, state }) => (state.health ?? 100) > 0
-    && (state.grudgeSeconds ?? 0) > 0 && worldDistance(actor.position, player.position) < 2.8);
+    && (state.grudgeSeconds ?? 0) > 0 && worldDistance(actor.position, actorState.player.position) < 2.8);
 }
 
 const { updateGatherHint, gather } = createGatherRuntime({
-  get world() { return world; },
-  get player() { return player; },
-  get playerGeographic() { return playerGeographic; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
+  get playerGeographic() { return actorState.playerGeographic; },
   enemies,
-  get wildlife() { return wildlife; },
+  get wildlife() { return worldState.wildlife; },
   tools,
   get selectedWeapon() { return combat.selectedWeapon; },
   resources,
@@ -1294,26 +1283,26 @@ function updateObjective() {
 
 function nearestPost() {
   return buildingRecords.filter(isTorchPost)
-    .map(record => ({ record, distance: planetDistanceMeters(record, player.position) }))
+    .map(record => ({ record, distance: planetDistanceMeters(record, actorState.player.position) }))
     .filter(candidate => candidate.distance < 2.5)
     .sort((a, b) => a.distance - b.distance)[0];
 }
 
 const interactWithDoor = createDoorInteraction({
-  get player() { return player; },
-  get npc() { return npc; },
-  get structureCollisionDirty() { return structureCollisionDirty; },
-  set structureCollisionDirty(value) { structureCollisionDirty = value; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
+  get structureCollisionDirty() { return collisionCache.dirty; },
+  set structureCollisionDirty(value) { collisionCache.dirty = value; },
   workerEntries, refreshConstruction, saveGame, toast,
 });
 
 const roverInteraction = createRoverInteraction({
   scene, vehicle, actionA, actionB,
-  get player() { return player; },
-  get world() { return world; },
-  get vehicleGeographic() { return vehicleGeographic; },
-  get playerGeographic() { return playerGeographic; },
-  set playerGeographic(value) { playerGeographic = value; },
+  get player() { return actorState.player; },
+  get world() { return worldState.world; },
+  get vehicleGeographic() { return actorState.vehicleGeographic; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  set playerGeographic(value) { actorState.playerGeographic = value; },
   get driving() { return vehicleMotion.driving; },
   set driving(value) { vehicleMotion.driving = value; },
   get vehicleSpeed() { return vehicleMotion.vehicleSpeed; },
@@ -1339,8 +1328,8 @@ function interact() {
     get roverInteraction() { return roverInteraction; },
     get structures() { return structures; },
     get buildingRecords() { return buildingRecords; },
-    get player() { return player; },
-    get npc() { return npc; },
+    get player() { return actorState.player; },
+    get npc() { return actorState.npc; },
     get vehicle() { return vehicle; },
     get nearestPost() { return nearestPost; },
     get stationDistance() { return stationDistance; },
@@ -1362,7 +1351,7 @@ function interact() {
     get refreshAinoPanel() { return refreshAinoPanel; },
     get currentResidence() { return currentResidence; },
     get openResidencePanel() { return openResidencePanel; },
-    get world() { return world; },
+    get world() { return worldState.world; },
     get animationAction() { return combat.animationAction; },
     set animationAction(value) { combat.animationAction = value; },
     get animationActionTime() { return combat.animationActionTime; },
@@ -1373,7 +1362,7 @@ function interact() {
 
 const inventoryRuntime = createInventoryRuntime({
   inventory: inventoryState, combat,
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   retryPendingRoofs, updateWeaponControl, refreshPackInventory, refreshEquipmentPanel,
   get updateNeedsUi() { return updateNeedsUi; },
   get storagePanel() { return storagePanel; },
@@ -1390,7 +1379,7 @@ function applyPack(stock: ResourceStock) { inventoryRuntime.applyPack(stock); }
 const storagePanel = installStoragePanel({
   buildings,
   buildingRecords,
-  playerPosition: () => player.position,
+  playerPosition: () => actorState.player.position,
   backpackEquipped: () => inventoryState.backpackEquipped,
   currentPack,
   stationPartLoad,
@@ -1407,13 +1396,13 @@ function closeStorage() {
 const { refresh: updateNeedsUi } = installPackSurvival({
   needs,
   resources,
-  nearWater: () => nearWaterAt(player.position),
+  nearWater: () => nearWaterAt(actorState.player.position),
   updateResources,
   toast,
   save: () => { void saveGame(false); },
 });
 const survivalRuntime = createSurvivalRuntime({
-  get player() { return player; },
+  get player() { return actorState.player; },
   get driving() { return vehicleMotion.driving; },
   waterLevel: WATER_LEVEL, divingState, needs, rest, resources,
   get health() { return combat.health; },
@@ -1422,16 +1411,16 @@ const survivalRuntime = createSurvivalRuntime({
 });
 function nearWaterAt({ x, z }: { x: number; z: number }) {
   return [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
-    .some(([dx, dz]) => world.heightAt(x + dx, z + dz) <= 0);
+    .some(([dx, dz]) => worldState.world.heightAt(x + dx, z + dz) <= 0);
 }
 const { updateAutonomousNpc } = createAutonomousNpcRuntime({
-  get world() { return world; },
-  get player() { return player; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
   vehicle,
-  get seed() { return seed; },
+  get seed() { return worldState.seed; },
   get gameMinutes() { return gameSession.gameMinutes; },
   get driving() { return vehicleMotion.driving; },
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   buildingRecords,
   structures,
   enemies,
@@ -1448,7 +1437,7 @@ const { updateAutonomousNpc } = createAutonomousNpcRuntime({
   animateCharacter,
 });
 const stationPanel = installStationPanel({
-  station: () => serviceStation,
+  station: () => worldState.serviceStation,
   resources,
   packRoom,
   updateResources,
@@ -1468,12 +1457,12 @@ function toast(message: string) {
 
 const atlasPanel = installAtlasPanel({
   state: atlasState,
-  get seed() { return seed; },
-  get world() { return world; },
+  get seed() { return worldState.seed; },
+  get world() { return worldState.world; },
   get day() { return gameSession.day; },
-  get player() { return player; },
-  get playerGeographic() { return playerGeographic; },
-  get serviceStation() { return serviceStation; },
+  get player() { return actorState.player; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  get serviceStation() { return worldState.serviceStation; },
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
@@ -1493,12 +1482,12 @@ function closeAtlas() { atlasPanel.closeAtlas(); }
 function atlasPosition() { return atlasPanel.atlasPosition(); }
 
 const atlasLandingProbe = createAtlasLandingProbe({
-  get world() { return world; },
-  get player() { return player; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
   structures,
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   vehicle,
-  get npc() { return npc; },
+  get npc() { return actorState.npc; },
   wildlifeCollision,
   waterLevel: WATER_LEVEL,
   surfaceSwimY: SURFACE_SWIM_Y,
@@ -1507,8 +1496,8 @@ const atlasLandingProbe = createAtlasLandingProbe({
 
 const travelFromAtlas = createAtlasTravel({
   state: atlasState,
-  get player() { return player; },
-  get world() { return world; },
+  get player() { return actorState.player; },
+  get world() { return worldState.world; },
   get destination() { return atlasPanel.destination; },
   get driving() { return vehicleMotion.driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
@@ -1521,8 +1510,8 @@ const travelFromAtlas = createAtlasTravel({
   set pending(value) { atlasPanel.pending = value; },
   get choice() { return atlasPanel.choice; },
   set choice(value) { atlasPanel.choice = value; },
-  get playerGeographic() { return playerGeographic; },
-  set playerGeographic(value) { playerGeographic = value; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  set playerGeographic(value) { actorState.playerGeographic = value; },
   get swimming() { return playerMotion.swimming; },
   set swimming(value) { playerMotion.swimming = value; },
   get grounded() { return playerMotion.grounded; },
@@ -1569,7 +1558,7 @@ const frameLoop = createFrameLoop({
 });
 const performancePanel = installPerformancePanel({
   renderer,
-  get world() { return world; },
+  get world() { return worldState.world; },
   get gameStarted() { return gameSession.gameStarted; },
   get graphicsQuality() { return renderSettings.graphicsQuality; },
   gameplayBlocked,
@@ -1579,7 +1568,7 @@ const performancePanel = installPerformancePanel({
 const gameContext: GameContext = {
   scene,
   camera,
-  get player() { return player; },
+  get player() { return actorState.player; },
   motion: playerMotion,
   cameraInput,
   session: gameSession,
@@ -1593,7 +1582,9 @@ const gameContext: GameContext = {
   inventory: inventoryState,
   survival: survivalState,
   characterProfile,
-  get world() { return world; },
+  actorState,
+  worldState,
+  get world() { return worldState.world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
   events: new EventTarget(),
@@ -1602,15 +1593,11 @@ const gameContext: GameContext = {
     get driving() { return vehicleMotion.driving; },
     buildings,
     enemies,
-    get wildlife() { return wildlife; },
+    get wildlife() { return worldState.wildlife; },
   },
 };
 const gameSystems = new GameSystemRegistry(gameContext);
 gameSystems.register(createSimulationSystem({
-  get seed() { return seed; },
-  get wildlife() { return wildlife; },
-  get playerGeographic() { return playerGeographic; },
-  get serviceStation() { return serviceStation; },
   cameraGlobalPosition, renderOrigin, waterLevel: WATER_LEVEL, sun, moon, effects, waterEffects,
   survival: survivalRuntime, utilities: buildingUtilities, construction: constructionRenderer,
   markers: residenceMarkerRuntime, runtimeFrame, wildlifeCollision, preview: buildPreview,
@@ -1634,11 +1621,11 @@ requestAnimationFrame(frameLoop.animate);
 
 const playerDamage = createPlayerDamage({
   scene, playerMotion, vehicleMotion, combat, divingState, needs, rest, actionA, actionB,
-  get player() { return player; },
-  get world() { return world; },
-  get seed() { return seed; },
-  get playerGeographic() { return playerGeographic; },
-  set playerGeographic(value) { playerGeographic = value; },
+  get player() { return actorState.player; },
+  get world() { return worldState.world; },
+  get seed() { return worldState.seed; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  set playerGeographic(value) { actorState.playerGeographic = value; },
   safeSpawn, setJumpLabel, clearMovement, toast, updateResources, saveGame,
 });
 function rescuePlayer() { playerDamage.rescuePlayer(); }
@@ -1646,11 +1633,11 @@ function damagePlayer(damage: number, message: string) { playerDamage.damagePlay
 
 const { alienNaturalSiteClear, spawnEnemy } = createEnemySpawn({
   scene,
-  get world() { return world; },
-  get player() { return player; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
   structures,
   buildingRecords,
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   enemies,
   useAuthoredCharacter,
   playerDetectionPoint,
@@ -1658,17 +1645,17 @@ const { alienNaturalSiteClear, spawnEnemy } = createEnemySpawn({
 });
 const { updateEnemies } = createEnemyRuntime({
   scene,
-  get world() { return world; },
-  get player() { return player; },
-  get playerGeographic() { return playerGeographic; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
+  get playerGeographic() { return actorState.playerGeographic; },
   structures,
   buildingRecords,
-  get serviceStation() { return serviceStation; },
+  get serviceStation() { return worldState.serviceStation; },
   enemies,
   torch,
   get day() { return gameSession.day; },
   get gameMinutes() { return gameSession.gameMinutes; },
-  get seed() { return seed; },
+  get seed() { return worldState.seed; },
   get prone() { return playerMotion.prone; },
   get animationAction() { return combat.animationAction; },
   get animationActionTime() { return combat.animationActionTime; },
@@ -1697,19 +1684,19 @@ function hurtWorkerByAlien(entry: { state: WorkerState; runtime: WorkerRuntime }
 }
 
 const worldEntityProjection = createEntityProjection({
-  get player() { return player; },
-  get npc() { return npc; },
-  get world() { return world; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
+  get world() { return worldState.world; },
   get driving() { return vehicleMotion.driving; },
   vehicle, buildings, buildingRecords, structures, roads, roadModels,
   workerEntries, projectServiceStation, updatePowerLines, refreshConstruction,
-  markStructureCollisionDirty: () => { structureCollisionDirty = true; },
+  markStructureCollisionDirty: () => { collisionCache.dirty = true; },
 });
 
 function projectWorldEntities() { worldEntityProjection(); }
 
 function roverSurfaceAt(x: number, z: number, referenceY: number) {
-  return sampleRoverSurface(world, structures, roads, x, z, referenceY);
+  return sampleRoverSurface(worldState.world, structures, roads, x, z, referenceY);
 }
 
 const roverVisualRuntime = createRoverVisualRuntime({ vehicle, visual: roverVisual, motion: vehicleMotion, roverSurfaceAt });
@@ -1718,14 +1705,14 @@ function updateRoverVisual(dt: number, signedTravel: number, steeringTurn: numbe
 }
 
 function playerDetectionPoint() {
-  const center = playerMotion.prone ? movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 1, playerGeographic) : player.position;
-  return { x: center.x, y: player.position.y + (playerMotion.prone ? 0.3 + Math.tan(playerMotion.proneSlope) : 1.2), z: center.z };
+  const center = playerMotion.prone ? movePlanetPosition(actorState.player.position, THREE.MathUtils.radToDeg(actorState.player.rotation.y), 1, actorState.playerGeographic) : actorState.player.position;
+  return { x: center.x, y: actorState.player.position.y + (playerMotion.prone ? 0.3 + Math.tan(playerMotion.proneSlope) : 1.2), z: center.z };
 }
 
 const worldFrameRuntime = createWorldFrameRuntime({
   runtimeFrame, renderOrigin, scene, thrownStones, enemyProjectiles,
-  get player() { return player; },
-  get playerGeographic() { return playerGeographic; },
+  get player() { return actorState.player; },
+  get playerGeographic() { return actorState.playerGeographic; },
 });
 function updateRuntimeFrame() { worldFrameRuntime.updateRuntimeFrame(); }
 function rebaseWorld() { worldFrameRuntime.rebaseWorld(); }
@@ -1733,13 +1720,13 @@ function rebaseWorld() { worldFrameRuntime.rebaseWorld(); }
 const updateEnvironment = createEnvironmentRuntime({
   scene, ambient, sun, moon, precipitation,
   shelter: constructionRenderer.shelter,
-  get world() { return world; },
-  get player() { return player; },
+  get world() { return worldState.world; },
+  get player() { return actorState.player; },
   vehicle,
   get driving() { return vehicleMotion.driving; },
   get gameMinutes() { return gameSession.gameMinutes; },
   get day() { return gameSession.day; },
-  get seed() { return seed; },
+  get seed() { return worldState.seed; },
   get renderDistance() { return renderSettings.renderDistance; },
   get graphicsQuality() { return renderSettings.graphicsQuality; },
   get fogStart() { return renderSettings.fogStart; },
@@ -1750,19 +1737,19 @@ const updateEnvironment = createEnvironmentRuntime({
 const updateMovement = createMovementRuntime({
   playerMotion, vehicle, runtimeFrame, buildingRecords, structures, divingState, wildlifeCollision,
   keys, move, previousInput: cameraInput.previousInput, joystick, canvas, cameraSettings: cameraInput.cameraSettings, WATER_LEVEL, SURFACE_SWIM_Y,
-  get player() { return player; },
-  get world() { return world; },
-  get serviceStation() { return serviceStation; },
+  get player() { return actorState.player; },
+  get world() { return worldState.world; },
+  get serviceStation() { return worldState.serviceStation; },
   get cameraPitch() { return cameraInput.cameraPitch; },
   get manualCameraUntil() { return cameraInput.manualCameraUntil; },
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get accelerateTouch() { return vehicleMotion.accelerateTouch; },
   get brakeTouch() { return vehicleMotion.brakeTouch; },
-  get playerGeographic() { return playerGeographic; },
-  set playerGeographic(value) { playerGeographic = value; },
-  get vehicleGeographic() { return vehicleGeographic; },
-  set vehicleGeographic(value) { vehicleGeographic = value; },
+  get playerGeographic() { return actorState.playerGeographic; },
+  set playerGeographic(value) { actorState.playerGeographic = value; },
+  get vehicleGeographic() { return actorState.vehicleGeographic; },
+  set vehicleGeographic(value) { actorState.vehicleGeographic = value; },
   get cameraAngle() { return cameraInput.cameraAngle; },
   set cameraAngle(value) { cameraInput.cameraAngle = value; },
   get movementBasis() { return cameraInput.movementBasis; },
@@ -1781,18 +1768,18 @@ const updateInteractionHint = createInteractionHint({
   get buildMode() { return constructionInput.buildMode; },
   get toolMode() { return constructionInput.toolMode; },
   playerMotion, structures, buildingRecords, vehicle,
-  get player() { return player; },
-  get npc() { return npc; },
+  get player() { return actorState.player; },
+  get npc() { return actorState.npc; },
   nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,
 });
 
 const updateSurfaceEffects = createSurfaceEffects({
-  get player() { return player; }, get world() { return world; }, get seed() { return seed; },
+  get player() { return actorState.player; }, get world() { return worldState.world; }, get seed() { return worldState.seed; },
   structures, playerMotion, vehicleMotion, footprints, waterEffects, waterLevel: WATER_LEVEL, gameplayBlocked,
 });
 
 const updatePlayerPose = createPlayerPose({
-  get player() { return player; }, get handTorch() { return handTorch; },
+  get player() { return actorState.player; }, get handTorch() { return actorState.handTorch; },
   playerMotion, combat, animateCharacter, updateHeldStoneVisual,
 });
 
@@ -1819,16 +1806,16 @@ window.addEventListener('pagehide', diveRecovery.capture);
 
 function captureCurrentSnapshot() {
   return captureSaveSnapshot({
-    playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
-    seed, outfit: characterProfile.outfit, appearance: characterProfile.appearance,
-    characterName: characterProfile.characterName, npcAppearanceSeed: characterProfile.npcAppearanceSeed, wildlife, world,
+    playerMotion, player: actorState.player, vehicle, npc: actorState.npc, playerGeographic: actorState.playerGeographic, vehicleGeographic: actorState.vehicleGeographic, npcGeographic: actorState.npcGeographic,
+    seed: worldState.seed, outfit: characterProfile.outfit, appearance: characterProfile.appearance,
+    characterName: characterProfile.characterName, npcAppearanceSeed: characterProfile.npcAppearanceSeed, wildlife: worldState.wildlife, world: worldState.world,
     autonomousNpcState: populationState.autonomousNpcState, secondSurvivorState: populationState.secondSurvivorState,
     workerEntries, pendingAdditionalWorkers: populationState.pendingAdditionalWorkers, seededFounders: populationState.seededFounders,
     divingState, resources, buildingRecords, structures,
     autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
     roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon,
     backpackEquipped: inventoryState.backpackEquipped, onboarding: gameSession.onboarding,
-    mineralInventory, ingots, ironPickaxe: inventoryState.ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
+    mineralInventory, ingots, ironPickaxe: inventoryState.ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation: worldState.serviceStation, tools, torch,
     gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
   });
 }
@@ -1847,7 +1834,7 @@ function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void)
 }
 
 const restoreSavedWorld = createWorldRestore({
-  get seed() { return seed; }, set seed(value) { seed = value; },
+  get seed() { return worldState.seed; }, set seed(value) { worldState.seed = value; },
   get outfit() { return characterProfile.outfit; }, set outfit(value) { characterProfile.outfit = value; },
   get appearance() { return characterProfile.appearance; }, set appearance(value) { characterProfile.appearance = value; },
   get characterName() { return characterProfile.characterName; }, set characterName(value) { characterProfile.characterName = value; },
@@ -1856,15 +1843,15 @@ const restoreSavedWorld = createWorldRestore({
   get backpackEquipped() { return inventoryState.backpackEquipped; }, set backpackEquipped(value) { inventoryState.backpackEquipped = value; },
   get onboarding() { return gameSession.onboarding; }, set onboarding(value) { gameSession.onboarding = value; },
   get ironPickaxe() { return inventoryState.ironPickaxe; }, set ironPickaxe(value) { inventoryState.ironPickaxe = value; },
-  get playerGeographic() { return playerGeographic; }, set playerGeographic(value) { playerGeographic = value; },
-  get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
-  get npcGeographic() { return npcGeographic; }, set npcGeographic(value) { npcGeographic = value; },
-  get structureCollisionDirty() { return structureCollisionDirty; }, set structureCollisionDirty(value) { structureCollisionDirty = value; },
-  scene, get world() { return world; }, get player() { return player; }, get npc() { return npc; }, vehicle,
+  get playerGeographic() { return actorState.playerGeographic; }, set playerGeographic(value) { actorState.playerGeographic = value; },
+  get vehicleGeographic() { return actorState.vehicleGeographic; }, set vehicleGeographic(value) { actorState.vehicleGeographic = value; },
+  get npcGeographic() { return actorState.npcGeographic; }, set npcGeographic(value) { actorState.npcGeographic = value; },
+  get structureCollisionDirty() { return collisionCache.dirty; }, set structureCollisionDirty(value) { collisionCache.dirty = value; },
+  scene, get world() { return worldState.world; }, get player() { return actorState.player; }, get npc() { return actorState.npc; }, vehicle,
   resources, mineralInventory, ingots, npcState, combat, needs, rest, tools, torch, handledStones,
   gameSession, buildings, buildingRecords, structures, roads, surfacePaint, atlasState, roofState, divingState,
   playerMotion, vehicleMotion, waterLevel: WATER_LEVEL, surfaceSwimY: SURFACE_SWIM_Y,
-  resetWorld, setBackpackVisible: visible => setAuthoredBackpackVisible(player, visible), resetWildlife,
+  resetWorld, setBackpackVisible: visible => setAuthoredBackpackVisible(actorState.player, visible), resetWildlife,
   updateHeldStoneVisual, setGameSpeedInput: value => { (document.querySelector('#gameSpeed') as HTMLInputElement).value = String(value); },
   createBuilding, refreshDroppedStoneModels, refreshRoads, syncRoofControls: () => syncRoofControls(roofState),
   refreshConstruction, setJumpLabel, initializeServiceStation, initializeAutonomousNpc, initializeSecondSurvivor,
@@ -1890,8 +1877,8 @@ if (import.meta.env.DEV) {
     context: gameContext, runtimeFrame, cameraGlobalPosition, residenceMarkers, waterEffects, footprints, effects,
     stationRuntime, renderer, foliageAlphaCoverage, animalModels, thrownStones, enemyProjectiles, roads, roadModels,
     buildingRecords, constructionStages, surfacePaint, powerLines, sun, moon, canvas,
-    get npc() { return npc; }, get handTorch() { return handTorch; },
-    get serviceStation() { return serviceStation; }, get removalTarget() { return removalSelection.selectedTarget; },
+    get npc() { return actorState.npc; }, get handTorch() { return actorState.handTorch; },
+    get serviceStation() { return worldState.serviceStation; }, get removalTarget() { return removalSelection.selectedTarget; },
     stoneHandlingSnapshot, workerEntries, atlasPosition, spawnEnemy,
   });
 }

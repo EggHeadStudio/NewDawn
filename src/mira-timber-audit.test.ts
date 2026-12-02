@@ -15,7 +15,7 @@ import { emptyMinerals } from './economy';
 import { buildingRadius } from './gameplay';
 import { createPlayerMotionState } from './game/player-motion';
 import { createCombatState } from './game/combat-state';
-import { geographicBearing, geographicDistanceMeters } from './geography';
+import { geographicBearing, geographicDistanceMeters, type GeographicPosition } from './geography';
 import { chooseNpcActivity } from './systems/npc/taru';
 import {
   geographicToPlanetPosition, nearestPlanetPosition, planetDistanceMeters, planetOffset,
@@ -44,6 +44,8 @@ import { projectGeographicPosition, worldDistance } from './systems/world/frame'
 import { sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
+import type { ServiceStation } from './service-station';
+import type { AnimalState } from './wildlife';
 import { PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, stockRoom } from './storage';
 import { initialNeeds } from './survival';
 
@@ -215,6 +217,28 @@ function fixture(requiredRemainder?: 1 | 2) {
     toast: (message: string) => toastMessages.push(message),
     console: { error: (...args: unknown[]) => errors.push(args.map(String).join(' ')) },
   });
+  ctx.worldState = {
+    get seed() { return ctx.seed; },
+    set seed(value: number) { ctx.seed = value; },
+    get world() { return ctx.world; },
+    set world(value: World) { ctx.world = value; },
+    get serviceStation() { return ctx.serviceStation; },
+    set serviceStation(value: ServiceStation | null) { ctx.serviceStation = value; },
+    get wildlife() { return ctx.wildlife; },
+    set wildlife(value: AnimalState[]) { ctx.wildlife = value; },
+  };
+  ctx.actorState = {
+    get player() { return ctx.player; },
+    set player(value: THREE.Group) { ctx.player = value; },
+    get npc() { return ctx.npc; },
+    set npc(value: THREE.Group) { ctx.npc = value; },
+    get playerGeographic() { return ctx.playerGeographic; },
+    set playerGeographic(value: GeographicPosition) { ctx.playerGeographic = value; },
+    get vehicleGeographic() { return ctx.vehicleGeographic; },
+    set vehicleGeographic(value: GeographicPosition) { ctx.vehicleGeographic = value; },
+    get npcGeographic() { return ctx.npcGeographic; },
+    set npcGeographic(value: GeographicPosition) { ctx.npcGeographic = value; },
+  };
   ctx.populationState = {
     get autonomousNpcState() { return ctx.autonomousNpcState; },
     get secondSurvivorState() { return ctx.secondSurvivorState; },
