@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { onboardingObjective, type OnboardingState } from './onboarding';
 import './style.css';
 import type { GameContext } from './game/context';
+import { createFrameLoop } from './game/frame-loop';
 import { createRoofState, resetRoofSettings } from './game/roof-state';
 import { createRenderSettings } from './game/render-settings';
 import { createPlayerMotionState } from './game/player-motion';
@@ -36,6 +37,7 @@ import { createBuildControls } from './systems/construction/build-controls';
 import { createConstructionLifecycle } from './systems/construction/lifecycle';
 import { installRoofControls, syncRoofControls } from './systems/construction/roof-controls';
 import { createBuildAction, type BuildingRecord } from './systems/construction/build-runtime';
+import { createBuilding } from './systems/construction/building-factory';
 import { createPaintRuntime, type PaintHistoryEntry } from './systems/construction/paint-runtime';
 import { createDemolitionRuntime } from './systems/construction/demolition-runtime';
 import { createRoofRuntime } from './systems/construction/roof-runtime';
@@ -78,6 +80,7 @@ import { installPaintToolbar } from './systems/ui/panels/paint-toolbar';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival, installPackVisibility } from './systems/ui/panels/pack';
 import { installPauseSettings } from './systems/ui/panels/pause';
 import { createSessionControls } from './systems/ui/session-controls';
+import { createGameplayBlocker } from './systems/ui/gameplay-blocker';
 import { installPerformancePanel } from './systems/ui/panels/performance';
 import { installResidencePanel } from './systems/ui/panels/residence';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
@@ -89,7 +92,7 @@ import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { buildingRadius, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingRadius, type HandTool, type Inventory, type Tool } from './gameplay';
 import type { SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
@@ -146,11 +149,8 @@ import {
   type CollisionQuery,
 } from './wildlife-collision';
 import type { TorchState } from './systems/fire/torch';
-import { attachHandTorch, createHandTorch, createTorchPost, FireSparks } from './systems/fire/renderer';
-import {
-  createCharacter, createShelter, createStorage, createLamp, createGenerator,
-  createWindTurbine, createVehicle, createBattery, createCable, createSmelter, type Outfit,
-} from './assets';
+import { attachHandTorch, createHandTorch, FireSparks } from './systems/fire/renderer';
+import { createCharacter, createVehicle, type Outfit } from './assets';
 
 type Resources = Inventory;
 type SelectedWeapon = HandTool;
@@ -771,6 +771,11 @@ function reportCollisionUnavailable(reason: string) {
 }
 
 const gameSession = createGameSessionState();
+const gameplayBlocker = createGameplayBlocker({
+  session: gameSession,
+  get residenceSaveBarrier() { return residenceSaveBarrier; },
+  queryPanel: selector => document.querySelector(selector),
+});
 
 const keys = new Set<string>();
 // Climb input must be released before it can become ordinary, camera-relative walking.
@@ -1498,16 +1503,7 @@ function paintTarget(target: RemovalTarget) {
 }
 
 function gameplayBlocked() {
-  return gameSession.paused || gameSession.updatePending || residenceSaveBarrier !== null || !document.querySelector('#buildPanel')!.classList.contains('hidden')
-    || !document.querySelector('#craftPanel')!.classList.contains('hidden')
-    || !document.querySelector('#smelterPanel')!.classList.contains('hidden')
-    || !document.querySelector('#storagePanel')!.classList.contains('hidden')
-    || !document.querySelector('#stationPanel')!.classList.contains('hidden')
-    || !document.querySelector('#npcPanel')!.classList.contains('hidden')
-    || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
-    || !document.querySelector('#residencePanel')!.classList.contains('hidden')
-    || !document.querySelector('#updatePanel')!.classList.contains('hidden')
-    || !document.querySelector('#atlasPanel')!.classList.contains('hidden');
+  return gameplayBlocker();
 }
 
 const buildControls = createBuildControls({
@@ -1592,18 +1588,6 @@ function placementIssue() {
 
 function updatePlacement() {
   buildPreview.updatePlacement();
-}
-
-function createBuilding(kind: BuildingKind) {
-  if (kind === 'storage') return createStorage();
-  if (kind === 'lamp') return createLamp();
-  if (kind === 'generator') return createGenerator();
-  if (kind === 'turbine') return createWindTurbine();
-  if (kind === 'battery') return createBattery();
-  if (kind === 'cable') return createCable();
-  if (kind === 'smelter') return createSmelter();
-  if (kind === 'torchpost') return createTorchPost();
-  return createShelter();
 }
 
 const buildAction = createBuildAction({
@@ -1978,43 +1962,26 @@ const travelFromAtlas = createAtlasTravel({
   updateAtlasDestination: atlasPanel.updateAtlasDestination,
 });
 
-let last = performance.now();
-let airClockActive = false;
-let accumulator = 0;
-const simulationStep = 1 / 30;
+const frameLoop = createFrameLoop({
+  get gameStarted() { return gameSession.gameStarted; },
+  now: () => performance.now(), requestFrame: callback => { requestAnimationFrame(callback); },
+  gameplayBlocked, isHidden: () => document.hidden,
+  renderCharacter: now => characterPanel.render(now),
+  interruptPerformance: () => performancePanel.interrupt(),
+  updateAir: elapsedSeconds => survivalRuntime.updateAir(elapsedSeconds),
+  recordPerformance: now => performancePanel.record(now),
+  updateGame, renderScene: () => renderer.render(scene, camera),
+  renderPerformance: now => performancePanel.render(now),
+});
 const performancePanel = installPerformancePanel({
   renderer,
   get world() { return world; },
   get gameStarted() { return gameSession.gameStarted; },
   get graphicsQuality() { return renderSettings.graphicsQuality; },
   gameplayBlocked,
-  resetFrameClock() { airClockActive = false; last = performance.now(); },
+  resetFrameClock: frameLoop.resetFrameClock,
   toast,
 });
-function animate(now: number) {
-  requestAnimationFrame(animate);
-  const elapsedSeconds = Math.max(0, (now - last) / 1000);
-  const dt = Math.min(0.05, elapsedSeconds);
-  last = now;
-  characterPanel.render(now);
-  if (!gameSession.gameStarted || gameplayBlocked() || document.hidden) {
-    airClockActive = false;
-    accumulator = 0;
-    performancePanel.interrupt();
-    renderer.render(scene, camera);
-    return;
-  }
-  survivalRuntime.updateAir(airClockActive ? elapsedSeconds : 0);
-  airClockActive = true;
-  performancePanel.record(now);
-  accumulator += dt;
-  while (accumulator >= simulationStep) {
-    updateGame(simulationStep);
-    accumulator -= simulationStep;
-  }
-  renderer.render(scene, camera);
-  performancePanel.render(now);
-}
 const gameContext: GameContext = {
   scene,
   camera,
@@ -2043,7 +2010,7 @@ const gameContext: GameContext = {
 const gameSystems = new GameSystemRegistry(gameContext);
 gameSystems.register(minimapSystem);
 gameSystems.init();
-requestAnimationFrame(animate);
+requestAnimationFrame(frameLoop.animate);
 
 const playerDamage = createPlayerDamage({
   scene, playerMotion, vehicleMotion, combat, divingState, needs, rest, actionA, actionB,
