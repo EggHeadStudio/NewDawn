@@ -11,6 +11,7 @@ import type { CombatState } from './combat-state';
 import type { PointerInputState } from './pointer-input';
 import type { RoofState } from './roof-state';
 import type { RenderSettings } from './render-settings';
+import type { PopulationState } from '../systems/npc/population-state';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -25,6 +26,7 @@ export interface GameContext {
   readonly pointerInput: PointerInputState;
   readonly roof: RoofState;
   readonly renderSettings: RenderSettings;
+  readonly population: PopulationState;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

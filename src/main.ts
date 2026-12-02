@@ -5,7 +5,7 @@ import type { GameContext } from './game/context';
 import { createFrameLoop } from './game/frame-loop';
 import { createRoofState, resetRoofSettings } from './game/roof-state';
 import { createRenderSettings } from './game/render-settings';
-import { createPlayerMotionState } from './game/player-motion';
+import { createPlayerMotionState, resetPlayerMotionForWorld } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
 import { createConstructionInputState } from './game/construction-input';
@@ -21,6 +21,7 @@ import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
 import { createFollowCamera } from './systems/camera/follow';
 import { createCharacterAnimator } from './systems/character/animation';
+import { createAuthoredCharacterLoader, createPlayer, taruAppearance } from './systems/character/avatar';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { createMeleeRuntime } from './systems/combat/melee';
@@ -104,18 +105,19 @@ import { createWorldRestore } from './systems/save/restore-world';
 import { captureSaveSnapshot } from './systems/save/snapshot';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
-import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
+import { createAutonomousNpcRuntime, type WorkerRuntime } from './systems/npc/runtime';
 import { createPopulationRuntime } from './systems/npc/population';
+import { createPopulationState, resetPopulationState } from './systems/npc/population-state';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
-import { workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
+import { workerDisplayName, type WorkerState } from './systems/npc/workers';
 import { MAX_AIR_SECONDS, type DivingState } from './diving';
 import { Effects, Precipitation } from './effects';
-import { appearanceFromSeed, defaultAppearance, type CharacterAppearance } from './appearance';
+import { defaultAppearance, type CharacterAppearance } from './appearance';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
-import { attachAuthoredCharacter, setAuthoredBackpackVisible } from './authored-character';
+import { setAuthoredBackpackVisible } from './authored-character';
 import type { EnemyKind } from './enemies';
 import type { AlienAmbush, AlienTarget } from './alien';
 import { ResidentialMarkers } from './systems/ownership/residential-markers';
@@ -244,32 +246,8 @@ let outfit: Outfit = 'ember';
 let appearance: CharacterAppearance = defaultAppearance(outfit);
 let characterName = 'Survivor';
 let npcAppearanceSeed = ((seed >>> 0) + 53917) >>> 0;
-let characterLoadErrorShown = false;
-let backpackLoadErrorShown = false;
 let backpackEquipped = true;
-function useAuthoredCharacter(character: THREE.Group, look: CharacterAppearance, backpack = false, highBun = false) {
-  attachAuthoredCharacter(character, look, error => {
-    console.error('Could not load authored character; using procedural fallback', error);
-    if (!characterLoadErrorShown) {
-      characterLoadErrorShown = true;
-      toast('Character assets could not be loaded; using fallback');
-    }
-  }, { backpack, highBun, onBackpackError: error => {
-    console.error('Could not load backpack art', error);
-    if (!backpackLoadErrorShown) {
-      backpackLoadErrorShown = true;
-      toast('Backpack art could not be loaded');
-    }
-  } });
-}
-function createPlayer(look: CharacterAppearance) {
-  const character = createCharacter(look);
-  const fallback = new THREE.Group();
-  fallback.name = 'player-fallback-visual';
-  fallback.add(...character.children);
-  character.add(fallback);
-  return character;
-}
+const useAuthoredCharacter = createAuthoredCharacterLoader(toast);
 let player = createPlayer(appearance);
 useAuthoredCharacter(player, appearance, true);
 let handTorch = createHandTorch();
@@ -277,27 +255,12 @@ attachHandTorch(player, handTorch.group);
 player.position.set(0, world.heightAt(0, 0), 5);
 scene.add(player);
 
-function taruAppearance(seedValue: number): CharacterAppearance {
-  return { ...appearanceFromSeed(seedValue), body: 'feminine', hair: 'short', hairColor: 'brown',
-    facialHair: 'none', hat: 'none', height: 'medium' };
-}
 let npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
 useAuthoredCharacter(npc, taruAppearance(npcAppearanceSeed), false, true);
 npc.position.set(-4, world.heightAt(-4, 2), 2);
 scene.add(npc);
-let autonomousNpcState: AutonomousNpcState | null = null;
-let autonomousNpc: THREE.Group | null = null;
-let secondSurvivorState: SecondSurvivorState | null = null;
-let secondSurvivor: THREE.Group | null = null;
-let selectedWorker: WorkerState['id'] = 'aino';
-let ainoRuntime = newWorkerRuntime();
-let secondRuntime = newWorkerRuntime();
-const population: Array<{ actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime }> = [];
-let pendingAdditionalWorkers: AdditionalWorkerId[] = [];
-let seededFounders = false;
-let additionalSpawnRetry = 0;
-let replacementRetry = 0;
-let replacementSaveTimer = 0;
+const populationState = createPopulationState();
+const population = populationState.population;
 
 const vehicle = createVehicle();
 vehicle.position.set(8, world.heightAt(8, 4), 4);
@@ -531,10 +494,10 @@ if (import.meta.env.DEV) {
         bunBone: npc.getObjectByName('authored-character')?.getObjectByName('taru-high-bun')?.parent?.name ?? null,
         x: npc.position.x, z: npc.position.z,
       },
-      autonomousNpc: autonomousNpcState ? { ...autonomousNpcState, visible: autonomousNpc?.visible ?? false,
-        authored: Boolean(autonomousNpc?.getObjectByName('authored-character')) } : null,
-      secondSurvivor: secondSurvivorState ? { ...secondSurvivorState, visible: secondSurvivor?.visible ?? false,
-        authored: Boolean(secondSurvivor?.getObjectByName('authored-character')) } : null,
+      autonomousNpc: populationState.autonomousNpcState ? { ...populationState.autonomousNpcState, visible: populationState.autonomousNpc?.visible ?? false,
+        authored: Boolean(populationState.autonomousNpc?.getObjectByName('authored-character')) } : null,
+      secondSurvivor: populationState.secondSurvivorState ? { ...populationState.secondSurvivorState, visible: populationState.secondSurvivor?.visible ?? false,
+        authored: Boolean(populationState.secondSurvivor?.getObjectByName('authored-character')) } : null,
       population: workerEntries().map(({ state, actor }) => ({ ...state, visible: actor.visible })),
       cameraView: { pitch: cameraInput.cameraPitch, y: cameraGlobalPosition.y, directionY: camera.getWorldDirection(new THREE.Vector3()).y,
         distanceToPlayer: cameraGlobalPosition.distanceTo(player.position),
@@ -988,7 +951,7 @@ installMainMenu({
   get characterName() { return characterName; }, set characterName(value) { characterName = value; },
   get npcAppearanceSeed() { return npcAppearanceSeed; }, set npcAppearanceSeed(value) { npcAppearanceSeed = value; },
   get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
-  get seededFounders() { return seededFounders; }, set seededFounders(value) { seededFounders = value; },
+  get seededFounders() { return populationState.seededFounders; }, set seededFounders(value) { populationState.seededFounders = value; },
   safeSpawn, clearDiveRecovery, enterImmersiveMode, resetWorld, initializeServiceStation,
   initializeAutonomousNpc: () => initializeAutonomousNpc(),
   initializeSecondSurvivor: () => initializeSecondSurvivor(),
@@ -1107,7 +1070,7 @@ function workerEntries(): Array<{ actor: THREE.Group; state: WorkerState; runtim
 }
 
 function selectedWorkerEntry() {
-  return workerEntries().find(entry => entry.state.id === selectedWorker);
+  return workerEntries().find(entry => entry.state.id === populationState.selectedWorker);
 }
 
 const {
@@ -1125,26 +1088,7 @@ const {
   buildingRecords,
   get wildlife() { return wildlife; },
   enemies,
-  population,
-  get ainoRuntime() { return ainoRuntime; },
-  get secondRuntime() { return secondRuntime; },
-  get seededFounders() { return seededFounders; },
-  get autonomousNpcState() { return autonomousNpcState; },
-  set autonomousNpcState(value) { autonomousNpcState = value; },
-  get autonomousNpc() { return autonomousNpc; },
-  set autonomousNpc(value) { autonomousNpc = value; },
-  get secondSurvivorState() { return secondSurvivorState; },
-  set secondSurvivorState(value) { secondSurvivorState = value; },
-  get secondSurvivor() { return secondSurvivor; },
-  set secondSurvivor(value) { secondSurvivor = value; },
-  get pendingAdditionalWorkers() { return pendingAdditionalWorkers; },
-  set pendingAdditionalWorkers(value) { pendingAdditionalWorkers = value; },
-  get additionalSpawnRetry() { return additionalSpawnRetry; },
-  set additionalSpawnRetry(value) { additionalSpawnRetry = value; },
-  get replacementRetry() { return replacementRetry; },
-  set replacementRetry(value) { replacementRetry = value; },
-  get replacementSaveTimer() { return replacementSaveTimer; },
-  set replacementSaveTimer(value) { replacementSaveTimer = value; },
+  state: populationState,
   workerEntries,
   stationDistance,
   useAuthoredCharacter,
@@ -1212,31 +1156,7 @@ function resetWorld() {
   detachHeldStone();
   scene.remove(player);
   scene.remove(npc);
-  if (autonomousNpc) {
-    scene.remove(autonomousNpc);
-    disposeCharacter(autonomousNpc);
-  }
-  autonomousNpc = null;
-  autonomousNpcState = null;
-  if (secondSurvivor) {
-    scene.remove(secondSurvivor);
-    disposeCharacter(secondSurvivor);
-  }
-  secondSurvivor = null;
-  secondSurvivorState = null;
-  for (const entry of population) {
-    if (entry.state.id === 'aino' || entry.state.id === 'leena') continue;
-    scene.remove(entry.actor);
-    disposeCharacter(entry.actor);
-  }
-  population.length = 0;
-  pendingAdditionalWorkers = [];
-  seededFounders = false;
-  additionalSpawnRetry = 0;
-  replacementRetry = 0;
-  replacementSaveTimer = 0;
-  ainoRuntime = newWorkerRuntime();
-  secondRuntime = newWorkerRuntime();
+  resetPopulationState(populationState, scene);
   disposeCharacter(player);
   disposeCharacter(npc);
   npc = createCharacter(taruAppearance(npcAppearanceSeed), { highBun: true });
@@ -1308,19 +1228,7 @@ function resetWorld() {
   vehicle.position.set(spawn.x + 8, world.heightAt(spawn.x + 8, spawn.z - 1), spawn.z - 1);
   vehicle.rotation.y = 0;
   vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
-  playerMotion.prone = false;
-  playerMotion.pronePending = false;
-  playerMotion.proneBlend = 0;
-  playerMotion.proneSlope = 0;
-  playerMotion.lastJumpPress = -Infinity;
-  playerMotion.swimming = false;
-  playerMotion.grounded = true;
-  playerMotion.playerVerticalVelocity = 0;
-  playerMotion.climbing = null;
-  playerMotion.swimmingBlend = 0;
-  Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
-  playerMotion.surfacing = false;
-  playerMotion.diveStartTime = 0;
+  resetPlayerMotionForWorld(playerMotion, divingState);
   survivalRuntime.resetAir();
   setJumpLabel();
   player = createPlayer(appearance);
@@ -1382,8 +1290,8 @@ const sessionControls = createSessionControls({
   session: gameSession, characterPanel, followCamera, smelterPanel,
   get stationPanel() { return stationPanel; },
   get characterName() { return characterName; },
-  get autonomousNpcState() { return autonomousNpcState; },
-  get secondSurvivorState() { return secondSurvivorState; },
+  get autonomousNpcState() { return populationState.autonomousNpcState; },
+  get secondSurvivorState() { return populationState.secondSurvivorState; },
   get serviceStation() { return serviceStation; },
   get onboarding() { return onboarding; },
   workerEntries, saveGame, setToolHub, releasePointerLock, clearMovement, updateCameraHint, toast,
@@ -1741,8 +1649,8 @@ function interact() {
     get storagePanel() { return storagePanel; },
     get smelterPanel() { return smelterPanel; },
     get refreshNpcPanel() { return refreshNpcPanel; },
-    get selectedWorker() { return selectedWorker; },
-    set selectedWorker(value) { selectedWorker = value; },
+    get selectedWorker() { return populationState.selectedWorker; },
+    set selectedWorker(value) { populationState.selectedWorker = value; },
     get refreshAinoPanel() { return refreshAinoPanel; },
     get currentResidence() { return currentResidence; },
     get openResidencePanel() { return openResidencePanel; },
@@ -1995,6 +1903,7 @@ const gameContext: GameContext = {
   pointerInput,
   roof: roofState,
   renderSettings,
+  population: populationState,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -2223,8 +2132,8 @@ function updateGame(dt: number) {
 
   const elapsed = performance.now();
   updateNpc(dt);
-  if (pendingAdditionalWorkers.length && (additionalSpawnRetry -= dt) <= 0) {
-    additionalSpawnRetry = 15;
+  if (populationState.pendingAdditionalWorkers.length && (populationState.additionalSpawnRetry -= dt) <= 0) {
+    populationState.additionalSpawnRetry = 15;
     if (spawnPendingAdditionalWorkers()) void saveGame(false);
   }
   for (const { actor, state, runtime } of workerEntries()) updateAutonomousNpc(dt, lighting.daylight, actor, state, runtime);
@@ -2311,7 +2220,8 @@ function captureCurrentSnapshot() {
   return captureSaveSnapshot({
     playerMotion, player, vehicle, npc, playerGeographic, vehicleGeographic, npcGeographic,
     seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
-    autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
+    autonomousNpcState: populationState.autonomousNpcState, secondSurvivorState: populationState.secondSurvivorState,
+    workerEntries, pendingAdditionalWorkers: populationState.pendingAdditionalWorkers, seededFounders: populationState.seededFounders,
     divingState, resources, buildingRecords, structures,
     autoRoof: roofState.autoRoof, roofStyle: roofState.roofStyle, roofAxis: roofState.roofAxis, pendingRoofs: roofState.pendingRoofs,
     roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon, backpackEquipped, onboarding,
@@ -2339,7 +2249,7 @@ const restoreSavedWorld = createWorldRestore({
   get appearance() { return appearance; }, set appearance(value) { appearance = value; },
   get characterName() { return characterName; }, set characterName(value) { characterName = value; },
   get npcAppearanceSeed() { return npcAppearanceSeed; }, set npcAppearanceSeed(value) { npcAppearanceSeed = value; },
-  get seededFounders() { return seededFounders; }, set seededFounders(value) { seededFounders = value; },
+  get seededFounders() { return populationState.seededFounders; }, set seededFounders(value) { populationState.seededFounders = value; },
   get backpackEquipped() { return backpackEquipped; }, set backpackEquipped(value) { backpackEquipped = value; },
   get onboarding() { return onboarding; }, set onboarding(value) { onboarding = value; },
   get ironPickaxe() { return ironPickaxe; }, set ironPickaxe(value) { ironPickaxe = value; },

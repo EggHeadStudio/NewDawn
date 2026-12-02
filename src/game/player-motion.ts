@@ -1,4 +1,5 @@
 import type { LadderPoint } from '../ladder';
+import { MAX_AIR_SECONDS, type DivingState } from '../diving';
 
 export type LadderClimbState = { ladderId: string; anchor: LadderPoint; laneAlong: number; bottom: number };
 
@@ -42,4 +43,20 @@ export function createPlayerMotionState(): PlayerMotionState {
     waterContact: false,
     rippleTimer: 0,
   };
+}
+
+export function resetPlayerMotionForWorld(state: PlayerMotionState, divingState: DivingState) {
+  state.prone = false;
+  state.pronePending = false;
+  state.proneBlend = 0;
+  state.proneSlope = 0;
+  state.lastJumpPress = -Infinity;
+  state.swimming = false;
+  state.grounded = true;
+  state.playerVerticalVelocity = 0;
+  state.climbing = null;
+  state.swimmingBlend = 0;
+  Object.assign(divingState, { diving: false, air: MAX_AIR_SECONDS });
+  state.surfacing = false;
+  state.diveStartTime = 0;
 }

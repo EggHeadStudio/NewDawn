@@ -12,6 +12,7 @@ import { createCombatState } from './combat-state';
 import { createPointerInputState } from './pointer-input';
 import { createRoofState } from './roof-state';
 import { createRenderSettings } from './render-settings';
+import { createPopulationState } from '../systems/npc/population-state';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -29,6 +30,7 @@ function fixture() {
     pointerInput: createPointerInputState(),
     roof: createRoofState(),
     renderSettings: createRenderSettings(false),
+    population: createPopulationState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },

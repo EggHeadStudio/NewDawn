@@ -214,6 +214,12 @@ function fixture(requiredRemainder?: 1 | 2) {
     toast: (message: string) => toastMessages.push(message),
     console: { error: (...args: unknown[]) => errors.push(args.map(String).join(' ')) },
   });
+  ctx.populationState = {
+    get autonomousNpcState() { return ctx.autonomousNpcState; },
+    get secondSurvivorState() { return ctx.secondSurvivorState; },
+    get pendingAdditionalWorkers() { return ctx.pendingAdditionalWorkers; },
+    get seededFounders() { return ctx.seededFounders; },
+  };
   ctx.gameSession = {
     get gameStarted() { return ctx.gameStarted; },
     set gameStarted(value: boolean) { ctx.gameStarted = value; },

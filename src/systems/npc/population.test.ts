@@ -4,7 +4,7 @@ import { disposeCharacter } from '../../characters';
 import { planetPositionToGeographic } from '../../planet';
 import type { CollisionQueryResult } from '../../wildlife-collision';
 import { createPopulationRuntime, type PopulationDependencies } from './population';
-import { newWorkerRuntime } from './runtime';
+import { createPopulationState } from './population-state';
 import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor } from './workers';
 
 const actors: THREE.Group[] = [];
@@ -16,7 +16,7 @@ function fixture() {
   const vehicle = new THREE.Group();
   npc.position.set(-100, 0, -100);
   vehicle.position.set(100, 0, 100);
-  const population: PopulationDependencies['population'] = [];
+  const state = createPopulationState();
   const saveGame = vi.fn(async () => true);
   const toast = vi.fn();
   const deps: PopulationDependencies = {
@@ -35,19 +35,8 @@ function fixture() {
     buildingRecords: [],
     wildlife: [],
     enemies: [],
-    population,
-    ainoRuntime: newWorkerRuntime(),
-    secondRuntime: newWorkerRuntime(),
-    seededFounders: false,
-    autonomousNpcState: null,
-    autonomousNpc: null,
-    secondSurvivorState: null,
-    secondSurvivor: null,
-    pendingAdditionalWorkers: [],
-    additionalSpawnRetry: 0,
-    replacementRetry: 0,
-    replacementSaveTimer: 0,
-    workerEntries: () => population,
+    state,
+    workerEntries: () => state.population,
     stationDistance: () => Infinity,
     useAuthoredCharacter: actor => { actors.push(actor); },
     placeWorkerOnSurface: (actor, state) => {
@@ -71,18 +60,18 @@ describe('survivor population runtime', () => {
     const f = fixture();
     const saved = newAdditionalWorker(1847, EXTRA_WORKERS[0], -10, -10);
     f.initializeAdditionalWorkers([saved]);
-    expect(f.deps.population.map(entry => entry.state.name)).toEqual(['Sini']);
-    expect(f.deps.pendingAdditionalWorkers).toEqual(EXTRA_WORKERS.slice(2).map(worker => worker.id));
+    expect(f.deps.state.population.map(entry => entry.state.name)).toEqual(['Sini']);
+    expect(f.deps.state.pendingAdditionalWorkers).toEqual(EXTRA_WORKERS.slice(2).map(worker => worker.id));
     expect(f.toast).toHaveBeenCalledWith('Some survivors are waiting for a safe site');
-    expect(f.deps.additionalSpawnRetry).toBe(15);
+    expect(f.deps.state.additionalSpawnRetry).toBe(15);
 
     f.setClear(true);
     expect(f.spawnPendingAdditionalWorkers()).toBe(true);
-    expect(f.deps.pendingAdditionalWorkers).toEqual([]);
-    expect(f.deps.population.map(entry => entry.state.id)).toEqual([
+    expect(f.deps.state.pendingAdditionalWorkers).toEqual([]);
+    expect(f.deps.state.population.map(entry => entry.state.id)).toEqual([
       'sini', ...EXTRA_WORKERS.slice(2).map(worker => worker.id),
     ]);
-    expect(f.deps.population[0].state.name).toBe('Sini');
+    expect(f.deps.state.population[0].state.name).toBe('Sini');
     expect(f.spawnPendingAdditionalWorkers()).toBe(false);
   });
 
@@ -99,14 +88,14 @@ describe('survivor population runtime', () => {
     f.initializeSecondSurvivor(leena);
 
     f.updateWorkerReplacements(0);
-    expect(f.deps.autonomousNpcState?.replacement?.successor).toBe('wanderer-1');
-    expect(f.deps.secondSurvivorState?.replacement?.successor).toBeUndefined();
+    expect(f.deps.state.autonomousNpcState?.replacement?.successor).toBe('wanderer-1');
+    expect(f.deps.state.secondSurvivorState?.replacement?.successor).toBeUndefined();
     f.updateWorkerReplacements(14);
-    expect(f.deps.population).toHaveLength(3);
+    expect(f.deps.state.population).toHaveLength(3);
     f.updateWorkerReplacements(1);
-    expect(f.deps.secondSurvivorState?.replacement?.successor).toBe('wanderer-2');
-    expect(f.deps.population.map(entry => entry.state.id)).toEqual(['aino', 'leena', 'wanderer-1', 'wanderer-2']);
-    expect(f.deps.population.slice(2).map(entry => 'replacementOf' in entry.state && entry.state.replacementOf))
+    expect(f.deps.state.secondSurvivorState?.replacement?.successor).toBe('wanderer-2');
+    expect(f.deps.state.population.map(entry => entry.state.id)).toEqual(['aino', 'leena', 'wanderer-1', 'wanderer-2']);
+    expect(f.deps.state.population.slice(2).map(entry => 'replacementOf' in entry.state && entry.state.replacementOf))
       .toEqual(['aino', 'leena']);
     expect(f.saveGame).toHaveBeenCalledTimes(2);
   });

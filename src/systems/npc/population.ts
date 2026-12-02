@@ -8,15 +8,14 @@ import { movePlanetPosition, planetDistanceMeters } from '../../planet';
 import { STATION_RADIUS } from '../../service-station';
 import type { AnimalState } from '../../wildlife';
 import type { World } from '../../world';
-import { newWorkerRuntime, type WorkerRuntime } from './runtime';
+import { newWorkerRuntime } from './runtime';
+import type { PopulationState, WorkerEntry } from './population-state';
 import {
   EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, isWandererId, newAdditionalWorker,
   newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, workerIdentity,
   type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState,
   type SecondSurvivorState, type WorkerState,
 } from './workers';
-
-type WorkerEntry = { actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime };
 
 export interface PopulationDependencies {
   readonly scene: THREE.Scene;
@@ -30,18 +29,7 @@ export interface PopulationDependencies {
   readonly buildingRecords: readonly SolidBuilding[];
   readonly wildlife: AnimalState[];
   readonly enemies: THREE.Group[];
-  readonly population: WorkerEntry[];
-  readonly ainoRuntime: WorkerRuntime;
-  readonly secondRuntime: WorkerRuntime;
-  readonly seededFounders: boolean;
-  autonomousNpcState: AutonomousNpcState | null;
-  autonomousNpc: THREE.Group | null;
-  secondSurvivorState: SecondSurvivorState | null;
-  secondSurvivor: THREE.Group | null;
-  pendingAdditionalWorkers: AdditionalWorkerId[];
-  additionalSpawnRetry: number;
-  replacementRetry: number;
-  replacementSaveTimer: number;
+  readonly state: PopulationState;
   workerEntries(): WorkerEntry[];
   stationDistance(position: { x: number; z: number }): number;
   useAuthoredCharacter(character: THREE.Group, look: CharacterAppearance): void;
@@ -82,14 +70,14 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
       deps.toast('No safe site found for Aino');
       return;
     }
-    deps.autonomousNpcState = state;
+    deps.state.autonomousNpcState = state;
     const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'masculine', clothing: 'jacket',
       hair: 'short', hat: 'cap', facialHair: 'none', outfit: 'azure' } satisfies CharacterAppearance;
-    deps.autonomousNpc = createCharacter(look);
-    deps.useAuthoredCharacter(deps.autonomousNpc, look);
-    deps.placeWorkerOnSurface(deps.autonomousNpc, state);
-    deps.scene.add(deps.autonomousNpc);
-    deps.population.push({ actor: deps.autonomousNpc, state, runtime: deps.ainoRuntime });
+    deps.state.autonomousNpc = createCharacter(look);
+    deps.useAuthoredCharacter(deps.state.autonomousNpc, look);
+    deps.placeWorkerOnSurface(deps.state.autonomousNpc, state);
+    deps.scene.add(deps.state.autonomousNpc);
+    deps.state.population.push({ actor: deps.state.autonomousNpc, state, runtime: deps.state.ainoRuntime });
   }
 
   function initializeSecondSurvivor(saved?: SecondSurvivorState, reserved: readonly { x: number; z: number }[] = []) {
@@ -100,25 +88,25 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
       deps.toast('No safe site found for Leena');
       return;
     }
-    deps.secondSurvivorState = state;
+    deps.state.secondSurvivorState = state;
     const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine', clothing: 'shirt',
       hair: 'long', hairColor: 'red', hat: 'none', facialHair: 'none', outfit: 'ember' } satisfies CharacterAppearance;
-    deps.secondSurvivor = createCharacter(look);
-    deps.useAuthoredCharacter(deps.secondSurvivor, look);
-    deps.placeWorkerOnSurface(deps.secondSurvivor, state);
-    deps.scene.add(deps.secondSurvivor);
-    deps.population.push({ actor: deps.secondSurvivor, state, runtime: deps.secondRuntime });
+    deps.state.secondSurvivor = createCharacter(look);
+    deps.useAuthoredCharacter(deps.state.secondSurvivor, look);
+    deps.placeWorkerOnSurface(deps.state.secondSurvivor, state);
+    deps.scene.add(deps.state.secondSurvivor);
+    deps.state.population.push({ actor: deps.state.secondSurvivor, state, runtime: deps.state.secondRuntime });
   }
 
   function initializeAdditionalWorkers(saved?: AdditionalWorkerState[], pending?: AdditionalWorkerId[], expanded = false) {
     if (saved) {
       for (const state of saved) installAdditionalWorker({ ...state });
     }
-    deps.pendingAdditionalWorkers = pendingFounders(saved, pending, expanded);
+    deps.state.pendingAdditionalWorkers = pendingFounders(saved, pending, expanded);
     spawnPendingAdditionalWorkers();
-    deps.additionalSpawnRetry = 15;
-    if (deps.pendingAdditionalWorkers.length) {
-      console.warn('No safe initial site for additional workers:', deps.pendingAdditionalWorkers.join(', '));
+    deps.state.additionalSpawnRetry = 15;
+    if (deps.state.pendingAdditionalWorkers.length) {
+      console.warn('No safe initial site for additional workers:', deps.state.pendingAdditionalWorkers.join(', '));
       deps.toast('Some survivors are waiting for a safe site');
     }
   }
@@ -126,12 +114,12 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
   function spawnPendingAdditionalWorkers() {
     let spawned = false;
     for (const definition of EXTRA_WORKERS) {
-      if (!deps.pendingAdditionalWorkers.includes(definition.id)) continue;
+      if (!deps.state.pendingAdditionalWorkers.includes(definition.id)) continue;
       const point = findSurvivorSpawn();
       // Every pending founder uses the same search; retry once, not once per unsited person.
       if (!point) break;
-      installAdditionalWorker(newAdditionalWorker(deps.seed, definition, point.x, point.z, deps.seededFounders));
-      deps.pendingAdditionalWorkers = deps.pendingAdditionalWorkers.filter(id => id !== definition.id);
+      installAdditionalWorker(newAdditionalWorker(deps.seed, definition, point.x, point.z, deps.state.seededFounders));
+      deps.state.pendingAdditionalWorkers = deps.state.pendingAdditionalWorkers.filter(id => id !== definition.id);
       spawned = true;
     }
     return spawned;
@@ -148,7 +136,7 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
     deps.useAuthoredCharacter(actor, look);
     deps.placeWorkerOnSurface(actor, state);
     deps.scene.add(actor);
-    deps.population.push({ actor, state, runtime: newWorkerRuntime() });
+    deps.state.population.push({ actor, state, runtime: newWorkerRuntime() });
   }
 
   function updateWorkerReplacements(dt: number) {
@@ -164,15 +152,15 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
       } else if (previous !== state.replacement?.remaining) countdownChanged = true;
     }
     if (!countdownChanged) {
-      deps.replacementSaveTimer = 0;
-    } else deps.replacementSaveTimer += dt;
-    if (reachedReady || deps.replacementSaveTimer >= 5) {
-      deps.replacementSaveTimer = 0;
+      deps.state.replacementSaveTimer = 0;
+    } else deps.state.replacementSaveTimer += dt;
+    if (reachedReady || deps.state.replacementSaveTimer >= 5) {
+      deps.state.replacementSaveTimer = 0;
       void deps.saveGame(false);
     }
-    deps.replacementRetry = Math.max(0, deps.replacementRetry - dt);
-    if (!ready.length || deps.replacementRetry > 0) return;
-    deps.replacementRetry = 15;
+    deps.state.replacementRetry = Math.max(0, deps.state.replacementRetry - dt);
+    if (!ready.length || deps.state.replacementRetry > 0) return;
+    deps.state.replacementRetry = 15;
     const highest = Math.max(0, ...deps.workerEntries().map(({ state }) =>
       isWandererId(state.id) ? Number(state.id.slice(9)) : 0));
     if (highest >= MAX_WANDERERS) {
