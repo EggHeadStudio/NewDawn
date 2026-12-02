@@ -86,7 +86,9 @@ Commit `7b8650d68f9148c37190f934ba1113d1056f372d` shares worker state through `G
 
 Commit `fa43f753c51eafaab01ab414fc11bdf7e290f032` shares inventory, survival and profile state through `GameContext` and extracts in-place inventory and needs reset phases. Object identities, reset ordering and saved fields remain unchanged; `main.ts` was 2,300 lines. TypeScript, 944 units, build, 28/28 affected serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46882700470](https://github.com/EggHeadStudio/NewDawn/actions/runs/46882700470) succeeded and live files matched CI.
 
-The diagnostics/PWA continuation moves development-only inspection hooks and update/recovery coordination into modules. Live references, update order and save fields remain unchanged; `main.ts` is 2,083 lines versus 8,072 at Prompt #14's start. TypeScript, 948 units, build, 14/14 focused serial Chrome cases and 32/32 pre-push smoke passed. The earlier intermittent swipe, physical-device acceptance, further extraction and the final full gate remain open.
+Commit `3222df4e16f4e0b614fb953b9c2c80fec0231520` moves development-only inspection hooks and PWA update/recovery coordination into modules. Live references, update order and save fields remain unchanged; `main.ts` was 2,083 lines versus 8,072 at Prompt #14's start. TypeScript, 948 units, build, 14/14 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46885705326](https://github.com/EggHeadStudio/NewDawn/actions/runs/46885705326) succeeded and live files matched CI.
+
+The world-reset continuation extracts reset coordination, footprint/water effects and player pose, preserving reset and simulation order, collection identities and save fields. `main.ts` is 1,995 lines. TypeScript, 954 units, build, 22/22 focused serial Chrome cases and 32/32 pre-push smoke passed. The earlier intermittent swipe, physical-device acceptance, further extraction and the final full gate remain open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

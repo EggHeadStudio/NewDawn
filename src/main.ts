@@ -4,9 +4,9 @@ import './style.css';
 import type { GameContext } from './game/context';
 import { installGameDebug } from './game/debug';
 import { createFrameLoop } from './game/frame-loop';
-import { createRoofState, resetRoofSettings } from './game/roof-state';
+import { createRoofState } from './game/roof-state';
 import { createRenderSettings } from './game/render-settings';
-import { createPlayerMotionState, resetPlayerMotionForWorld } from './game/player-motion';
+import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
 import { createConstructionInputState } from './game/construction-input';
@@ -16,7 +16,6 @@ import { createPointerInputState } from './game/pointer-input';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
-import { resetAtlasState } from './systems/atlas/state';
 import { createAtlasTravel } from './systems/atlas/travel';
 import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
@@ -24,6 +23,7 @@ import { createFollowCamera } from './systems/camera/follow';
 import { createCharacterAnimator } from './systems/character/animation';
 import { createAuthoredCharacterLoader, createPlayer, taruAppearance } from './systems/character/avatar';
 import { createCharacterProfile } from './systems/character/profile';
+import { createPlayerPose } from './systems/character/player-pose';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
 import { createMeleeRuntime } from './systems/combat/melee';
@@ -58,14 +58,15 @@ import { createTouchActions, installJoystick } from './systems/input/touch';
 import { installUiTouchGuard } from './systems/input/ui-touch-guard';
 import { createTraversal } from './systems/input/traversal';
 import { createMovementRuntime } from './systems/input/movement-runtime';
-import { createInventoryState, resetBasicStock, resetEquipment, resetRefinedStock } from './systems/inventory/state';
+import { createInventoryState } from './systems/inventory/state';
 import { createGatherRuntime } from './systems/interaction/gather';
 import { createInteractionHint } from './systems/interaction/hint';
 import { runInteract } from './systems/interaction/interact';
 import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { createStationRuntime } from './systems/station/runtime';
 import { createSurvivalRuntime } from './systems/survival/runtime';
-import { createSurvivalState, resetSurvivalNeeds } from './systems/survival/state';
+import { createSurfaceEffects } from './systems/survival/surface-effects';
+import { createSurvivalState } from './systems/survival/state';
 import { createPlayerDamage } from './systems/survival/player-damage';
 import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
@@ -73,6 +74,7 @@ import { createRoverVisualRuntime, sampleRoverSurface } from './systems/vehicle/
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createEntityProjection } from './systems/world/entity-projection';
 import { createWorldFrameRuntime, projectGeographicPosition, transportAngle, worldDistance } from './systems/world/frame';
+import { createWorldReset } from './systems/world/reset';
 import { renderGameLayout } from './systems/ui/layout';
 import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { catalog, installBuildCatalog, type BuildKind } from './systems/ui/panels/build';
@@ -96,7 +98,7 @@ import { installTaruPanel } from './systems/ui/panels/taru';
 import { createToolHubController } from './systems/ui/panels/tool-hub-controller';
 import { createToastNotifier } from './systems/ui/panels/toast';
 import { installWorkerPanel } from './systems/ui/panels/worker';
-import { World, biomeAt, safeSpawn } from './world';
+import { World, safeSpawn } from './world';
 import { buildingRadius, type HandTool } from './gameplay';
 import type { SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
@@ -111,12 +113,12 @@ import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, type WorkerRuntime } from './systems/npc/runtime';
 import { createPopulationRuntime } from './systems/npc/population';
-import { createPopulationState, resetPopulationState } from './systems/npc/population-state';
+import { createPopulationState } from './systems/npc/population-state';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
 import { workerDisplayName, type WorkerState } from './systems/npc/workers';
 import { Effects, Precipitation } from './effects';
-import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
+import { updateWildlife, type AnimalState } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
 import { setAuthoredBackpackVisible } from './authored-character';
@@ -131,7 +133,7 @@ import { paintBuilding } from './building-paint';
 import type { AtlasState, GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { floorSurface, isFloorPiece, type StructuralPiece } from './construction';
+import { isFloorPiece, type StructuralPiece } from './construction';
 import type { RoofRequest } from './roof';
 import { ConstructionRenderer } from './construction-render';
 import { ConstructionStages } from './construction-animation';
@@ -140,7 +142,7 @@ import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock 
 import type { ServiceStation } from './service-station';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
-import { Footprints, footprintSurface } from './footprints';
+import { Footprints } from './footprints';
 import { getRoverVisual } from './rover';
 import {
   combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision,
@@ -930,109 +932,37 @@ function nearestWorker() {
 
 const showCatalogPath = installBuildCatalog({ selectBuild, cancelBuild, enterRoadTool });
 
-function resetWorld() {
-  effects.reset();
-  footprints.reset();
-  constructionStages.clear();
-  exitToolModes();
-  scene.remove(world.group);
-  world.dispose();
-  world = new World(seed, renderSettings.renderDistance, foliageAlphaCoverage);
-  world.setVegetationQuality(renderSettings.graphicsQuality);
-  scene.add(world.group);
-  detachHeldStone();
-  scene.remove(player);
-  scene.remove(npc);
-  resetPopulationState(populationState, scene);
-  disposeCharacter(player);
-  disposeCharacter(npc);
-  npc = createCharacter(taruAppearance(characterProfile.npcAppearanceSeed), { highBun: true });
-  useAuthoredCharacter(npc, taruAppearance(characterProfile.npcAppearanceSeed), false, true);
-  scene.add(npc);
-  buildings.forEach((building, index) => {
-    scene.remove(building);
-    if (buildingRecords[index]?.kind !== 'torchpost' && buildingRecords[index]?.kind !== 'storage') return;
-    building.traverse(object => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry.dispose();
-      (Array.isArray(object.material) ? object.material : [object.material]).forEach(material => material.dispose());
-    });
-  });
-  buildings.length = 0;
-  buildingRecords.length = 0;
-  firePresentation.reset();
-  buildingUtilities.reset();
-  structures.length = 0;
-  structureCollisionDirty = true;
-  roofState.pendingRoofs.clear();
-  roads.splice(0, roads.length);
-  surfacePaint.splice(0, surfacePaint.length);
-  paintHistory.length = 0;
-  pointerInput.paintGesture = null;
-  resetAtlasState(atlasState);
-  refreshRoads();
-  refreshConstruction();
-  resetRoofSettings(roofState);
-  syncRoofControls(roofState);
-  refreshConstruction();
-  updatePowerLines();
-  enemies.forEach(enemy => { scene.remove(enemy); disposeCharacter(enemy); });
-  enemies.length = 0;
-  clearEnemyProjectiles();
-  clearThrownStones();
-  combat.lastStoneImpact = null;
-  combat.spawnCooldown = 0;
-  combat.enemyHitCooldown = 0;
-  combat.attackCooldown = 0;
-  clearMelee();
-  resetBasicStock(inventoryState);
-  resetSurvivalNeeds(survivalState);
-  survivalRuntime.resetRest();
-  stationRuntime.reset();
-  stationPanel.close();
-  resetRefinedStock(inventoryState);
-  smelterPanel.clear();
-  closeStorage();
-  smelterPanel.close();
-  closeStorage();
-  resetEquipment(inventoryState);
-  combat.stones = 0;
-  handledStones.hand = null;
-  handledStones.dropped.length = 0;
-  clearDroppedStoneModels();
-  combat.selectedWeapon = 'fists';
-  Object.assign(npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined, trust: undefined });
-  combat.health = 100;
-  const spawn = safeSpawn(seed)!;
-  resetWildlife(createWildlife(seed, spawn));
-  npc.position.set(spawn.x - 4, world.heightAt(spawn.x - 4, spawn.z - 3), spawn.z - 3);
-  npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
-  vehicle.position.set(spawn.x + 8, world.heightAt(spawn.x + 8, spawn.z - 1), spawn.z - 1);
-  vehicle.rotation.y = 0;
-  vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
-  resetPlayerMotionForWorld(playerMotion, divingState);
-  survivalRuntime.resetAir();
-  setJumpLabel();
-  player = createPlayer(characterProfile.appearance);
-  useAuthoredCharacter(player, characterProfile.appearance, true);
-  handTorch = createHandTorch();
-  attachHandTorch(player, handTorch.group);
-  player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
-  playerGeographic = planetPositionToGeographic(player.position.x, player.position.z, player.position.y);
-  player.rotation.y = Math.PI + cameraInput.cameraAngle;
-  scene.add(player);
-  cameraReady = false;
-  vehicleMotion.driving = false;
-  vehicleMotion.vehicleSpeed = 0;
-  vehicleMotion.roverSteeringYaw = 0;
-  updateRoverVisual(0, 0, 0, true);
-  document.querySelector('#hud')!.classList.remove('driving');
-  document.querySelector('#vehicleIndicator')!.classList.add('hidden');
-  updateResources();
-  updateObjective();
-  gameSession.day = 1;
-  gameSession.gameMinutes = 360;
-}
+const resetWorldRuntime = createWorldReset({
+  scene, renderSettings, foliageAlphaCoverage, characterProfile, populationState, inventoryState, survivalState,
+  playerMotion, cameraInput, vehicleMotion, combat, pointerInput, gameSession, npcState, atlasState, roofState,
+  buildings, buildingRecords, structures, roads, surfacePaint, paintHistory, enemies, effects, footprints,
+  constructionStages, vehicle,
+  get seed() { return seed; },
+  get world() { return world; }, set world(value) { world = value; },
+  get player() { return player; }, set player(value) { player = value; },
+  get npc() { return npc; }, set npc(value) { npc = value; },
+  get handTorch() { return handTorch; }, set handTorch(value) { handTorch = value; },
+  get playerGeographic() { return playerGeographic; }, set playerGeographic(value) { playerGeographic = value; },
+  get vehicleGeographic() { return vehicleGeographic; }, set vehicleGeographic(value) { vehicleGeographic = value; },
+  get npcGeographic() { return npcGeographic; }, set npcGeographic(value) { npcGeographic = value; },
+  get structureCollisionDirty() { return structureCollisionDirty; }, set structureCollisionDirty(value) { structureCollisionDirty = value; },
+  get cameraReady() { return cameraReady; }, set cameraReady(value) { cameraReady = value; },
+  createWorld: (worldSeed, distance, coverage) => new World(worldSeed, distance, coverage),
+  useAuthoredCharacter, exitToolModes, detachHeldStone,
+  resetFirePresentation: () => firePresentation.reset(), resetBuildingUtilities: () => buildingUtilities.reset(),
+  refreshRoads: () => refreshRoads(), refreshConstruction, syncRoofControls: () => syncRoofControls(roofState),
+  updatePowerLines, clearEnemyProjectiles, clearThrownStones, clearMelee,
+  resetRest: () => survivalRuntime.resetRest(), resetStation: () => stationRuntime.reset(),
+  closeStation: () => stationPanel.close(), clearSmelter: () => smelterPanel.clear(), closeStorage,
+  closeSmelter: () => smelterPanel.close(), clearDroppedStoneModels, resetWildlife,
+  resetAir: () => survivalRuntime.resetAir(), setJumpLabel, updateRoverVisual,
+  resetDrivingHud: () => {
+    document.querySelector('#hud')!.classList.remove('driving');
+    document.querySelector('#vehicleIndicator')!.classList.add('hidden');
+  },
+  updateResources, updateObjective,
+});
+function resetWorld() { resetWorldRuntime(); }
 
 const stationRuntime = createStationRuntime({
   scene,
@@ -1860,6 +1790,16 @@ const updateInteractionHint = createInteractionHint({
   nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,
 });
 
+const updateSurfaceEffects = createSurfaceEffects({
+  get player() { return player; }, get world() { return world; }, get seed() { return seed; },
+  structures, playerMotion, vehicleMotion, footprints, waterEffects, waterLevel: WATER_LEVEL, gameplayBlocked,
+});
+
+const updatePlayerPose = createPlayerPose({
+  get player() { return player; }, get handTorch() { return handTorch; },
+  playerMotion, combat, animateCharacter, updateHeldStoneVisual,
+});
+
 function updateGame(dt: number) {
   if (playerMotion.pendingGroundJump !== null && performance.now() >= playerMotion.pendingGroundJump) commitGroundJump();
   updateRuntimeFrame();
@@ -1878,24 +1818,7 @@ function updateGame(dt: number) {
   const { season, weather, celestial, lighting } = updateEnvironment(dt, wind);
 
   const { actualMovement, roverTravel, roverTurn, length } = updateMovement(dt);
-  const waterFloor = floorSurface(structures, player.position.x, player.position.z, player.position.y,
-    world.heightAt(player.position.x, player.position.z));
-  const touchingWater = !vehicleMotion.driving && player.position.y <= 0.65 && player.position.y > WATER_LEVEL - 1
-    && waterFloor < WATER_LEVEL;
-  footprints.update(dt, player.position, !vehicleMotion.driving && playerMotion.grounded && !touchingWater && !gameplayBlocked(), (x, z) => {
-    const height = world.heightAt(x, z);
-    if (floorSurface(structures, x, z, player.position.y, height) > height + 0.05) return undefined;
-    return footprintSurface(biomeAt(x, z, seed), season, weather, height);
-  }, (x, z) => world.heightAt(x, z));
-  playerMotion.rippleTimer = Math.max(0, playerMotion.rippleTimer - dt);
-  if (touchingWater && !playerMotion.waterContact) {
-    waterEffects.emit(player.position.x, player.position.z, true);
-    playerMotion.rippleTimer = 0.55;
-  } else if (touchingWater && actualMovement > 0.08 && playerMotion.rippleTimer === 0) {
-    waterEffects.emit(player.position.x, player.position.z, false);
-    playerMotion.rippleTimer = 0.55;
-  }
-  playerMotion.waterContact = touchingWater;
+  updateSurfaceEffects(dt, actualMovement, season, weather);
   updateRuntimeFrame();
   const lightingFocus = vehicleMotion.driving ? vehicle.position : player.position;
   sun.position.copy(lightingFocus).addScaledVector(celestial.sun, 50);
@@ -1953,18 +1876,7 @@ function updateGame(dt: number) {
   }
   world.updateTreeOcclusion(cameraGlobalPosition, focus, dt);
 
-  animateCharacter(player, dt, actualMovement, playerMotion.playerRunning, combat.animationActionTime > 0 ? combat.animationAction : undefined);
-  playerMotion.proneBlend = THREE.MathUtils.damp(playerMotion.proneBlend, playerMotion.prone ? 1 : 0, 10, dt);
-  playerMotion.swimmingBlend = THREE.MathUtils.damp(playerMotion.swimmingBlend, playerMotion.swimming ? 1 : 0, 5, dt);
-  for (const name of ['player-fallback-visual', 'authored-character']) {
-    const visual = player.getObjectByName(name);
-    if (visual) {
-      visual.rotation.x = Math.max(playerMotion.proneBlend * (Math.PI / 2 - playerMotion.proneSlope), playerMotion.swimmingBlend * Math.PI / 2);
-      visual.position.y = Math.max(Math.sin(playerMotion.proneBlend * Math.PI / 2) * 0.16, playerMotion.swimmingBlend * 0.3);
-    }
-  }
-  attachHandTorch(player, handTorch.group);
-  updateHeldStoneVisual();
+  updatePlayerPose(dt, actualMovement);
   firePresentation.update(dt, elapsed, wind);
   syncConstructionStages(dt);
   if (constructionInput.toolMode === 'remove' && pointerInput.removalMouseAim && !pointerInput.removalGesture && pointerInput.cameraPointers.size === 0) {
