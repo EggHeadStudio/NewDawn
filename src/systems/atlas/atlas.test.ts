@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { atlasBiomeAtCell, atlasBiomeColors } from './atlas';
+import { atlasBiomeAtCell, atlasBiomeColors } from './biomes';
 import { ATLAS_TILE_SIZE, AtlasDetailCache, MAX_ATLAS_DETAIL_TILES, MAX_ATLAS_ZOOM,
-  atlasDetailLevel, atlasPointAt, atlasTileSamplePosition, sampleAtlasTile, visibleAtlasTiles } from './atlas-detail';
-import { AtlasGesture } from './atlas-gesture';
-import { findAtlasLanding } from './atlas-landing';
-import { geographicDistanceMeters, isAtlasState } from './geography';
-import { geographicToPlanetPosition, planetPositionToGeographic } from './planet';
-import { biomeAt } from './world';
+  atlasDetailLevel, atlasPointAt, atlasTileSamplePosition, sampleAtlasTile, visibleAtlasTiles } from './detail';
+import { AtlasGesture } from './gesture';
+import { findAtlasLanding } from './landing';
+import { geographicDistanceMeters, isAtlasState } from '../../geography';
+import { geographicToPlanetPosition, planetPositionToGeographic } from '../../planet';
+import { biomeAt } from '../../world';
 
 describe('shared Atlas geography', () => {
   it('uses the world generator biome at each geographic cell and refreshes for another seed', () => {

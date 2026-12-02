@@ -1,12 +1,12 @@
-import { atlasBiomeAtCell, atlasBiomeColors } from '../../atlas';
-import { ATLAS_TILE_SIZE, AtlasDetailCache, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from '../../atlas-detail';
+import { atlasBiomeAtCell, atlasBiomeColors } from './biomes';
+import { ATLAS_TILE_SIZE, AtlasDetailCache, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from './detail';
 import { climateZone, regionIdForCoordinates, seasonsForLatitude, type AtlasState, type GeographicPosition, type MapMarker } from '../../geography';
 import type { World } from '../../world';
 
 interface AtlasRenderSource {
   readonly state: AtlasState;
   readonly seed: number;
-  readonly world: World;
+  readonly world: Pick<World, 'heightAt'>;
   readonly day: number;
   readonly destination: { latitude: number; longitude: number } | null;
   atlasZoom(): number;

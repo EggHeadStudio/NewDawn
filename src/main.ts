@@ -4,7 +4,6 @@ import './style.css';
 import type { GameContext } from './game/context';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
-import { AtlasRenderer } from './systems/atlas/renderer';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
 import { createAtlasTravel } from './systems/atlas/travel';
 import { createEnemySpawn } from './systems/aliens/spawn';
@@ -21,6 +20,7 @@ import { createPhysicalStoneRuntime } from './systems/interaction/physical-stone
 import { refreshStorageVisual } from './systems/storage/visual';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { renderGameLayout } from './systems/ui/layout';
+import { installAtlasPanel } from './systems/ui/panels/atlas';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
 import { installResidencePanel } from './systems/ui/panels/residence';
@@ -33,8 +33,6 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { icons } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { atlasPointAt } from './atlas-detail';
-import { AtlasGesture } from './atlas-gesture';
 import { cameraPitchView, cameraRelativeMovement, clampCameraDistance, clampCameraPitch, dampAngle, defaultCameraSettings } from './camera';
 import { buildingCosts, buildingRadius, canAfford, canEquipTool, placementProblem, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
@@ -73,8 +71,8 @@ import { connectionLayout, pavingBoundary, roadCosts, roadSlots, type RoadKind, 
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { HandledStones } from './handled-stones';
-import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTileId,
-  geographicBearing, moveGeographic, normalizeLongitude, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
+import { climateZone, geographicDistanceMeters,
+  geographicBearing, moveGeographic, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
@@ -763,7 +761,6 @@ const atlasState: AtlasState = {
   centerLongitude: 0,
   level: 'world',
 };
-let atlasMeasureStart: MapMarker | null = null;
 let driving = false;
 let vehicleSpeed = 0;
 let roverSteeringYaw = 0;
@@ -1413,79 +1410,6 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 });
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
-document.querySelector('#closeAtlas')!.addEventListener('click', closeAtlas);
-document.querySelector('#atlasAddMarker')!.addEventListener('click', addAtlasMarker);
-document.querySelector('#atlasZoomIn')!.addEventListener('click', () => {
-  setAtlasZoom(atlasZoom() * 2);
-  drawAtlas();
-});
-document.querySelector('#atlasZoomOut')!.addEventListener('click', () => {
-  setAtlasZoom(atlasZoom() / 2);
-  drawAtlas();
-});
-document.querySelector('#atlasLevel')!.addEventListener('change', event => {
-  atlasState.level = (event.target as HTMLSelectElement).value as AtlasState['level'];
-  setAtlasZoom(atlasState.level === 'world' ? 1 : atlasState.level === 'continent' ? 16 : atlasState.level === 'region' ? 1024 : MAX_ATLAS_ZOOM);
-  (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
-  drawAtlas();
-});
-document.querySelector('#atlasMeasure')!.addEventListener('click', () => {
-  if (!atlasMeasureStart) {
-    const position = atlasPosition();
-    atlasMeasureStart = { id: 'measure-start', name: 'Start', ...position, kind: 'landmark' };
-    toast('Route start set at your position');
-  } else {
-    const position = atlasPosition();
-    const distance = geographicDistanceMeters(atlasMeasureStart, position);
-    const estimate = distance / 1000 / 35;
-    toast(`Approx. route: ${(distance / 1000).toFixed(1)} km · ${estimate.toFixed(1)} h on foot`);
-    atlasMeasureStart = null;
-  }
-});
-document.querySelector('#atlasTeleport')!.addEventListener('click', () => confirmAtlasTravel('selection'));
-document.querySelector('#atlasReturn')!.addEventListener('click', () => confirmAtlasTravel('return'));
-document.querySelector('#cancelTeleport')!.addEventListener('click', () => {
-  atlasTravelChoice = null;
-  document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
-});
-document.querySelector('#confirmTeleport')!.addEventListener('click', () => { void travelFromAtlas(); });
-const atlasCanvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
-const atlasGesture = new AtlasGesture();
-atlasCanvas.addEventListener('pointerdown', event => {
-  if (atlasTravelPending || event.button !== 0) return;
-  atlasGesture.start(event.pointerId, event.clientX, event.clientY);
-  atlasCanvas.setPointerCapture(event.pointerId);
-});
-atlasCanvas.addEventListener('pointermove', event => {
-  if (atlasTravelPending) return;
-  const update = atlasGesture.move(event.pointerId, event.clientX, event.clientY);
-  if (!update) return;
-  const rect = atlasCanvas.getBoundingClientRect();
-  if (update.kind === 'pan') {
-    atlasState.centerLongitude = normalizeLongitude(atlasState.centerLongitude - update.dx / rect.width * 360 / atlasZoom());
-    atlasState.centerLatitude = THREE.MathUtils.clamp(atlasState.centerLatitude + update.dy / rect.height * 180 / atlasZoom(), -90, 90);
-  } else if (update.kind === 'pinch') {
-    zoomAtlasAt(update.scale, update.from.x, update.from.y, update.to.x, update.to.y);
-  }
-  drawAtlas();
-});
-function endAtlasPointer(event: PointerEvent) {
-  const update = atlasGesture.end(event.pointerId, event.type !== 'pointerup');
-  if (update?.kind !== 'select' || atlasTravelPending) return;
-  const rect = atlasCanvas.getBoundingClientRect();
-  atlasDestination = atlasPointAt(atlasState.centerLatitude, atlasState.centerLongitude, atlasZoom(),
-    (update.point.x - rect.left) / rect.width, (update.point.y - rect.top) / rect.height);
-  updateAtlasDestination();
-  drawAtlas();
-}
-atlasCanvas.addEventListener('pointerup', endAtlasPointer);
-atlasCanvas.addEventListener('pointercancel', endAtlasPointer);
-atlasCanvas.addEventListener('wheel', event => {
-  event.preventDefault();
-  if (atlasTravelPending) return;
-  zoomAtlasAt(event.deltaY < 0 ? 2 : 0.5, event.clientX, event.clientY, event.clientX, event.clientY);
-  drawAtlas();
-}, { passive: false });
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
   if (paused || driving || buildMode || climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
@@ -3782,90 +3706,31 @@ function toast(message: string) {
   notify(message);
 }
 
-function showMap() {
-  if (!gameStarted || gameplayBlocked()) return;
-  closeResourceDetails();
-  setToolHub(false);
-  releasePointerLock();
-  atlasRenderer.clear();
-  atlasGesture.reset();
-  atlasDestination = null;
-  updateAtlasDestination();
-  (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
-  refreshAtlasMarkers();
-  const tile = hierarchicalTileId(playerGeographic.latitude, playerGeographic.longitude, 4);
-  if (!atlasState.explored.includes(tile)) atlasState.explored.push(tile);
-  document.querySelector('#atlasPanel')!.classList.remove('hidden');
-  drawAtlas();
-  void saveGame(false);
-}
-
-function atlasPosition() {
-  return { ...playerGeographic, altitude: world.heightAt(player.position.x, player.position.z) };
-}
-
-let atlasDestination: { latitude: number; longitude: number } | null = null;
-let atlasTravelPending = false;
-let atlasTravelChoice: 'selection' | 'return' | null = null;
-const atlasRenderer = new AtlasRenderer({
+const atlasPanel = installAtlasPanel({
   state: atlasState,
   get seed() { return seed; },
   get world() { return world; },
   get day() { return day; },
-  get destination() { return atlasDestination; },
-  atlasZoom,
-  atlasPosition,
-  visibleAtlasMarkers,
+  get player() { return player; },
+  get playerGeographic() { return playerGeographic; },
+  get serviceStation() { return serviceStation; },
+  get gameStarted() { return gameStarted; },
+  get driving() { return driving; },
+  get climbing() { return Boolean(climbing); },
+  get buildMode() { return buildMode; },
+  get toolMode() { return toolMode; },
+  gameplayBlocked,
+  closeResourceDetails,
+  setToolHub,
+  releasePointerLock,
+  saveGame,
   toast,
+  travelFromAtlas: () => { void travelFromAtlas(); },
 });
 
-function atlasZoom() {
-  return atlasState.detailZoom ?? atlasState.zoom;
-}
-
-function setAtlasZoom(value: number) {
-  const zoom = THREE.MathUtils.clamp(value, 1, MAX_ATLAS_ZOOM);
-  atlasState.detailZoom = zoom;
-  atlasState.zoom = Math.min(12, zoom);
-}
-
-function zoomAtlasAt(scale: number, fromX: number, fromY: number, toX: number, toY: number) {
-  if (!Number.isFinite(scale) || scale <= 0) return;
-  const rect = atlasCanvas.getBoundingClientRect();
-  const anchor = atlasPointAt(atlasState.centerLatitude, atlasState.centerLongitude, atlasZoom(),
-    (fromX - rect.left) / rect.width, (fromY - rect.top) / rect.height);
-  setAtlasZoom(atlasZoom() * scale);
-  if (!anchor) return;
-  atlasState.centerLongitude = normalizeLongitude(anchor.longitude - ((toX - rect.left) / rect.width - 0.5) * 360 / atlasZoom());
-  atlasState.centerLatitude = THREE.MathUtils.clamp(anchor.latitude - (0.5 - (toY - rect.top) / rect.height) * 180 / atlasZoom(), -90, 90);
-}
-
-function updateAtlasDestination() {
-  const container = document.querySelector<HTMLElement>('#atlasDestination')!;
-  const output = container.querySelector('output')!;
-  if (atlasDestination) {
-    container.dataset.latitude = String(atlasDestination.latitude);
-    container.dataset.longitude = String(atlasDestination.longitude);
-    output.textContent = `${atlasDestination.latitude.toFixed(5)}°, ${atlasDestination.longitude.toFixed(5)}°`;
-  } else {
-    delete container.dataset.latitude;
-    delete container.dataset.longitude;
-    output.textContent = '';
-  }
-  (document.querySelector('#atlasTeleport') as HTMLButtonElement).disabled = !atlasDestination || atlasTravelPending;
-  (document.querySelector('#atlasReturn') as HTMLButtonElement).disabled = !atlasState.returnPosition || atlasTravelPending;
-}
-
-function confirmAtlasTravel(choice: 'selection' | 'return') {
-  if (atlasTravelPending || (choice === 'selection' ? !atlasDestination : !atlasState.returnPosition)) return;
-  if (driving || climbing || buildMode || toolMode !== 'normal') {
-    toast('Exit the vehicle, ladder or tool before map travel');
-    return;
-  }
-  atlasTravelChoice = choice;
-  document.querySelector('#atlasTeleportConfirm')!.classList.remove('hidden');
-  document.querySelector<HTMLElement>('#confirmTeleport')!.focus();
-}
+function showMap() { atlasPanel.showMap(); }
+function closeAtlas() { atlasPanel.closeAtlas(); }
+function atlasPosition() { return atlasPanel.atlasPosition(); }
 
 const atlasLandingProbe = createAtlasLandingProbe({
   get world() { return world; },
@@ -3884,7 +3749,7 @@ const travelFromAtlas = createAtlasTravel({
   state: atlasState,
   get player() { return player; },
   get world() { return world; },
-  get destination() { return atlasDestination; },
+  get destination() { return atlasPanel.destination; },
   get driving() { return driving; },
   get climbing() { return Boolean(climbing); },
   get buildMode() { return buildMode; },
@@ -3892,10 +3757,10 @@ const travelFromAtlas = createAtlasTravel({
   divingState,
   get panel() { return document.querySelector<HTMLElement>('#atlasPanel')!; },
   get confirmation() { return document.querySelector<HTMLElement>('#atlasTeleportConfirm')!; },
-  get pending() { return atlasTravelPending; },
-  set pending(value) { atlasTravelPending = value; },
-  get choice() { return atlasTravelChoice; },
-  set choice(value) { atlasTravelChoice = value; },
+  get pending() { return atlasPanel.pending; },
+  set pending(value) { atlasPanel.pending = value; },
+  get choice() { return atlasPanel.choice; },
+  set choice(value) { atlasPanel.choice = value; },
   get playerGeographic() { return playerGeographic; },
   set playerGeographic(value) { playerGeographic = value; },
   get swimming() { return swimming; },
@@ -3928,65 +3793,8 @@ const travelFromAtlas = createAtlasTravel({
   updateRuntimeFrame,
   rebaseWorld,
   projectWorldEntities,
-  updateAtlasDestination,
+  updateAtlasDestination: atlasPanel.updateAtlasDestination,
 });
-
-function drawAtlas() {
-  atlasRenderer.draw();
-}
-
-
-function refreshAtlasMarkers() {
-  const list = document.querySelector('#atlasMarkerList')!;
-  list.replaceChildren();
-  for (const marker of visibleAtlasMarkers()) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = `${marker.name} · ${marker.latitude.toFixed(2)}, ${marker.longitude.toFixed(2)}`;
-    button.addEventListener('click', () => {
-      atlasState.centerLatitude = marker.latitude;
-      atlasState.centerLongitude = marker.longitude;
-      drawAtlas();
-    });
-    list.append(button);
-  }
-}
-
-function visibleAtlasMarkers(): MapMarker[] {
-  if (!serviceStation?.discovered) return atlasState.markers;
-  const position = planetPositionToGeographic(serviceStation.x, serviceStation.z);
-  const name = document.documentElement.lang === 'fi' ? 'Vanha huoltopiste' : 'Old service station';
-  return [...atlasState.markers, { id: 'service-station', name, ...position, kind: 'landmark' }];
-}
-
-function closeAtlas() {
-  if (atlasTravelPending) return;
-  atlasGesture.reset();
-  atlasTravelChoice = null;
-  document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
-  document.querySelector('#atlasPanel')!.classList.add('hidden');
-  void saveGame(false);
-}
-
-function addAtlasMarker() {
-  const position = atlasPosition();
-  const nameInput = document.querySelector<HTMLInputElement>('#atlasMarkerName')!;
-  const name = nameInput.value.trim() || 'Camp';
-  if (atlasState.markers.length >= 100) { toast('Marker limit reached'); return; }
-  const marker: MapMarker = {
-    id: `marker-${Date.now()}-${atlasState.markers.length}`,
-    name: name.slice(0, 32),
-    latitude: position.latitude,
-    longitude: position.longitude,
-    altitude: position.altitude,
-    kind: 'landmark',
-  };
-  atlasState.markers.push(marker);
-  refreshAtlasMarkers();
-  drawAtlas();
-  void saveGame(false);
-  toast('Map marker added');
-}
 
 let last = performance.now();
 let airClockActive = false;

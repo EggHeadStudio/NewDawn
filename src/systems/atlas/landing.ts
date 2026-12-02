@@ -1,4 +1,4 @@
-import { isGeographicPosition, moveGeographic, type GeographicPosition } from './geography';
+import { isGeographicPosition, moveGeographic, type GeographicPosition } from '../../geography';
 
 type Surface = { altitude: number; water: boolean };
 export type LandingProbe = { status: 'clear'; surface: Surface } | { status: 'blocked' } | { status: 'unavailable' };

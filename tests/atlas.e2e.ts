@@ -6,8 +6,8 @@ import { hierarchicalTileId } from '../src/geography';
 
 async function expectGeneratedTerrain(page: Page, x: number, y: number, centerLongitude: number, zoom: number) {
   const expected = await page.evaluate(async ({ x, y, centerLongitude, zoom }) => {
-    const { AtlasDetailCache, atlasTileSamplePosition, visibleAtlasTiles } = await import('/NewDawn/src/atlas-detail.ts');
-    const { atlasBiomeColors } = await import('/NewDawn/src/atlas.ts');
+    const { AtlasDetailCache, atlasTileSamplePosition, visibleAtlasTiles } = await import('/NewDawn/src/systems/atlas/detail.ts');
+    const { atlasBiomeColors } = await import('/NewDawn/src/systems/atlas/biomes.ts');
     const { geographicToPlanetPosition } = await import('/NewDawn/src/planet.ts');
     const { World, biomeAt } = await import('/NewDawn/src/world.ts');
     const canvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;

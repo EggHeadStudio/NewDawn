@@ -1,5 +1,5 @@
-import { geographicToPlanetPosition } from './planet';
-import { biomeAt, type Biome } from './world';
+import { geographicToPlanetPosition } from '../../planet';
+import { biomeAt, type Biome } from '../../world';
 
 export const atlasBiomeColors: Record<Biome, string> = {
   ocean: '#527b85', beach: '#d3c28b', grass: '#9baa64', forest: '#4f7650',

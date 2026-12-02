@@ -1,5 +1,5 @@
 import type { Object3D } from 'three';
-import type { LandingProbe } from '../../atlas-landing';
+import type { LandingProbe } from './landing';
 import {
   FLOOR_HEIGHT, floorBlocksBody, floorSurface, hatchBlocksBody, isFloorPiece, isLadder, pieceBlocks,
   type StructuralPiece,

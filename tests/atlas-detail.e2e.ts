@@ -12,7 +12,7 @@ test('local Atlas resolves distinct real terrain inside one old coarse map cell'
   await expect(page.locator('#atlasZoom')).toHaveText('262144×');
   const samples = await page.evaluate(async () => {
     const { World, biomeAt } = await import('/NewDawn/src/world.ts');
-    const { atlasBiomeColors } = await import('/NewDawn/src/atlas.ts');
+    const { atlasBiomeColors } = await import('/NewDawn/src/systems/atlas/biomes.ts');
     const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
     const canvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
     const state = (window as unknown as {

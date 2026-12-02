@@ -26,7 +26,9 @@ Commit `943e2b8daa4e2d610bc952b2214121070fd81eae` extracts survivor initializati
 
 Commit `5eb88f4e6183d31f97424c021789612ea0652727` extracts hostile spawn and simulation updates into `src/systems/aliens/` at their original fixed-step position. Live dependencies preserve resettable state. `main.ts` was 5,386 lines; TypeScript, 678 units, build, 11/11 focused serial Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46791979535](https://github.com/EggHeadStudio/NewDawn/actions/runs/46791979535) succeeded and the live bundle matched its CI artifact.
 
-The Atlas continuation extracts the landing probe and travel transaction into `src/systems/atlas/`. Live dependencies retain resettable state, collision refusal, return positions and save-failure rollback. `main.ts` is 5,293 lines; TypeScript, 687 units, build, 21/21 serial Atlas Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `7e32a365481f87e222a69c7690fbc5a2855ee1d0` extracts the Atlas landing probe and travel transaction into `src/systems/atlas/`. Live dependencies retain resettable state, collision refusal, return positions and save-failure rollback. `main.ts` was 5,293 lines; TypeScript, 687 units, build, 21/21 serial Atlas Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46793923392](https://github.com/EggHeadStudio/NewDawn/actions/runs/46793923392) succeeded and the live bundle matched its CI artifact.
+
+The next partial Atlas continuation extracts the panel controller, gestures and UI state, and groups existing terrain, tile and landing helpers under `src/systems/atlas/`. Live getters preserve resettable player, world and station references; save fields and travel behavior are unchanged. `main.ts` is 5,101 lines. TypeScript, 690 units, build and 32/32 serial pre-push smoke pass. Its first affected run failed 23/24 on landscape smelter touch scrolling; five instrumented repetitions and the five original mobile panel/input cases passed without explaining the failure. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

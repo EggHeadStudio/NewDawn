@@ -1,5 +1,5 @@
 import type { Object3D } from 'three';
-import { findAtlasLanding, type LandingProbe } from '../../atlas-landing';
+import { findAtlasLanding, type LandingProbe } from './landing';
 import { MAX_AIR_SECONDS, type DivingState } from '../../diving';
 import { regionIdForCoordinates, type AtlasState, type GeographicPosition } from '../../geography';
 import { geographicToPlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from '../../planet';

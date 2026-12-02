@@ -1,11 +1,11 @@
-import { atlasBiomeColors } from './atlas';
-import { MAX_ATLAS_ZOOM, normalizeLongitude } from './geography';
-import { geographicToPlanetPosition } from './planet';
-import { biomeAt, terrainHeight, type Biome } from './world';
+import { atlasBiomeColors } from './biomes';
+import { MAX_ATLAS_ZOOM, normalizeLongitude } from '../../geography';
+import { geographicToPlanetPosition } from '../../planet';
+import { biomeAt, terrainHeight, type Biome } from '../../world';
 
 export const ATLAS_TILE_SIZE = 32;
 export const MAX_ATLAS_DETAIL_TILES = 384;
-export { MAX_ATLAS_ZOOM } from './geography';
+export { MAX_ATLAS_ZOOM } from '../../geography';
 
 export interface AtlasTile {
   level: number;

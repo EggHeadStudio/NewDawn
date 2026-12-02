@@ -1,6 +1,6 @@
 import { Group } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LandingProbe } from '../../atlas-landing';
+import type { LandingProbe } from './landing';
 import { MAX_AIR_SECONDS } from '../../diving';
 import type { AtlasState } from '../../geography';
 import { planetPositionToGeographic } from '../../planet';
