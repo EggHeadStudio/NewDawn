@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { StructuralPiece, StructureOwner } from './construction';
+import type { StructuralPiece, StructureOwner } from '../../construction';
 import { inspectIndexedResidenceOwnership, type ResidenceProperty } from './residence-ownership';
 import type { ResidentialIndex, ResidentialPosition } from './residential-shelter';
 

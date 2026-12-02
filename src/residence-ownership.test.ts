@@ -4,9 +4,9 @@ import { damageAutonomousNpc, newAutonomousNpc, recruitAutonomousNpc } from './s
 import { FLOOR_HEIGHT, type StructuralPiece } from './construction';
 import {
   claimResidence, giftResidence, inspectResidenceOwnership, reconcileResidenceOwnership, vacateDeadOwner,
-} from './residence-ownership';
-import { residenceMarkerLocation } from './residential-markers';
-import { indexResidentialShelter, inspectIndexedResidentialShelter, inspectResidentialShelter } from './residential-shelter';
+} from './systems/ownership/residence-ownership';
+import { residenceMarkerLocation } from './systems/ownership/residential-markers';
+import { indexResidentialShelter, inspectIndexedResidentialShelter, inspectResidentialShelter } from './systems/ownership/residential-shelter';
 import { isSaveData } from './save';
 
 const inside = { x: 0, y: 2.18, z: 0 };

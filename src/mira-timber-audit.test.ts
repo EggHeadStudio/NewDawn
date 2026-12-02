@@ -22,7 +22,8 @@ import {
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
-import { vacateDeadOwner } from './residence-ownership';
+import { vacateDeadOwner } from './systems/ownership/residence-ownership';
+import { createResidenceTransactions } from './systems/ownership/transactions';
 import { diveSaveFingerprint, recoverDiveVitals } from './diving';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
@@ -33,7 +34,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'saveResidenceChange', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -224,6 +225,15 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.runtimeFrame = new PlanetaryRuntimeFrame(ctx.player.position);
   };
   runtimeScript.runInContext(ctx);
+  Object.assign(ctx, createResidenceTransactions({
+    get structures() { return ctx.structures; },
+    get saveBarrier() { return ctx.residenceSaveBarrier; },
+    set saveBarrier(value) { ctx.residenceSaveBarrier = value; },
+    refreshPanel: () => ctx.refreshResidencePanel(),
+    refreshMarkers: () => ctx.refreshResidenceMarkers(),
+    saveGame: (notify, amendSnapshot) => ctx.saveGame(notify, amendSnapshot),
+    toast: message => ctx.toast(message),
+  }));
   Object.assign(ctx, createTaruRuntime({
     get world() { return ctx.world; },
     get npc() { return ctx.npc; },

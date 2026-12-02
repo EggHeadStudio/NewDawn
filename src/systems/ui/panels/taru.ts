@@ -1,4 +1,4 @@
-import { DEFAULT_TRUST } from '../../../residence-ownership';
+import { DEFAULT_TRUST } from '../../ownership/residence-ownership';
 import type { ServiceStation } from '../../../service-station';
 import type { NpcJob, NpcState } from '../../npc/taru';
 

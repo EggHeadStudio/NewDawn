@@ -1,7 +1,7 @@
 import {
   edgeHeight, FLOOR_HEIGHT, isEdgePiece, isFloorPiece, isRoomWall, isStructuralPiece,
   snapPiece, type StructuralPiece,
-} from './construction';
+} from '../../construction';
 
 export const MAX_RESIDENTIAL_PIECES = 10_000;
 export const MAX_RESIDENTIAL_CELLS = 512;

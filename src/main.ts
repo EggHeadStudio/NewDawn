@@ -8,6 +8,7 @@ import { AtlasRenderer } from './systems/atlas/renderer';
 import { createCharacterAnimator } from './systems/character/animation';
 import { createEnemyProjectiles } from './systems/combat/enemy-projectiles';
 import { createPlayerStoneProjectiles } from './systems/combat/player-stones';
+import { createMeleeRuntime } from './systems/combat/melee';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createTouchActions, installJoystick } from './systems/input/touch';
@@ -16,6 +17,7 @@ import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { renderGameLayout } from './systems/ui/layout';
 import { installControlsGuide } from './systems/ui/panels/controls-guide';
 import { createPackInventoryRefresh, installPackEquipment, installPackSurvival } from './systems/ui/panels/pack';
+import { installResidencePanel } from './systems/ui/panels/residence';
 import { installSmelterPanel } from './systems/ui/panels/smelter';
 import { installStationPanel } from './systems/ui/panels/station';
 import { installStoragePanel } from './systems/ui/panels/storage';
@@ -53,9 +55,10 @@ import { chooseAmbientEnemyKind, enemyIntent, enemyProfiles, type EnemyKind } fr
 import { ALIEN_ATTACK_DURATION, ALIEN_ATTACK_IMPACT_DELAY, advanceAlienAmbush, animateSmallAlien, selectAlienCover, selectAlienTarget, type AlienAmbush, type AlienTarget } from './alien';
 import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
 import { ShelterIndex } from './shelter';
-import { claimResidence, giftResidence, inspectIndexedResidenceOwnership, vacateDeadOwner, type HomeRecipient } from './residence-ownership';
-import { indexResidentialShelter, inspectIndexedResidentialShelter } from './residential-shelter';
-import { ResidentialMarkers } from './residential-markers';
+import { vacateDeadOwner } from './systems/ownership/residence-ownership';
+import { indexResidentialShelter } from './systems/ownership/residential-shelter';
+import { ResidentialMarkers } from './systems/ownership/residential-markers';
+import { createResidenceRuntime } from './systems/ownership/runtime';
 import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange, newEnemyAwareness, type EnemyAwareness } from './enemy-awareness';
 import { enterImmersiveMode, setupPwa, UPDATE_RESUME_KEY } from './pwa';
 import {
@@ -70,7 +73,7 @@ import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTile
   geographicBearing, moveGeographic, normalizeLongitude, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
+import { addPiece, boundaryGroundIsSupported, edgeHeight, excavatedPlacementClear, FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceBlocks, pieceCosts, pieceIronCost, pieceLocal, replacePiece, replacementProblem, replacementTarget, snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type RoofStyle, type StructuralPiece } from './construction';
 import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
@@ -423,7 +426,39 @@ const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime
   animateCharacter,
 });
 let stones = 0;
-let pendingMelee: { target: THREE.Group | AnimalState; kind: 'enemy' | 'animal' | 'worker'; damage: number; time: number } | null = null;
+const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
+  scene,
+  get player() { return player; },
+  get playerGeographic() { return playerGeographic; },
+  get world() { return world; },
+  structures,
+  buildingRecords,
+  enemies,
+  get wildlife() { return wildlife; },
+  resources,
+  effects,
+  get gameStarted() { return gameStarted; },
+  get driving() { return driving; },
+  get buildMode() { return buildMode; },
+  get climbing() { return Boolean(climbing); },
+  get prone() { return prone; },
+  get proneBlend() { return proneBlend; },
+  get selectedWeapon() { return selectedWeapon; },
+  get attackCooldown() { return attackCooldown; },
+  set attackCooldown(value) { attackCooldown = value; },
+  get animationAction() { return animationAction; },
+  set animationAction(value) { animationAction = value; },
+  get animationActionTime() { return animationActionTime; },
+  set animationActionTime(value) { animationActionTime = value; },
+  gameplayBlocked,
+  hostileWorkerInReach,
+  workerEntries,
+  worldDistance,
+  hurtWorker,
+  removeAnimal,
+  updateResources,
+  toast,
+});
 let lastStoneImpact: { x: number; y: number; z: number; kind: string } | null = null;
 const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = createPlayerStoneProjectiles({
   scene,
@@ -676,8 +711,6 @@ const roadModels = new Map<string, THREE.Group>();
 let hiddenConstructionPieces = new Set<string>();
 let hiddenConstructionRoads = new Set<string>();
 let constructionRevision = 0;
-let residenceIndexRevision = -1;
-let residenceIndex: ReturnType<typeof indexResidentialShelter> | null = null;
 let residenceSaveBarrier: Promise<void> | null = null;
 let residenceMarkerPosition = { x: Infinity, z: Infinity };
 let residenceMarkerTimer = 0;
@@ -1638,50 +1671,35 @@ function selectedWorkerEntry() {
   return workerEntries().find(entry => entry.state.id === selectedWorker);
 }
 
-function currentResidenceIndex() {
-  if (!residenceIndex || residenceIndexRevision !== constructionRevision) {
-    residenceIndex = indexResidentialShelter(structures);
-    residenceIndexRevision = constructionRevision;
-  }
-  return residenceIndex;
-}
+const { currentResidenceIndex, currentResidence, propagateNearbyOwnership } = createResidenceRuntime({
+  structures,
+  get revision() { return constructionRevision; },
+  get playerPosition() { return player.position; },
+});
 
-function currentResidence() {
-  const indexed = currentResidenceIndex();
-  return indexed.status === 'ready'
-    ? inspectIndexedResidenceOwnership(indexed.index, player.position) : indexed;
-}
+const { ownerName: residenceOwnerName, open: openResidence } = installResidencePanel({
+  structures,
+  get player() { return player; },
+  get npc() { return npc; },
+  npcState,
+  get characterName() { return characterName; },
+  get saveBarrier() { return residenceSaveBarrier; },
+  set saveBarrier(value) { residenceSaveBarrier = value; },
+  workerEntries,
+  currentResidence,
+  currentResidenceIndex,
+  canOpen: () => gameStarted && !gameplayBlocked() && !driving && !buildMode && !climbing && toolMode === 'normal',
+  isProne: () => prone || proneBlend >= 0.05,
+  closeToolHub: () => setToolHub(false),
+  releasePointerLock,
+  clearMovement,
+  refreshMarkers: refreshResidenceMarkers,
+  saveGame,
+  toast,
+});
 
-interface ResidencePerson {
-  recipient: HomeRecipient;
-  actor: THREE.Group;
-  name: string;
-  setTrust: (value: number) => void;
-}
-
-function residencePerson(id: string): ResidencePerson | undefined {
-  if (id === 'taru') return {
-    recipient: { id: 'taru' as const, trust: npcState.trust }, actor: npc, name: 'Taru',
-    setTrust: (value: number) => { npcState.trust = value; },
-  };
-  const entry = workerEntries().find(candidate => candidate.state.id === id);
-  return entry ? {
-    recipient: { ...entry.state }, actor: entry.actor, name: workerDisplayName(entry.state),
-    setTrust: (value: number) => { entry.state.trust = value; },
-  } : undefined;
-}
-
-function residencePersonPosition(person: ResidencePerson) {
-  const position = person.actor.position;
-  return person.recipient.id === 'taru'
-    ? { x: position.x, y: floorSurface(structures, position.x, position.z, position.y, position.y), z: position.z }
-    : position;
-}
-
-function residenceOwnerName(owner: StructureOwner) {
-  if (owner === 'player') return characterName;
-  if (owner === 'vacant') return 'Vacant';
-  return residencePerson(owner)?.name ?? owner;
+function openResidencePanel() {
+  openResidence();
 }
 
 function refreshResidenceMarkers() {
@@ -1697,157 +1715,6 @@ function refreshResidenceMarkers() {
     toast('Home markers could not be displayed');
   }
 }
-
-function propagateNearbyOwnership(
-  piece: StructuralPiece, indexed = currentResidenceIndex(), inspectedFloors?: Set<string>,
-) {
-  if (indexed.status !== 'ready') return false;
-  const positions = isEdgePiece(piece.kind)
-    ? piece.rotation === 0
-      ? [{ x: piece.x, z: piece.z - 1 }, { x: piece.x, z: piece.z + 1 }]
-      : [{ x: piece.x - 1, z: piece.z }, { x: piece.x + 1, z: piece.z }]
-    : [{ x: piece.x, z: piece.z }];
-  const heights = piece.kind === 'hatch' ? [piece.y - FLOOR_HEIGHT, piece.y, piece.y + FLOOR_HEIGHT]
-    : isFloorPiece(piece.kind) ? [piece.y - FLOOR_HEIGHT, piece.y] : [piece.y];
-  let changed = false;
-  let hasOwner: boolean | undefined;
-  for (const position of positions) for (const height of heights) {
-    const floor = indexed.index.surfaces.get(`${position.x},${position.z}`)?.find(candidate =>
-      isFloorPiece(candidate.kind) && Math.abs(candidate.y - height) < 0.05);
-    if (floor && inspectedFloors?.has(floor.id)) continue;
-    hasOwner ??= structures.some(candidate => candidate.owner !== undefined);
-    if (!hasOwner) return false;
-    const found = inspectIndexedResidenceOwnership(indexed.index, { ...position, y: height + 0.18 });
-    if (found.status !== 'complete') continue;
-    for (const id of found.residence.floorIds) {
-      inspectedFloors?.add(id);
-      const floor = indexed.index.byId.get(id)!;
-      if (found.owner !== null && floor.owner !== found.owner) { floor.owner = found.owner; changed = true; }
-    }
-  }
-  return changed;
-}
-
-function refreshResidencePanel() {
-  const found = currentResidence();
-  const status = document.querySelector('#residenceStatus')!;
-  const security = document.querySelector('#residenceSecurity')!;
-  const occupants = document.querySelector('#residenceOccupants')!;
-  const claim = document.querySelector<HTMLButtonElement>('#claimResidence')!;
-  const gifts = document.querySelector('#residenceGifts')!;
-  gifts.replaceChildren();
-  claim.classList.add('hidden');
-  security.textContent = '';
-  occupants.textContent = '';
-  if (found.status !== 'complete') {
-    status.textContent = found.status === 'conflict' ? 'This home has conflicting owners'
-      : found.status === 'unavailable' ? 'Home cannot be checked safely'
-        : 'A complete floor, walls and roof are required; door and window frames need inserts';
-    return;
-  }
-  status.textContent = found.owner === null ? 'Owner: Unclaimed' : `Owner: ${residenceOwnerName(found.owner)}`;
-  security.textContent = found.residence.secure ? 'Shell: Closed' : 'Shell: An exterior door or hatch is open';
-  claim.classList.toggle('hidden', found.owner !== null && found.owner !== 'vacant');
-  claim.disabled = residenceSaveBarrier !== null;
-  if (found.owner !== 'player') return;
-  const indexed = currentResidenceIndex();
-  if (indexed.status !== 'ready') return;
-  const floorIds = new Set(found.residence.floorIds);
-  const people = ['taru', ...workerEntries().map(entry => entry.state.id)]
-    .map(residencePerson).filter((person): person is ResidencePerson => Boolean(person));
-  for (const person of people) {
-    const room = inspectIndexedResidentialShelter(indexed.index, residencePersonPosition(person));
-    if (room.status !== 'complete' || !room.residence.floorIds.some(id => floorIds.has(id))) continue;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'secondary';
-    button.dataset.recipient = person.recipient.id;
-    button.textContent = `GIVE HOME TO ${person.name.toUpperCase()}`;
-    button.disabled = residenceSaveBarrier !== null
-      || (person.recipient.health ?? 100) <= 0 || (person.recipient.grudgeSeconds ?? 0) > 0;
-    if (button.disabled && !residenceSaveBarrier) button.title = 'This survivor cannot accept the home';
-    gifts.append(button);
-  }
-  occupants.textContent = gifts.childElementCount ? 'Give this home to a survivor inside'
-    : 'Bring a survivor inside to give them this home';
-}
-
-function openResidencePanel() {
-  if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing || toolMode !== 'normal') return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
-  setToolHub(false);
-  releasePointerLock();
-  clearMovement();
-  refreshResidencePanel();
-  document.querySelector('#residencePanel')!.classList.remove('hidden');
-  document.querySelector<HTMLButtonElement>('#closeResidence')!.focus();
-}
-
-document.querySelector('#closeResidence')!.addEventListener('click', () =>
-  document.querySelector('#residencePanel')!.classList.add('hidden'));
-
-async function saveResidenceChange(
-  proposed: StructuralPiece[], person?: ResidencePerson,
-) {
-  if (residenceSaveBarrier) return false;
-  const livePieces = new Map(structures.map(piece => [piece.id, piece]));
-  const changed = proposed.filter(piece => piece.owner !== livePieces.get(piece.id)?.owner);
-  if (!changed.length) {
-    console.error('Residence change has no affected floors');
-    toast('Home could not be changed');
-    return false;
-  }
-  const trust = person?.recipient.trust;
-  let release!: () => void;
-  residenceSaveBarrier = new Promise<void>(resolve => { release = resolve; });
-  try {
-    refreshResidencePanel();
-    const saved = await saveGame(false, snapshot => {
-      const savedPieces = new Map((snapshot.structures ?? []).map(piece => [piece.id, piece]));
-      for (const piece of changed) {
-        const target = savedPieces.get(piece.id);
-        if (!target) throw new Error('Residence floor is missing from save snapshot');
-        target.owner = piece.owner;
-      }
-      if (person && trust !== undefined) {
-        const target = person.recipient.id === 'taru' ? snapshot.npcState
-          : person.recipient.id === 'aino' ? snapshot.autonomousNpc
-            : person.recipient.id === 'leena' ? snapshot.secondSurvivor
-              : snapshot.additionalWorkers?.find(worker => worker.id === person.recipient.id);
-        if (!target) throw new Error('Residence recipient is missing from save snapshot');
-        target.trust = trust;
-      }
-    });
-    if (!saved) return false;
-    for (const piece of changed) livePieces.get(piece.id)!.owner = piece.owner;
-    if (person && trust !== undefined) person.setTrust(trust);
-    refreshResidenceMarkers();
-    return true;
-  } finally {
-    residenceSaveBarrier = null;
-    release();
-    refreshResidencePanel();
-  }
-}
-
-document.querySelector('#claimResidence')!.addEventListener('click', async () => {
-  if (residenceSaveBarrier) return;
-  const proposed = structures.map(piece => ({ ...piece }));
-  const result = claimResidence(proposed, player.position);
-  if (result.status !== 'claimed') { refreshResidencePanel(); return; }
-  if (await saveResidenceChange(proposed)) toast('Home claimed');
-});
-
-document.querySelector('#residenceGifts')!.addEventListener('click', async event => {
-  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-recipient]') : null;
-  if (!button || button.disabled || residenceSaveBarrier) return;
-  const person = residencePerson(button.dataset.recipient ?? '');
-  if (!person) { toast('This survivor is no longer available'); return; }
-  const proposed = structures.map(piece => ({ ...piece }));
-  const result = giftResidence(proposed, player.position, person.recipient, residencePersonPosition(person));
-  if (result.status !== 'gifted') { refreshResidencePanel(); toast('This survivor cannot accept the home'); return; }
-  if (await saveResidenceChange(proposed, person)) toast('Home given to survivor');
-});
 
 function nearestWorker() {
   return workerEntries().map(entry => ({ entry, distance: worldDistance(entry.actor.position, player.position) }))
@@ -2044,7 +1911,7 @@ function resetWorld() {
   spawnCooldown = 0;
   enemyHitCooldown = 0;
   attackCooldown = 0;
-  pendingMelee = null;
+  clearMelee();
   Object.assign(resources, { wood: 0, stone: 0, food: 3, water: 3 });
   Object.assign(needs, initialNeeds());
   Object.assign(rest, { stillSeconds: 0, healingCredit: 0 });
@@ -3554,62 +3421,6 @@ function useWeapon() {
   else meleeAttack();
 }
 
-function meleeAttack() {
-  if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (attackCooldown > 0) return;
-  const enemy = enemies.find(item => worldDistance(item.position, player.position) < 2.8);
-  if (enemy) {
-    const toEnemy = enemy.position.clone().sub(player.position).setY(0);
-    if (toEnemy.lengthSq() === 0) return;
-    const heading = Math.atan2(toEnemy.x, toEnemy.z);
-    player.rotation.y = heading;
-    if (rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
-      enemy.position.x, enemy.position.y + 1, enemy.position.z, structures, buildingRecords)) {
-      toast('Attack blocked');
-      return;
-    }
-    attackCooldown = 0.6;
-    animationAction = 'attack';
-    animationActionTime = 0.5;
-    pendingMelee = { target: enemy, kind: 'enemy', damage: selectedWeapon === 'axe' ? 2 : selectedWeapon === 'stick' ? 1 : 1, time: 0.28 };
-    return;
-  }
-  const hostile = hostileWorkerInReach();
-  if (hostile) {
-    const target = hostile.actor;
-    if (rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
-      target.position.x, target.position.y + 1, target.position.z, structures, buildingRecords)) {
-      toast('Attack blocked');
-      return;
-    }
-    player.rotation.y = Math.atan2(target.position.x - player.position.x, target.position.z - player.position.z);
-    attackCooldown = 0.6;
-    animationAction = 'attack';
-    animationActionTime = 0.5;
-    pendingMelee = { target, kind: 'worker', damage: 1, time: 0.28 };
-    return;
-  }
-  const animal = wildlife.find(item => geographicDistanceMeters(
-    item.geographic ?? planetPositionToGeographic(item.x, item.z), playerGeographic) < 2);
-  if (animal) {
-    if (rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
-      animal.x, world.heightAt(animal.x, animal.z) + 1, animal.z, structures, buildingRecords)) {
-      toast('Attack blocked');
-      return;
-    }
-    attackCooldown = 0.6;
-    player.rotation.y = Math.atan2(animal.x - player.position.x, animal.z - player.position.z);
-    animationAction = 'attack';
-    animationActionTime = 0.5;
-    pendingMelee = { target: animal, kind: 'animal', damage: selectedWeapon === 'axe' ? 2 : selectedWeapon === 'stick' ? 1 : 1, time: 0.28 };
-    return;
-  }
-  attackCooldown = 0.6;
-  animationAction = 'attack';
-  animationActionTime = 0.5;
-}
-
 function hostileWorkerInReach() {
   return workerEntries().find(({ actor, state }) => (state.health ?? 100) > 0
     && (state.grudgeSeconds ?? 0) > 0 && worldDistance(actor.position, player.position) < 2.8);
@@ -4943,61 +4754,7 @@ function updateGame(dt: number) {
   const wind = Math.max(0, 0.7 + 0.9 * Math.sin(gameMinutes / 1440 * Math.PI * 2));
   effects.update(dt, player.position, wind, graphicsQuality);
   waterEffects.update(dt);
-  if (pendingMelee) {
-    pendingMelee.time -= dt;
-    if (pendingMelee.time <= 0) {
-      const pending = pendingMelee;
-      pendingMelee = null;
-      if (pending.kind === 'enemy') {
-        const enemy = pending.target as THREE.Group;
-        if (enemies.includes(enemy)) {
-          const blocked = rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
-            enemy.position.x, enemy.position.y + 1, enemy.position.z, structures, buildingRecords);
-          if (!blocked && worldDistance(enemy.position, player.position) <= 2.8) {
-            enemy.userData.health = (enemy.userData.health as number) - pending.damage;
-            enemy.userData.hurtAnimation = 0.35;
-            effects.burst(enemy.position.clone().add(new THREE.Vector3(0, 1, 0)), 'damage');
-            if (enemy.userData.health <= 0) {
-              scene.remove(enemy);
-              disposeCharacter(enemy);
-              enemies.splice(enemies.indexOf(enemy), 1);
-              toast(`${enemy.userData.enemyKind as string} defeated`);
-            } else toast('Hit!');
-          }
-        }
-      } else if (pending.kind === 'worker') {
-        const entry = workerEntries().find(item => item.actor === pending.target);
-        const actor = entry?.actor;
-        if (entry && actor && (entry.state.health ?? 100) > 0 && (entry.state.grudgeSeconds ?? 0) > 0
-          && worldDistance(actor.position, player.position) < 2.8
-          && !rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
-            actor.position.x, actor.position.y + 1, actor.position.z, structures, buildingRecords)) {
-          effects.burst(actor.position.clone().add(new THREE.Vector3(0, 1, 0)), 'damage');
-          hurtWorker(entry);
-        }
-      } else {
-        const animal = pending.target as AnimalState;
-        if (wildlife.includes(animal)) {
-          const blocked = rayIsObstructed(player.position.x, player.position.y + 1, player.position.z,
-            animal.x, world.heightAt(animal.x, animal.z) + 1, animal.z, structures, buildingRecords);
-          if (!blocked && geographicDistanceMeters(
-            animal.geographic ?? planetPositionToGeographic(animal.x, animal.z), playerGeographic) <= 2.2) {
-            animal.health -= pending.damage;
-            effects.burst(new THREE.Vector3(animal.x, world.heightAt(animal.x, animal.z) + 0.6, animal.z), 'damage');
-            if (animal.health <= 0) {
-              wildlife.splice(wildlife.indexOf(animal), 1);
-              removeAnimal(animal.id);
-              if (animal.species !== 'wolf') {
-                resources.food += animal.species === 'deer' ? 3 : 1;
-                updateResources();
-              }
-              toast(animal.species === 'wolf' ? 'Wolf driven off' : 'Food collected');
-            } else toast(`${animal.species} hit`);
-          }
-        }
-      }
-    }
-  }
+  updateMelee(dt);
   for (const building of buildingRecords) {
     if (building.smelting && advanceSmelting(building.smelting, ingots, dt)) {
       delete building.smelting;

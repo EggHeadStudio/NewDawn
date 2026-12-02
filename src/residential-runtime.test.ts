@@ -4,14 +4,14 @@ import { readFileSync } from 'node:fs';
 import { createContext, Script } from 'node:vm';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { FLOOR_HEIGHT, isEdgePiece, isFloorPiece, type StructuralPiece } from './construction';
-import { inspectIndexedResidenceOwnership } from './residence-ownership';
-import { indexResidentialShelter } from './residential-shelter';
+import { FLOOR_HEIGHT, type StructuralPiece } from './construction';
+import { createResidenceRuntime } from './systems/ownership/runtime';
+import { indexResidentialShelter } from './systems/ownership/residential-shelter';
 import { reconcileRoof, type RoofRequest } from './roof';
 
 const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const file = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeSource = ['roofKey', 'reconcileRoofs', 'propagateNearbyOwnership'].map(name => {
+const runtimeSource = ['roofKey', 'reconcileRoofs'].map(name => {
   const declaration = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
   return declaration.getText(file);
@@ -40,20 +40,44 @@ type Runtime = {
 };
 
 function runtime(structures: StructuralPiece[], wood: number) {
-  const staleIndex = indexResidentialShelter(structures);
+  const ownership = createResidenceRuntime({ structures, revision: 0, playerPosition: { x: 0, y: 2.18, z: 0 } });
   let roofId = 0;
   const context = createContext({
     structures, resources: { wood, stone: 0, food: 0, water: 0 }, mineralInventory: { clay: 0 },
     pendingRoofs: new Map(), autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     constructionStages: { startPiece() {} }, newPieceId: () => `automatic-${++roofId}`,
-    currentResidenceIndex: () => staleIndex,
-    reconcileRoof, indexResidentialShelter, inspectIndexedResidenceOwnership, isEdgePiece, isFloorPiece, FLOOR_HEIGHT,
+    reconcileRoof, indexResidentialShelter, propagateNearbyOwnership: ownership.propagateNearbyOwnership,
   });
   script.runInContext(context);
   return context as Runtime;
 }
 
 describe('residential ownership after structural completion', () => {
+  it('refreshes its cached index on construction revision and inspects the live player position', () => {
+    const pieces = [
+      { ...piece('floor', 'floor', 0, 0), owner: 'player' as const }, piece('roof', 'roof', 0, 0),
+      piece('north', 'wall', 0, -1), piece('south', 'wall', 0, 1),
+      piece('west', 'wall', -1, 0, 1), piece('east', 'wall', 1, 0, 1),
+    ];
+    let revision = 0;
+    let playerPosition = { x: 0, y: 2.18, z: 0 };
+    const ownership = createResidenceRuntime({
+      structures: pieces,
+      get revision() { return revision; },
+      get playerPosition() { return playerPosition; },
+    });
+    const initial = ownership.currentResidenceIndex();
+    expect(ownership.currentResidenceIndex()).toBe(initial);
+    expect(ownership.currentResidence()).toMatchObject({ status: 'complete', owner: 'player' });
+    playerPosition = { x: 100, y: 2.18, z: 0 };
+    expect(ownership.currentResidence().status).toBe('not-residence');
+    pieces.splice(1, 1);
+    revision++;
+    playerPosition = { x: 0, y: 2.18, z: 0 };
+    expect(ownership.currentResidenceIndex()).not.toBe(initial);
+    expect(ownership.currentResidence().status).toBe('not-residence');
+  });
+
   it('propagates ownership when a deferred automatic roof completes an extension', () => {
     const pieces = extension();
     const game = runtime(pieces, 2);

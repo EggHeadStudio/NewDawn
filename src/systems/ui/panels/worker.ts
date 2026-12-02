@@ -1,5 +1,5 @@
 import type { Inventory } from '../../../gameplay';
-import { DEFAULT_TRUST } from '../../../residence-ownership';
+import { DEFAULT_TRUST } from '../../ownership/residence-ownership';
 import type { WorkerRuntime } from '../../npc/runtime';
 import { recruitAutonomousNpc, workerDisplayName, workerIdentity, type AutonomousOrder, type WorkerState } from '../../npc/workers';
 
