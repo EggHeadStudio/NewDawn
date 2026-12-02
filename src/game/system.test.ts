@@ -8,6 +8,7 @@ import { createCameraInputState } from './camera-input';
 import { createGameSessionState } from './session';
 import { createConstructionInputState } from './construction-input';
 import { createVehicleMotionState } from './vehicle-motion';
+import { createCombatState } from './combat-state';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -21,6 +22,7 @@ function fixture() {
     session: createGameSessionState(),
     constructionInput: createConstructionInputState(),
     vehicleMotion: createVehicleMotionState(),
+    combat: createCombatState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },

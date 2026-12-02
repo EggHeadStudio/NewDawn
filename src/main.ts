@@ -7,6 +7,7 @@ import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
 import { createConstructionInputState } from './game/construction-input';
 import { createVehicleMotionState } from './game/vehicle-motion';
+import { createCombatState } from './game/combat-state';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -24,6 +25,8 @@ import { positionRemovalOutline } from './systems/construction/removal-outline';
 import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
 import { createRemovalSelection } from './systems/construction/removal-selection';
 import { createBuildPlacement } from './systems/construction/placement';
+import { createBuildPreview } from './systems/construction/preview-runtime';
+import { createBuildAction, type BuildingRecord } from './systems/construction/build-runtime';
 import { createPaintRuntime, type PaintHistoryEntry } from './systems/construction/paint-runtime';
 import { createDemolitionRuntime } from './systems/construction/demolition-runtime';
 import { createRoofRuntime, roofKey } from './systems/construction/roof-runtime';
@@ -66,7 +69,7 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { World, biomeAt, safeSpawn } from './world';
 import { TreeClearance } from './tree-occlusion';
 import { clampCameraDistance, clampCameraPitch } from './camera';
-import { buildingRadius, spend, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingRadius, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { openDatabase, readSaveRecord } from './systems/save/database';
 import { createDiveSessionRecovery } from './systems/save/dive-recovery';
@@ -82,7 +85,6 @@ import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
 import { isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { MAX_AIR_SECONDS, type DivingState } from './diving';
-import type { PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
 import { appearanceFromSeed, defaultAppearance, type CharacterAppearance } from './appearance';
 import { createWildlife, updateWildlife, type AnimalState } from './wildlife';
@@ -108,13 +110,12 @@ import { geographicDistanceMeters,
   transportBearing, type AtlasState, type GeographicPosition } from './geography';
 import { rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
-import { addPiece, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorSurface, isEdgePiece, isFloorPiece, isLadder, isRoomWall, pieceIronCost, replacePiece, replacementTarget, snapPiece, type RoofStyle, type StructuralPiece } from './construction';
+import { MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, floorSurface, isEdgePiece, isFloorPiece, isLadder, snapPiece, type RoofStyle, type StructuralPiece } from './construction';
 import { coverRoofWithClay, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
-import { ConstructionRenderer, createPieceGhost } from './construction-render';
+import { ConstructionRenderer } from './construction-render';
 import { ConstructionStages } from './construction-animation';
 import { planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals } from './economy';
-import type { SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { initialNeeds } from './survival';
 import type { ServiceStation } from './service-station';
@@ -139,7 +140,6 @@ import {
 } from './assets';
 
 type Resources = Inventory;
-type BuildingRecord = PowerNode & { y: number; rotation: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string };
 type SelectedWeapon = HandTool;
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -152,11 +152,11 @@ const toolHubController = createToolHubController({
   get player() { return player; },
   get handledStones() { return handledStones; },
   get tools() { return tools; },
-  get stones() { return stones; },
-  get selectedWeapon() { return selectedWeapon; },
-  set selectedWeapon(value) { selectedWeapon = value; },
-  get animationActionTime() { return animationActionTime; },
-  set animationActionTime(value) { animationActionTime = value; },
+  get stones() { return combat.stones; },
+  get selectedWeapon() { return combat.selectedWeapon; },
+  set selectedWeapon(value) { combat.selectedWeapon = value; },
+  get animationActionTime() { return combat.animationActionTime; },
+  set animationActionTime(value) { combat.animationActionTime = value; },
   get gatherHintTimer() { return gatherHintTimer; },
   set gatherHintTimer(value) { gatherHintTimer = value; },
   gameplayBlocked,
@@ -355,14 +355,14 @@ const {
   tools,
   torch,
   get onboarding() { return onboarding; },
-  get selectedWeapon() { return selectedWeapon; },
+  get selectedWeapon() { return combat.selectedWeapon; },
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get toolMode() { return constructionInput.toolMode; },
-  get stones() { return stones; },
-  set stones(value) { stones = value; },
+  get stones() { return combat.stones; },
+  set stones(value) { combat.stones = value; },
   gameplayBlocked,
   newPieceId,
   packCanCollect,
@@ -392,14 +392,8 @@ const { animalModels, removeAnimal, resetWildlife, updateAnimalModels } = create
   set wildlife(value) { wildlife = value; },
 });
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
-let health = 100;
-let attackCooldown = 0;
-let enemyHitCooldown = 0;
-let spawnCooldown = 0;
-let animationActionTime = 0;
-let animationAction: 'chop' | 'mine' | 'build' | 'gather' | 'attack' | 'hurt' | 'saw' = 'chop';
+const combat = createCombatState();
 const constructionInput = createConstructionInputState();
-let buildGhost: THREE.Group | null = null;
 let autoRoof = true;
 const newGameRoofStyle: RoofStyle = 'gable';
 let roofStyle: RoofStyle = newGameRoofStyle;
@@ -417,23 +411,20 @@ const roofRuntime = createRoofRuntime({
 const buildAim = new THREE.Vector2();
 const buildTarget = new THREE.Vector3();
 const placementRay = new THREE.Raycaster();
-let placementFootprint: THREE.Mesh | null = null;
-let ghostMaterial: THREE.MeshBasicMaterial | null = null;
 type RemovalTarget = RemovalTargetOf<BuildingRecord>;
 let removalTarget: RemovalTarget | null = null;
 const playerMotion = createPlayerMotionState();
 const WATER_LEVEL = -0.08;
 const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
 const divingState: DivingState = { diving: false, air: MAX_AIR_SECONDS };
-let selectedWeapon: SelectedWeapon = 'fists';
 const animateCharacter = createCharacterAnimator({
   get player() { return player; },
-  get selectedWeapon() { return selectedWeapon; },
+  get selectedWeapon() { return combat.selectedWeapon; },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
   get swimming() { return playerMotion.swimming; },
   get climbing() { return Boolean(playerMotion.climbing); },
-  get animationActionTime() { return animationActionTime; },
+  get animationActionTime() { return combat.animationActionTime; },
 });
 const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime({
   get world() { return world; },
@@ -452,7 +443,6 @@ const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime
   saveGame,
   animateCharacter,
 });
-let stones = 0;
 const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   scene,
   get player() { return player; },
@@ -470,13 +460,13 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
-  get selectedWeapon() { return selectedWeapon; },
-  get attackCooldown() { return attackCooldown; },
-  set attackCooldown(value) { attackCooldown = value; },
-  get animationAction() { return animationAction; },
-  set animationAction(value) { animationAction = value; },
-  get animationActionTime() { return animationActionTime; },
-  set animationActionTime(value) { animationActionTime = value; },
+  get selectedWeapon() { return combat.selectedWeapon; },
+  get attackCooldown() { return combat.attackCooldown; },
+  set attackCooldown(value) { combat.attackCooldown = value; },
+  get animationAction() { return combat.animationAction; },
+  set animationAction(value) { combat.animationAction = value; },
+  get animationActionTime() { return combat.animationActionTime; },
+  set animationActionTime(value) { combat.animationActionTime = value; },
   gameplayBlocked,
   hostileWorkerInReach,
   workerEntries,
@@ -486,7 +476,6 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   updateResources,
   toast,
 });
-let lastStoneImpact: { x: number; y: number; z: number; kind: string } | null = null;
 const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = createPlayerStoneProjectiles({
   scene,
   get player() { return player; },
@@ -503,18 +492,18 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
-  get stones() { return stones; },
-  set stones(value) { stones = value; },
-  get selectedWeapon() { return selectedWeapon; },
-  set selectedWeapon(value) { selectedWeapon = value; },
-  get attackCooldown() { return attackCooldown; },
-  set attackCooldown(value) { attackCooldown = value; },
-  get animationAction() { return animationAction; },
-  set animationAction(value) { animationAction = value; },
-  get animationActionTime() { return animationActionTime; },
-  set animationActionTime(value) { animationActionTime = value; },
-  get lastStoneImpact() { return lastStoneImpact; },
-  set lastStoneImpact(value) { lastStoneImpact = value; },
+  get stones() { return combat.stones; },
+  set stones(value) { combat.stones = value; },
+  get selectedWeapon() { return combat.selectedWeapon; },
+  set selectedWeapon(value) { combat.selectedWeapon = value; },
+  get attackCooldown() { return combat.attackCooldown; },
+  set attackCooldown(value) { combat.attackCooldown = value; },
+  get animationAction() { return combat.animationAction; },
+  set animationAction(value) { combat.animationAction = value; },
+  get animationActionTime() { return combat.animationActionTime; },
+  set animationActionTime(value) { combat.animationActionTime = value; },
+  get lastStoneImpact() { return combat.lastStoneImpact; },
+  set lastStoneImpact(value) { combat.lastStoneImpact = value; },
   gameplayBlocked,
   updateRuntimeFrame,
   updateWeaponControl,
@@ -529,7 +518,7 @@ if (import.meta.env.DEV) {
       vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
         yaw: vehicle.rotation.y, speed: vehicleMotion.vehicleSpeed, driving: vehicleMotion.driving },
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
-      cameraAngle: cameraInput.cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
+      cameraAngle: cameraInput.cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones: combat.stones, selectedWeapon: combat.selectedWeapon, animationAction: combat.animationAction, animationActionTime: combat.animationActionTime, attackCooldown: combat.attackCooldown, lastStoneImpact: combat.lastStoneImpact,
       climbing: playerMotion.climbing ? { ...playerMotion.climbing } : null,
       stoneHandling: stoneHandlingSnapshot(),
       characterVisual: {
@@ -564,7 +553,7 @@ if (import.meta.env.DEV) {
       footprints: footprints.activeCount,
       impactEffects: effects.activeCount,
       lastImpactEffect: effects.lastImpact,
-      health, needs: { ...needs }, resources: { ...resources }, rest: { ...rest }, serviceStation: serviceStation ? { ...serviceStation } : null,
+      health: combat.health, needs: { ...needs }, resources: { ...resources }, rest: { ...rest }, serviceStation: serviceStation ? { ...serviceStation } : null,
       stationGrowth: ['fern', 'shrub'].filter(kind => stationRuntime.model?.getObjectByName(`station-${kind}`)),
       stationUtilityLoaded: Boolean(stationRuntime.model?.getObjectByName('station-utility-box')),
       rendering: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
@@ -727,6 +716,12 @@ const buildPlacement = createBuildPlacement({
   get npc() { return npc; },
   stationDistance, workerEntries,
 });
+const buildPreview = createBuildPreview({
+  scene, input: constructionInput, buildTarget, structures, handledStones,
+  get player() { return player; },
+  get world() { return world; },
+  gameplayBlocked, createBuilding, updateBuildTarget, selectedPiece, placementIssue, pointerOverHud, terrainPoint, toast,
+});
 const roadModels = new Map<string, THREE.Group>();
 let hiddenConstructionPieces = new Set<string>();
 let hiddenConstructionRoads = new Set<string>();
@@ -849,10 +844,10 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
   set playerVerticalVelocity(value) { playerMotion.playerVerticalVelocity = value; },
   get playerGeographic() { return playerGeographic; },
   set playerGeographic(value) { playerGeographic = value; },
-  get animationAction() { return animationAction; },
-  set animationAction(value) { animationAction = value; },
-  get animationActionTime() { return animationActionTime; },
-  set animationActionTime(value) { animationActionTime = value; },
+  get animationAction() { return combat.animationAction; },
+  set animationAction(value) { combat.animationAction = value; },
+  get animationActionTime() { return combat.animationActionTime; },
+  set animationActionTime(value) { combat.animationActionTime = value; },
   workerEntries, gameplayBlocked, setToolHub, clearMovement, toast, saveGame,
 });
 const renderOrigin = runtimeFrame.renderOrigin;
@@ -972,12 +967,12 @@ canvas.addEventListener('pointerdown', event => {
     return;
   }
   if (event.pointerType === 'mouse' && event.button === 0) {
-    if (buildGhost) leftClickStart = { x: event.clientX, y: event.clientY };
+    if (buildPreview.ghost) leftClickStart = { x: event.clientX, y: event.clientY };
     return;
   }
   if (event.pointerType === 'mouse' && event.button !== 2) return;
   if (event.pointerType === 'mouse' && !constructionInput.buildMode && !cameraInput.legacyCamera && !cameraInput.pointerLockUnavailable) return;
-  if (event.pointerType !== 'mouse' && buildGhost && cameraPointers.size === 0) {
+  if (event.pointerType !== 'mouse' && buildPreview.ghost && cameraPointers.size === 0) {
     if (!placementTouch) {
       placementTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
       canvas.setPointerCapture(event.pointerId);
@@ -1019,7 +1014,7 @@ canvas.addEventListener('pointermove', event => {
   }
   const previous = cameraPointers.get(event.pointerId);
   if (!previous) {
-    if (event.pointerType === 'mouse' && buildGhost && !gameplayBlocked()) aimBuilding(event.clientX, event.clientY);
+    if (event.pointerType === 'mouse' && buildPreview.ghost && !gameplayBlocked()) aimBuilding(event.clientX, event.clientY);
     return;
   }
   const points = [...cameraPointers.values()];
@@ -1063,7 +1058,7 @@ function endCameraPointer(event: PointerEvent) {
   const wasCamera = cameraPointers.delete(event.pointerId);
   if (event.type !== 'pointerup' || gameplayBlocked()) { leftClickStart = null; return; }
   if (wasCamera && event.pointerType === 'mouse' && event.button === 2 && rightDragDistance < 5 && constructionInput.buildMode) cancelBuild();
-  if (event.pointerType === 'mouse' && event.button === 0 && leftClickStart && buildGhost
+  if (event.pointerType === 'mouse' && event.button === 0 && leftClickStart && buildPreview.ghost
     && Math.hypot(event.clientX - leftClickStart.x, event.clientY - leftClickStart.y) < 5) {
     aimBuilding(event.clientX, event.clientY);
     placeBuilding();
@@ -1160,7 +1155,7 @@ document.querySelector('#autoOrient')!.addEventListener('click', () => {
 });
 document.querySelector<HTMLInputElement>('#autoRoof')!.addEventListener('change', event => {
   autoRoof = (event.target as HTMLInputElement).checked;
-  if (autoRoof && buildGhost && isPieceKind(constructionInput.buildKind)) {
+  if (autoRoof && buildPreview.ghost && isPieceKind(constructionInput.buildKind)) {
     const result = reconcileRoofs(selectedPiece());
     refreshConstruction();
     updateResources();
@@ -1177,7 +1172,7 @@ document.querySelector<HTMLSelectElement>('#roofAxis')!.addEventListener('change
   void saveGame(false);
 });
 document.querySelector('#applyRoof')!.addEventListener('click', () => {
-  if (!buildGhost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
+  if (!buildPreview.ghost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
   const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
   const result = reshapeRoof(structures, { y: buildTarget.y, level: constructionInput.buildLevel, style: roofStyle, axis: roofAxis }, cell.x, cell.z);
   if (result.status === 'changed') {
@@ -1192,7 +1187,7 @@ document.querySelector('#applyRoof')!.addEventListener('click', () => {
   }
 });
 document.querySelector('#tileRoof')!.addEventListener('click', () => {
-  if (!buildGhost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
+  if (!buildPreview.ghost || gameplayBlocked() || !isPieceKind(constructionInput.buildKind)) return;
   const cell = snapPiece('floor', buildAim.x, buildAim.y, 0);
   const roof = structures.find(piece => piece.kind === 'roof' && piece.x === cell.x && piece.z === cell.z
     && Math.abs(piece.y - buildTarget.y) < 0.05);
@@ -1372,10 +1367,10 @@ const refreshPackInventory = createPackInventoryRefresh({
   minerals: mineralInventory,
   ingots,
   tools,
-  get stones() { return stones; },
+  get stones() { return combat.stones; },
   get ironPickaxe() { return ironPickaxe; },
   get backpackEquipped() { return backpackEquipped; },
-  get health() { return health; },
+  get health() { return combat.health; },
   get carryingStationPart() { return serviceStation?.part === 'carried'; },
   packTotal,
 });
@@ -1597,10 +1592,10 @@ function resetWorld() {
   enemies.length = 0;
   clearEnemyProjectiles();
   clearThrownStones();
-  lastStoneImpact = null;
-  spawnCooldown = 0;
-  enemyHitCooldown = 0;
-  attackCooldown = 0;
+  combat.lastStoneImpact = null;
+  combat.spawnCooldown = 0;
+  combat.enemyHitCooldown = 0;
+  combat.attackCooldown = 0;
   clearMelee();
   Object.assign(resources, { wood: 0, stone: 0, food: 3, water: 3 });
   Object.assign(needs, initialNeeds());
@@ -1618,13 +1613,13 @@ function resetWorld() {
   tools.length = 0;
   Object.assign(torch, { crafted: false, equipped: false, lit: false });
   backpackEquipped = true;
-  stones = 0;
+  combat.stones = 0;
   handledStones.hand = null;
   handledStones.dropped.length = 0;
   clearDroppedStoneModels();
-  selectedWeapon = 'fists';
+  combat.selectedWeapon = 'fists';
   Object.assign(npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined, trust: undefined });
-  health = 100;
+  combat.health = 100;
   const spawn = safeSpawn(seed)!;
   resetWildlife(createWildlife(seed, spawn));
   npc.position.set(spawn.x - 4, world.heightAt(spawn.x - 4, spawn.z - 3), spawn.z - 3);
@@ -2081,7 +2076,7 @@ function showBuildCatalog() {
   showCatalogPath('');
   document.querySelector('#buildPanel')!.classList.remove('hidden');
   document.querySelector('#placementToolbar')!.classList.add('hidden');
-  if (buildGhost) buildGhost.visible = false;
+  if (buildPreview.ghost) buildPreview.ghost.visible = false;
 }
 
 function cancelBuild() {
@@ -2101,7 +2096,7 @@ function cancelBuild() {
 }
 
 function rotateBuild() {
-  if (gameplayBlocked() || !buildGhost) return;
+  if (gameplayBlocked() || !buildPreview.ghost) return;
   constructionInput.buildRotation += Math.PI / 2;
   if (isPieceKind(constructionInput.buildKind) && (isLadder(constructionInput.buildKind) || constructionInput.buildKind === 'hatch')) {
     const direction = Math.round(constructionInput.buildRotation / (Math.PI / 2)) % 4;
@@ -2114,7 +2109,7 @@ function rotateBuild() {
 }
 
 function changeFloor(delta: number) {
-  if (gameplayBlocked() || !buildGhost || !isPieceKind(constructionInput.buildKind)) return;
+  if (gameplayBlocked() || !buildPreview.ghost || !isPieceKind(constructionInput.buildKind)) return;
   constructionInput.buildLevel = THREE.MathUtils.clamp(constructionInput.buildLevel + delta, MIN_BUILD_LEVEL, MAX_BUILD_LEVEL);
   document.querySelector('#floorLevel')!.textContent = `LEVEL ${constructionInput.buildLevel}`;
   updateBuildTarget(buildAim.x, buildAim.y);
@@ -2160,81 +2155,15 @@ function retryPendingRoofs() {
 }
 
 function selectBuild(kind: BuildKind) {
-  if (!constructionInput.buildMode) return;
-  if (handledStones.hand === 'right') { toast('Move or put away the stone before building'); return; }
-  constructionInput.buildKind = kind;
-  constructionInput.manualBuildOrientation = false;
-  removeGhost();
-  buildGhost = isPieceKind(kind) ? createPieceGhost(kind) : createBuilding(kind);
-  ghostMaterial = new THREE.MeshBasicMaterial({ color: '#85d6ad', transparent: true, opacity: 0.48, depthWrite: false, toneMapped: false });
-  const originalMaterials = new Set<THREE.Material>();
-  buildGhost.traverse(object => {
-    if (object instanceof THREE.Mesh) {
-      (Array.isArray(object.material) ? object.material : [object.material]).forEach(material => originalMaterials.add(material));
-      object.material = ghostMaterial!;
-      object.castShadow = false;
-    }
-    if (object instanceof THREE.Light) object.visible = false;
-  });
-  originalMaterials.forEach(material => material.dispose());
-  const radius = isPieceKind(kind) ? 0.95 : buildingRadius(kind);
-  placementFootprint = new THREE.Mesh(
-    new THREE.RingGeometry(radius * 0.88, radius, 48),
-    new THREE.MeshBasicMaterial({ color: '#a6ffce', side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.95 }),
-  );
-  placementFootprint.rotation.x = -Math.PI / 2;
-  placementFootprint.position.y = 0.12;
-  placementFootprint.renderOrder = 10;
-  buildGhost.add(placementFootprint);
-  const x = Math.round(player.position.x + Math.sin(player.rotation.y) * 3.5);
-  const z = Math.round(player.position.z + Math.cos(player.rotation.y) * 3.5);
-  updateBuildTarget(x, z);
-  buildGhost.position.copy(buildTarget);
-  constructionInput.targetOnTerrain = true;
-  scene.add(buildGhost);
-  if (document.activeElement instanceof HTMLElement && document.querySelector('#buildPanel')!.contains(document.activeElement)) document.activeElement.blur();
-  document.querySelector('#buildPanel')!.classList.add('hidden');
-  document.querySelector('#placementToolbar')!.classList.remove('hidden');
-  document.querySelector('#floorControls')!.classList.toggle('hidden', !isPieceKind(kind));
-  document.querySelector('#roofControls')!.classList.toggle('hidden', !isPieceKind(kind));
-  document.querySelector('#autoOrient')!.classList.toggle('hidden', !isPieceKind(kind) || !isEdgePiece(kind));
-  document.querySelector('#floorLevel')!.textContent = `LEVEL ${constructionInput.buildLevel}`;
-  const item = catalog.find(entry => entry.kind === kind)!;
-  const costs = Object.entries(item.cost).map(([resource, amount]) => `${amount} ${resource}`);
-  if (kind === 'window') costs.push('1 glass');
-  if (isPieceKind(kind) && pieceIronCost(kind)) costs.push(`${pieceIronCost(kind)} iron ingots`);
-  document.querySelector('#placementName')!.textContent = `${item.name} · ${costs.join(' / ')}`;
-  updatePlacement();
+  buildPreview.selectBuild(kind);
 }
 
 function removeGhost() {
-  if (buildGhost) {
-    scene.remove(buildGhost);
-    buildGhost.traverse(object => {
-      if (object instanceof THREE.Mesh) object.geometry.dispose();
-    });
-    ghostMaterial?.dispose();
-    if (placementFootprint?.material instanceof THREE.Material) placementFootprint.material.dispose();
-  }
-  buildGhost = null;
-  ghostMaterial = null;
-  placementFootprint = null;
+  buildPreview.removeGhost();
 }
 
 function aimBuilding(clientX: number, clientY: number) {
-  if (!buildGhost || gameplayBlocked()) return false;
-  if (pointerOverHud(clientX, clientY)) {
-    constructionInput.targetOnTerrain = false;
-    updatePlacement();
-    return false;
-  }
-  const point = terrainPoint(clientX, clientY);
-  constructionInput.targetOnTerrain = Boolean(point);
-  if (point) {
-    updateBuildTarget(point.x, point.z);
-  }
-  updatePlacement();
-  return constructionInput.targetOnTerrain;
+  return buildPreview.aimBuilding(clientX, clientY);
 }
 
 function pointerOverHud(x: number, y: number) {
@@ -2251,21 +2180,7 @@ function placementIssue() {
 }
 
 function updatePlacement() {
-  if (!buildGhost || !ghostMaterial || !placementFootprint) return;
-  const problem = placementIssue();
-  ghostMaterial.color.set(problem ? '#ed756e' : '#85d6ad');
-  (placementFootprint.material as THREE.MeshBasicMaterial).color.set(problem ? '#ff8b82' : '#a6ffce');
-  const status = document.querySelector<HTMLElement>('#placementStatus')!;
-  const replacement = isPieceKind(constructionInput.buildKind) ? replacementTarget(selectedPiece(), structures) : undefined;
-  const message = problem ?? (replacement ? `Replace ${replacement.kind} · cost 2 wood · refund 1 wood` : 'Ready to place');
-  if (status.dataset.baseMessage !== message) {
-    status.dataset.baseMessage = message;
-    status.textContent = message;
-  }
-  status.classList.toggle('invalid', Boolean(problem));
-  const coordinates = document.querySelector('#placementCoordinates')!;
-  const grid = `Grid ${buildTarget.x}, ${buildTarget.z}${isPieceKind(constructionInput.buildKind) ? ` · Level ${constructionInput.buildLevel} · Elev ${buildTarget.y.toFixed(2)}` : ''}`;
-  if (coordinates.textContent !== grid) coordinates.textContent = grid;
+  buildPreview.updatePlacement();
 }
 
 function createBuilding(kind: BuildingKind) {
@@ -2280,66 +2195,28 @@ function createBuilding(kind: BuildingKind) {
   return createShelter();
 }
 
-function placeBuilding() {
-  if (!buildGhost || gameplayBlocked()) return;
-  const item = catalog.find(entry => entry.kind === constructionInput.buildKind)!;
-  const problem = placementIssue();
-  if (problem) { toast(problem); return; }
-  if (isPieceKind(constructionInput.buildKind)) {
-    const piece = { ...selectedPiece(), id: newPieceId() };
-    const replaced = replacementTarget(piece, structures);
-    const replacing = Boolean(replaced);
-    const previousResidenceIndex = structures.some(candidate => candidate.owner !== undefined) ? currentResidenceIndex() : null;
-    if (!(replacing ? replacePiece(piece, structures, resources) : addPiece(piece, structures, resources, ingots))) { toast('Cannot place this piece'); return; }
-    if (previousResidenceIndex) propagateNearbyOwnership(piece, previousResidenceIndex);
-    const placed = replacing ? structures.find(candidate => candidate.id === replaced!.id)! : piece;
-    constructionStages.startPiece(placed, 'build');
-    structureCollisionDirty = true;
-    if (piece.kind === 'window') ingots.glass--;
-    const roofMessage = isRoomWall(piece.kind) ? reconcileRoofs(piece) : null;
-    refreshConstruction();
-    if (propagateNearbyOwnership(piece)) refreshResidenceMarkers();
-    if (roads.some(road => road.kind === 'paving')) refreshRoads();
-    if (isFloorPiece(piece.kind)) world.setFloorCover(structures, roads);
-    animationAction = 'build';
-    animationActionTime = 0.6;
-    effects.burst(buildTarget.clone().add(new THREE.Vector3(0, 0.3, 0)), 'build');
-    updateResources();
-    updateObjective();
-    updatePlacement();
-    toast(roofMessage ?? `${item.name} ${replacing ? 'replaced' : 'constructed'}`);
-    void saveGame(false);
-    return;
-  }
-  if (!spend(resources, item.cost)) { toast('Not enough resources'); return; }
-  const building = createBuilding(constructionInput.buildKind);
-  animationAction = 'build';
-  animationActionTime = 0.6;
-  building.position.copy(buildTarget);
-  building.rotation.y = constructionInput.buildRotation;
-  scene.add(building);
-  buildings.push(building);
-  buildingRecords.push({ kind: constructionInput.buildKind, x: building.position.x, z: building.position.z, y: building.position.y, rotation: constructionInput.buildRotation, charge: 0, powered: false,
-    ...(constructionInput.buildKind === 'torchpost' ? { id: newPieceId(), lit: false } : {}) });
-  constructionStages.startBuilding(constructionInput.buildKind, building, 'build');
-  syncConstructionStages();
-  structureCollisionDirty = true;
-  firePresentation.invalidate();
-  effects.burst(building.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 'build');
-  updatePowerLines();
-  updateResources();
-  updatePlacement();
-  toast(`${item.name} constructed`);
-  updateObjective();
-  saveGame(false);
-}
+const buildAction = createBuildAction({
+  scene, input: constructionInput, buildTarget, structures, roads, buildings, buildingRecords, resources, ingots,
+  constructionStages, effects,
+  get ghost() { return buildPreview.ghost; },
+  get world() { return world; },
+  gameplayBlocked, placementIssue, selectedPiece, newPieceId, currentResidenceIndex, propagateNearbyOwnership,
+  markStructureCollisionDirty: () => { structureCollisionDirty = true; },
+  reconcileRoofs, refreshConstruction, refreshResidenceMarkers, refreshRoads,
+  animateBuild: () => { combat.animationAction = 'build'; combat.animationActionTime = 0.6; },
+  updateResources, updateObjective, updatePlacement, createBuilding, syncConstructionStages,
+  invalidateFirePresentation: () => firePresentation.invalidate(),
+  updatePowerLines, toast, saveGame,
+});
+
+function placeBuilding() { buildAction.placeBuilding(); }
 
 function updateWeaponControl() {
   toolHubController.updateWeaponControl();
 }
 
 function useWeapon() {
-  if (selectedWeapon === 'stones') throwStone();
+  if (combat.selectedWeapon === 'stones') throwStone();
   else meleeAttack();
 }
 
@@ -2355,7 +2232,7 @@ const { updateGatherHint, gather } = createGatherRuntime({
   enemies,
   get wildlife() { return wildlife; },
   tools,
-  get selectedWeapon() { return selectedWeapon; },
+  get selectedWeapon() { return combat.selectedWeapon; },
   resources,
   mineralInventory,
   get ironPickaxe() { return ironPickaxe; },
@@ -2372,14 +2249,14 @@ const { updateGatherHint, gather } = createGatherRuntime({
   set gatherHintTimer(value) { gatherHintTimer = value; },
   get gatherHint() { return gatherHint; },
   set gatherHint(value) { gatherHint = value; },
-  get attackCooldown() { return attackCooldown; },
-  set attackCooldown(value) { attackCooldown = value; },
-  get animationAction() { return animationAction; },
-  set animationAction(value) { animationAction = value; },
-  get animationActionTime() { return animationActionTime; },
-  set animationActionTime(value) { animationActionTime = value; },
-  get stones() { return stones; },
-  set stones(value) { stones = value; },
+  get attackCooldown() { return combat.attackCooldown; },
+  set attackCooldown(value) { combat.attackCooldown = value; },
+  get animationAction() { return combat.animationAction; },
+  set animationAction(value) { combat.animationAction = value; },
+  get animationActionTime() { return combat.animationActionTime; },
+  set animationActionTime(value) { combat.animationActionTime = value; },
+  get stones() { return combat.stones; },
+  set stones(value) { combat.stones = value; },
   gameplayBlocked,
   hostileWorkerInReach,
   worldDistance,
@@ -2475,10 +2352,10 @@ function interact() {
     get currentResidence() { return currentResidence; },
     get openResidencePanel() { return openResidencePanel; },
     get world() { return world; },
-    get animationAction() { return animationAction; },
-    set animationAction(value) { animationAction = value; },
-    get animationActionTime() { return animationActionTime; },
-    set animationActionTime(value) { animationActionTime = value; },
+    get animationAction() { return combat.animationAction; },
+    set animationAction(value) { combat.animationAction = value; },
+    get animationActionTime() { return combat.animationActionTime; },
+    set animationActionTime(value) { combat.animationActionTime = value; },
     get effects() { return effects; },
   });
 }
@@ -2493,7 +2370,7 @@ function updateResources(retryRoof = true) {
 }
 
 function currentPack(): ResourceStock {
-  return packStock(resources, mineralInventory, ingots, stones);
+  return packStock(resources, mineralInventory, ingots, combat.stones);
 }
 
 function stationPartLoad(): number {
@@ -2518,7 +2395,7 @@ function applyPack(stock: ResourceStock) {
   for (const key of ['wood', 'stone', 'food', 'water'] as const) resources[key] = stock[key];
   for (const key of ['clay', 'sand', 'coal', 'copperOre', 'ironOre', 'limestone'] as const) mineralInventory[key] = stock[key];
   for (const key of ['iron', 'copper', 'glass'] as const) ingots[key] = stock[key];
-  stones = stock.throwingStones;
+  combat.stones = stock.throwingStones;
 }
 
 const storagePanel = installStoragePanel({
@@ -2550,8 +2427,8 @@ const survivalRuntime = createSurvivalRuntime({
   get player() { return player; },
   get driving() { return vehicleMotion.driving; },
   waterLevel: WATER_LEVEL, divingState, needs, rest, resources,
-  get health() { return health; },
-  set health(value) { health = value; },
+  get health() { return combat.health; },
+  set health(value) { combat.health = value; },
   updateNeedsUi, updateResources, rescuePlayer, saveGame,
 });
 function nearWaterAt({ x, z }: { x: number; z: number }) {
@@ -2736,6 +2613,7 @@ const gameContext: GameContext = {
   session: gameSession,
   constructionInput,
   vehicleMotion,
+  combat,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
@@ -2781,7 +2659,7 @@ function rescuePlayer() {
     player.position.set(spawn.x, world.heightAt(spawn.x, spawn.z), spawn.z);
     playerGeographic = planetPositionToGeographic(spawn.x, spawn.z, player.position.y);
   }
-  health = 100;
+  combat.health = 100;
   needs.hunger = Math.max(needs.hunger, 25);
   needs.thirst = Math.max(needs.thirst, 25);
   toast('You were rescued and returned to camp');
@@ -2790,13 +2668,13 @@ function rescuePlayer() {
 }
 
 function damagePlayer(damage: number, message: string) {
-  if (enemyHitCooldown > 0) return;
+  if (combat.enemyHitCooldown > 0) return;
   rest.stillSeconds = 0;
-  enemyHitCooldown = 1.5;
-  health = Math.max(0, health - damage);
-  animationAction = 'hurt';
-  animationActionTime = 0.45;
-  if (health === 0) {
+  combat.enemyHitCooldown = 1.5;
+  combat.health = Math.max(0, combat.health - damage);
+  combat.animationAction = 'hurt';
+  combat.animationActionTime = 0.45;
+  if (combat.health === 0) {
     rescuePlayer();
   } else toast(message);
   updateResources();
@@ -2828,12 +2706,12 @@ const { updateEnemies } = createEnemyRuntime({
   get gameMinutes() { return gameSession.gameMinutes; },
   get seed() { return seed; },
   get prone() { return playerMotion.prone; },
-  get animationAction() { return animationAction; },
-  get animationActionTime() { return animationActionTime; },
+  get animationAction() { return combat.animationAction; },
+  get animationActionTime() { return combat.animationActionTime; },
   runtimeFrame,
   wildlifeCollision,
-  get spawnCooldown() { return spawnCooldown; },
-  set spawnCooldown(value) { spawnCooldown = value; },
+  get spawnCooldown() { return combat.spawnCooldown; },
+  set spawnCooldown(value) { combat.spawnCooldown = value; },
   alienNaturalSiteClear,
   spawnEnemy,
   playerDetectionPoint,
@@ -2994,10 +2872,10 @@ function updateGame(dt: number) {
   waterEffects.update(dt);
   updateMelee(dt);
   buildingUtilities.updateSmelting(dt);
-  attackCooldown = Math.max(0, attackCooldown - dt);
-  enemyHitCooldown = Math.max(0, enemyHitCooldown - dt);
-  spawnCooldown = Math.max(0, spawnCooldown - dt);
-  animationActionTime = Math.max(0, animationActionTime - dt);
+  combat.attackCooldown = Math.max(0, combat.attackCooldown - dt);
+  combat.enemyHitCooldown = Math.max(0, combat.enemyHitCooldown - dt);
+  combat.spawnCooldown = Math.max(0, combat.spawnCooldown - dt);
+  combat.animationActionTime = Math.max(0, combat.animationActionTime - dt);
   gameSession.gameMinutes += dt * gameSession.gameSpeed;
   if (gameSession.gameMinutes >= 1440) { gameSession.gameMinutes -= 1440; gameSession.day++; }
   const { season, weather, celestial, lighting } = updateEnvironment(dt, wind);
@@ -3071,16 +2949,7 @@ function updateGame(dt: number) {
   updateThrownStones(dt);
   updateEnemyProjectiles(dt);
 
-  if (buildGhost) {
-    const blend = 1 - Math.exp(-14 * dt);
-    buildGhost.position.x = THREE.MathUtils.lerp(buildGhost.position.x, buildTarget.x, blend);
-    buildGhost.position.z = THREE.MathUtils.lerp(buildGhost.position.z, buildTarget.z, blend);
-    buildGhost.position.y = isPieceKind(constructionInput.buildKind)
-      ? THREE.MathUtils.lerp(buildGhost.position.y, buildTarget.y, blend)
-      : world.heightAt(buildGhost.position.x, buildGhost.position.z);
-    buildGhost.rotation.y = constructionInput.buildRotation;
-    updatePlacement();
-  }
+  buildPreview.update(dt);
 
   const focus = followCamera.update(dt);
   if (cameraGlobalPosition.y < WATER_LEVEL && scene.fog instanceof THREE.Fog) {
@@ -3093,7 +2962,7 @@ function updateGame(dt: number) {
   }
   world.updateTreeOcclusion(cameraGlobalPosition, focus, dt);
 
-  animateCharacter(player, dt, actualMovement, playerMotion.playerRunning, animationActionTime > 0 ? animationAction : undefined);
+  animateCharacter(player, dt, actualMovement, playerMotion.playerRunning, combat.animationActionTime > 0 ? combat.animationAction : undefined);
   playerMotion.proneBlend = THREE.MathUtils.damp(playerMotion.proneBlend, playerMotion.prone ? 1 : 0, 10, dt);
   playerMotion.swimmingBlend = THREE.MathUtils.damp(playerMotion.swimmingBlend, playerMotion.swimming ? 1 : 0, 5, dt);
   for (const name of ['player-fallback-visual', 'authored-character']) {
@@ -3116,7 +2985,7 @@ function updateGame(dt: number) {
   }
   updateInteractionHint(dt);
   const restingInShelter = !vehicleMotion.driving && !playerMotion.swimming && playerMotion.grounded && !constructionInput.buildMode && constructionInput.toolMode === 'normal'
-    && length <= 0.08 && actualMovement === 0 && animationActionTime <= 0 && enemyHitCooldown === 0
+    && length <= 0.08 && actualMovement === 0 && combat.animationActionTime <= 0 && combat.enemyHitCooldown === 0
     && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
   survivalRuntime.updateRest(dt, restingInShelter);
   gameSystems.update(dt);
@@ -3132,7 +3001,7 @@ const saveQueue = createSaveWriteQueue(snapshot => writePrimarySave(snapshot, op
 const diveRecovery = createDiveSessionRecovery({
   get gameStarted() { return gameSession.gameStarted; },
   get divingState() { return divingState; },
-  get health() { return health; },
+  get health() { return combat.health; },
   storage: () => sessionStorage,
   fingerprints: () => saveQueue.diveRecoveryFingerprints(),
   toast,
@@ -3152,8 +3021,8 @@ async function saveGame(notify: boolean, amendSnapshot?: (snapshot: SaveData) =>
       seed, outfit, appearance, characterName, npcAppearanceSeed, wildlife, world,
       autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
       divingState, resources, buildingRecords, structures, autoRoof, roofStyle, roofAxis, pendingRoofs,
-      roads, surfacePaint, atlasState, stones, handledStones, selectedWeapon, backpackEquipped, onboarding,
-      mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch,
+      roads, surfacePaint, atlasState, stones: combat.stones, handledStones, selectedWeapon: combat.selectedWeapon, backpackEquipped, onboarding,
+      mineralInventory, ingots, ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation, tools, torch,
       gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
     });
     gameSystems.onSave(snapshot);
@@ -3203,13 +3072,13 @@ async function loadGame() {
       if (npcState.carrying && npcState.carryingAmount === undefined) {
         npcState.carryingAmount = npcState.carrying === 'wood' ? 3 : 2;
       }
-      health = save.health ?? 100;
+      combat.health = save.health ?? 100;
       Object.assign(needs, save.needs ?? initialNeeds());
       rest.healingCredit = save.healingCredit ?? 0;
       tools.push(...toolsFromSave(save));
       Object.assign(torch, save.torch ?? { crafted: false, equipped: false, lit: false });
-      stones = save.stones ?? 0;
-      selectedWeapon = save.selectedWeapon ?? 'fists';
+      combat.stones = save.stones ?? 0;
+      combat.selectedWeapon = save.selectedWeapon ?? 'fists';
       if (save.handledStones) {
         handledStones.hand = save.handledStones.hand;
         handledStones.dropped.push(...save.handledStones.dropped.map(stone => ({ ...stone })));

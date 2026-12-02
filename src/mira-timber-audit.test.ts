@@ -14,6 +14,7 @@ import { floorSurface, pieceBlocks, type StructuralPiece } from './construction'
 import { emptyMinerals } from './economy';
 import { buildingRadius } from './gameplay';
 import { createPlayerMotionState } from './game/player-motion';
+import { createCombatState } from './game/combat-state';
 import { geographicBearing, geographicDistanceMeters } from './geography';
 import { chooseNpcActivity } from './systems/npc/taru';
 import {
@@ -138,6 +139,8 @@ function fixture(requiredRemainder?: 1 | 2) {
 
   const player = new THREE.Group();
   const playerMotion = createPlayerMotionState();
+  const combat = createCombatState();
+  combat.selectedWeapon = 'saw';
   const npc = new THREE.Group();
   const vehicle = new THREE.Group();
   const storage = new THREE.Group();
@@ -149,7 +152,7 @@ function fixture(requiredRemainder?: 1 | 2) {
   const geo = (object: THREE.Object3D) =>
     planetPositionToGeographic(object.position.x, object.position.z, object.position.y);
   const ctx: any = createContext({
-    THREE, structuredClone, Promise, Math, world, player, npc, vehicle, playerMotion,
+    THREE, structuredClone, Promise, Math, world, player, npc, vehicle, playerMotion, combat,
     playerGeographic: geo(player), npcGeographic: geo(npc), vehicleGeographic: geo(vehicle),
     runtimeFrame: new PlanetaryRuntimeFrame(player.position),
     seed: 1847, outfit: 'ember', appearance: defaultAppearance(), characterName: 'Survivor',
@@ -164,13 +167,13 @@ function fixture(requiredRemainder?: 1 | 2) {
     atlasState: { explored: [], markers: [], zoom: 1, centerLatitude: 0, centerLongitude: 0, level: 'world' },
     npcState: { recruited: true, job: 'wood', carrying: null, carryingAmount: undefined }, autonomousNpcState: null, autonomousNpc: null, secondSurvivorState: null, secondSurvivor: null, population: [], pendingAdditionalWorkers: [], seededFounders: false,
     divingState: { diving: false, air: 30 }, WATER_LEVEL: -0.08, SURFACE_SWIM_Y: -0.26,
-    health: 100, needs: initialNeeds(), rest: { stillSeconds: 0, healingCredit: 0 }, serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
+    needs: initialNeeds(), rest: { stillSeconds: 0, healingCredit: 0 }, serviceStation: null, backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
-    gameStarted: true, driving: false, vehicleSpeed: 0, accelerateTouch: false, brakeTouch: false, buildMode: false, attackCooldown: 0,
+    gameStarted: true, driving: false, vehicleSpeed: 0, accelerateTouch: false, brakeTouch: false, buildMode: false,
     gatherHintTimer: 0, gatherHint: 'gather',
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
-    animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
+    gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: null, residenceSaveBarrier: null,
     diveRecovery: null, sessionStorage: { getItem: () => null, removeItem: () => {} },
     openDatabase, backupLegacySave, captureSaveSnapshot,
@@ -259,7 +262,7 @@ function fixture(requiredRemainder?: 1 | 2) {
   ctx.diveRecovery = createDiveSessionRecovery({
     get gameStarted() { return ctx.gameStarted; },
     get divingState() { return ctx.divingState; },
-    get health() { return ctx.health; },
+    get health() { return ctx.combat.health; },
     storage: () => ctx.sessionStorage,
     fingerprints: () => ctx.saveQueue.diveRecoveryFingerprints(),
     toast: message => ctx.toast(message),
@@ -276,7 +279,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     get enemies() { return ctx.enemies; },
     get wildlife() { return ctx.wildlife; },
     get tools() { return ctx.tools; },
-    get selectedWeapon() { return ctx.selectedWeapon; },
+    get selectedWeapon() { return ctx.combat.selectedWeapon; },
     get resources() { return ctx.resources; },
     get mineralInventory() { return ctx.mineralInventory; },
     get ironPickaxe() { return ctx.ironPickaxe; },
@@ -293,14 +296,14 @@ function fixture(requiredRemainder?: 1 | 2) {
     set gatherHintTimer(value) { ctx.gatherHintTimer = value; },
     get gatherHint() { return ctx.gatherHint; },
     set gatherHint(value) { ctx.gatherHint = value; },
-    get attackCooldown() { return ctx.attackCooldown; },
-    set attackCooldown(value) { ctx.attackCooldown = value; },
-    get animationAction() { return ctx.animationAction; },
-    set animationAction(value) { ctx.animationAction = value; },
-    get animationActionTime() { return ctx.animationActionTime; },
-    set animationActionTime(value) { ctx.animationActionTime = value; },
-    get stones() { return ctx.stones; },
-    set stones(value) { ctx.stones = value; },
+    get attackCooldown() { return ctx.combat.attackCooldown; },
+    set attackCooldown(value) { ctx.combat.attackCooldown = value; },
+    get animationAction() { return ctx.combat.animationAction; },
+    set animationAction(value) { ctx.combat.animationAction = value; },
+    get animationActionTime() { return ctx.combat.animationActionTime; },
+    set animationActionTime(value) { ctx.combat.animationActionTime = value; },
+    get stones() { return ctx.combat.stones; },
+    set stones(value) { ctx.combat.stones = value; },
     gameplayBlocked: () => ctx.gameplayBlocked(),
     hostileWorkerInReach: () => ctx.hostileWorkerInReach(),
     worldDistance: (a, b) => ctx.worldDistance(a, b),
@@ -351,7 +354,7 @@ function fixture(requiredRemainder?: 1 | 2) {
 
 function playerWork(ctx: any) {
   // Represents waiting for the real 0.75-second input cooldown, without running a renderer.
-  ctx.attackCooldown = 0;
+  ctx.combat.attackCooldown = 0;
   ctx.gather();
 }
 
@@ -490,17 +493,17 @@ describe('Mira timber conservation audit', () => {
       const location = ctx.world.resourceLocation(stone);
       movePlayer(ctx, location.x, location.z);
       ctx.tools.push('pickaxe');
-      ctx.selectedWeapon = 'pickaxe';
+      ctx.combat.selectedWeapon = 'pickaxe';
       const depleted = ctx.world.depletedSnapshot();
       ctx.resources.wood = PACK_CAPACITY - 6 - 7;
       playerWork(ctx);
       expect(ctx.world.depletedSnapshot()).toEqual(depleted);
       expect(ctx.resources.stone).toBe(0);
-      expect(ctx.stones).toBe(0);
+      expect(ctx.combat.stones).toBe(0);
       ctx.resources.wood--;
       playerWork(ctx);
       expect(ctx.resources.stone).toBe(4);
-      expect(ctx.stones).toBe(4);
+      expect(ctx.combat.stones).toBe(4);
       expect(stockRoom(ctx.currentPack(), PACK_CAPACITY)).toBe(0);
       await ctx.saveQueue.whenIdle();
       expect(f.errors).toEqual([]);
