@@ -41,7 +41,9 @@ import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type WorkerRuntime } from './systems/npc/runtime';
-import { EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, damageAutonomousNpc, hitAutonomousNpc, isWandererId, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, workerDisplayName, workerIdentity, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
+import { createPopulationRuntime } from './systems/npc/population';
+import { createWorkerSurface } from './systems/npc/surface';
+import { damageAutonomousNpc, hitAutonomousNpc, isWandererId, workerDisplayName, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState, type WorkerState } from './systems/npc/workers';
 import { advanceAir, constrainSwimHeight, diveSaveFingerprint, MAX_AIR_SECONDS, recoverDiveVitals, type DivingState } from './diving';
 import { updatePower, type PowerNode } from './power';
 import { Effects, Precipitation } from './effects';
@@ -295,6 +297,10 @@ let storageVisualTimer = 0;
 const buildings: THREE.Group[] = [];
 const buildingRecords: BuildingRecord[] = [];
 const structures: StructuralPiece[] = [];
+const { workerSurface, placeWorkerOnSurface } = createWorkerSurface({
+  get world() { return world; },
+  structures,
+});
 const constructionRenderer = new ConstructionRenderer();
 scene.add(constructionRenderer.group);
 const residenceMarkers = new ResidentialMarkers();
@@ -1670,6 +1676,49 @@ function workerEntries(): Array<{ actor: THREE.Group; state: WorkerState; runtim
 function selectedWorkerEntry() {
   return workerEntries().find(entry => entry.state.id === selectedWorker);
 }
+
+const {
+  initializeAutonomousNpc, initializeSecondSurvivor, initializeAdditionalWorkers,
+  spawnPendingAdditionalWorkers, updateWorkerReplacements,
+} = createPopulationRuntime({
+  scene,
+  get world() { return world; },
+  get player() { return player; },
+  get playerGeographic() { return playerGeographic; },
+  get npc() { return npc; },
+  vehicle,
+  get seed() { return seed; },
+  structures,
+  buildingRecords,
+  get wildlife() { return wildlife; },
+  enemies,
+  population,
+  get ainoRuntime() { return ainoRuntime; },
+  get secondRuntime() { return secondRuntime; },
+  get seededFounders() { return seededFounders; },
+  get autonomousNpcState() { return autonomousNpcState; },
+  set autonomousNpcState(value) { autonomousNpcState = value; },
+  get autonomousNpc() { return autonomousNpc; },
+  set autonomousNpc(value) { autonomousNpc = value; },
+  get secondSurvivorState() { return secondSurvivorState; },
+  set secondSurvivorState(value) { secondSurvivorState = value; },
+  get secondSurvivor() { return secondSurvivor; },
+  set secondSurvivor(value) { secondSurvivor = value; },
+  get pendingAdditionalWorkers() { return pendingAdditionalWorkers; },
+  set pendingAdditionalWorkers(value) { pendingAdditionalWorkers = value; },
+  get additionalSpawnRetry() { return additionalSpawnRetry; },
+  set additionalSpawnRetry(value) { additionalSpawnRetry = value; },
+  get replacementRetry() { return replacementRetry; },
+  set replacementRetry(value) { replacementRetry = value; },
+  get replacementSaveTimer() { return replacementSaveTimer; },
+  set replacementSaveTimer(value) { replacementSaveTimer = value; },
+  workerEntries,
+  stationDistance,
+  useAuthoredCharacter,
+  placeWorkerOnSurface,
+  saveGame,
+  toast,
+});
 
 const { currentResidenceIndex, currentResidence, propagateNearbyOwnership } = createResidenceRuntime({
   structures,
@@ -5174,156 +5223,6 @@ function updateGame(dt: number) {
 
 function updatePowerLines() {
   refreshPowerLines(powerLines, buildingRecords);
-}
-
-function findSurvivorSpawn(reserved: readonly { x: number; z: number }[] = []) {
-  for (let radius = 4; radius <= 30; radius += 2) {
-    for (let angle = 0; angle < 360; angle += 30) {
-      const point = movePlanetPosition(player.position, angle, radius, playerGeographic);
-      const ground = world.heightAt(point.x, point.z);
-      if (ground <= 0.6 || Math.abs(world.heightAt(point.x + 0.8, point.z) - ground) > 0.5
-        || Math.abs(world.heightAt(point.x, point.z + 0.8) - ground) > 0.5
-        || planetDistanceMeters(point, npc.position) < 2 || planetDistanceMeters(point, vehicle.position) < 3
-        || workerEntries().some(({ actor }) => planetDistanceMeters(point, actor.position) < 2)
-        || reserved.some(person => planetDistanceMeters(point, person) < 2)
-        || stationDistance(point) < STATION_RADIUS + 1
-        || structures.some(piece => planetDistanceMeters(point, piece) < 2)
-        || resolvePlanetActorMove(point.x, point.z, point.x, point.z, ground, structures, buildingRecords).blocked) continue;
-      const obstacles = world.collisionObstacles({ from: point, to: point, radius: 0.45, limit: 64 });
-      if (!obstacles.complete || obstacles.obstacles.length) continue;
-      if (wildlife.some(animal => animal.health > 0 && planetDistanceMeters(point, animal) < 2)
-        || enemies.some(enemy => planetDistanceMeters(point, enemy.position) < 2)) continue;
-      return point;
-    }
-  }
-  return null;
-}
-
-function workerSurface(x: number, z: number, fromY: number, ground = world.heightAt(x, z)) {
-  return floorSurface(structures, x, z, fromY, ground, 0.35);
-}
-
-function placeWorkerOnSurface(actor: THREE.Group, state: WorkerState) {
-  const ground = world.heightAt(state.x, state.z);
-  state.y = workerSurface(state.x, state.z, state.y ?? ground, ground);
-  actor.position.set(state.x, state.y, state.z);
-}
-
-function initializeAutonomousNpc(saved?: AutonomousNpcState, reserved: readonly { x: number; z: number }[] = []) {
-  const point = saved ? null : findSurvivorSpawn(reserved);
-  const state = saved ? { ...saved } : point ? newAutonomousNpc(seed, point.x, point.z) : null;
-  if (!state) {
-    console.warn('No safe initial site for Aino near the player');
-    toast('No safe site found for Aino');
-    return;
-  }
-  autonomousNpcState = state;
-  const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'masculine', clothing: 'jacket',
-    hair: 'short', hat: 'cap', facialHair: 'none', outfit: 'azure' } satisfies CharacterAppearance;
-  autonomousNpc = createCharacter(look);
-  useAuthoredCharacter(autonomousNpc, look);
-  placeWorkerOnSurface(autonomousNpc, state);
-  scene.add(autonomousNpc);
-  population.push({ actor: autonomousNpc, state, runtime: ainoRuntime });
-}
-
-function initializeSecondSurvivor(saved?: SecondSurvivorState, reserved: readonly { x: number; z: number }[] = []) {
-  const point = saved ? null : findSurvivorSpawn(reserved);
-  const state = saved ? { ...saved } : point ? newSecondSurvivor(seed, point.x, point.z) : null;
-  if (!state) {
-    console.warn('No safe initial site for Leena near the player');
-    toast('No safe site found for Leena');
-    return;
-  }
-  secondSurvivorState = state;
-  const look = { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine', clothing: 'shirt',
-    hair: 'long', hairColor: 'red', hat: 'none', facialHair: 'none', outfit: 'ember' } satisfies CharacterAppearance;
-  secondSurvivor = createCharacter(look);
-  useAuthoredCharacter(secondSurvivor, look);
-  placeWorkerOnSurface(secondSurvivor, state);
-  scene.add(secondSurvivor);
-  population.push({ actor: secondSurvivor, state, runtime: secondRuntime });
-}
-
-function initializeAdditionalWorkers(saved?: AdditionalWorkerState[], pending?: AdditionalWorkerId[], expanded = false) {
-  if (saved) {
-    for (const state of saved) installAdditionalWorker({ ...state });
-  }
-  pendingAdditionalWorkers = pendingFounders(saved, pending, expanded);
-  spawnPendingAdditionalWorkers();
-  additionalSpawnRetry = 15;
-  if (pendingAdditionalWorkers.length) {
-    console.warn('No safe initial site for additional workers:', pendingAdditionalWorkers.join(', '));
-    toast('Some survivors are waiting for a safe site');
-  }
-}
-
-function spawnPendingAdditionalWorkers() {
-  let spawned = false;
-  for (const definition of EXTRA_WORKERS) {
-    if (!pendingAdditionalWorkers.includes(definition.id)) continue;
-    const point = findSurvivorSpawn();
-    // Every pending founder uses the same search; retry once, not once per unsited person.
-    if (!point) break;
-    installAdditionalWorker(newAdditionalWorker(seed, definition, point.x, point.z, seededFounders));
-    pendingAdditionalWorkers = pendingAdditionalWorkers.filter(id => id !== definition.id);
-    spawned = true;
-  }
-  return spawned;
-}
-
-function installAdditionalWorker(state: AdditionalWorkerState) {
-  const seeded = appearanceFromSeed(state.appearanceSeed);
-  const look = workerIdentity(state)?.appearance ?? (state.id !== 'sini' && state.id !== 'kaisa'
-    ? (isWandererId(state.id) || seeded.body === 'masculine' ? seeded : { ...seeded, facialHair: 'none' as const })
-    : { ...appearanceFromSeed(state.appearanceSeed), body: 'feminine' as const,
-      facialHair: 'none' as const, clothing: state.id === 'sini' ? 'jacket' as const : 'shirt' as const,
-      outfit: state.id === 'sini' ? 'sage' as const : 'ember' as const });
-  const actor = createCharacter(look);
-  useAuthoredCharacter(actor, look);
-  placeWorkerOnSurface(actor, state);
-  scene.add(actor);
-  population.push({ actor, state, runtime: newWorkerRuntime() });
-}
-
-function updateWorkerReplacements(dt: number) {
-  const ready: WorkerState[] = [];
-  let countdownChanged = false;
-  let reachedReady = false;
-  for (const { state } of workerEntries()) {
-    if ((state.health ?? 100) > 0 || state.replacement?.successor) continue;
-    const previous = state.replacement?.remaining;
-    if (advanceReplacementDelay(state, dt)) {
-      ready.push(state);
-      if (previous !== 0) reachedReady = true;
-    } else if (previous !== state.replacement?.remaining) countdownChanged = true;
-  }
-  if (!countdownChanged) {
-    replacementSaveTimer = 0;
-  } else replacementSaveTimer += dt;
-  if (reachedReady || replacementSaveTimer >= 5) {
-    replacementSaveTimer = 0;
-    void saveGame(false);
-  }
-  replacementRetry = Math.max(0, replacementRetry - dt);
-  if (!ready.length || replacementRetry > 0) return;
-  replacementRetry = 15;
-  const highest = Math.max(0, ...workerEntries().map(({ state }) =>
-    isWandererId(state.id) ? Number(state.id.slice(9)) : 0));
-  if (highest >= MAX_WANDERERS) {
-    console.warn('Wanderer population limit reached; deceased survivors remain in the world');
-    return;
-  }
-  const point = findSurvivorSpawn();
-  if (!point) {
-    console.warn('No safe site found for a replacement wanderer; arrival will be retried');
-    return;
-  }
-  const parent = ready[0];
-  const successor = newWanderer(seed, highest + 1, parent.id, point.x, point.z);
-  parent.replacement!.successor = successor.id;
-  installAdditionalWorker(successor);
-  void saveGame(false);
 }
 
 let saveQueue: Promise<void> = Promise.resolve();

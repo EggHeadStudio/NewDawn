@@ -20,7 +20,9 @@ Commit `8ca2a1d90f4dbd344f70b1e174d81684ec2b09f3` extracts Pack equipment and cr
 
 Commit `d8347c4bce877f569797dac68de12035d758ceac` moves ownership modules, the home index/panel/save transaction and player melee handling into their system directories without changing save ordering. `main.ts` was 5,956 lines. TypeScript, 666 units, the build, 25/25 serial focused Chrome cases and 32/32 pre-push smoke passed; [Pages workflow 46786262873](https://github.com/EggHeadStudio/NewDawn/actions/runs/46786262873) succeeded and the live bundle matches its CI artifact.
 
-The local continuation extracts gathering/hints and physical-stone handling. `main.ts` is 5,652 lines. TypeScript, 670 units, the build, 9/9 serial focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `d8922007461dc6f47d6b9f86400b692c0c38d786` extracts gathering/hints and physical-stone handling. `main.ts` was 5,652 lines. TypeScript, 670 units, the build, 9/9 serial focused Chrome cases and 32/32 pre-push smoke passed. [Pages workflow 46788400833](https://github.com/EggHeadStudio/NewDawn/actions/runs/46788400833) succeeded and the live bundle matched its CI artifact. The final full regression remains open.
+
+The local NPC continuation extracts survivor initialization, pending safe-site retries, replacement wanderers and floor placement. Live dependencies preserve resettable state; the save schema and update order are unchanged. `main.ts` is 5,551 lines. TypeScript, 673 units, build, 9/9 focused serial Chrome cases and 32/32 pre-push smoke pass.
 
 ## Prompt #12 — residential ownership and trust (partial)
 
