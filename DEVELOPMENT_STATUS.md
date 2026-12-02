@@ -18,7 +18,9 @@ Commit `72b0368d7be62c26fbaf4601eac54593bbd8d76b` extracts the worker-panel cont
 
 Commit `8ca2a1d90f4dbd344f70b1e174d81684ec2b09f3` extracts Pack equipment and crafting controls, survival actions and inventory display. `main.ts` was 6,199 lines. TypeScript, 660 units, the production build and 32/32 serial Chrome smoke passed. Its first affected browser run finished 15/16 when the portrait Taru panel did not scroll after a touch swipe; focused reruns passed without reproducing or explaining it. [Pages workflow 46783529254](https://github.com/EggHeadStudio/NewDawn/actions/runs/46783529254) succeeded, and the live page and service worker reference its CI-built `index-C1Mmce-C.js`.
 
-The local continuation moves ownership modules, the home index/panel/save transaction and player melee handling into their system directories without changing save ordering. `main.ts` is 5,956 lines. TypeScript, 666 units, the production build, 25/25 serial focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
+Commit `d8347c4bce877f569797dac68de12035d758ceac` moves ownership modules, the home index/panel/save transaction and player melee handling into their system directories without changing save ordering. `main.ts` was 5,956 lines. TypeScript, 666 units, the build, 25/25 serial focused Chrome cases and 32/32 pre-push smoke passed; [Pages workflow 46786262873](https://github.com/EggHeadStudio/NewDawn/actions/runs/46786262873) succeeded and the live bundle matches its CI artifact.
+
+The local continuation extracts gathering/hints and physical-stone handling. `main.ts` is 5,652 lines. TypeScript, 670 units, the build, 9/9 serial focused Chrome cases and 32/32 pre-push smoke pass. The final full regression remains open.
 
 ## Prompt #12 — residential ownership and trust (partial)
 

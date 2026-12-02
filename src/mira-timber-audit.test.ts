@@ -24,6 +24,7 @@ import { isSaveData, toolsFromSave, type SaveData } from './save';
 import { backupLegacySave } from './systems/save/migrations/legacy-backups';
 import { vacateDeadOwner } from './systems/ownership/residence-ownership';
 import { createResidenceTransactions } from './systems/ownership/transactions';
+import { createGatherRuntime } from './systems/interaction/gather';
 import { diveSaveFingerprint, recoverDiveVitals } from './diving';
 import { treeYield } from './tree-harvest';
 import { World } from './world';
@@ -34,7 +35,7 @@ import { initialNeeds } from './survival';
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
 const mainSource = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'nearestGatherTarget', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'gather', 'saveGame', 'loadGame'];
+const runtimeNames = ['worldDistance', 'projectGeographicPosition', 'roverSurfaceAt', 'refreshConstruction', 'workerEntries', 'workerSurface', 'placeWorkerOnSurface', 'hostileWorkerInReach', 'currentPack', 'stationPartLoad', 'packTotal', 'packRoom', 'packCanCollect', 'saveGame', 'loadGame'];
 const runtimeSource = runtimeNames.map(name => {
   const declaration = mainFile.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   if (!declaration) throw new Error(`Missing production function ${name}`);
@@ -160,6 +161,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
     gameStarted: true, driving: false, buildMode: false, prone: false, proneBlend: 0, attackCooldown: 0,
+    gatherHintTimer: 0, gatherHint: 'gather',
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
     saveQueue: Promise.resolve(), residenceSaveBarrier: null, lastSavedDiveFingerprint: null, pendingDiveFingerprints: new Set<string>(),
@@ -225,6 +227,48 @@ function fixture(requiredRemainder?: 1 | 2) {
     ctx.runtimeFrame = new PlanetaryRuntimeFrame(ctx.player.position);
   };
   runtimeScript.runInContext(ctx);
+  Object.assign(ctx, createGatherRuntime({
+    get world() { return ctx.world; },
+    get player() { return ctx.player; },
+    get playerGeographic() { return ctx.playerGeographic; },
+    get enemies() { return ctx.enemies; },
+    get wildlife() { return ctx.wildlife; },
+    get tools() { return ctx.tools; },
+    get selectedWeapon() { return ctx.selectedWeapon; },
+    get resources() { return ctx.resources; },
+    get mineralInventory() { return ctx.mineralInventory; },
+    get ironPickaxe() { return ctx.ironPickaxe; },
+    get onboarding() { return ctx.onboarding; },
+    get effects() { return ctx.effects; },
+    actionA: { querySelector: () => ({ textContent: '' }), getAttribute: () => null, setAttribute() {} },
+    get gameStarted() { return ctx.gameStarted; },
+    get driving() { return ctx.driving; },
+    get buildMode() { return ctx.buildMode; },
+    get climbing() { return Boolean(ctx.climbing); },
+    get prone() { return ctx.prone; },
+    get proneBlend() { return ctx.proneBlend; },
+    get gatherHintTimer() { return ctx.gatherHintTimer; },
+    set gatherHintTimer(value) { ctx.gatherHintTimer = value; },
+    get gatherHint() { return ctx.gatherHint; },
+    set gatherHint(value) { ctx.gatherHint = value; },
+    get attackCooldown() { return ctx.attackCooldown; },
+    set attackCooldown(value) { ctx.attackCooldown = value; },
+    get animationAction() { return ctx.animationAction; },
+    set animationAction(value) { ctx.animationAction = value; },
+    get animationActionTime() { return ctx.animationActionTime; },
+    set animationActionTime(value) { ctx.animationActionTime = value; },
+    get stones() { return ctx.stones; },
+    set stones(value) { ctx.stones = value; },
+    gameplayBlocked: () => ctx.gameplayBlocked(),
+    hostileWorkerInReach: () => ctx.hostileWorkerInReach(),
+    worldDistance: (a, b) => ctx.worldDistance(a, b),
+    meleeAttack: () => ctx.meleeAttack(),
+    packCanCollect: amount => ctx.packCanCollect(amount),
+    updateResources: () => ctx.updateResources(),
+    updateObjective: () => ctx.updateObjective(),
+    saveGame: notify => ctx.saveGame(notify),
+    toast: message => ctx.toast(message),
+  }));
   Object.assign(ctx, createResidenceTransactions({
     get structures() { return ctx.structures; },
     get saveBarrier() { return ctx.residenceSaveBarrier; },

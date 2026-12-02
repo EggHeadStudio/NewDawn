@@ -12,6 +12,8 @@ import { createMeleeRuntime } from './systems/combat/melee';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createTouchActions, installJoystick } from './systems/input/touch';
+import { createGatherRuntime } from './systems/interaction/gather';
+import { createPhysicalStoneRuntime } from './systems/interaction/physical-stones';
 import { refreshStorageVisual } from './systems/storage/visual';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { renderGameLayout } from './systems/ui/layout';
@@ -27,7 +29,6 @@ import { installWorkerPanel } from './systems/ui/panels/worker';
 import { icons } from './systems/ui/icons';
 import { World, biomeAt, safeSpawn, seededNoise } from './world';
 import { TreeClearance } from './tree-occlusion';
-import { TREE_WORK_REACH } from './tree-harvest';
 import { atlasPointAt } from './atlas-detail';
 import { AtlasGesture } from './atlas-gesture';
 import { findAtlasLanding, type LandingProbe } from './atlas-landing';
@@ -68,7 +69,7 @@ import {
 import { connectionLayout, pavingBoundary, roadCosts, roadSlots, type RoadKind, type RoadSegment } from './roads';
 import { paintColors, surfaceColor, type PaintPreset, type SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
-import { availableStoneHand, MAX_DROPPED_STONES, type HandledStones } from './handled-stones';
+import type { HandledStones } from './handled-stones';
 import { MAX_ATLAS_ZOOM, climateZone, geographicDistanceMeters, hierarchicalTileId, regionIdForCoordinates,
   geographicBearing, moveGeographic, normalizeLongitude, seasonsForLatitude, transportBearing, type AtlasState, type GeographicPosition, type MapMarker } from './geography';
 import { rayIsObstructed, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
@@ -79,7 +80,7 @@ import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type Roof
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
 import { ConstructionStages, type StageTarget } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
-import { emptyMinerals, miningToolRequirement, requiresPickaxe, type DepositKind } from './economy';
+import { emptyMinerals } from './economy';
 import { advanceSmelting, type SmeltingJob } from './smelting';
 import { carryingCapacity, packStock, stockRoom, stockTotal, type ResourceStock } from './storage';
 import { advanceNeeds, advanceRest, initialNeeds } from './survival';
@@ -304,30 +305,36 @@ const powerLines = new THREE.Group();
 scene.add(powerLines);
 const enemies: THREE.Group[] = [];
 const handledStones: HandledStones = { hand: null, dropped: [] };
-const heldStoneGeometry = new THREE.IcosahedronGeometry(0.15, 1);
-const stoneVertices = heldStoneGeometry.getAttribute('position');
-for (let i = 0; i < stoneVertices.count; i++) {
-  const x = stoneVertices.getX(i), y = stoneVertices.getY(i), z = stoneVertices.getZ(i);
-  const distortion = 1 + 0.19 * Math.sin(x * 91 + y * 57 + z * 71);
-  stoneVertices.setXYZ(i, x * distortion, y * distortion, z * distortion);
-}
-heldStoneGeometry.computeVertexNormals();
-const heldStoneMesh = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(heldStoneGeometry,
-  new THREE.MeshStandardMaterial({ color: '#626b63', roughness: 1 }));
-heldStoneMesh.name = 'held-stone';
-heldStoneMesh.scale.set(1, 0.75, 0.86);
-let hasGroundStoneVisual = false;
-let droppedStoneOffset = 0.11;
-const droppedStoneGroup = new THREE.Group();
-scene.add(droppedStoneGroup);
-const droppedStoneModels = new Map<string, THREE.Mesh>();
-let stoneVisualTimer = 0;
-let lastStoneHandlingStatus = '';
-const stoneTargetMarker = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.36, 24),
-  new THREE.MeshBasicMaterial({ color: '#f5df9b', side: THREE.DoubleSide, depthTest: false }));
-stoneTargetMarker.rotation.x = -Math.PI / 2;
-stoneTargetMarker.visible = false;
-scene.add(stoneTargetMarker);
+const {
+  refreshStoneHandling, updateHeldStoneVisual, refreshDroppedStoneModels,
+  pickUpStone, swapStoneHand, transferHeldStone, dropHeldStone, updatePhysicalStones,
+  stoneHandlingSnapshot, detachHeldStone, clearDroppedStoneModels,
+} = createPhysicalStoneRuntime({
+  scene,
+  get world() { return world; },
+  get player() { return player; },
+  structures,
+  handledStones,
+  resources,
+  tools,
+  torch,
+  get onboarding() { return onboarding; },
+  get selectedWeapon() { return selectedWeapon; },
+  get gameStarted() { return gameStarted; },
+  get driving() { return driving; },
+  get buildMode() { return buildMode; },
+  get climbing() { return Boolean(climbing); },
+  get toolMode() { return toolMode; },
+  get stones() { return stones; },
+  set stones(value) { stones = value; },
+  gameplayBlocked,
+  newPieceId,
+  packCanCollect,
+  updateResources,
+  updateObjective,
+  saveGame,
+  toast,
+});
 const { enemyProjectiles, spawnEnemyProjectile, updateEnemyProjectiles, clearEnemyProjectiles } = createEnemyProjectiles({
   scene,
   runtimeFrame,
@@ -504,14 +511,7 @@ if (import.meta.env.DEV) {
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
       cameraAngle, grounded, prone, pronePending, proneBlend, proneSlope, crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
       climbing: climbing ? { ...climbing } : null,
-      stoneHandling: {
-        hand: handledStones.hand,
-        dropped: handledStones.dropped.map(stone => ({ ...stone })),
-        heldVisible: heldStoneMesh.visible && Boolean(handledStones.hand),
-        heldParent: heldStoneMesh.parent?.name ?? null,
-        targetVisible: stoneTargetMarker.visible,
-        authoredStone: hasGroundStoneVisual,
-      },
+      stoneHandling: stoneHandlingSnapshot(),
       characterVisual: {
         authored: Boolean(player.getObjectByName('authored-character')),
         animation: (player.userData.authoredAvatar as { current?: string } | undefined)?.current ?? null,
@@ -1830,7 +1830,7 @@ function resetWorld() {
   world = new World(seed, renderDistance, foliageAlphaCoverage);
   world.setVegetationQuality(graphicsQuality);
   scene.add(world.group);
-  heldStoneMesh.removeFromParent();
+  detachHeldStone();
   scene.remove(player);
   scene.remove(npc);
   if (autonomousNpc) {
@@ -1940,9 +1940,7 @@ function resetWorld() {
   stones = 0;
   handledStones.hand = null;
   handledStones.dropped.length = 0;
-  droppedStoneGroup.clear();
-  droppedStoneModels.clear();
-  stoneTargetMarker.visible = false;
+  clearDroppedStoneModels();
   selectedWeapon = 'fists';
   Object.assign(npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined, trust: undefined });
   health = 100;
@@ -3426,344 +3424,48 @@ function hostileWorkerInReach() {
     && (state.grudgeSeconds ?? 0) > 0 && worldDistance(actor.position, player.position) < 2.8);
 }
 
-function nearestGatherTarget() {
-  const deposit = world.findNearestDeposit(player.position.x, player.position.z, 3.2);
-  const natural = world.findNearest(player.position.x, player.position.z, 3.2);
-  if (deposit && (!natural || planetDistanceMeters(world.resourceLocation(deposit), player.position)
-    < world.resourceDistance(natural, player.position.x, player.position.z))) {
-    return { kind: 'deposit' as const, object: deposit };
-  }
-  return natural ? { kind: 'resource' as const, object: natural } : null;
-}
-
-const depositNames: Record<DepositKind, string> = {
-  stone: 'stone', clay: 'clay', sand: 'sand', coal: 'coal',
-  copperOre: 'copper ore', ironOre: 'iron ore', limestone: 'limestone',
-};
-
-function updateGatherHint(dt: number) {
-  gatherHintTimer -= dt;
-  if (gatherHintTimer > 0) return;
-  gatherHintTimer = 0.25;
-  const target = nearestGatherTarget();
-  let label = 'Gather';
-  let accessible = 'Primary action';
-  gatherHint = 'gather';
-  if (target?.kind === 'deposit') {
-    const mineral = target.object.userData.mineral as DepositKind;
-    const name = depositNames[mineral];
-    const requirement = miningToolRequirement(mineral, tools.includes('pickaxe'), selectedWeapon === 'pickaxe');
-    const verb = requiresPickaxe(mineral) ? 'mine' : 'gather';
-    label = requirement === 'equip' ? 'Equip pickaxe' : name[0].toUpperCase() + name.slice(1);
-    accessible = `${verb[0].toUpperCase()}${verb.slice(1)} ${name}${requirement === 'craft' ? ', pickaxe required' : requirement === 'equip' ? ', select pickaxe in Tools' : ''}`;
-    gatherHint = requirement === 'craft' ? `${name} (pickaxe required)`
-      : requirement === 'equip' ? `${name} (select pickaxe in Tools)` : `${verb} ${name}`;
-  } else if (target?.object.userData.resource === 'wood') {
-    const tree = target.object;
-    const harvest = world.treeHarvestState(tree);
-    const name = harvest?.phase === 'logs' ? 'cut wood' : harvest?.phase === 'fallen' ? 'trunk' : 'tree';
-    if (harvest?.phase !== 'logs' && selectedWeapon !== 'saw') {
-      label = 'Saw needed';
-      accessible = `Saw ${name}, saw required`;
-      gatherHint = `saw ${name} (saw required)`;
-    } else if (world.resourceDistance(tree, player.position.x, player.position.z) >= TREE_WORK_REACH) {
-      label = 'Get closer';
-      accessible = `Move closer to ${name}`;
-      gatherHint = `move closer to ${name}`;
-    } else if (world.isTreeFalling(tree)) {
-      label = 'Wait';
-      accessible = 'Wait for tree to fall';
-      gatherHint = 'wait for tree to fall';
-    } else if (harvest?.phase === 'logs') {
-      label = 'Collect';
-      accessible = `Collect cut wood, ${harvest.remaining} remaining`;
-      gatherHint = `collect wood (${harvest.remaining} left)`;
-    } else {
-      label = harvest?.phase === 'fallen' ? 'Saw trunk' : 'Saw tree';
-      accessible = `Saw ${name}`;
-      gatherHint = `saw ${name}`;
-    }
-  }
-  if (enemies.some(item => worldDistance(item.position, player.position) < 2.8)
-    || wildlife.some(item => geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), playerGeographic) < 2)) {
-    gatherHint = 'attack';
-  }
-  const actionLabel = actionA.querySelector('span')!;
-  if (actionLabel.textContent !== label) actionLabel.textContent = label;
-  if (actionA.getAttribute('aria-label') !== accessible) actionA.setAttribute('aria-label', accessible);
-}
-
-function gather(includeCombat = true) {
-  if (!gameStarted || gameplayBlocked() || driving || buildMode || climbing) return;
-  if (prone || proneBlend >= 0.05) { toast('Stand up first'); return; }
-  if (includeCombat && (enemies.some(item => worldDistance(item.position, player.position) < 2.8)
-    || hostileWorkerInReach()
-    || wildlife.some(item => geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), playerGeographic) < 2))) {
-    meleeAttack();
-    return;
-  }
-  const target = nearestGatherTarget();
-  if (target?.kind === 'deposit') {
-    if (attackCooldown > 0) return;
-    const requirement = miningToolRequirement(target.object.userData.mineral as DepositKind, tools.includes('pickaxe'), selectedWeapon === 'pickaxe');
-    if (requirement) {
-      toast(requirement === 'craft' ? 'Craft a pickaxe to mine this deposit' : 'Select the pickaxe in Tools to mine this deposit');
-      return;
-    }
-    const amount = ironPickaxe ? 2 : 1;
-    if (!packCanCollect(amount)) return;
-    const result = world.mineDeposit(target.object, selectedWeapon === 'pickaxe' && tools.includes('pickaxe'));
-    if (!result) return;
-    if (result.needsPickaxe) { toast('Craft a pickaxe to mine this deposit'); return; }
-    attackCooldown = 0.6;
-    animationAction = selectedWeapon === 'pickaxe' ? 'mine' : 'gather';
-    animationActionTime = 0.6;
-    effects.burst(result.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 'stone');
-    onboarding.gathered = true;
-    if (result.mineral === 'stone') resources.stone += amount;
-    else mineralInventory[result.mineral] += amount;
-    toast(`+${amount} ${result.mineral} · ${result.progress}/3`);
-    updateResources();
-    updateObjective();
-    void saveGame(false);
-    return;
-  }
-  const natural = target?.object;
-  if (natural?.userData.resource === 'wood') {
-    if (attackCooldown > 0) return;
-    const harvest = world.treeHarvestState(natural);
-    if (harvest?.phase === 'logs' && !packCanCollect(Math.min(3, harvest.remaining))) return;
-    const result = world.workTree(natural, selectedWeapon === 'saw', player.position);
-    if (!result) return;
-    if (result.kind === 'needs-saw') { toast('Select the starter saw in Tools to cut trees'); return; }
-    if (result.kind === 'out-of-reach') { toast('Move closer to the tree or logs'); return; }
-    if (result.kind === 'falling') { toast('Wait for the tree to fall'); return; }
-    if (result.kind === 'limit') { toast('Collect some cut wood before starting another tree'); return; }
-    const target = nearestPlanetPosition(result.position.x, result.position.z, player.position.x, player.position.z);
-    if (Math.hypot(target.x - player.position.x, target.z - player.position.z) > 0.01) {
-      player.rotation.y = Math.atan2(target.x - player.position.x, target.z - player.position.z);
-    }
-    attackCooldown = 0.75;
-    animationAction = result.kind === 'collected' ? 'gather' : 'saw';
-    animationActionTime = 0.75;
-    if (result.kind !== 'collected') player.userData.sawTarget = result.position.clone();
-    if (result.kind !== 'collected') effects.burst(result.position, 'wood');
-    if (result.kind === 'felling') toast(`Sawing tree · ${result.progress}/3`);
-    else if (result.kind === 'felled') toast('Tree falling · saw the trunk when it lands');
-    else if (result.kind === 'sawing') toast(`Sawing trunk · ${result.progress}/2`);
-    else if (result.kind === 'cut') toast(`Trunk cut · collect ${result.total} wood`);
-    else {
-      resources.wood += result.amount;
-      onboarding.gathered = true;
-      toast(`+${result.amount} wood · ${result.remaining} left`);
-    }
-    updateResources();
-    updateObjective();
-    void saveGame(false);
-    return;
-  }
-  if (natural) {
-    const amount = natural.userData.resource === 'stone' && tools.includes('pickaxe') ? 4 : 2;
-    if (!packCanCollect(amount * (natural.userData.resource === 'stone' ? 2 : 1))) return;
-  }
-  const found = world.gatherNearest(player.position.x, player.position.z, 3.2);
-  if (!found) { toast('Move closer to a tree, rock, or berry bush'); return; }
-  animationAction = found.resource === 'stone' && selectedWeapon === 'pickaxe' ? 'mine' : 'gather';
-  animationActionTime = 0.6;
-  const amount = found.resource === 'wood' ? (tools.includes('axe') ? 5 : 3)
-    : found.resource === 'stone' && tools.includes('pickaxe') ? 4 : 2;
-  effects.burst(found.position.clone().add(new THREE.Vector3(0, found.resource === 'food' ? 0.45 : 0.6, 0)), found.resource);
-  onboarding.gathered = true;
-  resources[found.resource] += amount;
-  if (found.resource === 'stone') stones += amount;
-  toast(`+${amount} ${found.resource}`);
-  updateResources();
-  updateObjective();
-  void saveGame(false);
-}
-
-function stoneActionAvailable() {
-  return gameStarted && !gameplayBlocked() && !driving && !buildMode && !climbing && toolMode === 'normal';
-}
-
-function nearestPhysicalStone() {
-  const dropped = handledStones.dropped
-    .map(stone => ({ stone, distance: Math.hypot(planetDistanceMeters(stone, player.position), stone.y - player.position.y) }))
-    .filter(candidate => candidate.distance < 3.2)
-    .sort((a, b) => a.distance - b.distance)[0];
-  const natural = world.findNearest(player.position.x, player.position.z, 3.2, 'stone');
-  const naturalDistance = natural ? Math.hypot(world.resourceDistance(natural, player.position.x, player.position.z),
-    natural.position.y - player.position.y) : Infinity;
-  return dropped && dropped.distance <= naturalDistance
-    ? { kind: 'dropped' as const, stone: dropped.stone }
-    : natural && naturalDistance < 3.2 ? { kind: 'natural' as const, object: natural } : null;
-}
-
-function refreshStoneHandling() {
-  const status = document.querySelector('#stoneHandlingStatus')!;
-  const hubOpen = !document.querySelector('#toolHub')!.classList.contains('hidden');
-  const candidate = handledStones.hand || !hubOpen ? null : nearestPhysicalStone();
-  const message = handledStones.hand
-    ? `Stone in ${handledStones.hand} hand · G swap · H pack · J drop`
-    : candidate ? 'Stone within reach · F pick up · H take from Pack'
-      : 'No stone within reach · H take from Pack';
-  if (message !== lastStoneHandlingStatus) { lastStoneHandlingStatus = message; status.textContent = message; }
-  stoneTargetMarker.visible = Boolean(candidate && gameStarted && !driving && !buildMode
-    && toolMode === 'normal' && hubOpen);
-  if (candidate && stoneTargetMarker.visible) {
-    const position = candidate.kind === 'natural' ? world.resourceLocation(candidate.object) : candidate.stone;
-    const point = nearestPlanetPosition(position.x, position.z, player.position.x, player.position.z);
-    const height = candidate.kind === 'dropped' ? candidate.stone.y : world.heightAt(point.x, point.z);
-    stoneTargetMarker.position.set(point.x, height + 0.08, point.z);
-  }
-}
-
-function updateHeldStoneVisual() {
-  if (!handledStones.hand || driving) {
-    heldStoneMesh.visible = false;
-    return;
-  }
-  const authored = player.getObjectByName('authored-character');
-  const bone = handledStones.hand === 'right' ? 'hand_r' : 'hand_l';
-  const fallback = handledStones.hand === 'right' ? 'elbowR' : 'elbowL';
-  const hand = authored?.getObjectByName(bone) ?? player.getObjectByName(fallback);
-  if (!hand) { heldStoneMesh.visible = false; return; }
-  if (heldStoneMesh.parent !== hand) hand.add(heldStoneMesh);
-  heldStoneMesh.position.set(0, authored ? 0 : -0.25, authored ? 0 : 0.06);
-  heldStoneMesh.visible = true;
-}
-
-function installPhysicalStoneVisual() {
-  if (hasGroundStoneVisual) return;
-  const visual = world.copyGroundStoneVisual();
-  if (!visual) return;
-  visual.geometry.center();
-  visual.geometry.scale(0.3, 0.3, 0.3);
-  visual.geometry.computeBoundingBox();
-  droppedStoneOffset = -(visual.geometry.boundingBox?.min.y ?? -0.15) * heldStoneMesh.scale.y;
-  const previousGeometry = heldStoneMesh.geometry;
-  const previousMaterial = heldStoneMesh.material;
-  heldStoneMesh.geometry = visual.geometry;
-  heldStoneMesh.material = visual.material;
-  for (const model of droppedStoneModels.values()) {
-    model.geometry = visual.geometry;
-    model.material = visual.material;
-  }
-  previousGeometry.dispose();
-  previousMaterial.dispose();
-  hasGroundStoneVisual = true;
-}
-
-function refreshDroppedStoneModels(resample = false) {
-  if (!handledStones.dropped.length && !droppedStoneModels.size) return;
-  const ids = new Set(handledStones.dropped.map(stone => stone.id));
-  for (const [id, model] of droppedStoneModels) {
-    if (!ids.has(id)) { droppedStoneGroup.remove(model); droppedStoneModels.delete(id); }
-  }
-  for (const stone of handledStones.dropped) {
-    let model = droppedStoneModels.get(stone.id);
-    if (!model) {
-      model = new THREE.Mesh(heldStoneMesh.geometry, heldStoneMesh.material);
-      model.name = 'dropped-stone';
-      model.scale.copy(heldStoneMesh.scale);
-      droppedStoneModels.set(stone.id, model);
-      droppedStoneGroup.add(model);
-      resample = true;
-    }
-    const point = nearestPlanetPosition(stone.x, stone.z, player.position.x, player.position.z);
-    model.visible = planetDistanceMeters(stone, player.position) < 120;
-    if (model.visible) {
-      if (resample) stone.y = floorSurface(structures, point.x, point.z, stone.y, world.heightAt(point.x, point.z));
-      model.position.set(point.x, stone.y + droppedStoneOffset, point.z);
-    }
-  }
-}
-
-function physicalStoneHand() {
-  if (handledStones.hand) { toast('Put away or drop the held stone first'); return null; }
-  const hand = availableStoneHand(selectedWeapon !== 'fists', torch.equipped);
-  if (!hand) toast('Both hands are occupied; put away a tool or torch');
-  return hand;
-}
-
-function pickUpStone() {
-  if (!stoneActionAvailable()) return;
-  const hand = physicalStoneHand();
-  if (!hand) return;
-  const candidate = nearestPhysicalStone();
-  if (!candidate) { toast('Move closer to a stone'); return; }
-  if (candidate.kind === 'dropped') {
-    handledStones.dropped.splice(handledStones.dropped.indexOf(candidate.stone), 1);
-    refreshDroppedStoneModels();
-  } else {
-    const amount = tools.includes('pickaxe') ? 4 : 2;
-    if (!packCanCollect(amount * 2 - 1)) return;
-    const found = world.gatherNearest(player.position.x, player.position.z, 3.2, 'stone');
-    if (!found) { toast('The stone is no longer available'); return; }
-    resources.stone += amount - 1;
-    stones += amount;
-    onboarding.gathered = true;
-    updateObjective();
-  }
-  handledStones.hand = hand;
-  updateHeldStoneVisual();
-  updateResources();
-  refreshStoneHandling();
-  toast(`Stone picked up in ${hand} hand`);
-  void saveGame(false);
-}
-
-function swapStoneHand() {
-  if (!stoneActionAvailable()) return;
-  if (!handledStones.hand) { toast('Pick up a stone first'); return; }
-  const next = handledStones.hand === 'right' ? 'left' : 'right';
-  if (next === 'left' ? torch.equipped : selectedWeapon !== 'fists') {
-    toast(next === 'left' ? 'Left hand holds the torch' : 'Right hand holds a tool');
-    return;
-  }
-  handledStones.hand = next;
-  updateHeldStoneVisual();
-  refreshStoneHandling();
-  toast(`Stone moved to ${next} hand`);
-  void saveGame(false);
-}
-
-function transferHeldStone() {
-  if (!stoneActionAvailable()) return;
-  if (handledStones.hand) {
-    if (!packCanCollect(1)) return;
-    resources.stone += 1;
-    handledStones.hand = null;
-    toast('Stone placed in Pack');
-  } else {
-    const hand = physicalStoneHand();
-    if (!hand) return;
-    if (resources.stone < 1) { toast('No stone in Pack'); return; }
-    resources.stone -= 1;
-    handledStones.hand = hand;
-    toast(`Stone taken from Pack into ${hand} hand`);
-  }
-  updateHeldStoneVisual();
-  updateResources();
-  refreshStoneHandling();
-  void saveGame(false);
-}
-
-function dropHeldStone() {
-  if (!stoneActionAvailable()) return;
-  if (!handledStones.hand) { toast('Pick up a stone first'); return; }
-  if (handledStones.dropped.length >= MAX_DROPPED_STONES) { toast('Too many dropped stones; pick some up first'); return; }
-  const point = movePlanetPosition(player.position, THREE.MathUtils.radToDeg(player.rotation.y), 0.8);
-  const canonical = planetCoordinates(point.x, point.z);
-  const height = floorSurface(structures, point.x, point.z, player.position.y, world.heightAt(point.x, point.z));
-  handledStones.dropped.push({ id: newPieceId(), x: canonical.x, y: height, z: canonical.z });
-  handledStones.hand = null;
-  refreshDroppedStoneModels();
-  updateHeldStoneVisual();
-  refreshStoneHandling();
-  toast('Stone dropped');
-  void saveGame(false);
-}
+const { updateGatherHint, gather } = createGatherRuntime({
+  get world() { return world; },
+  get player() { return player; },
+  get playerGeographic() { return playerGeographic; },
+  enemies,
+  get wildlife() { return wildlife; },
+  tools,
+  get selectedWeapon() { return selectedWeapon; },
+  resources,
+  mineralInventory,
+  get ironPickaxe() { return ironPickaxe; },
+  get onboarding() { return onboarding; },
+  effects,
+  actionA,
+  get gameStarted() { return gameStarted; },
+  get driving() { return driving; },
+  get buildMode() { return buildMode; },
+  get climbing() { return Boolean(climbing); },
+  get prone() { return prone; },
+  get proneBlend() { return proneBlend; },
+  get gatherHintTimer() { return gatherHintTimer; },
+  set gatherHintTimer(value) { gatherHintTimer = value; },
+  get gatherHint() { return gatherHint; },
+  set gatherHint(value) { gatherHint = value; },
+  get attackCooldown() { return attackCooldown; },
+  set attackCooldown(value) { attackCooldown = value; },
+  get animationAction() { return animationAction; },
+  set animationAction(value) { animationAction = value; },
+  get animationActionTime() { return animationActionTime; },
+  set animationActionTime(value) { animationActionTime = value; },
+  get stones() { return stones; },
+  set stones(value) { stones = value; },
+  gameplayBlocked,
+  hostileWorkerInReach,
+  worldDistance,
+  meleeAttack,
+  packCanCollect,
+  updateResources,
+  updateObjective,
+  saveGame,
+  toast,
+});
 
 document.querySelector('#stonePick')!.addEventListener('click', pickUpStone);
 document.querySelector('#stoneSwap')!.addEventListener('click', swapStoneHand);
@@ -5064,13 +4766,7 @@ function updateGame(dt: number) {
   rebaseWorld();
   world.updateChunks(player.position.x, player.position.z);
   projectWorldEntities();
-  stoneVisualTimer -= dt;
-  if (stoneVisualTimer <= 0) {
-    stoneVisualTimer = 0.25;
-    installPhysicalStoneVisual();
-    refreshDroppedStoneModels();
-    refreshStoneHandling();
-  }
+  updatePhysicalStones(dt);
   if (serviceStation && !serviceStation.discovered && stationDistance(player.position) < 9) {
     serviceStation.discovered = true;
     toast('Old service station discovered');
