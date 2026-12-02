@@ -6,6 +6,7 @@ import { createPlayerMotionState } from './game/player-motion';
 import { createCameraInputState } from './game/camera-input';
 import { createGameSessionState } from './game/session';
 import { createConstructionInputState } from './game/construction-input';
+import { createVehicleMotionState } from './game/vehicle-motion';
 import { GameSystemRegistry } from './game/system';
 import { minimapSystem } from './systems/atlas/minimap';
 import { createAtlasLandingProbe } from './systems/atlas/landing-probe';
@@ -20,6 +21,7 @@ import { createMeleeRuntime } from './systems/combat/melee';
 import { createDoorInteraction } from './systems/construction/doors';
 import { refreshPowerLines } from './systems/construction/power-lines';
 import { positionRemovalOutline } from './systems/construction/removal-outline';
+import { createRemovalPicker, removalTargetKey, visibleInScene, type RemovalTarget as RemovalTargetOf } from './systems/construction/removal-picker';
 import { roadMesh } from './systems/construction/road-renderer';
 import { createBuildingUtilities } from './systems/construction/utilities';
 import { createRoadRuntime } from './systems/construction/road-runtime';
@@ -105,7 +107,7 @@ import { addPiece, boundaryGroundIsSupported, excavatedPlacementClear, FLOOR_HEI
 import { ladderPassageProblem } from './ladder';
 import { coverRoofWithClay, reconcileRoof, reshapeRoof, type RoofAxis, type RoofRequest } from './roof';
 import { ConstructionRenderer, createPieceGhost } from './construction-render';
-import { ConstructionStages, type StageTarget } from './construction-animation';
+import { ConstructionStages } from './construction-animation';
 import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals } from './economy';
 import type { SmeltingJob } from './smelting';
@@ -140,7 +142,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = renderGameLayout();
 const toolHubController = createToolHubController({
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get player() { return player; },
@@ -350,7 +352,7 @@ const {
   get onboarding() { return onboarding; },
   get selectedWeapon() { return selectedWeapon; },
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get toolMode() { return constructionInput.toolMode; },
@@ -403,10 +405,7 @@ const buildTarget = new THREE.Vector3();
 const placementRay = new THREE.Raycaster();
 let placementFootprint: THREE.Mesh | null = null;
 let ghostMaterial: THREE.MeshBasicMaterial | null = null;
-type RemovalTarget =
-  | { category: 'piece'; piece: StructuralPiece }
-  | { category: 'building'; model: THREE.Group; record: BuildingRecord }
-  | { category: 'road'; road: RoadSegment };
+type RemovalTarget = RemovalTargetOf<BuildingRecord>;
 let removalTarget: RemovalTarget | null = null;
 const playerMotion = createPlayerMotionState();
 const WATER_LEVEL = -0.08;
@@ -452,7 +451,7 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   resources,
   effects,
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
@@ -485,7 +484,7 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
   effects,
   handledStones,
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
@@ -514,7 +513,7 @@ if (import.meta.env.DEV) {
     value: () => ({
       player: { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y },
       vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
-        yaw: vehicle.rotation.y, speed: vehicleSpeed, driving },
+        yaw: vehicle.rotation.y, speed: vehicleMotion.vehicleSpeed, driving: vehicleMotion.driving },
       runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
       cameraAngle: cameraInput.cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones, selectedWeapon, animationAction, animationActionTime, attackCooldown, lastStoneImpact,
       climbing: playerMotion.climbing ? { ...playerMotion.climbing } : null,
@@ -754,11 +753,7 @@ const atlasState: AtlasState = {
   centerLongitude: 0,
   level: 'world',
 };
-let driving = false;
-let vehicleSpeed = 0;
-let roverSteeringYaw = 0;
-let accelerateTouch = false;
-let brakeTouch = false;
+const vehicleMotion = createVehicleMotionState();
 let structureCollisionDirty = true;
 let structureCollision = createStructureCollisionQuery(structures, buildingRecords);
 let collisionWarningAt = -Infinity;
@@ -767,7 +762,7 @@ const wildlifeCollision = createWildlifeCollision({
   player: () => ({
     body: { id: 'player', pose: { position: { x: player.position.x, z: player.position.z, geographic: playerGeographic },
       bottomY: player.position.y }, radius: 0.35, height: 1.8 },
-    driving,
+    driving: vehicleMotion.driving,
   }),
   rover: () => null,
   groundY: (_animal, point) => world.heightAt(point.x, point.z),
@@ -802,7 +797,7 @@ const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, 
   structures, buildingRecords, handledStones, torch, divingState, previousInput: cameraInput.previousInput, keys, ladderHeldKeys,
   get serviceStation() { return serviceStation; },
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get swimming() { return playerMotion.swimming; },
   get buildMode() { return constructionInput.buildMode; },
   get toolMode() { return constructionInput.toolMode; },
@@ -839,7 +834,7 @@ const firePresentation = createFirePresentation({
   buildings, buildingRecords, postLights, fireSparks, torch, renderOrigin,
   get player() { return player; },
   get handTorch() { return handTorch; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get renderDistance() { return renderDistance; },
 });
 const buildingUtilities = createBuildingUtilities({
@@ -866,7 +861,7 @@ onResize();
 const keyboardInput = createKeyboardInput({
   controlsGuide, canvas, keys, ladderHeldKeys,
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get buildKind() { return constructionInput.buildKind; },
   get toolMode() { return constructionInput.toolMode; },
@@ -1098,11 +1093,11 @@ for (const selector of ['#hud', '#placementToolbar']) {
 }
 const touchActions = createTouchActions({
   gameplayBlocked,
-  driving: () => driving,
+  driving: () => vehicleMotion.driving,
   suppressClick: () => { suppressTouchClick = true; },
 });
-touchActions.setupAction(actionA, () => constructionInput.buildMode ? placeBuilding() : gather(false), pressed => { accelerateTouch = pressed; });
-touchActions.setupAction(actionB, () => constructionInput.buildMode ? cancelBuild() : constructionInput.toolMode === 'remove' ? exitToolModes() : interact(), pressed => { brakeTouch = pressed; });
+touchActions.setupAction(actionA, () => constructionInput.buildMode ? placeBuilding() : gather(false), pressed => { vehicleMotion.accelerateTouch = pressed; });
+touchActions.setupAction(actionB, () => constructionInput.buildMode ? cancelBuild() : constructionInput.toolMode === 'remove' ? exitToolModes() : interact(), pressed => { vehicleMotion.brakeTouch = pressed; });
 touchActions.setupAction(document.querySelector<HTMLButtonElement>('#jumpButton')!, startJump);
 touchActions.setupAction(document.querySelector<HTMLButtonElement>('#weaponButton')!, useWeapon);
 document.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
@@ -1258,7 +1253,7 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 document.querySelector('#inventoryButton')!.addEventListener('click', () => {
-  if (gameSession.paused || driving || constructionInput.buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
+  if (gameSession.paused || vehicleMotion.driving || constructionInput.buildMode || playerMotion.climbing || !document.querySelector('#npcPanel')!.classList.contains('hidden')
     || !document.querySelector('#ainoPanel')!.classList.contains('hidden')
     || !document.querySelector('#storagePanel')!.classList.contains('hidden')
     || !document.querySelector('#stationPanel')!.classList.contains('hidden')
@@ -1467,7 +1462,7 @@ const { ownerName: residenceOwnerName, open: openResidence } = installResidenceP
   workerEntries,
   currentResidence,
   currentResidenceIndex,
-  canOpen: () => gameSession.gameStarted && !gameplayBlocked() && !driving && !constructionInput.buildMode && !playerMotion.climbing && constructionInput.toolMode === 'normal',
+  canOpen: () => gameSession.gameStarted && !gameplayBlocked() && !vehicleMotion.driving && !constructionInput.buildMode && !playerMotion.climbing && constructionInput.toolMode === 'normal',
   isProne: () => playerMotion.prone || playerMotion.proneBlend >= 0.05,
   closeToolHub: () => setToolHub(false),
   releasePointerLock,
@@ -1647,9 +1642,9 @@ function resetWorld() {
   player.rotation.y = Math.PI + cameraInput.cameraAngle;
   scene.add(player);
   cameraReady = false;
-  driving = false;
-  vehicleSpeed = 0;
-  roverSteeringYaw = 0;
+  vehicleMotion.driving = false;
+  vehicleMotion.vehicleSpeed = 0;
+  vehicleMotion.roverSteeringYaw = 0;
   updateRoverVisual(0, 0, 0, true);
   document.querySelector('#hud')!.classList.remove('driving');
   document.querySelector('#vehicleIndicator')!.classList.add('hidden');
@@ -1682,7 +1677,7 @@ const followCamera = createFollowCamera({
   get world() { return world; },
   get player() { return player; },
   vehicle, buildings,
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get swimming() { return playerMotion.swimming; },
   get prone() { return playerMotion.prone; },
   divingState,
@@ -1733,8 +1728,8 @@ function clearMovement() {
   keys.clear();
   move.set(0, 0);
   joystick.reset();
-  accelerateTouch = false;
-  brakeTouch = false;
+  vehicleMotion.accelerateTouch = false;
+  vehicleMotion.brakeTouch = false;
   const pointers = new Set([...cameraPointers.keys(), ...toolPointers]);
   if (placementTouch) pointers.add(placementTouch.id);
   if (removalGesture) pointers.add(removalGesture.id);
@@ -1785,7 +1780,7 @@ function exitToolModes() {
 }
 
 function enterTerrainTool() {
-  if (!gameSession.gameStarted || driving || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
@@ -1799,7 +1794,7 @@ function enterTerrainTool() {
 }
 
 function enterRoadTool() {
-  if (!gameSession.gameStarted || driving || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
@@ -1813,7 +1808,7 @@ function enterRoadTool() {
 }
 
 function enterPaintTool() {
-  if (!gameSession.gameStarted || driving || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   exitToolModes();
   clearToolPointers();
@@ -1845,7 +1840,7 @@ function setPaintPalette(expanded: boolean) {
 }
 
 function enterRemoveTool() {
-  if (!gameSession.gameStarted || driving || playerMotion.climbing || gameSession.paused || gameSession.updatePending) return;
+  if (!gameSession.gameStarted || vehicleMotion.driving || playerMotion.climbing || gameSession.paused || gameSession.updatePending) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (constructionInput.buildMode) cancelBuild();
   else if (gameplayBlocked()) return;
@@ -1891,7 +1886,12 @@ const { refreshRoads, placeRoadAtClient } = createRoadRuntime({
   terrainPoint, stationDistance, refreshDroppedStoneModels, syncConstructionStages, updateResources, saveGame,
 });
 
-const removalRay = new THREE.Raycaster();
+const pickRemovalTarget = createRemovalPicker<BuildingRecord>({
+  canvas, scene, camera, runtimeFrame, structures, buildings, buildingRecords, roads, roadModels,
+  constructionRenderer, constructionStages, removalPointIsWorld,
+  get world() { return world; },
+  get stationModel() { return stationRuntime.model; },
+});
 const removalOutline = new THREE.Group();
 const removalOutlineBox = new THREE.BoxGeometry(1, 1, 1);
 const removalOutlineLines = new THREE.LineSegments(new THREE.EdgesGeometry(removalOutlineBox),
@@ -1908,91 +1908,9 @@ scene.add(removalOutline);
 let removalFeedback: { key: string | null; message: string; until: number; invalid: boolean } | null = null;
 let removalPieceCheck: { piece: StructuralPiece; revision: number; room: number; problem: string | null } | null = null;
 
-function removalTargetKey(target: RemovalTarget) {
-  return target.category === 'piece' ? `piece:${target.piece.id}`
-    : target.category === 'building' ? `building:${target.model.uuid}` : `road:${target.road.id}`;
-}
-
-function removalTargetFromStage(target: StageTarget): RemovalTarget | null {
-  if (target.category === 'piece') {
-    const piece = structures.find(candidate => candidate.id === target.id);
-    return piece ? { category: 'piece', piece } : null;
-  }
-  if (target.category === 'road') {
-    const road = roads.find(candidate => candidate.id === target.id);
-    return road ? { category: 'road', road } : null;
-  }
-  const index = buildings.indexOf(target.model);
-  return index < 0 ? null : { category: 'building', model: target.model, record: buildingRecords[index] };
-}
-
 function removalPointIsWorld(x: number, y: number) {
   return document.querySelector('#toolHub')!.classList.contains('hidden')
     && !pointerOverHud(x, y) && document.elementFromPoint(x, y) === canvas;
-}
-
-function visibleInScene(object: THREE.Object3D) {
-  for (let current: THREE.Object3D | null = object; current; current = current.parent) {
-    if (!current.visible) return false;
-  }
-  return true;
-}
-
-function pickRemovalTarget(clientX: number, clientY: number): RemovalTarget | null {
-  if (!removalPointIsWorld(clientX, clientY)) return null;
-  const rect = canvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
-  const pointer = new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
-  scene.updateMatrixWorld(true);
-  camera.updateMatrixWorld();
-  removalRay.near = 0;
-  removalRay.far = Infinity;
-  removalRay.setFromCamera(pointer, camera);
-  const candidates: Array<{ target: RemovalTarget; distance: number }> = constructionRenderer.raycast(removalRay)
-    .map(hit => ({ target: { category: 'piece', piece: hit.piece }, distance: hit.distance }));
-
-  const roots = new Map<THREE.Object3D, RemovalTarget>();
-  buildings.forEach((model, index) => {
-    if (model.visible) roots.set(model, { category: 'building', model, record: buildingRecords[index] });
-  });
-  for (const road of roads) {
-    const model = roadModels.get(road.id);
-    if (model?.visible) roots.set(model, { category: 'road', road });
-  }
-  for (const hit of removalRay.intersectObjects([...roots.keys()], true)) {
-    if (!visibleInScene(hit.object)) continue;
-    let root: THREE.Object3D | null = hit.object;
-    while (root && !roots.has(root)) root = root.parent;
-    const target = root && roots.get(root);
-    if (target) candidates.push({ target, distance: hit.distance });
-  }
-  for (const { frame, target: stageTarget } of constructionStages.buildFrames()) {
-    const target = removalTargetFromStage(stageTarget);
-    if (!target) continue;
-    const hit = removalRay.intersectObject(frame, true).find(intersection => visibleInScene(intersection.object));
-    if (hit) candidates.push({ target, distance: hit.distance });
-  }
-  candidates.sort((a, b) => a.distance - b.distance);
-  const closest = candidates[0];
-  if (!closest) return null;
-
-  // Only actual player construction is a target. Terrain, nature and the old
-  // service station also occlude it, rather than allowing a click through them.
-  removalRay.far = Math.max(0, closest.distance - 0.035);
-  if (world.intersectTerrain(removalRay)) return null;
-  const stationModel = stationRuntime.model;
-  if (stationModel && removalRay.intersectObject(stationModel, true).some(hit => visibleInScene(hit.object))) return null;
-  if (removalRay.intersectObjects(constructionStages.removalVisuals(), true).some(hit => visibleInScene(hit.object))) return null;
-  const nearRay = world.group.children.filter(object => {
-    if (!object.userData.resource && !object.userData.depositId) return false;
-    const point = runtimeFrame.projectedToRender(world.resourcePosition(object));
-    const radius = object.userData.resource === 'wood' ? 18 : 4;
-    const along = point.clone().sub(removalRay.ray.origin).dot(removalRay.ray.direction);
-    return along >= -radius && along <= closest.distance + radius
-      && removalRay.ray.distanceSqToPoint(point) <= radius * radius;
-  });
-  if (removalRay.intersectObjects(nearRay, true).some(hit => visibleInScene(hit.object))) return null;
-  return closest.target;
 }
 
 function removalTargetProblem(target: RemovalTarget) {
@@ -2171,7 +2089,7 @@ function gameplayBlocked() {
 }
 
 function toggleBuild() {
-  if (!gameSession.gameStarted || driving || gameplayBlocked() || playerMotion.climbing) return;
+  if (!gameSession.gameStarted || vehicleMotion.driving || gameplayBlocked() || playerMotion.climbing) return;
   if (playerMotion.prone || playerMotion.proneBlend >= 0.05) { toast('Stand up first'); return; }
   if (constructionInput.buildMode) { cancelBuild(); return; }
   if (constructionInput.toolMode !== 'normal') exitToolModes();
@@ -2672,7 +2590,7 @@ const { updateGatherHint, gather } = createGatherRuntime({
   effects,
   actionA,
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get prone() { return playerMotion.prone; },
@@ -2735,10 +2653,10 @@ const roverInteraction = createRoverInteraction({
   get vehicleGeographic() { return vehicleGeographic; },
   get playerGeographic() { return playerGeographic; },
   set playerGeographic(value) { playerGeographic = value; },
-  get driving() { return driving; },
-  set driving(value) { driving = value; },
-  get vehicleSpeed() { return vehicleSpeed; },
-  set vehicleSpeed(value) { vehicleSpeed = value; },
+  get driving() { return vehicleMotion.driving; },
+  set driving(value) { vehicleMotion.driving = value; },
+  get vehicleSpeed() { return vehicleMotion.vehicleSpeed; },
+  set vehicleSpeed(value) { vehicleMotion.vehicleSpeed = value; },
   get pronePending() { return playerMotion.pronePending; },
   set pronePending(value) { playerMotion.pronePending = value; },
   get lastJumpPress() { return playerMotion.lastJumpPress; },
@@ -2756,7 +2674,7 @@ function interact() {
     get gameplayBlocked() { return gameplayBlocked; },
     get buildMode() { return constructionInput.buildMode; },
     get playerMotion() { return playerMotion; },
-    get driving() { return driving; },
+    get driving() { return vehicleMotion.driving; },
     get roverInteraction() { return roverInteraction; },
     get structures() { return structures; },
     get buildingRecords() { return buildingRecords; },
@@ -2857,7 +2775,7 @@ const { refresh: updateNeedsUi } = installPackSurvival({
 });
 const survivalRuntime = createSurvivalRuntime({
   get player() { return player; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   waterLevel: WATER_LEVEL, divingState, needs, rest, resources,
   get health() { return health; },
   set health(value) { health = value; },
@@ -2873,7 +2791,7 @@ const { updateAutonomousNpc } = createAutonomousNpcRuntime({
   vehicle,
   get seed() { return seed; },
   get gameMinutes() { return gameSession.gameMinutes; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get serviceStation() { return serviceStation; },
   buildingRecords,
   structures,
@@ -2918,7 +2836,7 @@ const atlasPanel = installAtlasPanel({
   get playerGeographic() { return playerGeographic; },
   get serviceStation() { return serviceStation; },
   get gameStarted() { return gameSession.gameStarted; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get buildMode() { return constructionInput.buildMode; },
   get toolMode() { return constructionInput.toolMode; },
@@ -2953,7 +2871,7 @@ const travelFromAtlas = createAtlasTravel({
   get player() { return player; },
   get world() { return world; },
   get destination() { return atlasPanel.destination; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get climbing() { return Boolean(playerMotion.climbing); },
   get buildMode() { return constructionInput.buildMode; },
   get toolMode() { return constructionInput.toolMode; },
@@ -3044,13 +2962,14 @@ const gameContext: GameContext = {
   cameraInput,
   session: gameSession,
   constructionInput,
+  vehicleMotion,
   get world() { return world; },
   save: { save: saveGame, load: loadGame },
   ui: { root: app, toast },
   events: new EventTarget(),
   entities: {
     vehicle,
-    get driving() { return driving; },
+    get driving() { return vehicleMotion.driving; },
     buildings,
     enemies,
     get wildlife() { return wildlife; },
@@ -3071,9 +2990,9 @@ function rescuePlayer() {
   playerMotion.surfacing = false;
   playerMotion.lastJumpPress = -Infinity;
   setJumpLabel();
-  if (driving) {
-    driving = false;
-    vehicleSpeed = 0;
+  if (vehicleMotion.driving) {
+    vehicleMotion.driving = false;
+    vehicleMotion.vehicleSpeed = 0;
     scene.add(player);
     document.querySelector('#hud')!.classList.remove('driving');
     document.querySelector('#vehicleIndicator')!.classList.add('hidden');
@@ -3178,7 +3097,7 @@ const worldEntityProjection = createEntityProjection({
   get player() { return player; },
   get npc() { return npc; },
   get world() { return world; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   vehicle, buildings, buildingRecords, structures, roads, roadModels,
   workerEntries, projectServiceStation, updatePowerLines, refreshConstruction,
   markStructureCollisionDirty: () => { structureCollisionDirty = true; },
@@ -3205,8 +3124,8 @@ function updateRoverVisual(dt: number, signedTravel: number, steeringTurn: numbe
   }
   if (reset) roverVisual.reset(pose, roverWheelGround);
   else roverVisual.update({
-    pose, wheelGroundY: roverWheelGround, steeringYawRad: roverSteeringYaw,
-    steeringTurnRad: steeringTurn, signedProjectedTravel: signedTravel, speedMps: vehicleSpeed, dt,
+    pose, wheelGroundY: roverWheelGround, steeringYawRad: vehicleMotion.roverSteeringYaw,
+    steeringTurnRad: steeringTurn, signedProjectedTravel: signedTravel, speedMps: vehicleMotion.vehicleSpeed, dt,
   });
 }
 
@@ -3256,7 +3175,7 @@ const updateEnvironment = createEnvironmentRuntime({
   get world() { return world; },
   get player() { return player; },
   vehicle,
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get gameMinutes() { return gameSession.gameMinutes; },
   get day() { return gameSession.day; },
   get seed() { return seed; },
@@ -3275,10 +3194,10 @@ const updateMovement = createMovementRuntime({
   get serviceStation() { return serviceStation; },
   get cameraPitch() { return cameraInput.cameraPitch; },
   get manualCameraUntil() { return cameraInput.manualCameraUntil; },
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
-  get accelerateTouch() { return accelerateTouch; },
-  get brakeTouch() { return brakeTouch; },
+  get accelerateTouch() { return vehicleMotion.accelerateTouch; },
+  get brakeTouch() { return vehicleMotion.brakeTouch; },
   get playerGeographic() { return playerGeographic; },
   set playerGeographic(value) { playerGeographic = value; },
   get vehicleGeographic() { return vehicleGeographic; },
@@ -3287,16 +3206,16 @@ const updateMovement = createMovementRuntime({
   set cameraAngle(value) { cameraInput.cameraAngle = value; },
   get movementBasis() { return cameraInput.movementBasis; },
   set movementBasis(value) { cameraInput.movementBasis = value; },
-  get vehicleSpeed() { return vehicleSpeed; },
-  set vehicleSpeed(value) { vehicleSpeed = value; },
-  get roverSteeringYaw() { return roverSteeringYaw; },
-  set roverSteeringYaw(value) { roverSteeringYaw = value; },
+  get vehicleSpeed() { return vehicleMotion.vehicleSpeed; },
+  set vehicleSpeed(value) { vehicleMotion.vehicleSpeed = value; },
+  get roverSteeringYaw() { return vehicleMotion.roverSteeringYaw; },
+  set roverSteeringYaw(value) { vehicleMotion.roverSteeringYaw = value; },
   gameplayBlocked, advanceLadder, proneSurface, enterProne, roverSurfaceAt,
   transportCameraAngle, transportCharacterYaw, reportCollisionUnavailable, setJumpLabel, saveGame,
 });
 
 const updateInteractionHint = createInteractionHint({
-  get driving() { return driving; },
+  get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get toolMode() { return constructionInput.toolMode; },
   playerMotion, structures, buildingRecords, vehicle,
@@ -3325,9 +3244,9 @@ function updateGame(dt: number) {
   const { actualMovement, roverTravel, roverTurn, length } = updateMovement(dt);
   const waterFloor = floorSurface(structures, player.position.x, player.position.z, player.position.y,
     world.heightAt(player.position.x, player.position.z));
-  const touchingWater = !driving && player.position.y <= 0.65 && player.position.y > WATER_LEVEL - 1
+  const touchingWater = !vehicleMotion.driving && player.position.y <= 0.65 && player.position.y > WATER_LEVEL - 1
     && waterFloor < WATER_LEVEL;
-  footprints.update(dt, player.position, !driving && playerMotion.grounded && !touchingWater && !gameplayBlocked(), (x, z) => {
+  footprints.update(dt, player.position, !vehicleMotion.driving && playerMotion.grounded && !touchingWater && !gameplayBlocked(), (x, z) => {
     const height = world.heightAt(x, z);
     if (floorSurface(structures, x, z, player.position.y, height) > height + 0.05) return undefined;
     return footprintSurface(biomeAt(x, z, seed), season, weather, height);
@@ -3342,7 +3261,7 @@ function updateGame(dt: number) {
   }
   playerMotion.waterContact = touchingWater;
   updateRuntimeFrame();
-  const lightingFocus = driving ? vehicle.position : player.position;
+  const lightingFocus = vehicleMotion.driving ? vehicle.position : player.position;
   sun.position.copy(lightingFocus).addScaledVector(celestial.sun, 50);
   sun.target.position.copy(lightingFocus);
   moon.position.copy(lightingFocus).addScaledVector(celestial.moon, 50);
@@ -3378,7 +3297,7 @@ function updateGame(dt: number) {
   updateWildlife(wildlife, dt, seed, {
     x: player.position.x, z: player.position.z, geographic: playerGeographic,
   }, (x, z) => world.heightAt(x, z), (damage, predator) => {
-    if (!driving) damagePlayer(damage, `A ${predator} attacked!`);
+    if (!vehicleMotion.driving) damagePlayer(damage, `A ${predator} attacked!`);
   }, (position, bearing, distance, geographic) => runtimeFrame.move(position,
     geographic ?? planetPositionToGeographic(position.x, position.z), bearing, distance), wildlifeCollision);
   updateAnimalModels(elapsed, dt);
@@ -3435,7 +3354,7 @@ function updateGame(dt: number) {
     }
   }
   updateInteractionHint(dt);
-  const restingInShelter = !driving && !playerMotion.swimming && playerMotion.grounded && !constructionInput.buildMode && constructionInput.toolMode === 'normal'
+  const restingInShelter = !vehicleMotion.driving && !playerMotion.swimming && playerMotion.grounded && !constructionInput.buildMode && constructionInput.toolMode === 'normal'
     && length <= 0.08 && actualMovement === 0 && animationActionTime <= 0 && enemyHitCooldown === 0
     && constructionRenderer.shelter.status(player.position.x, player.position.y, player.position.z) === 'sheltered';
   survivalRuntime.updateRest(dt, restingInShelter);
@@ -3626,7 +3545,7 @@ async function loadGame() {
       refreshResidenceMarkers();
       vehicle.position.y = roverSurfaceAt(vehicle.position.x, vehicle.position.z, vehicle.position.y);
       vehicleGeographic.altitude = vehicle.position.y;
-      roverSteeringYaw = 0;
+      vehicleMotion.roverSteeringYaw = 0;
       updateRoverVisual(0, 0, 0, true);
       updatePowerLines();
       rebaseWorld();

@@ -166,7 +166,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     health: 100, needs: initialNeeds(), rest: { stillSeconds: 0, healingCredit: 0 }, serviceStation: null, stones: 0, selectedWeapon: 'saw', backpackEquipped: true,
     handledStones: { hand: null, dropped: [] },
     onboarding: { mode: 'free', gathered: false, openedPack: false },
-    gameStarted: true, driving: false, buildMode: false, attackCooldown: 0,
+    gameStarted: true, driving: false, vehicleSpeed: 0, accelerateTouch: false, brakeTouch: false, buildMode: false, attackCooldown: 0,
     gatherHintTimer: 0, gatherHint: 'gather',
     structureCollisionDirty: false, constructionRevision: 0, hiddenConstructionPieces: new Set(), roverSteeringYaw: 0,
     animationAction: 'chop', animationActionTime: 0, gameMinutes: 360, day: 1, gameSpeed: 2.2,
@@ -207,6 +207,18 @@ function fixture(requiredRemainder?: 1 | 2) {
     set day(value: number) { ctx.day = value; },
     get gameSpeed() { return ctx.gameSpeed; },
     set gameSpeed(value: number) { ctx.gameSpeed = value; },
+  };
+  ctx.vehicleMotion = {
+    get driving() { return ctx.driving; },
+    set driving(value: boolean) { ctx.driving = value; },
+    get vehicleSpeed() { return ctx.vehicleSpeed; },
+    set vehicleSpeed(value: number) { ctx.vehicleSpeed = value; },
+    get roverSteeringYaw() { return ctx.roverSteeringYaw; },
+    set roverSteeringYaw(value: number) { ctx.roverSteeringYaw = value; },
+    get accelerateTouch() { return ctx.accelerateTouch; },
+    set accelerateTouch(value: boolean) { ctx.accelerateTouch = value; },
+    get brakeTouch() { return ctx.brakeTouch; },
+    set brakeTouch(value: boolean) { ctx.brakeTouch = value; },
   };
   ctx.createBuilding = (kind: string) => {
     const building = new THREE.Group();

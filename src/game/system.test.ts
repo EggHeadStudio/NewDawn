@@ -7,6 +7,7 @@ import { createPlayerMotionState } from './player-motion';
 import { createCameraInputState } from './camera-input';
 import { createGameSessionState } from './session';
 import { createConstructionInputState } from './construction-input';
+import { createVehicleMotionState } from './vehicle-motion';
 import { GameSystemRegistry, type GameSystem } from './system';
 
 function fixture() {
@@ -19,6 +20,7 @@ function fixture() {
     cameraInput: createCameraInputState({}),
     session: createGameSessionState(),
     constructionInput: createConstructionInputState(),
+    vehicleMotion: createVehicleMotionState(),
     world,
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },
@@ -117,6 +119,27 @@ describe('game system registry', () => {
       registry.init();
       registry.update(0.5);
       expect(observed).toEqual(['paint:true']);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('shares vehicle motion between systems', () => {
+    const { context, world } = fixture();
+    try {
+      const observed: number[] = [];
+      const registry = new GameSystemRegistry(context);
+      registry.register({
+        id: 'vehicle', init() {},
+        update(ctx) { ctx.vehicleMotion.driving = true; ctx.vehicleMotion.vehicleSpeed = 4; },
+      });
+      registry.register({
+        id: 'observer', init() {},
+        update(ctx) { if (ctx.vehicleMotion.driving) observed.push(ctx.vehicleMotion.vehicleSpeed); },
+      });
+      registry.init();
+      registry.update(0.5);
+      expect(observed).toEqual([4]);
     } finally {
       world.dispose();
     }
