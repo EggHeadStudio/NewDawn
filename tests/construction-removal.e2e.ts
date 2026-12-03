@@ -1449,7 +1449,7 @@ for (const layout of layouts) {
       hasTouch: layout.touch, isMobile: layout.touch });
     const page = await context.newPage();
     try {
-      await startFixture(page, layout);
+      await startFixture(page, layout, 0, true);
       await press(page, layout, '[data-tool="build"]');
       await press(page, layout, '[data-building="wall"]');
       const location = await findPlacement(page, 2.5, 5.5, layout.touch);

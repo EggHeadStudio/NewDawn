@@ -27,6 +27,7 @@ class PanelElement {
   replaceChildren() { this.children = []; }
   append(child: PanelElement) { this.children.push(child); }
   closest(selector: string) {
+    if (selector === 'button[data-guest],button[data-cancel-guest]' && (this.dataset.guest || this.dataset.cancelGuest)) return this;
     return selector === 'button[data-recipient]' && this.dataset.recipient ? this : null;
   }
   addEventListener(type: string, listener: (event: { target: PanelElement }) => void | Promise<void>) {
@@ -39,7 +40,7 @@ class PanelElement {
   }
 }
 
-function fixture(owned = false) {
+function fixture(owned = false, guestStaysEnabled = false) {
   const elements = new Map<string, PanelElement>();
   const element = (selector: string) => {
     if (!elements.has(selector)) elements.set(selector, new PanelElement());
@@ -80,7 +81,7 @@ function fixture(owned = false) {
   const refreshMarkers = vi.fn();
   const toast = vi.fn();
   const panel = installResidencePanel({
-    structures, player, npc, npcState, characterName: 'Survivor',
+    structures, player, npc, npcState, characterName: 'Survivor', guestStaysEnabled,
     get saveBarrier() { return saveBarrier; },
     set saveBarrier(value) { saveBarrier = value; },
     workerEntries: () => [worker],
@@ -145,5 +146,47 @@ describe('residence panel', () => {
     expect(f.refreshMarkers).not.toHaveBeenCalled();
     expect(f.toast).not.toHaveBeenCalledWith('Home given to survivor');
     expect(f.barrier()).toBeNull();
+  });
+
+  it('only offers invitations when runtime integration is enabled, and never publishes an unsaved invitation', async () => {
+    const disabled = fixture(true);
+    disabled.panel.refresh();
+    expect(disabled.element('#residenceGuests').children).toHaveLength(0);
+    const f = fixture(true, true);
+    f.worker.actor.position.x = 10; // Non-followers do not have to be inside to receive an invitation.
+    f.panel.refresh();
+    const invite = f.element('#residenceGuests').children[0];
+    expect(invite.dataset.guest).toBe('aino');
+    f.setSaveSucceeds(false);
+    await f.element('#residenceGuests').click(invite);
+    expect(f.structures[0].shelterGuest).toBeUndefined();
+    expect(f.saved().structures?.[0].shelterGuest).toBeUndefined();
+    expect(f.toast).not.toHaveBeenCalledWith('Shelter invitation saved');
+    f.setSaveSucceeds(true);
+    await f.element('#residenceGuests').click(invite);
+    expect(f.structures[0].shelterGuest).toEqual({ workerId: 'aino', shelteredSeconds: 0 });
+    expect(f.saved().structures?.[0].shelterGuest).toEqual(f.structures[0].shelterGuest);
+    expect(f.worker.state.trust).toBeUndefined();
+    const cancel = f.element('#residenceGuests').children[0];
+    expect(cancel.dataset.cancelGuest).toBe('floor');
+    f.setSaveSucceeds(false);
+    await f.element('#residenceGuests').click(cancel);
+    expect(f.structures[0].shelterGuest).toBeDefined();
+    f.setSaveSucceeds(true);
+    await f.element('#residenceGuests').click(cancel);
+    expect(f.structures[0].shelterGuest).toBeUndefined();
+    expect(f.saved().structures?.[0].shelterGuest).toBeUndefined();
+    expect(f.barrier()).toBeNull();
+  });
+
+  it('saves invitation removal in the same transaction as a home gift', async () => {
+    const f = fixture(true, true);
+    f.panel.refresh();
+    await f.element('#residenceGuests').click(f.element('#residenceGuests').children[0]);
+    const gift = f.element('#residenceGifts').children[0];
+    await f.element('#residenceGifts').click(gift);
+    expect(f.saved().structures?.[0]).toMatchObject({ owner: 'aino' });
+    expect(f.saved().structures?.[0].shelterGuest).toBeUndefined();
+    expect(f.structures[0].shelterGuest).toBeUndefined();
   });
 });

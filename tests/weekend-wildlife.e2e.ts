@@ -1,10 +1,12 @@
 import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import type { SaveData } from '../src/save';
 import { walkTo } from './timber-helpers';
+import { createWildlifePursuit } from './wildlife-pursuit';
 
 type Animal = { id: string; species: string; x: number; z: number; health: number; heading: number; visualHeading: number | null;
   carcassAge: number | null; carcassRoll: number | null;
@@ -284,8 +286,8 @@ for (const layout of [
   });
 }
 
-async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow' | 'squirrel' | 'wolf' | 'fox' | 'deer' | 'moose' | 'bear' | 'reindeer',
-  placement?: { side: number; distance: number; quiet?: boolean; minute?: number; startMoving?: boolean }) {
+async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow' | 'squirrel' | 'wolf' | 'fox' | 'deer' | 'moose' | 'bear' | 'reindeer' | 'horse',
+  placement?: { side: number; distance: number; quiet?: boolean; minute?: number; startMoving?: boolean; clearView?: boolean }) {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
@@ -296,7 +298,17 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
   await page.locator('#cameraFollow').uncheck();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.evaluate(({ id, angle, side, distance, quiet, minute, startMoving }) => new Promise<void>((resolve, reject) => {
+  const viewResources = placement?.clearView ? await page.evaluate(async saved => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(saved.seed);
+    try {
+      world.restore(saved.terrain);
+      world.updateChunks(saved.player.x, saved.player.z, true);
+      return world.group.children.map(object => object.userData.resourceId)
+        .filter((id): id is string => typeof id === 'string');
+    } finally { world.dispose(); }
+  }, await primarySave(page)) : [];
+  await page.evaluate(({ id, angle, side, distance, quiet, minute, startMoving, viewResources }) => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
@@ -317,6 +329,7 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
         animal.decisionTimer = 60;
         delete animal.geographic;
         save.wildlife = [animal];
+        save.depleted = [...new Set([...(save.depleted ?? []), ...viewResources])];
         if (quiet) {
           save.version = 11;
           delete save.planetPositions;
@@ -338,17 +351,109 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
       tx.onerror = () => { db.close(); reject(tx.error); };
       tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Wildlife fixture aborted')); };
     };
-  }), { id: selected.id, angle: scene.cameraAngle, quiet: placement?.quiet ?? false,
+  }), { id: selected.id, angle: scene.cameraAngle, quiet: placement?.quiet ?? false, viewResources,
     minute: placement?.minute ?? 720, startMoving: placement?.startMoving ?? false,
     // At side 0 the larger cow starts inside a naturally generated stone and
     // legitimately walks out of it before the idle animation can be observed.
-    side: placement?.side ?? (species === 'cow' ? -1.5 : species === 'rabbit' ? 0.8 : species === 'moose' ? -1.2
+    side: placement?.side ?? (species === 'cow' || species === 'horse' ? -1.5 : species === 'rabbit' ? 0.8 : species === 'moose' ? -1.2
       : species === 'squirrel' || species === 'wolf' || species === 'fox' || species === 'bear' ? 1.2 : 0),
     distance: placement?.distance ?? (species === 'wolf' || species === 'fox' || species === 'bear' ? 8 : 5) });
   await page.reload();
   await page.locator('#continueGame').click();
   await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
   return selected.id;
+}
+
+for (const layout of [
+  { name: 'desktop', width: 1280, height: 720, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+  test.describe(() => {
+    test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
+    test(`approaches a licensed horse at normal distance, sees gallop and reloads its identity: ${layout.name}`,
+      { tag: ['@wildlife', '@horse', '@save'] }, async ({ page }, testInfo) => {
+        test.setTimeout(120000);
+        const errors: string[] = [];
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => {
+          if (message.type() === 'error' && message.text().includes('Could not load authored horse')) errors.push(message.text());
+        });
+        const press = (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
+        const id = await prepareAnimalScene(page, 'horse', { side: -1.5, distance: 6, quiet: true, clearView: true });
+        await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
+          .toMatchObject({ species: 'horse', health: 5, behavior: 'rest', authored: true, animation: 'idle' });
+        const before = await state(page);
+        const horse = before.wildlife.find(animal => animal.id === id);
+        if (!horse) throw new Error('The saved horse disappeared before the approach');
+        const normalDistance = Math.hypot(horse.x - before.player.x, horse.z - before.player.z);
+        expect(normalDistance).toBeGreaterThan(4);
+        expect(normalDistance).toBeLessThan(9);
+        // Explicit requested art-review evidence, at the unchanged ordinary camera
+        // distance, even when optional screenshots for unrelated cases are disabled.
+        await page.screenshot({ path: testInfo.outputPath('horse-normal-distance.png') });
+        if (layout.name === 'portrait') {
+          const sample = await page.evaluate(() => new Promise<{ frames: number; elapsed: number; fps: number; p95: number; over50: number }>(resolve => {
+            const intervals: number[] = [];
+            let start = 0, previous = 0;
+            const frame = (now: number) => {
+              if (!start) start = now;
+              if (previous) intervals.push(now - previous);
+              previous = now;
+              if (now - start < 3000) return requestAnimationFrame(frame);
+              const sorted = [...intervals].sort((a, b) => a - b);
+              resolve({ frames: intervals.length, elapsed: now - start, fps: intervals.length * 1000 / (now - start),
+                p95: sorted[Math.floor(sorted.length * 0.95)], over50: intervals.filter(interval => interval > 50).length });
+            };
+            requestAnimationFrame(frame);
+          }));
+          expect(sample.frames).toBeGreaterThan(0);
+          expect(Number.isFinite(sample.fps) && Number.isFinite(sample.p95)).toBe(true);
+          console.log('Horse normal-distance portrait frame sample:', JSON.stringify(sample));
+          await testInfo.attach('horse-normal-distance-frame-sample', { body: JSON.stringify(sample, null, 2), contentType: 'application/json' });
+        }
+        const inputStart = (await state(page)).player;
+        const cdp = layout.touch ? await page.context().newCDPSession(page) : undefined;
+        try {
+          if (cdp) {
+            const box = await page.locator('#joystick').boundingBox();
+            if (!box) throw new Error('Joystick is not visible');
+            const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+              touchPoints: [{ x: center.x, y: center.y - 36, id: 1 }] });
+          } else {
+            await page.keyboard.down('w');
+          }
+          await expect.poll(async () => {
+            const current = await state(page);
+            const animal = current.wildlife.find(item => item.id === id);
+            return animal?.behavior === 'flee' && animal.animation === 'gallop'
+              && Math.hypot(current.player.x - inputStart.x, current.player.z - inputStart.z) > 0.03
+              && Math.hypot(animal.x - horse.x, animal.z - horse.z) > 2;
+          }, { timeout: 15000, intervals: [50] }).toBe(true);
+          await page.screenshot({ path: testInfo.outputPath('horse-approach-gallop.png') });
+        } finally {
+          if (cdp) {
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await cdp.detach();
+          } else {
+            await page.keyboard.up('w');
+          }
+        }
+        await press('#pauseButton');
+        await press('#saveGame');
+        await expect(page.locator('#toast')).toHaveText('World saved');
+        const saved = await primarySave(page);
+        expect(saved.wildlife).toEqual([expect.objectContaining({ id, species: 'horse', health: 5 })]);
+        await page.reload();
+        await press('#continueGame');
+        await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
+          .toMatchObject({ species: 'horse', health: 5, authored: true });
+        expect((await state(page)).wildlife).toHaveLength(1);
+        expect(errors).toEqual([]);
+      });
+  });
 }
 
 for (const layout of [
@@ -619,7 +724,9 @@ test('observes an existing sheep in the real world and preserves its identity', 
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  const id = await prepareAnimalScene(page, 'sheep');
+  // This is a controlled art/locomotion fixture, not the natural encounter below:
+  // avoid placing a fleeing animal inside saved rocks and nearby workers.
+  const id = await prepareAnimalScene(page, 'sheep', { side: 0, distance: 5, quiet: true, clearView: true });
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ authored: true, animation: 'idle' });
   await page.waitForTimeout(3000);
@@ -661,6 +768,7 @@ for (const animal of [
   { species: 'moose', file: 'moose.glb' },
   { species: 'bear', file: 'grizzly-bear.glb' },
   { species: 'reindeer', file: 'reindeer.glb' },
+  { species: 'horse', file: 'bay-horse.glb' },
 ] as const) test(`keeps the existing ${animal.species} visible when its authored model fails to load`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   let requests = 0;
   await page.route(`**/assets/animals/${animal.file}`, route => {
@@ -720,7 +828,7 @@ test('observes an existing cow in the real world and preserves its identity', { 
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  const id = await prepareAnimalScene(page, 'cow');
+  const id = await prepareAnimalScene(page, 'cow', { side: -1.5, distance: 5, quiet: true, clearView: true });
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ authored: true, animation: 'idle' });
   await page.waitForTimeout(3000);
@@ -760,7 +868,8 @@ for (const animal of [
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  const id = await prepareAnimalScene(page, animal.species);
+  const id = await prepareAnimalScene(page, animal.species, animal.species === 'moose' ? undefined
+    : { side: 0, distance: 5, quiet: true, clearView: true });
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ species: animal.species, health: animal.health, authored: true, animation: 'idle' });
   await page.waitForTimeout(animal.settleMs);
@@ -827,7 +936,7 @@ test('observes an existing squirrel, approaches and preserves its identity', { t
   expect(errors).toEqual([]);
 });
 
-for (const species of ['sheep', 'rabbit', 'cow', 'squirrel', 'wolf', 'fox', 'deer', 'moose', 'bear', 'reindeer'] as const) {
+for (const species of ['sheep', 'rabbit', 'cow', 'squirrel', 'wolf', 'fox', 'deer', 'moose', 'bear', 'reindeer', 'horse'] as const) {
   test(`encounters an authored ${species} spawned naturally in a new game`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
     test.setTimeout(120000);
     await page.goto('./');
@@ -838,8 +947,10 @@ for (const species of ['sheep', 'rabbit', 'cow', 'squirrel', 'wolf', 'fox', 'dee
       .sort((a, b) => Math.hypot(a.x - initial.player.x, a.z - initial.player.z)
         - Math.hypot(b.x - initial.player.x, b.z - initial.player.z))[0];
     if (!target) throw new Error(`No naturally spawned ${species}`);
+    const steer = createWildlifePursuit();
+    const deadline = Date.now() + 80000;
     let distance = Infinity;
-    for (let attempt = 0; attempt < 150; attempt++) {
+    for (let attempt = 0; attempt < 240 && Date.now() < deadline; attempt++) {
       const snapshot = await state(page);
       const animal = snapshot.wildlife.find(item => item.id === target.id);
       if (!animal) throw new Error(`The target ${species} was killed before the encounter`);
@@ -847,17 +958,22 @@ for (const species of ['sheep', 'rabbit', 'cow', 'squirrel', 'wolf', 'fox', 'dee
       const dz = animal.z - snapshot.player.z;
       distance = Math.hypot(dx, dz);
       if (distance < 5.5) break;
-      const x = dx * Math.cos(snapshot.cameraAngle) - dz * Math.sin(snapshot.cameraAngle);
-      const y = dx * Math.sin(snapshot.cameraAngle) + dz * Math.cos(snapshot.cameraAngle);
+      const direction = steer(snapshot.player, animal);
+      const x = direction.x * Math.cos(snapshot.cameraAngle) - direction.z * Math.sin(snapshot.cameraAngle);
+      const y = direction.x * Math.sin(snapshot.cameraAngle) + direction.z * Math.cos(snapshot.cameraAngle);
       const largest = Math.max(Math.abs(x), Math.abs(y));
       const keys = [
         ...(Math.abs(x) > largest * 0.4 ? [x > 0 ? 'd' : 'a'] : []),
         ...(Math.abs(y) > largest * 0.4 ? [y > 0 ? 's' : 'w'] : []),
       ];
       for (const key of keys) await page.keyboard.down(key);
-      await page.waitForTimeout(180);
-      for (const key of keys) await page.keyboard.up(key);
+      try { await page.waitForTimeout(180); }
+      finally { for (const key of keys) await page.keyboard.up(key); }
     }
+    const final = await state(page);
+    const encountered = final.wildlife.find(animal => animal.id === target.id);
+    if (!encountered) throw new Error(`The target ${species} disappeared during pursuit`);
+    distance = Math.hypot(encountered.x - final.player.x, encountered.z - final.player.z);
     expect(distance).toBeLessThan(5.5);
     await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === target.id)?.authored).toBe(true);
     await page.waitForTimeout(500);
@@ -881,6 +997,7 @@ for (const animal of [
   const result = await page.evaluate(async ({ species, speed }) => {
     const { createAnimal, disposeAnimal } = await import('/NewDawn/src/animal-assets.ts');
     const { attachAuthoredAnimal, updateAuthoredAnimal } = await import('/NewDawn/src/authored-animal.ts');
+    const { wildlifeMovementSpeed } = await import('/NewDawn/src/wildlife.ts');
     const roots = [createAnimal(species, 0), createAnimal(species, 1)];
     const errors: string[] = [];
     roots.forEach((root, variant) => attachAuthoredAnimal(root, species, variant, error => errors.push(String(error))));
@@ -936,10 +1053,9 @@ for (const animal of [
       moved,
     };
     disposeAnimal(roots[0]);
-    const secondStillAnimated = updateAuthoredAnimal(roots[1], 0.1,
-      species === 'squirrel' ? 3.4 : species === 'wolf' ? 2.8 : species === 'fox' ? 3.1 : species === 'bear' ? 1.8
-        : species === 'deer' ? 2.4 : species === 'moose' ? 2.1 : species === 'reindeer' ? 2.7 : 1.2,
-      species === 'wolf' || species === 'fox' || species === 'bear' ? 'chase' : 'flee', true);
+    const escapeBehavior = species === 'wolf' || species === 'fox' || species === 'bear' ? 'chase' : 'flee';
+    const secondStillAnimated = updateAuthoredAnimal(roots[1], 0.1, wildlifeMovementSpeed(species, escapeBehavior),
+      escapeBehavior, true);
     const afterDisposal = roots[1].getObjectByName('authored-animal')!.userData.animation;
     const fleeingPlayback = (roots[1].userData.authoredAnimal.actions as Map<string, import('three').AnimationAction>)
       .get(afterDisposal)!.getEffectiveTimeScale();
@@ -957,6 +1073,7 @@ for (const animal of [
   if (animal.species === 'deer') expect(result.fleeingPlayback).toBeCloseTo(2.4 / 3);
   if (animal.species === 'moose') expect(result.fleeingPlayback).toBeCloseTo(2.1 / 4);
   if (animal.species === 'reindeer') expect(result.fleeingPlayback).toBeCloseTo(2.7 / 3.2);
+  if (animal.species === 'cow') expect(result.fleeingPlayback).toBeCloseTo(2.6 / 2.6);
   expect(result.farUpdateUsesAuthored).toBe(true);
   expect(result.farJointMovement).toBe(0);
   if (animal.species === 'squirrel' || animal.species === 'wolf' || animal.species === 'bear') expect(result.skeletonCounts).toEqual([1, 1]);
@@ -1374,7 +1491,9 @@ for (const viewport of [
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
-      const id = await prepareAnimalScene(page, animal.species);
+      const id = await prepareAnimalScene(page, animal.species,
+        animal.species === 'sheep' || animal.species === 'deer' || animal.species === 'reindeer'
+          ? { side: 0, distance: 5, quiet: true, clearView: true } : undefined);
       await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
         .toMatchObject({ authored: true, animation: 'idle' });
       if (animal.species === 'rabbit' || animal.species === 'squirrel') {
@@ -1427,6 +1546,7 @@ for (const animal of [
   { species: 'moose', file: 'moose.glb', health: 5, side: -1.2 },
   { species: 'bear', file: 'grizzly-bear.glb', health: 6, side: 1.2 },
   { species: 'reindeer', file: 'reindeer.glb', health: 3, side: 0 },
+  { species: 'horse', file: 'bay-horse.glb', health: 5, side: -1.5 },
 ] as const) test(`continues offline with the bundled ${animal.species} and its saved identity`, { tag: ['@wildlife'] }, async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const portServer = createServer();
@@ -1509,18 +1629,25 @@ for (const animal of [
     expect(response.status()).toBe(200);
     expect(response.fromServiceWorker()).toBe(true);
     expect((await response.body()).subarray(0, 4).toString()).toBe('glTF');
-    if (animal.species === 'squirrel' || animal.species === 'wolf' || animal.species === 'bear') {
+    if (animal.species === 'horse') {
+      expect(createHash('sha256').update(await response.body()).digest('hex'))
+        .toBe('48a4031c3719d69ccd00c07c905cfd395113e9b06c29b2f207f53720ddfbca0b');
+      await expect(page.locator('#pauseButton')).toBeVisible();
+    }
+    if (animal.species === 'squirrel' || animal.species === 'wolf' || animal.species === 'bear' || animal.species === 'horse') {
       const name = animal.species === 'wolf' ? 'Wolf' : animal.species === 'bear' ? 'Bear' : 'Squirrel';
       const file = animal.species === 'wolf' ? 'gray-wolf-LICENSE.txt'
-        : animal.species === 'bear' ? 'grizzly-bear-LICENSE.txt' : 'red-squirrel-LICENSE.txt';
+        : animal.species === 'bear' ? 'grizzly-bear-LICENSE.txt' : animal.species === 'horse' ? 'bay-horse-LICENSE.txt' : 'red-squirrel-LICENSE.txt';
       await page.locator('#pauseButton').click();
-      const credit = page.getByRole('link', { name: `${name} model: vinish.dev (CC BY 4.0)` });
+      const credit = page.getByRole('link', { name: animal.species === 'horse'
+        ? 'Bay Horse: vinish.dev (CC BY 4.0), optimized for NewDawn' : `${name} model: vinish.dev (CC BY 4.0)` });
       await expect(credit).toHaveAttribute('href', `/NewDawn/assets/animals/${file}`);
       const licenseResponse = page.waitForResponse(item => item.url().endsWith(`/assets/animals/${file}`));
       const text = await page.evaluate(async license => (await fetch(`./assets/animals/${license}`)).text(), file);
       expect((await licenseResponse).fromServiceWorker()).toBe(true);
       expect(text).toContain('Creative Commons Attribution 4.0');
       expect(text).toContain('geometry simplified');
+      if (animal.species === 'horse') expect(text).toContain('https://vinish.dev/free-3d-models/horses');
       await page.locator('#resumeGame').click();
     }
     await page.waitForTimeout(3500);

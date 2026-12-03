@@ -78,7 +78,7 @@ async function prepareOccupiedDestination(page: Page) {
     world.updateChunks(site.x, site.z, true);
     data.depleted = [...new Set([...(data.depleted ?? []), ...world.group.children
       .filter(object => object.userData.resourceId).map(object => String(object.userData.resourceId))])];
-    data.buildings = [{ kind: 'storage', ...site, rotation: 0 }];
+    data.buildings = [{ kind: 'shelter', ...site, rotation: 0 }];
     data.structures = [];
     data.wildlife = [];
     data.npc = { x: data.player.x + 100, z: data.player.z + 100 };

@@ -13,6 +13,8 @@ import { serviceStationWall } from '../../service-station-render';
 import type { WildlifeCollision } from '../../wildlife-collision';
 import type { World } from '../../world';
 import type { PlayerMotionState } from '../../game/player-motion';
+import { buildingBlocks } from '../../physics';
+import { storageCeiling, storageSurface } from '../storage/collision';
 
 export interface MovementRuntimeDependencies {
   readonly player: THREE.Group;
@@ -20,7 +22,7 @@ export interface MovementRuntimeDependencies {
   readonly vehicle: THREE.Group;
   readonly world: Pick<World, 'heightAt'>;
   readonly runtimeFrame: PlanetaryRuntimeFrame;
-  readonly buildingRecords: readonly BuildingPosition[];
+  readonly buildingRecords: readonly (BuildingPosition & { y?: number; rotation?: number })[];
   readonly structures: readonly StructuralPiece[];
   readonly serviceStation: ServiceStation | null;
   readonly divingState: DivingState;
@@ -58,6 +60,16 @@ export interface MovementRuntimeDependencies {
 }
 
 export function createMovementRuntime(deps: MovementRuntimeDependencies) {
+  function storageSupportAt(x: number, z: number, fromY: number, ground: number) {
+    let surface = ground;
+    for (const building of deps.buildingRecords) {
+      if (building.kind === 'storage' && building.y !== undefined) surface = storageSurface({ ...building, y: building.y }, x, z, fromY, surface);
+    }
+    return surface;
+  }
+  function surfaceAt(x: number, z: number, fromY: number, ground: number) {
+    return storageSupportAt(x, z, fromY, floorSurface(deps.structures, x, z, fromY, ground));
+  }
   return function updateMovement(dt: number) {
     let actualMovement = 0;
     let roverTravel = 0;
@@ -129,7 +141,7 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
       const direction = cameraRelativeMovement(inputX, inputZ, deps.movementBasis);
       const bearing = Math.atan2(direction.x, direction.y) * 180 / Math.PI;
       const next = deps.runtimeFrame.move(deps.player.position, deps.playerGeographic, bearing, speed * Math.min(1, length) * dt);
-      const nextY = floorSurface(deps.structures, next.x, next.z, deps.player.position.y, deps.world.heightAt(next.x, next.z));
+      const nextY = surfaceAt(next.x, next.z, deps.player.position.y, deps.world.heightAt(next.x, next.z));
       const backward = Math.cos(THREE.MathUtils.degToRad(bearing) - deps.player.rotation.y) < -0.5;
       const yaw = backward ? deps.player.rotation.y : dampAngle(deps.player.rotation.y, THREE.MathUtils.degToRad(bearing), 10, dt);
       const oldCenter = movePlanetPosition(deps.player.position, THREE.MathUtils.radToDeg(deps.player.rotation.y), 1);
@@ -176,8 +188,10 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
       const nextX = nextPosition.x;
       const nextZ = nextPosition.z;
       const stationCenter = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, nextX, nextZ);
-      const nextSupport = deps.playerMotion.grounded ? floorSurface(deps.structures, nextX, nextZ, target.position.y, deps.world.heightAt(nextX, nextZ)) : target.position.y;
-      const collides = deps.buildingRecords.some(b => Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2 : b.kind === 'storage' ? 1.6 : 1))
+      const nextSupport = deps.playerMotion.grounded ? surfaceAt(nextX, nextZ, target.position.y, deps.world.heightAt(nextX, nextZ)) : target.position.y;
+      const collides = deps.buildingRecords.some(b => b.kind === 'storage'
+        ? buildingBlocks({ ...b, y: b.y ?? deps.world.heightAt(b.x, b.z) }, nextX, nextZ, 0.35, nextSupport)
+        : Math.hypot(nextX - b.x, nextZ - b.z) < (b.kind === 'shelter' ? 2 : 1))
         || deps.structures.some(piece => pieceBlocks(piece, nextX, target.position.y, nextZ))
         || deps.structures.some(piece => hatchBlocksBody(piece, nextX, nextSupport, nextZ))
         || (!deps.playerMotion.swimming && floorBlocksMove(deps.structures, target.position, { x: nextX, y: nextSupport, z: nextZ }, deps.playerMotion.grounded))
@@ -195,7 +209,7 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
           canOccupy: point => (!deps.divingState.diving || deps.world.heightAt(point.x, point.z) < target.position.y + 0.3)
             && (deps.playerMotion.swimming || !floorBlocksMove(deps.structures, target.position, {
               x: point.x, z: point.z,
-              y: deps.playerMotion.grounded ? floorSurface(deps.structures, point.x, point.z, target.position.y, deps.world.heightAt(point.x, point.z)) : target.position.y,
+              y: deps.playerMotion.grounded ? surfaceAt(point.x, point.z, target.position.y, deps.world.heightAt(point.x, point.z)) : target.position.y,
             }, deps.playerMotion.grounded)),
         });
         if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
@@ -218,12 +232,12 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
           }
         }
       }
-      if (deps.playerMotion.grounded) target.position.y = floorSurface(deps.structures, target.position.x, target.position.z, target.position.y, deps.world.heightAt(target.position.x, target.position.z));
+      if (deps.playerMotion.grounded) target.position.y = surfaceAt(target.position.x, target.position.z, target.position.y, deps.world.heightAt(target.position.x, target.position.z));
     } else deps.previousInput.set(0, 0);
 
     if (!deps.driving && !deps.playerMotion.climbing) {
       const ground = deps.world.heightAt(deps.player.position.x, deps.player.position.z);
-      const support = floorSurface(deps.structures, deps.player.position.x, deps.player.position.z, deps.player.position.y, ground);
+      const support = surfaceAt(deps.player.position.x, deps.player.position.z, deps.player.position.y, ground);
       const wasSwimming = deps.playerMotion.swimming;
       deps.playerMotion.swimming = ground < deps.WATER_LEVEL - 1.2 && deps.player.position.y <= deps.WATER_LEVEL + 0.45
         && !(support > deps.WATER_LEVEL - 1.2 && deps.player.position.y >= support - 0.02);
@@ -262,12 +276,18 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
         }
         deps.playerMotion.playerVerticalVelocity -= 16 * dt;
         let nextY = deps.player.position.y + deps.playerMotion.playerVerticalVelocity * dt;
-        const ceiling = floorCeiling(deps.structures, deps.player.position.x, deps.player.position.z, deps.player.position.y, nextY);
+        let ceiling = floorCeiling(deps.structures, deps.player.position.x, deps.player.position.z, deps.player.position.y, nextY);
+        for (const building of deps.buildingRecords) {
+          if (building.kind !== 'storage' || building.y === undefined) continue;
+          const hit = storageCeiling({ ...building, y: building.y }, deps.player.position.x, deps.player.position.z, deps.player.position.y, nextY);
+          if (hit !== undefined) ceiling = Math.min(ceiling ?? Infinity, hit);
+        }
         if (ceiling !== undefined) {
           nextY = ceiling;
           deps.playerMotion.playerVerticalVelocity = 0;
         }
-        const walkedGround = floorSurface(deps.structures, deps.player.position.x, deps.player.position.z, nextY, ground);
+        const walkedGround = storageSupportAt(deps.player.position.x, deps.player.position.z, deps.player.position.y,
+          floorSurface(deps.structures, deps.player.position.x, deps.player.position.z, nextY, ground));
         if (nextY <= walkedGround) {
           deps.player.position.y = walkedGround;
           deps.playerMotion.playerVerticalVelocity = 0;

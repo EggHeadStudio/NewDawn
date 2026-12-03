@@ -8,6 +8,19 @@ const piece = (id: string, kind: StructuralPiece['kind'], x: number, y: number, 
 const ground = () => 1;
 
 describe('structural support during placement', () => {
+  it('supports roof panels on founded opposite walls/beams and allows only one panel of overhang', () => {
+    const roof = piece('roof', 'roof', 0, 1, 0);
+    const north = piece('north', 'wall', 0, 1, -1), south = piece('south', 'wall', 0, 1, 1);
+    expect(floorPlacementProblem(roof, [], ground)).toBe('Build supported walls or beams before placing this roof');
+    expect(floorPlacementProblem(roof, [north, south], ground)).toBeNull();
+    expect(floorPlacementProblem(piece('near', 'roof', 2, 1, 0), [roof, north, south], ground)).toBeNull();
+    expect(floorPlacementProblem(piece('far', 'roof', 4, 1, 0),
+      [roof, north, south, piece('near', 'roof', 2, 1, 0)], ground)).not.toBeNull();
+    expect(floorPlacementProblem(roof, [north, south], () => NaN)).toBe('Cannot verify structural support');
+    const posts = [piece('a', 'woodPost', -1, 1, -1), piece('b', 'metalPost', 1, 1, -1),
+      piece('c', 'metalPost', -1, 1, 1), piece('d', 'woodPost', 1, 1, 1)];
+    expect(floorPlacementProblem(roof, [...posts, { ...north, kind: 'woodBeam' }, { ...south, kind: 'metalBeam' }], ground)).toBeNull();
+  });
   it('prevents removing a floor beneath furniture', () => {
     const floor = piece('floor', 'floor', 0, 1, 0);
     const table = piece('table', 'woodTable', 0, 1, 0);
@@ -100,6 +113,34 @@ describe('structural support during placement', () => {
 });
 
 describe('structural support during removal', () => {
+  it('guards previously supported manual roof panels but preserves unsupported legacy panels', () => {
+    const roof = piece('roof', 'roof', 0, 1, 0);
+    const near = piece('near', 'roof', 2, 1, 0);
+    const north = piece('north', 'wall', 0, 1, -1), south = piece('south', 'wall', 0, 1, 1);
+    const pieces = [roof, near, north, south];
+    expect(supportRemovalProblem(north, pieces, pieces.filter(value => value !== north), ground))
+      .toBe('Remove supported roofs before this piece');
+    expect(supportRemovalProblem(roof, pieces, pieces.filter(value => value !== roof), ground))
+      .toBe('Remove supported roofs before this piece');
+    expect(supportRemovalProblem(north, [roof, north], [roof], ground)).toBeNull();
+    expect(supportRemovalProblem(near, pieces, pieces.filter(value => value !== near), ground)).toBeNull();
+    expect(supportRemovalProblem(north, pieces, pieces.filter(value => value !== north), () => NaN))
+      .toBe('Cannot verify structural support');
+  });
+
+  it.each([0, 1, 2, 3] as const)('protects a ladder hatch and landing in rotation %s but not incomplete legacy ladders', rotation => {
+    const ladder = piece('ladder', 'woodLadder', 0, 1, 0, rotation);
+    const hatch = piece('hatch', 'hatch', 0, 3.4, 0);
+    const coordinates = [[0, 2], [2, 0], [0, -2], [-2, 0]][rotation];
+    const landing = piece('landing', 'floor', coordinates[0], 3.4, coordinates[1]);
+    const pieces = [ladder, hatch, landing];
+    for (const removed of [hatch, landing]) {
+      expect(supportRemovalProblem(removed, pieces, pieces.filter(value => value !== removed), ground))
+        .toBe('Remove the ladder before its hatch or landing');
+    }
+    expect(supportRemovalProblem(hatch, [ladder, hatch], [ladder], ground)).toBeNull();
+    expect(supportRemovalProblem(landing, [ladder, landing], [ladder], ground)).toBeNull();
+  });
   it('protects posts, beams and upper floors through their support chain', () => {
     const posts = [
       piece('nw', 'woodPost', -1, 1, -1), piece('ne', 'woodPost', 1, 1, -1),

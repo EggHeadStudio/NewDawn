@@ -17,6 +17,14 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('preserves bounded community governance without changing legacy saves', () => {
+    const policy = { anchor: 'home-floor', residentLimit: 12, followerLimit: 3, radius: 50,
+      proposal: { rule: 'radius', value: 60, day: 2, electorate: ['player', 'aino'], yes: ['player'], no: [] } };
+    expect(isSaveData(oldSave())).toBe(true);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...oldSave(), communities: { policies: [policy] } })))).toBe(true);
+    expect(isSaveData({ ...oldSave(), communities: { policies: [{ ...policy, followerLimit: -1 }] } })).toBe(false);
+    expect(isSaveData({ ...oldSave(), communities: { policies: [policy, policy] } })).toBe(false);
+  });
   it('accepts a saved survivor who was fleeing without changing legacy saves', () => {
     const save = oldSave();
     expect(isSaveData(save)).toBe(true);

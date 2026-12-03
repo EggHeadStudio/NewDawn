@@ -25,6 +25,8 @@ import { isWandererId, type WorkerState } from '../npc/workers';
 import { vacateDeadOwner } from '../ownership/residence-ownership';
 import { projectGeographicPosition } from '../world/frame';
 import { restoreRoofSettings } from './migrations/roof';
+import { storageSurface } from '../storage/collision';
+import { refreshStorageVisual } from '../storage/visual';
 
 type PopulationRuntime = ReturnType<typeof createPopulationRuntime>;
 
@@ -161,11 +163,13 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     save.buildings.forEach(record => {
       const building = (0, deps.createBuilding)(record.kind);
       if (record.paintColor) paintBuilding(building, record.paintColor);
-      building.position.set(record.x, deps.world.heightAt(record.x, record.z), record.z);
+      building.position.set(record.x, record.kind === 'storage' ? record.y : deps.world.heightAt(record.x, record.z), record.z);
       building.rotation.y = record.rotation;
+      if (record.kind === 'storage') refreshStorageVisual(building, record.contents);
       deps.scene.add(building);
       deps.buildings.push(building);
-      deps.buildingRecords.push({ ...record, charge: record.charge ?? 0, powered: false });
+      deps.buildingRecords.push({ ...record, charge: record.charge ?? 0, powered: false,
+        ...(record.kind === 'storage' && record.contents ? { contents: { ...record.contents } } : {}) });
     });
     deps.structures.push(...(save.structures ?? []).map(piece => ({ ...piece })));
     (0, deps.refreshDroppedStoneModels)();
@@ -184,7 +188,10 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     (0, deps.refreshConstruction)();
     if (save.player.y !== undefined) {
       const ground = deps.world.heightAt(deps.player.position.x, deps.player.position.z);
-      const support = floorSurface(deps.structures, deps.player.position.x, deps.player.position.z, save.player.y, ground);
+      let support = floorSurface(deps.structures, deps.player.position.x, deps.player.position.z, save.player.y, ground);
+      for (const building of deps.buildingRecords) {
+        if (building.kind === 'storage') support = storageSurface(building, deps.player.position.x, deps.player.position.z, save.player.y, support);
+      }
       const restoringDive = save.diving?.diving && ground < deps.waterLevel - 1.2 && save.player.y <= deps.surfaceSwimY;
       const restoringSwim = !save.diving?.diving && ground < deps.waterLevel - 1.2
         && save.player.y >= deps.surfaceSwimY - 0.5 && save.player.y <= deps.waterLevel + 0.45

@@ -314,8 +314,9 @@ test('Taru gathers and delivers wood and stone used to repair the station', { ta
     });
     if (!tree) throw new Error('No suitable natural tree for Taru');
     const point = { ...world.resourceLocation(tree) };
+    const storageY = world.heightAt(point.x + 8, point.z);
     world.dispose();
-    return point;
+    return { ...point, storageY };
   }, station);
   const saved = await readSave(page);
   saved.npcState = { recruited: true, job: 'wood', carrying: null };
@@ -326,7 +327,7 @@ test('Taru gathers and delivers wood and stone used to repair the station', { ta
   saved.vehicle = { x: site.x + 40, z: site.z + 40 };
   saved.planetPositions!.vehicle = planetPositionToGeographic(saved.vehicle.x, saved.vehicle.z);
   saved.resources = { wood: 0, stone: 0, food: 3, water: 3 };
-  saved.buildings = [{ kind: 'storage', x: site.x + 8, z: site.z, y: 1, rotation: 0, contents: emptyStock() }];
+  saved.buildings = [{ kind: 'storage', x: site.x + 8, z: site.z, y: site.storageY, rotation: 0, contents: emptyStock() }];
   saved.wildlife = [];
   await writeSave(page, saved);
   await page.reload();

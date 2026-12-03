@@ -25,6 +25,8 @@ import { createPopulationState } from '../npc/population-state';
 import type { NpcState } from '../npc/taru';
 import { createSurvivalState } from '../survival/state';
 import { createWorldReset } from './reset';
+import { createStorage, updateStorageVisual } from '../storage/model';
+import { emptyStock } from '../../storage';
 
 function fixture() {
   const calls: string[] = [];
@@ -101,6 +103,26 @@ function fixture() {
 }
 
 describe('world reset', () => {
+  it('releases real Storage stock instance buffers and batched assets on reset', () => {
+    const f = fixture();
+    const storage = createStorage();
+    updateStorageVisual(storage, { ...emptyStock(), wood: 200 });
+    f.deps.scene.remove(f.storage);
+    f.deps.scene.add(storage);
+    f.deps.buildings[0] = storage;
+    f.deps.buildingRecords[0].owner = 'player';
+    const buffers = storage.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh)
+      .map(mesh => vi.spyOn(mesh, 'dispose'));
+    const geometries = storage.children.filter((child): child is THREE.Mesh => child instanceof THREE.Mesh)
+      .map(mesh => vi.spyOn(mesh.geometry, 'dispose'));
+    f.reset();
+    expect(buffers).toHaveLength(3);
+    expect(buffers.every(spy => spy.mock.calls.length === 1)).toBe(true);
+    expect(geometries.every(spy => spy.mock.calls.length === 1)).toBe(true);
+    expect(storage.children).toHaveLength(0);
+    expect(storage.parent).toBeNull();
+    expect(f.deps.buildingRecords).toHaveLength(0);
+  });
   it('replaces world and actors while preserving reset order and shared state identities', () => {
     const f = fixture();
     const { deps } = f;

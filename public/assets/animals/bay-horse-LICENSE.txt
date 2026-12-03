@@ -1,0 +1,26 @@
+"Bay Horse" by vinish.dev
+Source: https://vinish.dev/free-3d-models/horses
+Original GLB: https://vinish-models.pages.dev/horses/bay-horse.glb
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Verified 2026-12-03: publisher explicitly identifies itself as author and permits
+commercial use, modification and redistribution with attribution. Embedded
+asset.copyright and asset.extras confirm author and license.
+
+Original SHA-256:
+85615b21bd84c26502be1f3350a0e5026d114851a7b16065bb37be489651b54f
+
+NewDawn modifications: geometry simplified, embedded maps resized to at most
+512 pixels and non-alpha maps JPEG-encoded, clip names lowercased. Skeleton
+and all six source clips retained.
+Rebuild offline: node scripts/prepare-request-horse.mjs
+The original is retained at art-source/wildlife-request/bay-horse-original.glb.
+
+Credit for in-game About/Credits (required before release):
+"Bay Horse" by vinish.dev (https://vinish.dev/free-3d-models/horses),
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Modified: geometry simplified, textures resized/JPEG-encoded, animation names lowercased.
+
+This local candidate is NOT evidence of accepted final anatomy, gait,
+mobile performance or normal-distance gameplay appearance.

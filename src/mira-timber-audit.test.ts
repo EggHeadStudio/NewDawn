@@ -48,6 +48,7 @@ import type { ServiceStation } from './service-station';
 import type { AnimalState } from './wildlife';
 import { PACK_CAPACITY, STORAGE_CAPACITY, emptyStock, stockRoom } from './storage';
 import { initialNeeds } from './survival';
+import { createStorage, disposeStorageVisual } from './systems/storage/model';
 
 // Exercise the actual, non-exported runtime functions without importing main.ts,
 // which creates the browser renderer. Only browser IO, rendering and UI are stubbed.
@@ -157,7 +158,7 @@ function fixture(requiredRemainder?: 1 | 2) {
   combat.selectedWeapon = 'saw';
   const npc = new THREE.Group();
   const vehicle = new THREE.Group();
-  const storage = new THREE.Group();
+  const storage = createStorage();
   player.position.set(location.x - 0.7, world.heightAt(location.x - 0.7, location.z), location.z);
   npc.position.set(location.x + 0.7, world.heightAt(location.x + 0.7, location.z), location.z);
   vehicle.position.set(location.x + 30, world.heightAt(location.x + 30, location.z), location.z);
@@ -303,12 +304,18 @@ function fixture(requiredRemainder?: 1 | 2) {
     set brakeTouch(value: boolean) { ctx.brakeTouch = value; },
   };
   ctx.createBuilding = (kind: string) => {
+    // Restore now populates real stock instance batches immediately; an empty
+    // Group is not a valid Storage model. Keep the production visual contract.
+    if (kind === 'storage') return createStorage();
     const building = new THREE.Group();
     building.userData.building = kind;
     return building;
   };
   ctx.resetWildlife = (animals: unknown[]) => { ctx.wildlife = animals; };
   ctx.resetWorld = () => {
+    ctx.buildings.forEach((building: THREE.Group) => {
+      if (building.userData.building === 'storage') disposeStorageVisual(building);
+    });
     ctx.world.dispose();
     ctx.world = new World(ctx.seed, 1);
     ctx.player = new THREE.Group();
@@ -377,6 +384,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     get structures() { return ctx.structures; },
   }));
   ctx.constructionLifecycle = createConstructionLifecycle({
+    invalidateCollision: () => { ctx.structureCollisionDirty = true; },
     constructionStages: ctx.constructionStages,
     constructionRenderer: ctx.constructionRenderer,
     structures: ctx.structures,
@@ -468,7 +476,12 @@ function fixture(requiredRemainder?: 1 | 2) {
     failNextSave() { failNextOpen = true; },
     abortNextSave() { abortNextTransaction = true; },
     abortNextBackup() { abortNextTransaction = true; },
-    dispose() { ctx.world.dispose(); },
+    dispose() {
+      ctx.buildings.forEach((building: THREE.Group) => {
+        if (building.userData.building === 'storage') disposeStorageVisual(building);
+      });
+      ctx.world.dispose();
+    },
   };
 }
 

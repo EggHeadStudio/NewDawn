@@ -47,6 +47,17 @@ function fixture() {
 }
 
 describe('build placement coordination', () => {
+  it('uses the same support check for manual roof previews as structural execution', () => {
+    const f = fixture();
+    f.constructionInput.buildKind = 'roof';
+    expect(f.placement.placementIssue()).toBe('Build supported walls or beams before placing this roof');
+    f.structures.push(
+      { id: 'north', kind: 'wall', x: 10, y: 2, z: 9, level: 0, rotation: 0, open: false },
+      { id: 'south', kind: 'wall', x: 10, y: 2, z: 11, level: 0, rotation: 0, open: false },
+    );
+    expect(f.placement.placementIssue()).toBeNull();
+    expect(f.resources.wood).toBe(30);
+  });
   it.each(['woodTable', 'woodBench'] as const)('requires a founded floor for %s and permits quarter-turn rotation', kind => {
     const f = fixture();
     f.constructionInput.buildKind = kind;

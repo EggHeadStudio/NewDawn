@@ -29,6 +29,7 @@ import { resetBasicStock, resetEquipment, resetRefinedStock, type InventoryState
 import { resetPopulationState, type PopulationState } from '../npc/population-state';
 import type { NpcState } from '../npc/taru';
 import { resetSurvivalNeeds, type SurvivalState } from '../survival/state';
+import { disposeStorageVisual } from '../storage/model';
 
 type ResettableWorld = Pick<World, 'group' | 'dispose' | 'heightAt' | 'setVegetationQuality'>;
 
@@ -127,7 +128,8 @@ export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldRese
     scene.add(deps.npc);
     buildings.forEach((building, index) => {
       scene.remove(building);
-      if (buildingRecords[index]?.kind !== 'torchpost' && buildingRecords[index]?.kind !== 'storage') return;
+      if (buildingRecords[index]?.kind === 'storage') { disposeStorageVisual(building); return; }
+      if (buildingRecords[index]?.kind !== 'torchpost') return;
       building.traverse(object => {
         if (!(object instanceof THREE.Mesh)) return;
         object.geometry.dispose();

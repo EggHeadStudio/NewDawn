@@ -1,15 +1,23 @@
-import { Group } from 'three';
+import { Box3, Group, InstancedMesh, Scene } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultAppearance } from '../../appearance';
 import { emptyMinerals } from '../../economy';
 import { createPlayerMotionState } from '../../game/player-motion';
-import { planetPositionToGeographic } from '../../planet';
+import { createCombatState } from '../../game/combat-state';
+import { createRoofState } from '../../game/roof-state';
+import { createGameSessionState } from '../../game/session';
+import { createVehicleMotionState } from '../../game/vehicle-motion';
+import { geographicToPlanetPosition, planetPositionToGeographic } from '../../planet';
 import { isSaveData, type SaveData } from '../../save';
 import { emptyStock } from '../../storage';
 import { initialNeeds } from '../../survival';
 import { World } from '../../world';
 import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, type WorkerState } from '../npc/workers';
 import { captureSaveSnapshot, type SaveSnapshotDependencies } from './snapshot';
+import { createWorldRestore } from './restore-world';
+import type { BuildingRecord } from '../construction/build-runtime';
+import { createStorage, disposeStorageVisual } from '../storage/model';
+import { STORAGE_LAYOUT } from '../storage/layout';
 
 const worlds: World[] = [];
 
@@ -49,11 +57,107 @@ function fixture() {
   return { deps, workers, pendingRoofs };
 }
 
+function restoreFixture(source: SaveSnapshotDependencies) {
+  const world = new World(source.seed, 1);
+  worlds.push(world);
+  const noop = () => {};
+  const deps = {
+    ...source, world, player: new Group(), npc: new Group(), vehicle: new Group(), scene: new Scene(),
+    structureCollisionDirty: false, buildings: [] as Group[], buildingRecords: [] as BuildingRecord[],
+    resources: { ...source.resources }, tools: [...source.tools],
+    combat: createCombatState(), roofState: createRoofState(), gameSession: createGameSessionState(),
+    vehicleMotion: createVehicleMotionState(), playerMotion: createPlayerMotionState(),
+    waterLevel: -1000, surfaceSwimY: -1000.2,
+    resetWorld: noop, setBackpackVisible: noop, resetWildlife: noop, updateHeldStoneVisual: noop,
+    setGameSpeedInput: noop, createBuilding: () => createStorage(), refreshDroppedStoneModels: noop,
+    refreshRoads: noop, syncRoofControls: noop, refreshConstruction: noop, setJumpLabel: noop,
+    initializeServiceStation: noop, initializeAutonomousNpc: noop, initializeSecondSurvivor: noop,
+    initializeAdditionalWorkers: noop, refreshResidenceMarkers: noop,
+    roverSurfaceAt: (_x: number, _z: number, y: number) => y,
+    updateRoverVisual: noop, updatePowerLines: noop, rebaseWorld: noop, onLoad: noop,
+    startGame: noop, saveGame: async () => true, updateResources: noop, updateObjective: noop,
+  } satisfies Parameters<typeof createWorldRestore>[0];
+  return { deps, restore: createWorldRestore(deps) };
+}
+
 afterEach(() => {
   for (const world of worlds.splice(0)) world.dispose();
 });
 
 describe('save snapshot', () => {
+  it.each([[0, 0], [60, 179], [-60, 179], [85, 179], [-85, 179], [90, 179], [-90, 179], [0, 180]])(
+    'restores owned Storage, visible stock and rooftop contact at latitude %s longitude %s', (latitude, longitude) => {
+      const f = fixture();
+      const center = geographicToPlanetPosition(latitude, longitude);
+      const store = f.deps.buildingRecords[0];
+      Object.assign(store, center, { y: 12.345, rotation: 0.37, owner: 'player' });
+      store.contents!.wood = 1200;
+      const roofY = store.y + STORAGE_LAYOUT.wallHeight + STORAGE_LAYOUT.roofThickness;
+      f.deps.player.position.set(store.x, roofY, store.z);
+      f.deps.playerGeographic = planetPositionToGeographic(store.x, store.z, roofY);
+      const saved = JSON.parse(JSON.stringify(captureSaveSnapshot(f.deps))) as SaveData;
+      expect(isSaveData(saved)).toBe(true);
+      const target = restoreFixture(f.deps);
+      try {
+        target.restore(saved);
+        const model = target.deps.buildings[0];
+        const restored = target.deps.buildingRecords[0];
+        expect(model.position.toArray()).toEqual([store.x, 12.345, store.z]);
+        expect(model.rotation.y).toBe(0.37);
+        expect(restored).toMatchObject({ owner: 'player', y: 12.345, contents: { wood: 1200 } });
+        expect(restored.contents).not.toBe(saved.buildings[0].contents);
+        expect(target.deps.player.position.y).toBeCloseTo(roofY);
+        expect(new Box3().setFromObject(model).max.y).toBeCloseTo(roofY);
+        const count = model.children.reduce((sum, mesh) => sum + (mesh instanceof InstancedMesh ? mesh.count : 0), 0);
+        expect(count).toBe(9);
+        const recaptured = captureSaveSnapshot(target.deps);
+        expect(isSaveData(recaptured)).toBe(true);
+        expect(recaptured.buildings[0]).toMatchObject(saved.buildings[0]);
+        expect(recaptured.player.y).toBeCloseTo(roofY);
+        restored.contents!.wood = 0;
+        expect(saved.buildings[0].contents!.wood).toBe(1200);
+      } finally {
+        target.deps.buildings.forEach(disposeStorageVisual);
+      }
+    });
+
+  it('restores v12 Storage without inventing ownership or stock', () => {
+    const f = fixture();
+    const saved = captureSaveSnapshot(f.deps);
+    saved.version = 12;
+    delete saved.buildings[0].contents;
+    expect(isSaveData(saved)).toBe(true);
+    const target = restoreFixture(f.deps);
+    try {
+      target.restore(saved);
+      const restored = captureSaveSnapshot(target.deps);
+      expect(isSaveData(restored)).toBe(true);
+      expect(restored.buildings[0].owner).toBeUndefined();
+      expect(restored.buildings[0].contents).toBeUndefined();
+      const count = target.deps.buildings[0].children.reduce((sum, mesh) => sum + (mesh instanceof InstancedMesh ? mesh.count : 0), 0);
+      expect(count).toBe(0);
+      expect(restored.resources).toEqual(saved.resources);
+    } finally {
+      target.deps.buildings.forEach(disposeStorageVisual);
+    }
+  });
+
+  it('round-trips optional Storage owner, exact elevation, rotation and stock without aliasing live state', () => {
+    const f = fixture();
+    const store = f.deps.buildingRecords[0];
+    store.owner = 'player'; store.y = 12.345; store.rotation = 0.37; store.contents!.iron = 5;
+    const saved = JSON.parse(JSON.stringify(captureSaveSnapshot(f.deps))) as SaveData;
+    expect(isSaveData(saved)).toBe(true);
+    expect(saved.buildings[0]).toMatchObject({ owner: 'player', y: 12.345, rotation: 0.37, contents: { iron: 5 } });
+    store.owner = 'aino'; store.y = 7; store.contents!.iron = 0;
+    expect(saved.buildings[0]).toMatchObject({ owner: 'player', y: 12.345, contents: { iron: 5 } });
+    const legacy = { ...saved, version: 12, buildings: saved.buildings.map(({ owner: _owner, ...record }) => record) };
+    expect(isSaveData(legacy)).toBe(true);
+    for (const owner of [null, 'missing-worker', 'wanderer-63', 3]) {
+      expect(isSaveData({ ...saved, buildings: [{ ...saved.buildings[0], owner }] })).toBe(false);
+    }
+    expect(isSaveData({ ...saved, buildings: [{ ...saved.buildings[0], kind: 'lamp', contents: undefined }] })).toBe(false);
+  });
   it('creates a validated detached snapshot with only additional workers in the population list', () => {
     const f = fixture();
     const aino = newAutonomousNpc(1847, 1, 1);

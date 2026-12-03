@@ -1,0 +1,249 @@
+import {
+  floorBlocksBody, floorSurface, hatchBlocksBody, isFloorPiece, pieceBlocks, type StructuralPiece,
+} from '../../construction';
+import { enemySightBlocked } from '../../enemy-awareness';
+import { nearestPlanetPosition, PlanetTangentFrame, planetDistanceMeters } from '../../planet';
+import type { SolidBuilding } from '../../physics';
+import type { RoadSegment } from '../../roads';
+import { STATION_RADIUS, type ServiceStation } from '../../service-station';
+import { serviceStationWall } from '../../service-station-render';
+import type { AnimalState } from '../../wildlife';
+import type { WildlifeCollision } from '../../wildlife-collision';
+import type { World } from '../../world';
+import { gateClearance } from '../construction/gate-clearance';
+import { createPlacementSupportChecker } from '../construction/support';
+import { SHELTER_STAY_SECONDS } from '../ownership/guest-state';
+import { createNpcBuilderResources, type NpcBuilderSupply } from './builder-resources';
+import { transferNpcBuilderSupply, type NpcBuilderPlayerStock, type NpcSupplyTransferResult } from './builder-transfer';
+import {
+  createNpcHomeBuilder, type NpcHomeBuilderContext, type NpcHomeBuilderIntent, type NpcShelterDestination, type NpcTaskPoint,
+} from './home-builder';
+import type { BuilderMaterial, NpcHomeSite } from './home-state';
+import { npcHomeSupportPiece } from './home-plan';
+import { createNpcShelterRoutes } from './shelter-route';
+import type { WorkerState } from './workers';
+
+export interface NpcHomeSessionActor {
+  id: string;
+  workerId?: string;
+  position: NpcTaskPoint;
+  radius: number;
+  height: number;
+  health?: number;
+}
+export interface NpcHomeSessionDependencies {
+  world(): World;
+  structures(): StructuralPiece[];
+  buildingRecords(): readonly SolidBuilding[];
+  roads(): readonly RoadSegment[];
+  workers(): readonly WorkerState[];
+  /** All non-wildlife bodies, including workers, Taru and enemies. Player may also appear here. */
+  actors(): readonly NpcHomeSessionActor[];
+  player(): NpcHomeSessionActor;
+  vehicle(): { position: NpcTaskPoint; radius?: number; height?: number } | null;
+  station(): ServiceStation | null;
+  animals(): readonly AnimalState[];
+  collision(): Pick<WildlifeCollision, 'moveBody' | 'animalBody'>;
+  constructionRevision(): number;
+  playerStock(): NpcBuilderPlayerStock;
+  refreshConstruction(): void;
+  saveGame(notify: boolean): Promise<boolean>;
+  refreshInventory?(): void;
+  invitationTarget?(workerId: string): NpcTaskPoint | null;
+  safeShelterTarget?(workerId: string): NpcTaskPoint | null;
+  canSettle?(workerId: string, point: { x: number; z: number }): boolean;
+  supplies?(): readonly NpcBuilderSupply[];
+}
+
+const finite = (point: NpcTaskPoint) => [point.x, point.y, point.z].every(Number.isFinite);
+const recordRadius = (record: SolidBuilding) => record.radius ?? (record.kind === 'shelter' ? 2.4 : record.kind === 'storage' ? 1.7 : 1.35);
+
+/** Executable live-getter adapter. No captured/disposed World and no implicit storage withdrawals. */
+export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
+  let support = createPlacementSupportChecker();
+  const resources = createNpcBuilderResources({
+    findNearest: (...args) => deps.world().findNearest(...args),
+    resourcePosition: (...args) => deps.world().resourcePosition(...args),
+    resourceDistance: (...args) => deps.world().resourceDistance(...args),
+    treeHarvestState: (...args) => deps.world().treeHarvestState(...args),
+    workTree: (...args) => deps.world().workTree(...args),
+    gatherNearest: (...args) => deps.world().gatherNearest(...args),
+  }, () => deps.supplies?.() ?? []);
+  function actors() {
+    return [...new Map([deps.player(), ...deps.actors()].map(actor => [actor.id, actor])).values()]
+      .filter(actor => (actor.health ?? 100) > 0);
+  }
+  const isWorker = (actor: NpcHomeSessionActor, worker: WorkerState) => actor.workerId === worker.id || actor.id === `worker:${worker.id}`;
+  const position = (worker: WorkerState) => actors().find(actor => isWorker(actor, worker))?.position ?? null;
+  function changed(_worker?: WorkerState, kind: 'plan' | 'resources' | 'construction' = 'construction') {
+    if (kind === 'construction') deps.refreshConstruction();
+    if (kind === 'resources' || kind === 'construction') deps.refreshInventory?.();
+    void deps.saveGame(false);
+  }
+  function worldClear(point: NpcTaskPoint, radius: number) {
+    if (!finite(point)) return false;
+    const result = deps.world().collisionObstacles({ from: point, to: point, radius, limit: 64 });
+    return result.complete && result.obstacles.length === 0;
+  }
+  function siteClear(site: NpcHomeSite, worker: WorkerState) {
+    if (!worldClear(site, 3)) return false;
+    const station = deps.station();
+    if (station && planetDistanceMeters(site, station) < STATION_RADIUS + 3) return false;
+    if (deps.roads().some(road => !Number.isFinite(road.width) || planetDistanceMeters(road, site) < 3 + Math.max(1, road.width / 2))) return false;
+    if (deps.buildingRecords().some(record => !finite(record) || planetDistanceMeters(record, site) < 3 + recordRadius(record))) return false;
+    if (actors().some(actor => !isWorker(actor, worker)
+      && (!finite(actor.position) || !Number.isFinite(actor.radius) || !Number.isFinite(actor.height)
+        || planetDistanceMeters(actor.position, site) < 3 + actor.radius))) return false;
+    const vehicle = deps.vehicle();
+    if (vehicle && (!finite(vehicle.position) || planetDistanceMeters(vehicle.position, site) < 3 + (vehicle.radius ?? 2))) return false;
+    return !deps.animals().some(animal => {
+      if (animal.health <= 0) return false;
+      const body = deps.collision().animalBody(animal);
+      return !Number.isFinite(body.pose.bottomY) || planetDistanceMeters(body.pose.position, site) < 3 + body.radius;
+    });
+  }
+  function canInteract(_worker: WorkerState, from: NpcTaskPoint, target: NpcTaskPoint) {
+    if (!finite(from) || !finite(target) || planetDistanceMeters(from, target) > 4) return false;
+    const world = deps.world();
+    const result = world.collisionObstacles({ from, to: target, radius: 0, limit: 64 });
+    if (!result.complete) return false;
+    const station = deps.station();
+    const localStation = station && nearestPlanetPosition(station.x, station.z, from.x, from.z);
+    const stationY = localStation ? world.heightAt(localStation.x, localStation.z) : NaN;
+    if (station && !Number.isFinite(stationY)) return false;
+    return !enemySightBlocked({ ...from, y: from.y + 0.9 }, { ...target, y: target.y + 0.9 },
+      deps.structures(), deps.buildingRecords(), (x, z) => world.heightAt(x, z),
+      (x, y, z) => !!localStation && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, localStation));
+  }
+  function placementProblem(piece: StructuralPiece, worker: WorkerState): string | null {
+    if (!finite(piece) || !worldClear(piece, 1.1)) return 'Placement collision unavailable or obstructed';
+    const ground = deps.world().heightAt(piece.x, piece.z);
+    if (!Number.isFinite(ground) || ground <= 0.6) return 'Choose verified dry ground';
+    const station = deps.station();
+    if (station && planetDistanceMeters(piece, station) < STATION_RADIUS + 1.5) return 'Too close to the service station';
+    if (deps.roads().some(road => planetDistanceMeters(road, piece) < 1.5 + Math.max(1, road.width / 2))) return 'Road is protected';
+    if (deps.buildingRecords().some(record => planetDistanceMeters(record, piece) < recordRadius(record) + 1)) return 'Building is protected';
+    const frame = new PlanetTangentFrame(piece);
+    const localPiece = { ...piece, x: 0, z: 0 };
+    const bodies = actors().map(actor => ({ position: actor.position, radius: actor.radius }));
+    for (const animal of deps.animals()) if (animal.health > 0) {
+      const body = deps.collision().animalBody(animal);
+      bodies.push({ position: { ...body.pose.position, y: body.pose.bottomY }, radius: body.radius });
+    }
+    if (bodies.some(body => {
+      if (!finite(body.position)) return true;
+      const local = { ...frame.toLocal(body.position), y: body.position.y };
+      return pieceBlocks(localPiece, local.x, local.y, local.z, body.radius)
+        || hatchBlocksBody(localPiece, local.x, local.y, local.z)
+        || (isFloorPiece(piece.kind) && local.y < piece.y - 0.05 && floorBlocksBody(localPiece, local));
+    })) return 'Living body intersects placement';
+    const vehicle = deps.vehicle();
+    if (vehicle && planetDistanceMeters(vehicle.position, piece) < 1.5 + (vehicle.radius ?? 2)
+      && Math.abs(vehicle.position.y - piece.y) < 2.5) return 'Vehicle intersects placement';
+    return support(npcHomeSupportPiece(piece), deps.structures(), deps.constructionRevision(),
+      (x, z) => deps.world().heightAt(x, z));
+  }
+  function swingClear(worker: WorkerState, door: StructuralPiece, workerAt?: NpcTaskPoint) {
+    const bodies = actors().map(actor => ({
+      position: workerAt && isWorker(actor, worker) ? workerAt : actor.position, radius: actor.radius, height: actor.height,
+    }));
+    const vehicle = deps.vehicle();
+    if (vehicle) bodies.push({ position: vehicle.position, radius: vehicle.radius ?? 2, height: vehicle.height ?? 1.6 });
+    return gateClearance(door, bodies, deps.animals(), deps.collision()) === null;
+  }
+  function canOperate(worker: WorkerState, door: StructuralPiece) {
+    const from = position(worker);
+    if (!from || planetDistanceMeters(from, door) > 2.5 || Math.abs(from.y - door.y) > 0.5) return false;
+    // Interact with its near face rather than ray-colliding with the leaf endpoint itself.
+    const dx = from.x - door.x, dz = from.z - door.z, length = Math.hypot(dx, dz) || 1;
+    return canInteract(worker, from, { x: door.x + dx / length * 0.3, y: door.y, z: door.z + dz / length * 0.3 });
+  }
+  function canOccupy(worker: WorkerState, point: NpcTaskPoint) {
+    const ground = deps.world().heightAt(point.x, point.z);
+    const surface = floorSurface(deps.structures(), point.x, point.z, point.y, ground, 0.35);
+    if (!finite(point) || !Number.isFinite(ground) || ground <= 0.6 || Math.abs(surface - point.y) > 0.5
+      || !worldClear(point, 0.35)) return false;
+    const station = deps.station();
+    if (station && planetDistanceMeters(point, station) < STATION_RADIUS) return false;
+    const pose = { position: point, bottomY: point.y };
+    const result = deps.collision().moveBody({
+      body: { id: `worker:${worker.id}`, pose, radius: 0.35, height: 1.8 }, to: pose, dt: 0,
+    });
+    return result.status === 'clear';
+  }
+  const routes = createNpcShelterRoutes({ structures: deps.structures, position, canOccupy, canOperate, swingClear, changed: () => changed() });
+  const routeTarget = (worker: WorkerState, invited = false) => {
+    let proposed = (invited ? deps.invitationTarget?.(worker.id) : deps.safeShelterTarget?.(worker.id)) ?? null;
+    // Secure-only destination queries disappear while a doorway is open. The
+    // persisted invitation, never mere proximity, allows a saved transit to resume.
+    if (!proposed && invited) {
+      const floor = deps.structures().find(piece => isFloorPiece(piece.kind) && piece.shelterGuest?.workerId === worker.id);
+      if (floor) proposed = { x: floor.x, y: floor.y + 0.18, z: floor.z };
+    }
+    if (!proposed && !invited) {
+      const floor = deps.structures().find(piece => isFloorPiece(piece.kind) && (piece.owner === worker.id
+        || piece.shelterGuest?.workerId === worker.id));
+      if (floor) proposed = { x: floor.x, y: floor.y + 0.18, z: floor.z };
+    }
+    return routes.destination(worker, proposed);
+  };
+  const shelterDestination: NpcShelterDestination = worker => routeTarget(worker);
+  const makeBuilder = () => createNpcHomeBuilder({
+    get structures() { return deps.structures(); },
+    workers: deps.workers, heightAt: (x, z) => deps.world().heightAt(x, z), siteClear, placementProblem,
+    resources, canInteract, changed, canSettle: deps.canSettle,
+    invitationTarget: id => {
+      const worker = deps.workers().find(person => person.id === id);
+      return worker ? routeTarget(worker, true) : null;
+    },
+    shelterDestination,
+    openDoor: (worker, door) => {
+      if (!canOperate(worker, door) || !swingClear(worker, door)) return false;
+      door.open = true;
+      return true;
+    },
+  });
+  let builder = makeBuilder();
+  const homeBuilder = {
+    update(worker: WorkerState, dt: number, context: NpcHomeBuilderContext): NpcHomeBuilderIntent | null {
+      if (!Number.isFinite(dt) || dt < 0) throw new RangeError('NPC elapsed time must be finite and nonnegative');
+      const day = context.gameMinutes >= 360 && context.gameMinutes < 1320;
+      const awaitingWelcome = day && worker.order !== 'follow' && deps.structures().some(piece =>
+        piece.shelterGuest?.workerId === worker.id
+        && piece.shelterGuest.shelteredSeconds >= SHELTER_STAY_SECONDS && !piece.shelterGuest.welcomed);
+      if (dt > 0 && context.active && !context.danger && awaitingWelcome) {
+        const destination = routeTarget(worker);
+        if (destination) return { activity: 'sheltering', destination };
+      }
+      const needsSupplies = (worker.hunger < 60 && (worker.inventory?.food ?? 0) < 1)
+        || ((worker.thirst ?? 100) < 60 && (worker.inventory?.water ?? 0) < 1) || worker.carrying > 0;
+      if (dt > 0 && context.active && !context.danger && worker.order !== 'stay'
+        && (day || needsSupplies || worker.order === 'follow')) {
+        const destination = routes.exit(worker, worker.order === 'follow' ? deps.player().position : undefined);
+        if (destination) return { activity: 'sheltering', destination };
+      }
+      // Finish securing a door after entering, even if a threat disappeared at sunrise.
+      if (dt > 0 && context.active && !context.danger && routes.pending(worker.id) && worker.order !== 'follow'
+        && worker.order !== 'stay' && worker.hunger >= 60 && (worker.thirst ?? 100) >= 60) {
+        const destination = routeTarget(worker);
+        if (destination) return { activity: 'sheltering', destination };
+      }
+      return builder.update(worker, dt, context);
+    },
+  };
+  function transferSupply(workerId: string, material: BuilderMaterial | 'saw', amount = 1): NpcSupplyTransferResult {
+    const worker = deps.workers().find(person => person.id === workerId);
+    const target = worker && position(worker);
+    const player = deps.player().position;
+    if (!worker || !target) return { ok: false, reason: 'worker-unavailable' };
+    if (planetDistanceMeters(player, target) > 3 || Math.abs(player.y - target.y) > 1.5) return { ok: false, reason: 'out-of-reach' };
+    if (!canInteract(worker, player, target)) return { ok: false, reason: 'blocked' };
+    const result = transferNpcBuilderSupply(deps.playerStock(), worker, material, amount);
+    if (result.ok) changed(worker, 'resources');
+    return result;
+  }
+  return {
+    homeBuilder, shelterDestination, transferSupply, siteClear, placementProblem, canInteract,
+    reset() { routes.reset(); support = createPlacementSupportChecker(); builder = makeBuilder(); },
+  };
+}

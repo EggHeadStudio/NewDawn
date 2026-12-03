@@ -1,4 +1,4 @@
-import { FLOOR_HEIGHT, isBeam, isDoor, isEdgePiece, isFloorPiece, isLadder, isPost, isRoomWall, isWindow, type PieceKind, type StructuralPiece } from '../../construction';
+import { FLOOR_HEIGHT, isBeam, isDoor, isEdgePiece, isFloorPiece, isLadder, isPost, isRoomWall, isWindow, pieceOffset, type PieceKind, type StructuralPiece } from '../../construction';
 import { furnitureFloor, isFurniture } from './furniture';
 
 type Support = 'yes' | 'no' | 'unavailable';
@@ -15,24 +15,26 @@ function indexPieces(pieces: readonly StructuralPiece[]) {
   const edges = new Map<string, StructuralPiece[]>();
   const posts = new Map<string, StructuralPiece[]>();
   const beams = new Map<string, StructuralPiece[]>();
+  const roofs = new Map<string, StructuralPiece[]>();
   const key = (x: number, z: number) => `${x},${z}`;
   for (const piece of pieces) {
     const index = isFloorPiece(piece.kind) ? floors : isRoomWall(piece.kind) ? walls : isSupportedEdge(piece.kind) ? edges
-      : isPost(piece.kind) ? posts : isBeam(piece.kind) ? beams : null;
+      : isPost(piece.kind) ? posts : isBeam(piece.kind) ? beams : piece.kind === 'roof' ? roofs : null;
     if (!index) continue;
     const position = key(piece.x, piece.z);
     const entries = index.get(position) ?? [];
     entries.push(piece);
     index.set(position, entries);
   }
-  return { floors, walls, edges, posts, beams, key };
+  return { floors, walls, edges, posts, beams, roofs, key };
 }
 
-function supportIndex({ floors, walls, edges, posts, beams, key }: ReturnType<typeof indexPieces>, heightAt: (x: number, z: number) => number) {
+function supportIndex({ floors, walls, edges, posts, beams, roofs, key }: ReturnType<typeof indexPieces>, heightAt: (x: number, z: number) => number) {
   const directMemo = new Map<StructuralPiece, Support>();
   const floorMemo = new Map<StructuralPiece, Support>();
   const postMemo = new Map<StructuralPiece, Support>();
   const beamMemo = new Map<StructuralPiece, Support>();
+  const roofMemo = new Map<StructuralPiece, Support>();
   let depth = 0;
   const atHeight = (list: StructuralPiece[] | undefined, y: number) =>
     (list ?? []).filter(piece => Math.abs(piece.y - y) < HEIGHT_TOLERANCE);
@@ -83,12 +85,7 @@ function supportIndex({ floors, walls, edges, posts, beams, key }: ReturnType<ty
     return result;
   }
 
-  function directFloorSupported(floor: StructuralPiece): Support {
-    const cached = directMemo.get(floor);
-    if (cached) return cached;
-    const ground = grounded(floor);
-    if (ground === 'yes') { directMemo.set(floor, ground); return ground; }
-    const wallY = floor.y - FLOOR_HEIGHT;
+  function opposingSupports(floor: StructuralPiece, wallY: number): Support {
     const wallAt = (x: number, z: number, rotation: number) => any([
       ...atHeight(walls.get(key(x, z)), wallY).filter(wall => wall.rotation === rotation).map(wallSupported),
       ...atHeight(beams.get(key(x, z)), wallY).filter(beam => beam.rotation === rotation).map(beamSupported),
@@ -97,7 +94,15 @@ function supportIndex({ floors, walls, edges, posts, beams, key }: ReturnType<ty
     const south = wallAt(floor.x, floor.z + 1, 0);
     const west = wallAt(floor.x - 1, floor.z, 1);
     const east = wallAt(floor.x + 1, floor.z, 1);
-    const result = any([ground, both(north, south), both(west, east)]);
+    return any([both(north, south), both(west, east)]);
+  }
+
+  function directFloorSupported(floor: StructuralPiece): Support {
+    const cached = directMemo.get(floor);
+    if (cached) return cached;
+    const ground = grounded(floor);
+    if (ground === 'yes') { directMemo.set(floor, ground); return ground; }
+    const result = any([ground, opposingSupports(floor, floor.y - FLOOR_HEIGHT)]);
     directMemo.set(floor, result);
     return result;
   }
@@ -120,21 +125,34 @@ function supportIndex({ floors, walls, edges, posts, beams, key }: ReturnType<ty
     }
   }
 
-  return { floorSupported, wallSupported, postSupported, beamSupported, floors, walls, edges, posts, beams, atHeight, key };
+  function roofSupported(roof: StructuralPiece): Support {
+    const cached = roofMemo.get(roof);
+    if (cached) return cached;
+    const direct = opposingSupports(roof, roof.y);
+    const neighbours = [[-2, 0], [2, 0], [0, -2], [0, 2]]
+      .flatMap(([dx, dz]) => atHeight(roofs.get(key(roof.x + dx, roof.z + dz)), roof.y));
+    // Exactly one panel of overhang, never a self-supporting chain of roofs.
+    const result = any([direct, ...neighbours.map(other => opposingSupports(other, other.y))]);
+    roofMemo.set(roof, result);
+    return result;
+  }
+
+  return { floorSupported, wallSupported, postSupported, beamSupported, roofSupported, floors, walls, edges, posts, beams, roofs, atHeight, key };
 }
 
 function placementProblem(
   piece: StructuralPiece, heightAt: (x: number, z: number) => number, lookup: () => ReturnType<typeof indexPieces>,
 ): string | null {
   const ground = heightAt(piece.x, piece.z);
-  if (!isBeam(piece.kind) && Number.isFinite(ground) && Math.abs(ground - piece.y) <= GROUND_TOLERANCE) return null;
+  if (!isBeam(piece.kind) && piece.kind !== 'roof' && Number.isFinite(ground) && Math.abs(ground - piece.y) <= GROUND_TOLERANCE) return null;
   const index = supportIndex(lookup(), heightAt);
   const support = isFloorPiece(piece.kind) ? index.floorSupported(piece) : isPost(piece.kind) ? index.postSupported(piece)
-    : isBeam(piece.kind) ? index.beamSupported(piece) : index.wallSupported(piece);
+    : isBeam(piece.kind) ? index.beamSupported(piece) : piece.kind === 'roof' ? index.roofSupported(piece) : index.wallSupported(piece);
   return support === 'unavailable' ? 'Cannot verify structural support'
     : support === 'no' ? isBeam(piece.kind) ? 'Build supported posts at both ends of the beam'
       : isPost(piece.kind) ? 'Build a supported floor or post below this post'
       : isFloorPiece(piece.kind) ? 'Build supports before placing this floor'
+      : piece.kind === 'roof' ? 'Build supported walls or beams before placing this roof'
       : isRoomWall(piece.kind) ? 'Build a supported floor before placing this wall'
         : 'Build a supported floor before placing this edge' : null;
 }
@@ -161,8 +179,22 @@ export function supportRemovalProblem(
   heightAt: (x: number, z: number) => number,
 ): string | null {
   if (!isRoomWall(removed.kind) && !isFloorPiece(removed.kind)
-    && !isPost(removed.kind) && !isBeam(removed.kind)) return null;
+    && !isPost(removed.kind) && !isBeam(removed.kind) && removed.kind !== 'roof') return null;
   if (isFloorPiece(removed.kind)) {
+    // Preserve incomplete legacy ladders, but do not break a previously usable
+    // hatch/landing pair. Removing the ladder first remains possible.
+    for (const ladder of after) {
+      if (!isLadder(ladder.kind) || Math.abs(ladder.y + FLOOR_HEIGHT - removed.y) >= HEIGHT_TOLERANCE) continue;
+      const offset = pieceOffset(ladder.rotation, 0, 2);
+      const hatch = (list: readonly StructuralPiece[]) => list.some(piece => piece.kind === 'hatch'
+        && piece.x === ladder.x && piece.z === ladder.z && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE);
+      const landing = (list: readonly StructuralPiece[]) => list.some(piece => (piece.kind === 'floor' || piece.kind === 'stoneFloor')
+        && piece.x === ladder.x + offset.x && piece.z === ladder.z + offset.z
+        && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE);
+      if (hatch(before) && landing(before) && (!hatch(after) || !landing(after))) {
+        return 'Remove the ladder before its hatch or landing';
+      }
+    }
     if (after.some(piece => isFurniture(piece.kind) && piece.x === removed.x && piece.z === removed.z
       && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE
       && furnitureFloor(piece, before) === removed && !furnitureFloor(piece, after))) {
@@ -194,7 +226,11 @@ export function supportRemovalProblem(
   // Follow every possible upward or lateral dependency; never inspect unrelated terrain.
   for (let i = 0; i < queue.length; i++) {
     const piece = queue[i];
-    if (isFloorPiece(piece.kind)) {
+    if (piece.kind === 'roof') {
+      for (const [dx, dz] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) {
+        add(previous.atHeight(previous.roofs.get(previous.key(piece.x + dx, piece.z + dz)), piece.y));
+      }
+    } else if (isFloorPiece(piece.kind)) {
       for (const [dx, dz] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) {
         add(previous.atHeight(previous.floors.get(previous.key(piece.x + dx, piece.z + dz)), piece.y));
       }
@@ -217,6 +253,7 @@ export function supportRemovalProblem(
       const offsets = piece.rotation === 0 ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
       for (const [dx, dz] of offsets) {
         add(previous.atHeight(previous.floors.get(previous.key(piece.x + dx, piece.z + dz)), piece.y + FLOOR_HEIGHT));
+        add(previous.atHeight(previous.roofs.get(previous.key(piece.x + dx, piece.z + dz)), piece.y));
       }
     }
   }
@@ -226,7 +263,7 @@ export function supportRemovalProblem(
     const isFloor = isFloorPiece(piece.kind);
     const check = (index: typeof previous) => isFloor ? index.floorSupported(piece)
       : isPost(piece.kind) ? index.postSupported(piece)
-        : isBeam(piece.kind) ? index.beamSupported(piece) : index.wallSupported(piece);
+        : isBeam(piece.kind) ? index.beamSupported(piece) : piece.kind === 'roof' ? index.roofSupported(piece) : index.wallSupported(piece);
     const wasSupported = check(previous);
     if (wasSupported === 'unavailable') return 'Cannot verify structural support';
     if (wasSupported === 'no') continue;
@@ -235,6 +272,7 @@ export function supportRemovalProblem(
     if (isSupported === 'no') return isFloor ? 'Remove supported floors before this piece'
       : isPost(piece.kind) ? 'Remove supported posts before this piece'
         : isBeam(piece.kind) ? 'Remove supported beams before this piece'
+          : piece.kind === 'roof' ? 'Remove supported roofs before this piece'
           : isRoomWall(piece.kind) ? 'Remove supported walls before this piece' : 'Remove supported edges before this piece';
   }
   return null;

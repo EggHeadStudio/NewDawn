@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { addPiece, isFloorPiece, isRoomWall, isWindow, replacePiece, replacementTarget, type StructuralPiece } from '../../construction';
+import { addPiece, isFloorPiece, isRoomWall, isWindow, replacePiece, replacementTarget, type StructuralPiece, type StructureOwner } from '../../construction';
 import type { ConstructionStages } from '../../construction-animation';
 import type { Effects } from '../../effects';
 import type { ConstructionInputState } from '../../game/construction-input';
@@ -20,6 +20,7 @@ export type BuildingRecord = PowerNode & {
   lit?: boolean;
   contents?: ResourceStock;
   paintColor?: string;
+  owner?: StructureOwner;
 };
 
 interface BuildActionDependencies {
@@ -98,6 +99,7 @@ export function createBuildAction(deps: BuildActionDependencies) {
     deps.scene.add(building);
     deps.buildings.push(building);
     deps.buildingRecords.push({ kind: deps.input.buildKind, x: building.position.x, z: building.position.z, y: building.position.y, rotation: deps.input.buildRotation, charge: 0, powered: false,
+      ...(deps.input.buildKind === 'storage' ? { owner: 'player' as const } : {}),
       ...(deps.input.buildKind === 'torchpost' ? { id: (0, deps.newPieceId)(), lit: false } : {}) });
     deps.constructionStages.startBuilding(deps.input.buildKind, building, 'build');
     (0, deps.syncConstructionStages)();

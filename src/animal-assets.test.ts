@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { animateAnimal, createAnimal, disposeAnimal, updateBirdFlightHeight } from './animal-assets';
-import { authoredAnimalAction } from './authored-animal';
+import { authoredAnimalAction, authoredAnimalPlayback } from './authored-animal';
 
 it('keeps the continuous tapered snake above sloping terrain while its wave moves', () => {
   const snake = createAnimal('snake', 0);
@@ -21,6 +21,19 @@ it('keeps the continuous tapered snake above sloping terrain while its wave move
   disposeAnimal(snake);
 });
 describe('authored animal action selection', () => {
+  it('keeps cattle walking at their nominal walk speed and calibrates the actual clip rate', () => {
+    expect(authoredAnimalAction('cow', 1.1, 'wander', 'graze')).toBe('walk');
+    expect(authoredAnimalAction('cow', 2.6, 'flee', 'graze')).toBe('trot');
+    expect(authoredAnimalPlayback('cow', 'walk', 1.1)).toBe(1);
+    expect(authoredAnimalPlayback('cow', 'trot', 2.6)).toBe(1);
+    expect(authoredAnimalAction('horse', 0, 'rest', 'graze')).toBe('graze');
+    expect(authoredAnimalAction('horse', 1.5, 'wander', 'graze')).toBe('walk');
+    expect(authoredAnimalAction('horse', 3.5, 'flee', 'graze')).toBe('trot');
+    expect(authoredAnimalAction('horse', 7, 'flee', 'graze')).toBe('gallop');
+    expect(authoredAnimalPlayback('horse', 'walk', 1.5)).toBeCloseTo(1.25);
+    expect(authoredAnimalPlayback('horse', 'trot', 3.5)).toBeCloseTo(3.5 / 3.12);
+    expect(authoredAnimalPlayback('horse', 'gallop', 7)).toBeCloseTo(7 / 9.1);
+  });
   it('uses idle rather than grazing or sniffing when pursuit or flight is blocked', () => {
     expect(authoredAnimalAction('deer', 0, 'flee', 'graze')).toBe('idle');
     expect(authoredAnimalAction('cow', 0, 'wander', 'graze')).toBe('idle');

@@ -15,6 +15,7 @@ export function createAnimal(species: Species, variant: number) {
     squirrel: ['#9b7353', '#bd9667'], reindeer: ['#80644d', '#a27a55'],
     moose: ['#5c4a3b', '#745d48'], cow: ['#d6c8ad', '#5a5046'],
     sheep: ['#e1dcc9', '#c9c1a8'], fox: ['#b85f31', '#d17842'],
+    horse: ['#76452d', '#875334'],
   }[species];
   const fur = new THREE.MeshStandardMaterial({ color: colors[variant % colors.length], roughness: 0.9 });
   const dark = new THREE.MeshStandardMaterial({ color: '#3e3933', roughness: 1 });
@@ -26,6 +27,46 @@ export function createAnimal(species: Species, variant: number) {
     parent.add(mesh);
     return mesh;
   };
+  if (species === 'horse') {
+    // Explicit, metre-scale loading/failure fallback. Normal gameplay replaces
+    // this with the locally licensed 32-joint horse, not a primitive art claim.
+    root.name = 'horse-loading-fallback';
+    root.userData.wildlifeArtFallback = true;
+    const body = add(new THREE.SphereGeometry(1, 12, 8), fur, 0, 1.27, -0.07);
+    body.scale.set(0.35, 0.36, 0.88);
+    const neck = add(new THREE.CapsuleGeometry(0.18, 0.63, 4, 8), fur, 0, 1.66, 0.62);
+    neck.rotation.x = 0.55;
+    const head = add(new THREE.CapsuleGeometry(0.15, 0.36, 4, 8), fur, 0, 1.96, 1.12);
+    head.rotation.x = 2.2;
+    const muzzle = add(new THREE.SphereGeometry(0.14, 8, 6), dark, 0, 1.8, 1.35);
+    muzzle.scale.set(0.85, 0.8, 1.1);
+    const mane = add(new THREE.BoxGeometry(0.055, 0.76, 0.16), dark, 0, 1.74, 0.48);
+    mane.name = 'horse-fallback-mane';
+    mane.rotation.x = 0.55;
+    for (const side of [-1, 1]) {
+      const ear = add(new THREE.ConeGeometry(0.065, 0.22, 6), fur, side * 0.12, 2.18, 0.94);
+      ear.rotation.z = side * -0.12;
+      add(new THREE.SphereGeometry(0.023, 6, 4), dark, side * 0.145, 2.05, 1.12);
+      for (const front of [false, true]) {
+        const leg = new THREE.Group();
+        leg.name = `horse-leg-${side}-${front ? 'front' : 'hind'}`;
+        leg.position.set(side * 0.22, 1.3, front ? 0.5 : -0.67);
+        root.add(leg);
+        add(new THREE.CapsuleGeometry(0.075, 0.34, 3, 6), fur, 0, -0.23, 0, leg);
+        const lower = new THREE.Group();
+        lower.name = `horse-lower-${side}-${front ? 'front' : 'hind'}`;
+        lower.position.y = -0.46;
+        leg.add(lower);
+        add(new THREE.CapsuleGeometry(0.045, 0.47, 3, 6), dark, 0, -0.3, 0, lower);
+        add(new THREE.BoxGeometry(0.14, 0.16, 0.2), dark, 0, -0.72, 0.025, lower);
+      }
+    }
+    const tail = add(new THREE.CapsuleGeometry(0.09, 0.73, 4, 8), dark, 0, 0.94, -1.02);
+    tail.name = 'horse-fallback-tail';
+    tail.rotation.x = 0.18;
+    light.dispose();
+    return root;
+  }
   if (species === 'bird') {
     const body = add(new THREE.SphereGeometry(0.25, 8, 6), fur, 0, 0.3, 0);
     body.scale.set(0.8, 0.8, 1.4);
@@ -126,7 +167,18 @@ export function createAnimal(species: Species, variant: number) {
 }
 
 export function animateAnimal(model: THREE.Group, species: Species, moving: boolean, time: number, ground?: (x: number, z: number) => number) {
-  if (species === 'bird') {
+  if (species === 'horse') {
+    for (const side of [-1, 1]) for (const front of [false, true]) {
+      const label = `${side}-${front ? 'front' : 'hind'}`;
+      const phase = time * 0.008 + (side < 0 ? Math.PI : 0) + (front ? 0 : Math.PI / 2);
+      const leg = model.getObjectByName(`horse-leg-${label}`);
+      const lower = model.getObjectByName(`horse-lower-${label}`);
+      if (leg) leg.rotation.x = moving ? Math.sin(phase) * 0.3 : 0;
+      if (lower) lower.rotation.x = moving ? Math.max(0, Math.cos(phase)) * (front ? -0.55 : 0.55) : 0;
+    }
+    const tail = model.getObjectByName('horse-fallback-tail');
+    if (tail) tail.rotation.z = Math.sin(time * 0.0015) * 0.08;
+  } else if (species === 'bird') {
     const left = model.getObjectByName('wingL');
     const right = model.getObjectByName('wingR');
     const flap = moving ? Math.sin(time * 0.012) * 0.75 : 0.1;

@@ -115,7 +115,10 @@ export function inspectIndexedResidenceOwnership(index: ResidentialIndex, positi
 
 function assignOwner(pieces: StructuralPiece[], property: ResidenceProperty, owner: StructureOwner) {
   const floors = new Set(property.floorIds);
-  for (const piece of pieces) if (floors.has(piece.id)) piece.owner = owner;
+  for (const piece of pieces) if (floors.has(piece.id)) {
+    piece.owner = owner;
+    if (owner !== 'player') delete piece.shelterGuest;
+  }
 }
 
 export function reconcileResidenceOwnership(pieces: StructuralPiece[], position: ResidentialPosition) {
@@ -137,6 +140,7 @@ export function claimResidence(pieces: StructuralPiece[], position: ResidentialP
 
 export function giftResidence(
   pieces: StructuralPiece[], player: ResidentialPosition, recipient: HomeRecipient, position: ResidentialPosition,
+  admission?: { canSettle?(workerId: string, point: { x: number; z: number }): boolean },
 ) {
   const indexed = indexResidentialShelter(pieces);
   if (indexed.status !== 'ready') return indexed;
@@ -148,6 +152,7 @@ export function giftResidence(
   if (target.status !== 'complete' || !target.residence.floorIds.some(id => found.residence.floorIds.includes(id))) {
     return { status: 'recipient-not-inside' } as const;
   }
+  if (admission?.canSettle && !admission.canSettle(recipient.id, position)) return { status: 'admission-refused' } as const;
   assignOwner(pieces, found.residence, recipient.id);
   recipient.trust = Math.min(100, (recipient.trust ?? DEFAULT_TRUST) + HOME_GIFT_TRUST);
   return { status: 'gifted', residence: found.residence, trust: recipient.trust } as const;

@@ -27,6 +27,7 @@ function fixture() {
       },
     },
     structures, surfacePaint, roadModels: new Map([['road', road]]),
+    invalidateCollision: () => { calls.push('collision'); },
     refreshDroppedStoneModels: force => { calls.push(`stones:${force}`); },
     workerEntries: () => [worker],
     placeWorkerOnSurface: (actor, state) => {
@@ -45,7 +46,7 @@ describe('construction lifecycle', () => {
     f.stages.pieces.add('floor');
     f.lifecycle.refreshConstruction();
     expect(f.lifecycle.revision).toBe(1);
-    expect(f.calls).toEqual(['hidden:floor', 'stones:true', 'render', 'worker', 'markers']);
+    expect(f.calls).toEqual(['collision', 'hidden:floor', 'stones:true', 'render', 'worker', 'markers']);
     f.lifecycle.refreshConstruction();
     expect(f.lifecycle.revision).toBe(2);
   });
@@ -61,7 +62,7 @@ describe('construction lifecycle', () => {
     f.lifecycle.syncConstructionStages(0.2);
     expect(f.lifecycle.revision).toBe(1);
     expect(f.road.visible).toBe(false);
-    expect(f.calls.slice(1)).toEqual(['update:0.2', 'hidden:wall', 'stones:true', 'render', 'worker', 'markers']);
+    expect(f.calls.slice(1)).toEqual(['update:0.2', 'collision', 'hidden:wall', 'stones:true', 'render', 'worker', 'markers']);
 
     f.lifecycle.syncConstructionStages(0.3);
     expect(f.lifecycle.revision).toBe(1);

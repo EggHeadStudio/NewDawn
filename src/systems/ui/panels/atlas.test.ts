@@ -73,6 +73,7 @@ function fixture() {
   };
   vi.stubGlobal('document', {
     querySelector: element,
+    getElementById: (id: string) => element(`#${id}`),
     createElement: () => new PanelElement(),
     documentElement: { lang: 'en' },
   });

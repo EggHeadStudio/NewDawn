@@ -11,11 +11,16 @@ interface ResidenceRuntimeDependencies {
 export function createResidenceRuntime(deps: ResidenceRuntimeDependencies) {
   let residenceIndexRevision = -1;
   let residenceIndex: ReturnType<typeof indexResidentialShelter> | null = null;
+  let indexedPieces: StructuralPiece[] | undefined;
+  let indexedLength = -1;
 
   function currentResidenceIndex() {
-    if (!residenceIndex || residenceIndexRevision !== deps.revision) {
+    if (!residenceIndex || residenceIndexRevision !== deps.revision
+      || indexedPieces !== deps.structures || indexedLength !== deps.structures.length) {
       residenceIndex = indexResidentialShelter(deps.structures);
       residenceIndexRevision = deps.revision;
+      indexedPieces = deps.structures;
+      indexedLength = deps.structures.length;
     }
     return residenceIndex;
   }

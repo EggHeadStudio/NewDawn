@@ -107,6 +107,8 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         homeMarkers: residenceMarkers.group.children.map(marker => ({
           x: marker.position.x, y: marker.position.y, z: marker.position.z, rotation: marker.rotation.y,
         })),
+        shelterGuests: deps.context.constructionState.structures.flatMap(piece =>
+          piece.shelterGuest ? [{ floorId: piece.id, ...piece.shelterGuest }] : []),
         swimming: playerMotion.swimming, diving: { ...divingState, surfacing: playerMotion.surfacing }, waterContact: playerMotion.waterContact, waterEffects: waterEffects.activeCount,
         footprints: footprints.activeCount,
         impactEffects: effects.activeCount,
@@ -173,6 +175,8 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         wildlife: wildlife.map(animal => ({ id: animal.id, species: animal.species, x: animal.x, z: animal.z, health: animal.health,
           heading: animal.heading, visualHeading: animalModels.get(animal.id)?.rotation.y ?? null,
           behavior: animal.behavior, carcassAge: animal.carcassAge ?? null,
+          activity: animal.activity ?? null, juvenileAge: animal.juvenileAge ?? null,
+          carcassStage: animalModels.get(animal.id)?.userData.carcassStage ?? null,
           carcassRoll: animalModels.get(animal.id)?.rotation.z ?? null,
           authored: Boolean(animalModels.get(animal.id)?.getObjectByName('authored-animal')),
           animation: animalModels.get(animal.id)?.getObjectByName('authored-animal')?.userData.animation ?? null,

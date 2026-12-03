@@ -149,7 +149,7 @@ async function prepareHouse(page: Page, layout: Layout, options: {
     id: 'aino', name: 'Aino', appearanceSeed: legacy.autonomousNpc.appearanceSeed,
     x: options.recipient === 'inside' ? x + Math.sin(yaw) : x,
     z: options.recipient === 'inside' ? z - 1 + Math.cos(yaw) : z + 1.6,
-    health: options.health, hunger: 100, thirst: 100, carrying: 2, activity: 'waiting',
+    health: options.health, hunger: 100, thirst: 100, carrying: 2, activity: 'waiting', order: 'stay',
   };
   if (legacy.secondSurvivor) {
     legacy.secondSurvivor = { ...legacy.secondSurvivor, x: x + 60, z: z + 60, order: 'stay' };

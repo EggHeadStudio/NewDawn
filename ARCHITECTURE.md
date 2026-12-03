@@ -8,6 +8,22 @@
 
 ## Current architecture
 
+### Four-area continuation
+
+`src/systems/npc/home-session.ts` adapts live world/actor getters to finite builder resources, supported eight-stage starter-home plans, explicit player handovers and collision-checked local door routes. Worker records carry optional validated build progress, six-unit building packs and personal saw state. A saw handover uses a counted tool or consumes two wood and two iron; no uncounted selected tool or private Storage stock is minted into NPC supplies. Existing needs, danger and player orders retain priority.
+
+`shelter-route.ts` centres doorway crossings before lateral swing-clearance movement and supports the reverse passage for morning, supply-seeking and Follow departures. It closes the door only after the worker clears the swept area outside; route reset can recover a nearby authorized open-door transit. A fully earned guest night remains secured until the hospitality runtime grants trust at dawn. These are bounded local door routes, not general multi-room navigation.
+
+Every `constructionLifecycle.refreshConstruction()` invalidates the shared structure-collision cache before refreshing presentation and worker support. Rendering a changed door alone does not update the cached obstacle query; NPC door mutations must use this lifecycle just like player construction.
+
+`src/systems/ownership/guest-session.ts` connects saved floor invitations to actual visitors, body clearance and nearby hostile attack queries. Only a genuinely sheltered night earns trust; it does not recruit the guest. The registry resets transient routes/caches on load/world replacement.
+
+`src/systems/storage/{layout,model,collision,visual,ownership}.ts` shares shell/doorway/shelf geometry between rendering, body movement and rays. Stock visuals are bounded to 18 instances and exclude the aisle. Optional building ownership preserves legacy records; new paid Storage belongs to the player but retains existing shared transfer permissions. Snapshot/restore keeps its exact elevation/rotation/owner/stock, and reset/removal disposes instance resources. The entrance is permanently open.
+
+`src/systems/settlements/{community,runtime,panel}.ts` derives bounded communities from enclosed owned homes and living owners; optional saved policies and resident-majority ballots constrain new admissions/Follow commands, never evict existing residents. Influence is not private property; overlapping areas use nearest proportional centre, then stable ID. `src/systems/atlas/historical.ts` keeps those live regions separate from bundled public-domain Natural Earth reference data, without runtime external requests.
+
+`src/systems/wildlife/session.ts` connects local climate estimates, bounded reproduction, distant noninteractive flock LOD and real-tree perch resolution to simulation/presentation. Optional checked activity/sex/growth/birth-counter fields preserve old saves. New grassland worlds attempt two horses; existing horse-free worlds are not silently refilled. Horses use the ordinary authored-asset loader and a narrow turning-aware capsule. Rest/feeding overlays, terrain posture and carcass bone/soil proxies are procedural approximations, not accepted final authored art or full IK.
+
 Atlas marker selection and deletion use the existing saved marker array; `src/systems/atlas/measurement.ts` computes bounded transient multi-point great-circle segments without changing save data. The renderer draws the route, including dateline wrapping. The historical service-station marker is generated separately and is not deletable.
 
 Automatic roofs require an explicit modal confirmation; new/reset worlds default to off while legacy saves without the setting retain their old default. `roof.ts` plans automatic tiles only over enclosed floor cells, leaving manually placed roofs and existing enclosed legacy roofs intact.

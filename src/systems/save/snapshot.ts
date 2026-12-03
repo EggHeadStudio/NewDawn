@@ -93,7 +93,7 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     ...(seededFounders ? { seededFounders: true as const } : {}),
     diving: { ...divingState },
     resources,
-    buildings: buildingRecords,
+    buildings: buildingRecords.map(record => ({ ...record })),
     structures,
     autoRoof,
     ...(roofStyle !== 'flat' ? { roofStyle } : {}),

@@ -23,7 +23,8 @@ export function createResidenceTransactions(deps: ResidenceTransactionDependenci
   async function saveResidenceChange(proposed: StructuralPiece[], person?: ResidencePerson) {
     if (deps.saveBarrier) return false;
     const livePieces = new Map(deps.structures.map(piece => [piece.id, piece]));
-    const changed = proposed.filter(piece => piece.owner !== livePieces.get(piece.id)?.owner);
+    const changed = proposed.filter(piece => piece.owner !== livePieces.get(piece.id)?.owner
+      || JSON.stringify(piece.shelterGuest) !== JSON.stringify(livePieces.get(piece.id)?.shelterGuest));
     if (!changed.length) {
       console.error('Residence change has no affected floors');
       deps.toast('Home could not be changed');
@@ -40,6 +41,8 @@ export function createResidenceTransactions(deps: ResidenceTransactionDependenci
           const target = savedPieces.get(piece.id);
           if (!target) throw new Error('Residence floor is missing from save snapshot');
           target.owner = piece.owner;
+          if (piece.shelterGuest) target.shelterGuest = { ...piece.shelterGuest };
+          else delete target.shelterGuest;
         }
         if (person && trust !== undefined) {
           const target = person.recipient.id === 'taru' ? snapshot.npcState
@@ -51,10 +54,19 @@ export function createResidenceTransactions(deps: ResidenceTransactionDependenci
         }
       });
       if (!saved) return false;
-      for (const piece of changed) livePieces.get(piece.id)!.owner = piece.owner;
+      for (const piece of changed) {
+        const target = livePieces.get(piece.id)!;
+        target.owner = piece.owner;
+        if (piece.shelterGuest) target.shelterGuest = { ...piece.shelterGuest };
+        else delete target.shelterGuest;
+      }
       if (person && trust !== undefined) person.setTrust(trust);
       deps.refreshMarkers();
       return true;
+    } catch (error) {
+      console.error('Home change could not be saved', error);
+      deps.toast('Home could not be saved');
+      return false;
     } finally {
       deps.saveBarrier = null;
       release();

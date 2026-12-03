@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StructuralPiece } from '../../construction';
 import type { RemovableBuilding } from '../../construction-removal';
 import { buildingCosts } from '../../gameplay';
@@ -10,10 +10,12 @@ import { emptyStock } from '../../storage';
 import { createDemolitionRuntime } from './demolition-runtime';
 import type { PaintHistoryEntry } from './paint-runtime';
 import { roofKey } from './roof-runtime';
+import { ConstructionStages } from '../../construction-animation';
+import { createStorage } from '../storage/model';
 
 type Building = RemovableBuilding & { x: number; y: number; z: number; paintColor?: string };
 
-function fixture() {
+function fixture(stages?: Pick<ConstructionStages, 'startPiece' | 'startRoad' | 'startBuilding'>) {
   const structures: StructuralPiece[] = [];
   const roads: RoadSegment[] = [];
   const buildings: THREE.Group[] = [];
@@ -29,7 +31,7 @@ function fixture() {
   const runtime = createDemolitionRuntime<Building>({
     structures, roads, buildings, buildingRecords, resources, ingots, mineralInventory,
     surfacePaint, paintHistory, pendingRoofs,
-    constructionStages: {
+    constructionStages: stages ?? {
       startPiece(piece, direction, color) { calls.push(`${direction}:${piece.id}:${color}`); },
       startRoad(road, direction) { calls.push(`${direction}:${road.id}`); },
       startBuilding(kind, _model, direction) { calls.push(`${direction}:${kind}`); },
@@ -62,6 +64,29 @@ function fixture() {
 }
 
 describe('demolition runtime', () => {
+  it.each(['finish', 'reset'])('keeps Storage alive during demolition, then disposes its buffers once on %s', end => {
+    const stages = new ConstructionStages();
+    const f = fixture(stages);
+    const record = { kind: 'storage' as const, x: 0, y: 1, z: 0, rotation: 0, owner: 'player' as const, contents: emptyStock() };
+    const model = createStorage();
+    const scene = new THREE.Scene(); scene.add(model, stages.group);
+    const buffers = model.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh)
+      .map(mesh => vi.spyOn(mesh, 'dispose'));
+    f.buildings.push(model); f.buildingRecords.push(record); f.state.storage = record;
+    f.runtime.dismantleTarget({ category: 'building', record, model });
+    expect(f.buildingRecords).toHaveLength(0);
+    expect(f.calls).toContain('close-storage');
+    expect(f.calls).toContain('save:false');
+    expect(f.resources.wood).toBe(3);
+    expect(buffers.every(spy => spy.mock.calls.length === 0)).toBe(true);
+    if (end === 'reset') stages.clear();
+    else stages.update(1.2);
+    expect(buffers.every(spy => spy.mock.calls.length === 1)).toBe(true);
+    expect(model.parent).toBeNull();
+    expect(model.children).toHaveLength(0);
+    stages.clear();
+    expect(buffers.every(spy => spy.mock.calls.length === 1)).toBe(true);
+  });
   it('refuses to remove a wall supporting an upper floor without spending or saving', () => {
     const f = fixture();
     f.state.ground = 1;

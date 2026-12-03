@@ -37,6 +37,31 @@ const text: Record<string, string> = {
   'Marker limit reached': 'Karttamerkkien enimmäismäärä saavutettu',
   'Route point limit reached': 'Reittipisteiden enimmäismäärä saavutettu',
   'Map terrain is unavailable': 'Karttamaasto ei ole käytettävissä',
+  'New World: living settlements': 'Uusi maailma: elävät kylät',
+  'Old World: historical reference': 'Vanha maailma: historiallinen kartta',
+  'SETTLEMENTS AND VOTES': 'KYLÄT JA ÄÄNESTYKSET',
+  'Green: living influence, not private ownership. Dashed brown: fixed pre-collapse borders and places (Natural Earth 5.1.2), not current settlements or terrain.':
+    'Vihreä: elävä vaikutusalue, ei yksityisomistus. Ruskea katkoviiva: vanhat rajat ja paikat (Natural Earth 5.1.2), ei nykyinen asutus tai maasto.',
+  'Owned enclosed homes and living owners determine growth. Limits affect new admissions, never evict existing residents. NPC ballots use trust and housing pressure.':
+    'Omistetut suojatut kodit ja elävät omistajat määräävät kasvun. Rajat koskevat uusia asukkaita eivätkä häädä nykyisiä. NPC:t äänestävät luottamuksen ja asuntotilanteen perusteella.',
+  'No inhabited enclosed homes yet.': 'Ei vielä asuttuja suojattuja koteja.',
+  'Limits apply to new homes and follow orders inside the influence area. Overlapping areas use the nearest proportional center, never reassign private property.':
+    'Rajat koskevat uusia koteja ja seuraamiskäskyjä vaikutusalueella. Päällekkäisillä alueilla käytetään suhteellisesti lähintä keskustaa. Yksityisomistus ei muutu.',
+  'Resident limit': 'Asukasraja', 'Follower limit': 'Seuraajaraja', 'Territory cap (m)': 'Aluerajan yläraja (m)',
+  Rule: 'Sääntö', 'Proposed value': 'Ehdotettu arvo',
+  'PROPOSE RULE': 'EHDOTA SÄÄNTÖÄ', 'VOTE YES': 'ÄÄNESTÄ KYLLÄ', 'VOTE NO': 'ÄÄNESTÄ EI',
+  'Last vote: passed': 'Viimeisin äänestys: hyväksytty', 'Last vote: rejected': 'Viimeisin äänestys: hylätty',
+  'Only a resident may propose a rule': 'Vain asukas voi ehdottaa sääntöä',
+  'A vote is already open': 'Äänestys on jo käynnissä', 'Rule value is out of range': 'Säännön arvo ei ole sallituissa rajoissa',
+  'Existing residents cannot be evicted by this vote': 'Nykyisiä asukkaita ei voi häätää äänestämällä',
+  'Settlement is unavailable': 'Kylän tiedot eivät ole käytettävissä',
+  'Rule proposed. Residents vote according to trust and available housing.': 'Sääntöä ehdotettu. Asukkaat äänestävät luottamuksen ja asuntotilanteen perusteella.',
+  'Only eligible residents with an uncast ballot may vote': 'Vain äänioikeutettu vielä äänestämätön asukas voi äänestää',
+  'Settlement vote concluded. The Atlas shows the result.': 'Kylän äänestys päättyi. Tulos näkyy Atlaksessa.',
+  'Settlement follower limit reached. Propose a new limit in the Atlas.': 'Kylän seuraajaraja on täynnä. Ehdota uutta rajaa Atlaksessa.',
+  'Historical map unavailable. Toggle the layer to retry. Living settlements and travel remain available.':
+    'Historiallinen kartta ei ole käytettävissä. Kytke karttataso uudelleen yrittääksesi. Elävät kylät ja karttasiirtymät toimivat.',
+  'A safe overnight stay earned guest trust.': 'Turvallinen yöpyminen lisäsi vieraan luottamusta.',
   'Exit the ladder or tool before map travel': 'Poistu tikkailta tai työkalusta ennen karttasiirtymää',
   'Map travel unavailable: collision data could not be verified': 'Karttasiirtymä ei onnistu: törmäystietoja ei voitu varmistaa',
   'No safe landing found near the selected point': 'Valitun kohdan läheltä ei löytynyt turvallista paikkaa',
@@ -244,6 +269,16 @@ const text: Record<string, string> = {
   'Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.':
     'Tarkasta selviytyjä E- tai B-painikkeella nähdäksesi terveyden, kylläisyyden, nesteytyksen ja mukana olevat tarvikkeet. Anna repustasi vettä, jota selviytyjä voi kantaa ja juoda. Nälkäiset selviytyjät voivat kerätä ja syödä lähellä olevia marjapensaita. Janoiset selviytyjät voivat juoda varastosta tai aseman vesivaroista oikeaa vettä. Rannalla he voivat tislata vettä varaston puulla.',
   'GIVE WATER': 'ANNA VETTÄ', 'TAKE WATER': 'OTA VETTÄ',
+  'GIVE 1 WOOD': 'ANNA 1 PUU', 'GIVE 1 STONE': 'ANNA 1 KIVI', 'GIVE 1 GLASS': 'ANNA 1 LASI',
+  'MAKE SAW · 2 WOOD + 2 IRON': 'TEE SAHA · 2 PUUTA + 2 RAUTAA',
+  'Building supply given to survivor': 'Rakennustarvike annettu selviytyjälle',
+  'Shared supplies': 'Yhteiset tarvikkeet',
+  'Invalid supply amount': 'Virheellinen tarvike-erä',
+  'Survivor cannot receive supplies now': 'Selviytyjä ei voi vastaanottaa tarvikkeita nyt',
+  'Survivor already has a saw': 'Selviytyjällä on jo saha',
+  'Survivor building pack is full (6 units)': 'Selviytyjän rakennusreppu on täynnä (6 yksikköä)',
+  'Move closer to the survivor': 'Siirry lähemmäs selviytyjää',
+  'A wall or obstacle blocks the handover': 'Seinä tai este estää luovutuksen',
   'Prepared: normally seeks food and water below 60': 'Ennakoiva: etsii yleensä ruokaa ja vettä alle 60:n',
   'Patient: normally seeks food and water below 50': 'Kärsivällinen: etsii yleensä ruokaa ja vettä alle 50:n',
   'Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.':
@@ -394,6 +429,10 @@ const replacements = Object.entries({ ...fragments, ...words }).sort((a, b) => b
 
 export function translate(message: string, language: Language): string {
   if (language === 'en') return message;
+  const buildingHome = /^(.+) is building a home$/.exec(message);
+  if (buildingHome) return `${buildingHome[1]} rakentaa kotia`;
+  const seekingShelter = /^(.+) is seeking shelter$/.exec(message);
+  if (seekingShelter) return `${seekingShelter[1]} hakeutuu suojaan`;
   const wanderer = /\b(?:Wanderer|WANDERER) ([1-9]\d*)\b/.exec(message);
   if (wanderer) {
     const number = wanderer[1];

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newAutonomousNpc, newSecondSurvivor, type WorkerState } from '../../npc/workers';
 import { installWorkerPanel } from './worker';
+import { transferNpcBuilderSupply } from '../../npc/builder-transfer';
 
 class PanelElement {
   textContent = '';
@@ -37,9 +38,16 @@ function fixture() {
     button.dataset.ainoOrder = order;
     return button;
   });
+  const supplies = ['wood', 'stone', 'glass', 'saw'].map(material => {
+    const button = new PanelElement();
+    button.dataset.workerSupply = material;
+    return button;
+  });
   vi.stubGlobal('document', {
+    documentElement: { lang: 'en' },
     querySelector: element,
     querySelectorAll(selector: string) {
+      if (selector === '[data-worker-supply]') return supplies;
       if (selector !== '[data-aino-order]') throw new Error(`Unexpected selector ${selector}`);
       return orders;
     },
@@ -52,26 +60,74 @@ function fixture() {
   };
   let selected = aino;
   let canCollect = true;
+  let canFollow = true;
   const resources = { wood: 0, stone: 0, food: 0, water: 2 };
+  const ingots = { iron: 3, glass: 2 };
   const saveGame = vi.fn(async () => true);
+  const toast = vi.fn();
   const panel = installWorkerPanel({
     selectedWorkerEntry: () => selected,
     resources,
     packCanCollect: () => canCollect,
+    canFollow: () => canFollow,
+    transferSupply: (id, material) => {
+      expect(id).toBe(selected.state.id);
+      return transferNpcBuilderSupply({ resources, ingots }, selected.state, material);
+    },
     updateResources() {},
     saveGame,
-    toast() {},
+    toast,
   });
   return {
-    aino, leena, resources, saveGame, panel, element, orders,
+    aino, leena, resources, ingots, saveGame, panel, element, orders, supplies, toast,
     select: (entry: typeof aino) => { selected = entry; },
     setCanCollect: (value: boolean) => { canCollect = value; },
+    setCanFollow: (value: boolean) => { canFollow = value; },
   };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('worker panel', () => {
+  it('hands finite materials and a paid saw to the current worker without exceeding their pack', async () => {
+    const f = fixture();
+    f.resources.wood = 2;
+    f.resources.stone = 3;
+    await f.supplies[0].click();
+    f.select(f.leena);
+    await f.supplies[0].click();
+    expect(f.aino.state.inventory?.wood).toBe(1);
+    expect(f.leena.state.inventory?.wood).toBe(1);
+    expect(f.resources.wood).toBe(0);
+    await f.supplies[0].click();
+    expect(f.toast).toHaveBeenLastCalledWith('Not enough materials in Pack');
+    await f.supplies[2].click();
+    await f.supplies[2].click();
+    for (let i = 0; i < 3; i++) await f.supplies[1].click();
+    expect(f.leena.state.inventory).toMatchObject({ wood: 1, glass: 2, stone: 3 });
+    await f.supplies[1].click();
+    expect(f.toast).toHaveBeenLastCalledWith('Survivor building pack is full (6 units)');
+    f.resources.wood = 2;
+    await f.supplies[3].click();
+    expect(f.leena.state.equipment?.saw).toBe(true);
+    expect(f.aino.state.equipment?.saw).not.toBe(true);
+    expect(f.resources.wood).toBe(0);
+    expect(f.ingots.iron).toBe(1);
+    await f.supplies[3].click();
+    expect(f.toast).toHaveBeenLastCalledWith('Survivor already has a saw');
+    expect(f.ingots.iron).toBe(1);
+  });
+
+  it('keeps Stay and its save unchanged when settlement rules refuse a new follower', async () => {
+    const f = fixture();
+    await f.element('#ainoRecruit').click();
+    f.setCanFollow(false);
+    const saves = f.saveGame.mock.calls.length;
+    await f.orders[0].click();
+    expect(f.aino.state.order).toBe('stay');
+    expect(f.saveGame.mock.calls).toHaveLength(saves);
+  });
+
   it('uses the currently selected worker for recruitment and orders', async () => {
     const { aino, leena, element, orders, panel, saveGame, select } = fixture();
     select(leena);

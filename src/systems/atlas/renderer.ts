@@ -4,6 +4,8 @@ import type { AtlasRoutePoint } from './measurement';
 import { climateZone, geographicBearing, geographicDistanceMeters, moveGeographic, regionIdForCoordinates, seasonsForLatitude,
   type AtlasState, type GeographicPosition, type MapMarker } from '../../geography';
 import type { World } from '../../world';
+import type { Community } from '../settlements/community';
+import { drawCommunityBorders, drawHistoricalAtlas, loadHistoricalAtlas, type HistoricalAtlas } from './historical';
 
 interface AtlasRenderSource {
   readonly state: AtlasState;
@@ -12,6 +14,9 @@ interface AtlasRenderSource {
   readonly day: number;
   readonly destination: { latitude: number; longitude: number } | null;
   readonly routePoints: readonly AtlasRoutePoint[];
+  readonly communities?: readonly Community[];
+  readonly livingBorders?: boolean;
+  readonly historicalBorders?: boolean;
   atlasZoom(): number;
   atlasPosition(): GeographicPosition;
   visibleAtlasMarkers(): MapMarker[];
@@ -24,10 +29,14 @@ export class AtlasRenderer {
   private readonly detailCache = new AtlasDetailCache();
   private readonly tileImages = new WeakMap<AtlasTile, { canvas: HTMLCanvasElement; completed: number }>();
   private frame: number | null = null;
+  private historical: HistoricalAtlas | null = null;
+  private historicalRequested = false;
+  private historicalFailed = false;
 
   constructor(private readonly source: AtlasRenderSource) {
     this.raster.width = 360;
     this.raster.height = 180;
+    window.addEventListener('resize', () => this.draw());
   }
 
   clear() {
@@ -64,6 +73,11 @@ export class AtlasRenderer {
     this.frame = null;
     if (document.querySelector('#atlasPanel')!.classList.contains('hidden')) return;
     const canvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
+    // Keep labels in CSS pixels instead of shrinking the desktop raster on phones.
+    const displayWidth = Math.max(1, Math.round(canvas.clientWidth));
+    const displayHeight = Math.max(1, Math.round(canvas.clientHeight));
+    if (canvas.width !== displayWidth) canvas.width = displayWidth;
+    if (canvas.height !== displayHeight) canvas.height = displayHeight;
     const ctx = canvas.getContext('2d')!;
     const width = canvas.width;
     const height = canvas.height;
@@ -152,6 +166,24 @@ export class AtlasRenderer {
       ctx.stroke();
     }
     ctx.restore();
+
+    if (this.source.historicalBorders) {
+      canvas.dataset.historical = this.historical ? 'ready' : this.historicalFailed ? 'unavailable' : 'loading';
+      if (this.historical) drawHistoricalAtlas(ctx, this.historical, project, width * zoom, zoom);
+      else if (!this.historicalRequested) {
+        this.historicalRequested = true;
+        void loadHistoricalAtlas().then(data => { this.historical = data; this.draw(); }).catch(error => {
+          this.historicalFailed = true;
+          console.error('Could not load historical atlas', error);
+          canvas.dataset.historical = 'unavailable';
+          toast('Historical map unavailable. Toggle the layer to retry. Living settlements and travel remain available.');
+        });
+      }
+    } else {
+      canvas.dataset.historical = 'off';
+      if (this.historicalFailed) { this.historicalRequested = false; this.historicalFailed = false; }
+    }
+    if (this.source.livingBorders) drawCommunityBorders(ctx, this.source.communities ?? [], project, width * zoom);
 
     if (routePoints.length) {
       ctx.save();

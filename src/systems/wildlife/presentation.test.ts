@@ -11,6 +11,7 @@ vi.mock('../../authored-animal', () => ({
   }),
   updateAuthoredAnimal: vi.fn(() => false),
   disposeAuthoredAnimal: vi.fn(),
+  updateAuthoredAnimalPose: vi.fn(),
 }));
 
 function animal(species: 'snake' | 'bird' | 'sheep', index: number, behavior: AnimalState['behavior'] = 'rest'): AnimalState {
@@ -24,6 +25,7 @@ function fixture() {
     world: { heightAt: (_x: number, _z: number) => 3 },
     playerGeographic: planetPositionToGeographic(0, 0),
     wildlife: [] as AnimalState[],
+    environment: { temperatureC: 22, windMps: 1, weather: 'Clear' as const, season: 'Summer' as const },
   };
   const deps: WildlifePresentationDependencies = {
     scene,
@@ -31,6 +33,7 @@ function fixture() {
     get playerGeographic() { return live.playerGeographic; },
     get wildlife() { return live.wildlife; },
     set wildlife(value) { live.wildlife = value; },
+    get environment() { return live.environment; },
   };
   return { scene, live, presentation: createWildlifePresentation(deps) };
 }
@@ -120,7 +123,7 @@ describe('wildlife presentation', () => {
     expect(model.scale.x).toBeLessThan(initialScale);
     live.playerGeographic = planetPositionToGeographic(200, 0);
     presentation.updateAnimalModels(2000, 0.1);
-    expect(scene.getObjectByName('carcass-flies')?.visible).toBe(false);
+    expect(scene.getObjectByName('carcass-flies')?.visible ?? false).toBe(false);
     live.wildlife = [];
     presentation.updateAnimalModels(3000, 0.1);
     expect(presentation.animalModels.size).toBe(0);

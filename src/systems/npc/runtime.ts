@@ -19,6 +19,7 @@ import { seededNoise, type World } from '../../world';
 import { makeCarcass } from '../wildlife/carcass';
 import { advanceAutonomousNeeds, chooseAutonomousActivity, workerDisplayName, workerIdentity, type AutonomousActivity, type WorkerState } from './workers';
 import { findLocalDetour } from './navigation';
+import { npcBuilderCargo, type createNpcHomeBuilder, type NpcShelterDestination } from './home-builder';
 
 export type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
   corpseSupportTimer: number;
@@ -54,6 +55,8 @@ export interface AutonomousNpcRuntimeDependencies {
   readonly effects: Pick<Effects, 'burst'>;
   readonly runtimeFrame: Pick<PlanetaryRuntimeFrame, 'move'>;
   readonly wildlifeCollision: Pick<WildlifeCollision, 'moveBody' | 'animalBody' | 'canAttack'>;
+  readonly homeBuilder?: Pick<ReturnType<typeof createNpcHomeBuilder>, 'update'>;
+  readonly shelterDestination?: NpcShelterDestination;
   nearWaterAt(position: { x: number; z: number }): boolean;
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
   workerSurface(x: number, z: number, fromY: number, ground?: number): number;
@@ -130,12 +133,13 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
     }
     if (active) {
       const cargo = actor.getObjectByName('cargo');
-      if (state.carrying && !cargo) {
-        const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3), new THREE.MeshStandardMaterial({ color: '#777d77' }));
+      if ((state.carrying || npcBuilderCargo(state)) && !cargo) {
+        const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3),
+          new THREE.MeshStandardMaterial({ color: (state.inventory?.wood ?? 0) > 0 ? '#826046' : '#777d77' }));
         parcel.position.set(0, 1.05, 0.45);
         parcel.name = 'cargo';
         actor.add(parcel);
-      } else if (!state.carrying && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
+      } else if (!state.carrying && !npcBuilderCargo(state) && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
     }
     if ((state.health ?? 100) <= 0) {
       if (!active) return;
@@ -278,14 +282,28 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
     if (runtime.threat && !deps.enemies.includes(runtime.threat.actor)) runtime.threat = null;
     if (runtime.predatorThreat && (!deps.wildlife.includes(runtime.predatorThreat.animal)
       || runtime.predatorThreat.animal.health <= 0)) runtime.predatorThreat = null;
+    const homeIntent = deps.homeBuilder?.update(state, dt, {
+      position: actor.position, active, gameMinutes: deps.gameMinutes,
+      danger: Boolean(runtime.threat || runtime.predatorThreat || angry),
+    });
+    let refugeRetreat = false;
+    const retreat = (lastSeen: THREE.Vector3) => {
+      const refuge = deps.shelterDestination?.(state, 'danger');
+      if (refuge && Number.isFinite(refuge.x) && Number.isFinite(refuge.y) && Number.isFinite(refuge.z)
+        && planetDistanceMeters(refuge, lastSeen) >= planetDistanceMeters(actor.position, lastSeen) - 0.05) {
+        refugeRetreat = true;
+        return new THREE.Vector3(refuge.x, refuge.y, refuge.z);
+      }
+      const away = movePlanetPosition(actor.position, planetBearingDegrees(lastSeen, actor.position), 5);
+      return new THREE.Vector3(away.x, deps.world.heightAt(away.x, away.z), away.z);
+    };
     if (runtime.threat) {
       state.activity = 'waiting';
       const { actor: enemy, lastSeen } = runtime.threat;
       const distance = deps.worldDistance(actor.position, lastSeen);
       if ((state.health ?? 100) <= 30 && distance > 1.4) {
         state.activity = 'fleeing';
-        const away = movePlanetPosition(actor.position, planetBearingDegrees(lastSeen, actor.position), 5);
-        destination = new THREE.Vector3(away.x, deps.world.heightAt(away.x, away.z), away.z);
+        destination = retreat(lastSeen);
       } else if (distance > 1.4) destination = lastSeen;
       else if (runtime.attackCooldown === 0 && deps.worldDistance(actor.position, enemy.position) <= 1.4 && visible(enemy.position)) {
         actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, enemy.position));
@@ -306,8 +324,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       const distance = deps.worldDistance(actor.position, lastSeen);
       if ((state.health ?? 100) <= 30 && distance > 1.4) {
         state.activity = 'fleeing';
-        const away = movePlanetPosition(actor.position, planetBearingDegrees(lastSeen, actor.position), 5);
-        destination = new THREE.Vector3(away.x, deps.world.heightAt(away.x, away.z), away.z);
+        destination = retreat(lastSeen);
       } else if (distance > 1.4) destination = lastSeen;
       else if (runtime.attackCooldown === 0 && visible(lastSeen)) {
         const body = { id: `worker:${state.id}`, pose: { position: actor.position, bottomY: actor.position.y }, radius: 0.35, height: 1.8 };
@@ -337,6 +354,9 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
           void deps.saveGame(false);
         }
       }
+    } else if (homeIntent) {
+      state.activity = homeIntent.activity;
+      if (homeIntent.destination) destination = new THREE.Vector3(homeIntent.destination.x, homeIntent.destination.y, homeIntent.destination.z);
     } else if (state.activity === 'drinking' && (state.inventory?.water ?? 0) > 0) {
       useWorkerOwnWater(state, runtime);
     } else if (state.activity === 'drinking' && useStationWater && stationWater) {
@@ -396,6 +416,9 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       runtime.scoutTarget = null;
     }
     let movement = 0;
+    const preciseTask = state.activity === 'building' || state.activity === 'sheltering' || refugeRetreat;
+    if (preciseTask && destination && planetDistanceMeters(actor.position, destination) < 0.1
+      && Math.abs(actor.position.y - destination.y) < 0.5) destination = undefined;
     const movementSpeed = state.activity === 'fleeing' ? 2.2 : 1.4;
     const canOccupy = (point: { x: number; z: number }) => {
       const ground = deps.world.heightAt(point.x, point.z);
@@ -434,7 +457,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         runtime.navigationTimer += dt;
         if (runtime.navigationTimer >= (state.activity === 'fleeing' ? 0.6 : 1.5) && runtime.navigationRetry === 0) {
           const currentDistance = planetDistanceMeters(actor.position, runtime.navigationGoal);
-          if (runtime.navigationDistance - currentDistance < 0.3 && currentDistance > 2.3) {
+          if (runtime.navigationDistance - currentDistance < 0.3 && currentDistance > (preciseTask ? 0.45 : 2.3)) {
             const clear = (from: { x: number; z: number }, to: { x: number; z: number }) => {
               const danger = runtime.threat?.lastSeen ?? runtime.predatorThreat?.lastSeen;
               if (state.activity === 'fleeing' && danger
@@ -448,7 +471,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
               if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
               return result.status === 'clear';
             };
-            const waypoint = findLocalDetour(actor.position, destination, clear);
+            const waypoint = findLocalDetour(actor.position, destination, clear, preciseTask ? 0.35 : 2.2);
             if (waypoint) {
               runtime.detour = { point: new THREE.Vector3(waypoint.x, deps.world.heightAt(waypoint.x, waypoint.z), waypoint.z),
                 goal: destination.clone() };
@@ -492,7 +515,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       }
     } else runtime.blockedTime = 0;
     deps.animateCharacter(actor, dt, movement, state.activity === 'fleeing', runtime.attackCooldown > 1.55 ? 'attack' : undefined,
-      Boolean(state.carrying), runtime.attackCooldown - 1.55);
+      Boolean(state.carrying || npcBuilderCargo(state)), runtime.attackCooldown - 1.55);
   }
 
   return { updateAutonomousNpc };

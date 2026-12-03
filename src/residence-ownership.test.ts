@@ -8,6 +8,9 @@ import {
 import { residenceMarkerLocation } from './systems/ownership/residential-markers';
 import { indexResidentialShelter, inspectIndexedResidentialShelter, inspectResidentialShelter } from './systems/ownership/residential-shelter';
 import { isSaveData } from './save';
+import { advanceShelterGuestStay, inviteShelterGuest } from './systems/ownership/guest-stays';
+import { emptyMinerals } from './economy';
+import { planetPositionToGeographic } from './planet';
 
 const inside = { x: 0, y: 2.18, z: 0 };
 
@@ -23,6 +26,29 @@ function room(prefix = '', x = 0): StructuralPiece[] {
 }
 
 describe('residential ownership', () => {
+  it('round-trips an optional invitation and partial overnight progress through real save validation', () => {
+    const pieces = room(), aino = newAutonomousNpc(1847, 0, 0);
+    claimResidence(pieces, inside);
+    expect(inviteShelterGuest(pieces, inside, aino).status).toBe('invited');
+    advanceShelterGuestStay(pieces, aino, inside, { day: 1, minute: 1320 }, 1, true);
+    const saved = {
+      version: 12, seed: 1847, outfit: 'ember', appearance: defaultAppearance(), playerName: 'Survivor',
+      npcAppearanceSeed: 53917, wildlife: [], player: inside, npc: { x: -4, z: 2 }, vehicle: { x: 8, z: 4 },
+      resources: { wood: 3, stone: 2, food: 3, water: 3 }, buildings: [], terrain: {},
+      calendar: { minute: 1320, day: 1 }, structures: pieces, autonomousNpc: aino,
+      minerals: emptyMinerals(), mining: {}, ingots: { iron: 0, copper: 0, glass: 0 }, ironPickaxe: false,
+      roads: [], paint: [], atlas: { explored: [], markers: [], zoom: 4, centerLatitude: 0, centerLongitude: 0, level: 'world' },
+      planetPositions: {
+        player: planetPositionToGeographic(inside.x, inside.z),
+        vehicle: planetPositionToGeographic(8, 4),
+      },
+    };
+    const restored = JSON.parse(JSON.stringify(saved));
+    expect(isSaveData(restored)).toBe(true);
+    expect(restored.structures[0].shelterGuest).toEqual({ workerId: 'aino', shelteredSeconds: 1, night: 1 });
+    restored.structures[0].shelterGuest.shelteredSeconds = -1;
+    expect(isSaveData(restored)).toBe(false);
+  });
   it('recognizes a metal door as a secure residence entrance', () => {
     const pieces = room();
     const door = pieces.find(piece => piece.kind === 'door')!;

@@ -1,0 +1,12 @@
+Historical Earth Atlas data
+
+Source: Natural Earth vector, version 5.1.2, 1:110m admin-0 countries and
+populated places. These fixed pre-NewDawn reference outlines are not claims
+about present-day sovereignty or New World property rights.
+
+All Natural Earth data is public domain.
+https://www.naturalearthdata.com/about/terms-of-use/
+https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2
+
+Reproduce the offline JSON with: node scripts/import-historical-atlas.mjs
+The importer verifies SHA-256 checksums before transforming source data.

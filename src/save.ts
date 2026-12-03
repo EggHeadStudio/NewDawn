@@ -4,7 +4,7 @@ import type { NpcState } from './systems/npc/taru';
 import { safeSpawn } from './world';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
-import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isDoor, isEdgePiece, isFloorPiece, isLadder, isStructuralPiece, isWindow, type RoofStyle, type StructuralPiece } from './construction';
+import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isDoor, isEdgePiece, isFloorPiece, isLadder, isStructuralPiece, isWindow, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
 import { isFurniture } from './systems/construction/furniture';
 import { isMineralInventory, type MineralInventory } from './economy';
 import { isIngots, isSmeltingJob, type SavedIngots, type SmeltingJob } from './smelting';
@@ -22,6 +22,8 @@ import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
 import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isReplacementLineage, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './systems/npc/workers';
 import { isDivingState, type DivingState } from './diving';
+import { isCommunityState, type CommunityState } from './systems/settlements/community';
+import { isStorageOwnership } from './systems/storage/ownership';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -34,7 +36,7 @@ export interface SaveData {
   player: { x: number; z: number; y?: number };
   npc: { x: number; z: number };
   resources: Inventory;
-  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string }>;
+  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string; owner?: StructureOwner }>;
   torch?: TorchState;
   structures?: StructuralPiece[];
   autoRoof?: boolean;
@@ -45,6 +47,7 @@ export interface SaveData {
   roads?: RoadSegment[];
   paint?: SurfacePaint[];
   atlas?: AtlasState;
+  communities?: CommunityState;
   stones?: number;
   handledStones?: HandledStones;
   selectedWeapon?: HandTool;
@@ -127,6 +130,7 @@ export function isSaveData(value: unknown): value is SaveData {
     && (b.charge === undefined || (isNumber(b.charge) && b.charge >= 0 && b.charge <= 20))
     && (b.paintColor === undefined || (typeof b.paintColor === 'string' && /^#[0-9a-f]{6}$/i.test(b.paintColor)))
     && (b.contents === undefined || (b.kind === 'storage' && isResourceStock(b.contents)))
+    && isStorageOwnership(b)
     && (version >= 8 || b.kind !== 'smelter')
     && (b.kind !== 'torchpost' || (version >= 9 && typeof b.id === 'string' && b.id.length > 0 && b.id.length <= 128 && typeof b.lit === 'boolean'))
     && (b.smelting === undefined || (version >= 8 && b.kind === 'smelter' && isSmeltingJob(b.smelting)
@@ -205,6 +209,7 @@ export function isSaveData(value: unknown): value is SaveData {
     if (value.version >= 10 && (!Array.isArray(value.paint) || value.paint.length > 10000
       || !value.paint.every(isSurfacePaint))) return false;
   }
+  if (value.communities !== undefined && !isCommunityState(value.communities)) return false;
   if (value.atlas !== undefined) {
     if (value.version >= 11 && !isAtlasState(value.atlas)) return false;
   }

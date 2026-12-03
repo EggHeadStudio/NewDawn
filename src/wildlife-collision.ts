@@ -6,6 +6,8 @@ import { geographicToPlanetPosition, nearestPlanetPosition, PlanetTangentFrame, 
 import { DOOR_HALF_WIDTH, edgeHeight, FLOOR_HEIGHT, GATE_HALF_WIDTH, isBeam, isDoor, isEdgePiece, isGate, isLadder, isPost, isSwingingEdge, pieceOffset, type StructuralPiece } from './construction';
 import type { SolidBuilding } from './physics';
 import type { AnimalState, Species } from './wildlife';
+import { STORAGE_SOLIDS } from './systems/storage/layout';
+import { storageWorldPoint } from './systems/storage/collision';
 
 /**
  * Collision uses canonical geography when present. Projected x/z are retained
@@ -242,11 +244,24 @@ function structureObstacles(piece: StructuralPiece): CollisionObstacle[] {
   });
 }
 
-function buildingObstacle(building: SolidBuilding, index: number): CollisionObstacle {
+function buildingObstacles(building: SolidBuilding, index: number): CollisionObstacle[] {
   const extra = building as SolidBuilding & { id?: string; height?: number };
+  if (building.kind === 'storage' && building.radius === undefined) return STORAGE_SOLIDS.map(solid => {
+    const bottomY = building.y + solid.y - solid.height / 2, topY = bottomY + solid.height;
+    const id = `building:${extra.id ?? index}:${solid.name}`;
+    if (solid.role === 'roof') return { type: 'circle', id,
+      position: { x: building.x, z: building.z }, radius: Math.hypot(solid.width, solid.depth) / 2, bottomY, topY };
+    const alongX = solid.width >= solid.depth;
+    const halfLength = (alongX ? solid.width : solid.depth) / 2;
+    const point = (along: number) => storageWorldPoint(building,
+      solid.x + (alongX ? along : 0), solid.z + (alongX ? 0 : along));
+    // Conservative rounded wall/shelf bounds; same doorway and vertical extents.
+    return { type: 'segment', id, a: point(-halfLength), b: point(halfLength),
+      radius: (alongX ? solid.depth : solid.width) / 2, bottomY, topY };
+  });
   const radius = building.radius ?? (building.kind === 'shelter' ? 2.4 : building.kind === 'storage' ? 1.7 : 1.35);
-  return { type: 'circle', id: `building:${extra.id ?? index}`, position: { x: building.x, z: building.z },
-    radius, bottomY: building.y, topY: building.y + (extra.height ?? 3) };
+  return [{ type: 'circle', id: `building:${extra.id ?? index}`, position: { x: building.x, z: building.z },
+    radius, bottomY: building.y, topY: building.y + (extra.height ?? 3) }];
 }
 
 type Ecef = { x: number; y: number; z: number };
@@ -268,7 +283,7 @@ function cellKey(x: number, y: number, z: number) { return `${x},${y},${z}`; }
 export function createStructureCollisionQuery(
   structures: readonly StructuralPiece[], buildings: readonly SolidBuilding[],
 ): (query: CollisionQuery) => CollisionQueryResult {
-  const solids = [...structures.flatMap(structureObstacles), ...buildings.map(buildingObstacle)];
+  const solids = [...structures.flatMap(structureObstacles), ...buildings.flatMap(buildingObstacles)];
   const cells = new Map<string, CollisionObstacle[]>();
   let valid = true;
   for (const solid of solids) {
@@ -318,7 +333,7 @@ export function createStructureCollisionQuery(
   };
 }
 
-const animalProfiles: Record<Species, { radius: number; height: number }> = {
+const animalProfiles: Record<Species, { radius: number; height: number; capsuleHalfLength?: number }> = {
   deer: { radius: 0.60, height: 1.35 },
   rabbit: { radius: 0.26, height: 0.48 },
   wolf: { radius: 0.72, height: 1.07 },
@@ -331,6 +346,9 @@ const animalProfiles: Record<Species, { radius: number; height: number }> = {
   cow: { radius: 0.90, height: 1.65 },
   sheep: { radius: 0.56, height: 1.10 },
   fox: { radius: 0.55, height: 0.70 },
+  // Bay Horse: source 0.71 m wide / 2.80 m long / 2.30 m overall height.
+  // A capsule admits the real narrow torso through gates without a huge circle.
+  horse: { radius: 0.42, height: 2.30, capsuleHalfLength: 0.98 },
 };
 
 function validBody(body: CollisionBody) {
@@ -534,6 +552,10 @@ export function createWildlifeCollision(options: WildlifeCollisionOptions): Wild
     // Include the existing visual bob and a fixed-step takeoff/landing margin.
     const bottomY = ground + Math.max(0, flight - (animal.species === 'bird' ? 0.45 : 0));
     const topY = ground + flight + profile.height + (animal.species === 'bird' ? 0.45 : 0);
+    if (animal.species === 'horse') {
+      return { id: `animal:${animal.id}`, pose: { position: at, bottomY, bearingDegrees: animal.heading * 180 / Math.PI },
+        radius: profile.radius, height: topY - bottomY, capsule: { halfLength: profile.capsuleHalfLength ?? 0 } };
+    }
     return { id: `animal:${animal.id}`, pose: { position: at, bottomY },
       radius: profile.radius, height: topY - bottomY };
   };
@@ -561,7 +583,8 @@ export function createWildlifeCollision(options: WildlifeCollisionOptions): Wild
       if (animal.health <= 0 || ignored.has(`animal:${animal.id}`)) continue;
       const profile = animalProfiles[animal.species];
       if (!profile || !finitePoint(animal)) return { complete: false, reason: 'unavailable' };
-      if (geographicDistanceMeters(origin, geographic(animal)) > reach + profile.radius + 0.02) continue;
+      const horseExtent = animal.species === 'horse' ? profile.capsuleHalfLength ?? 0 : 0;
+      if (geographicDistanceMeters(origin, geographic(animal)) > reach + profile.radius + horseExtent + 0.02) continue;
       dynamic.push(animalBody(animal));
     }
     if (!player.driving) dynamic.push(player.body);

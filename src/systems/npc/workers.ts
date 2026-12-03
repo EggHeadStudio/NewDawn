@@ -1,7 +1,8 @@
 import { PLANET_WIDTH } from '../../planet';
 import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorkerIdentity } from './identity';
+import { isBuilderInventory, isNpcHomeBuildState, type NpcHomeBuildState } from './home-state';
 
-export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting' | 'fleeing';
+export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting' | 'fleeing' | 'building' | 'sheltering';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';
 export type WandererId = `wanderer-${number}`;
 export interface ReplacementState {
@@ -12,6 +13,9 @@ export interface ReplacementState {
 export interface WorkerInventory {
   food: number;
   water?: number;
+  wood?: number;
+  stone?: number;
+  glass?: number;
 }
 
 export const MAX_WANDERERS = 62;
@@ -35,6 +39,8 @@ export interface AutonomousNpcState {
   trust?: number;
   replacement?: ReplacementState;
   inventory?: WorkerInventory;
+  homeBuild?: NpcHomeBuildState;
+  equipment?: { saw?: boolean };
 }
 
 // This fixed second identity is deliberately not a general population registry.
@@ -202,8 +208,13 @@ function isWorker(value: unknown, id: string, name: string): boolean {
       && (npc.inventory as WorkerInventory).food >= 0 && (npc.inventory as WorkerInventory).food <= 2
       && ((npc.inventory as WorkerInventory).water === undefined
         || (Number.isInteger((npc.inventory as WorkerInventory).water)
-          && (npc.inventory as WorkerInventory).water! >= 0 && (npc.inventory as WorkerInventory).water! <= 2))))
-    && ['resting', 'waiting', 'gathering', 'delivering', 'eating', 'drinking', 'following', 'scouting', 'fleeing'].includes(String(npc.activity))
+          && (npc.inventory as WorkerInventory).water! >= 0 && (npc.inventory as WorkerInventory).water! <= 2))
+      && isBuilderInventory(npc.inventory as WorkerInventory)))
+    && (npc.homeBuild === undefined || isNpcHomeBuildState(npc.homeBuild))
+    && (npc.equipment === undefined || (typeof npc.equipment === 'object' && npc.equipment !== null
+      && !Array.isArray(npc.equipment) && ((npc.equipment as { saw?: unknown }).saw === undefined
+        || typeof (npc.equipment as { saw?: unknown }).saw === 'boolean')))
+    && ['resting', 'waiting', 'gathering', 'delivering', 'eating', 'drinking', 'following', 'scouting', 'fleeing', 'building', 'sheltering'].includes(String(npc.activity))
     && (npc.order === undefined || npc.order === 'follow' || npc.order === 'stay' || npc.order === 'work')
     && (npc.health === undefined || (typeof npc.health === 'number' && Number.isFinite(npc.health) && npc.health >= 0 && npc.health <= 100))
     && (npc.grudgeSeconds === undefined || (typeof npc.grudgeSeconds === 'number' && Number.isFinite(npc.grudgeSeconds)
@@ -227,11 +238,26 @@ export function isSecondSurvivor(value: unknown): value is SecondSurvivorState {
   return isWorker(value, 'leena', 'Leena');
 }
 
-export function recruitAutonomousNpc(state: WorkerState) {
+export interface NpcAdmissionHooks {
+  canFollow?(workerId: string): boolean;
+}
+
+export function recruitAutonomousNpc(state: WorkerState, admission: NpcAdmissionHooks = {}) {
   if ((state.health ?? 100) <= 0 || (state.grudgeSeconds ?? 0) > 0) return false;
   if (state.order !== undefined) return true;
+  if (admission.canFollow && !admission.canFollow(state.id)) return false;
   if (state.hunger < 30 && (state.trust ?? 0) < FOLLOW_TRUST) return false;
   state.order = 'stay';
+  return true;
+}
+
+/** Admission only gates a new follow order; a changed policy never cancels an existing one. */
+export function followAutonomousNpc(state: WorkerState, admission: NpcAdmissionHooks = {}) {
+  if ((state.health ?? 100) <= 0 || (state.grudgeSeconds ?? 0) > 0) return false;
+  if (state.order === 'follow') return true;
+  if (admission.canFollow && !admission.canFollow(state.id)) return false;
+  if (state.order === undefined && !recruitAutonomousNpc(state)) return false;
+  state.order = 'follow';
   return true;
 }
 

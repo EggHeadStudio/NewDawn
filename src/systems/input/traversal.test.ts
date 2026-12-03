@@ -593,8 +593,12 @@ describe('traversal input', () => {
     f.state.structures = [{ id: 'wall', kind: 'wall', x: 0, y: 0, z: 1, level: 0, rotation: 0, open: false }];
     expect(f.traversal.proneSurface(position, 0)).toBeUndefined();
     f.state.structures = [];
-    f.state.buildingRecords = [{ kind: 'storage', x: 0, y: 0, z: 1 }];
+    // Put the rear wall at z=1.95, across the extended prone body.
+    // The old center z=1 instead spans the newly walkable central aisle.
+    f.state.buildingRecords = [{ kind: 'storage', x: 0, y: 0, z: 3 }];
     expect(f.traversal.proneSurface(position, 0)).toBeUndefined();
+    f.state.buildingRecords = [{ kind: 'storage', x: 0, y: 0, z: 1 }];
+    expect(f.traversal.proneSurface(position, 0)).toBe(0);
     f.state.buildingRecords = [];
     f.state.serviceStation = station(-2.2, 0);
     expect(f.traversal.proneSurface(position, 0)).toBeUndefined();

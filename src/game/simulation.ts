@@ -23,6 +23,8 @@ import type { WaterEffects } from '../water-effects';
 import type { AnimalState, updateWildlife } from '../wildlife';
 import type { WildlifeCollision } from '../wildlife-collision';
 import type { GameSystem } from './system';
+import type { Season, Weather } from '../calendar';
+import type { WildlifeEnvironment } from '../systems/wildlife/environment';
 
 export interface SimulationDependencies {
   readonly cameraGlobalPosition: Vector3;
@@ -43,6 +45,7 @@ export interface SimulationDependencies {
   readonly sky: Pick<Sky, 'update'>;
   readonly fire: Pick<ReturnType<typeof createFirePresentation>, 'update'>;
   readonly updateEnvironment: ReturnType<typeof createEnvironmentRuntime>;
+  updateWildlifeEnvironment?(weather: Weather, season: Season, wind: number): WildlifeEnvironment;
   readonly updateMovement: ReturnType<typeof createMovementRuntime>;
   readonly updateSurfaceEffects: ReturnType<typeof createSurfaceEffects>;
   readonly updateEnemies: ReturnType<typeof createEnemyRuntime>['updateEnemies'];
@@ -94,6 +97,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
       gameSession.gameMinutes += dt * gameSession.gameSpeed;
       if (gameSession.gameMinutes >= 1440) { gameSession.gameMinutes -= 1440; gameSession.day++; }
       const { season, weather, celestial, lighting, cloudless } = (0, deps.updateEnvironment)(dt, wind);
+      const wildlifeEnvironment = deps.updateWildlifeEnvironment?.(weather, season, wind);
 
       const { actualMovement, roverTravel, roverTurn, length } = (0, deps.updateMovement)(dt);
       (0, deps.updateSurfaceEffects)(dt, actualMovement, season, weather);
@@ -141,7 +145,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
           body: { id: `worker:${entry.state.id}`, pose: { position: entry.actor.position, bottomY: entry.actor.position.y }, radius: 0.35, height: 1.8 },
           alive: () => (entry.state.health ?? 100) > 0,
           hit: (damage: number, predator: AnimalState) => (0, deps.hurtWorkerByPredator)(entry, damage, predator),
-        })));
+        })), wildlifeEnvironment);
       (0, deps.updateAnimalModels)(elapsed, dt);
 
       deps.utilities.rotateTurbines(dt);

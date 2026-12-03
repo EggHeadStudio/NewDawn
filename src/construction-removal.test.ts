@@ -26,6 +26,30 @@ function road(kind: RoadKind): RoadSegment {
 }
 
 describe('conserving demolition plans', () => {
+  it('refuses demolition that would strand a manual roof or its overhang, without changing pieces or refunds', () => {
+    const north = piece('north', 'wall', 0, -1), south = piece('south', 'wall', 0, 1);
+    const roof = piece('roof', 'roof', 0, 0), near = piece('near', 'roof', 2, 0);
+    const pieces = [north, south, roof, near];
+    const before = structuredClone(pieces);
+    expect(planRemoval(north.id, pieces, 100, () => 2))
+      .toEqual({ ok: false, reason: 'Remove supported roofs before this piece' });
+    expect(planRemoval(roof.id, pieces, 100, () => 2))
+      .toEqual({ ok: false, reason: 'Remove supported roofs before this piece' });
+    expect(pieces).toEqual(before);
+    // Already unsupported legacy roof pieces are retained, never silently torn down.
+    const legacy = planRemoval(north.id, pieces, 100, () => 0);
+    expect(legacy.ok && legacy.remaining).toEqual([south, roof, near]);
+  });
+
+  it('does not cascade an automatic-roof refund through a supported manual overhang', () => {
+    const floor = piece('floor', 'floor', 0, 0);
+    const roof = { ...piece('automatic', 'roof', 0, 0), automatic: true };
+    const near = piece('near', 'roof', 2, 0);
+    const pieces = [floor, roof, near, piece('north', 'wall', 0, -1), piece('south', 'wall', 0, 1)];
+    expect(planRemoval(floor.id, pieces, 100, () => 2))
+      .toEqual({ ok: false, reason: 'Remove supported roofs before this piece' });
+    expect(pieces).toHaveLength(5);
+  });
   it('removes and refunds only automatic roofs above the last removed floor, subject to capacity', () => {
     const floor = piece('floor', 'floor', 0, 0);
     const automatic = { ...piece('automatic', 'roof', 0, 0), automatic: true, roofCover: 'clay' as const };

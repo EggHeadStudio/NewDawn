@@ -1,4 +1,5 @@
 import type { Group } from 'three';
+import type { StructureOwner } from '../../../construction';
 import { planetDistanceMeters } from '../../../planet';
 import {
   STORAGE_CAPACITY, carryingCapacity, depositAll, emptyStock, stockKeys, stockRoom, stockTotal,
@@ -11,6 +12,7 @@ export function renderStoragePanel() {
   return `  <div id="storagePanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="storageTitle">
     <div class="panel-header"><h2 id="storageTitle">STORAGE</h2>
       <button id="closeStorage" class="close" aria-label="Close storage">×</button></div>
+    <p><span id="storageOwner"></span> · <span>Shared supplies</span></p>
     <p id="storageCapacity"></p><progress id="storageFill" max="${STORAGE_CAPACITY}" value="0" aria-label="Storage capacity"></progress>
     <p id="storagePackCapacity"></p>
     <button id="depositAll" class="secondary">DEPOSIT ALL THAT FITS</button>
@@ -25,6 +27,7 @@ interface StorageRecord {
   x: number;
   z: number;
   contents?: ResourceStock;
+  owner?: StructureOwner;
 }
 
 interface StoragePanelDependencies<T extends StorageRecord> {
@@ -34,6 +37,7 @@ interface StoragePanelDependencies<T extends StorageRecord> {
   backpackEquipped(): boolean;
   currentPack(): ResourceStock;
   stationPartLoad(): number;
+  ownerName?(owner: StructureOwner): string;
   applyPack(stock: ResourceStock): void;
   updateResources(): void;
   toast(message: string): void;
@@ -65,6 +69,8 @@ export function installStoragePanel<T extends StorageRecord>(deps: StoragePanelD
       return;
     }
     refreshStorageVisual(model, contents);
+    document.querySelector('#storageOwner')!.textContent = `Owner: ${active.owner
+      ? deps.ownerName?.(active.owner) ?? (active.owner === 'player' ? 'Player' : active.owner) : 'Unclaimed'}`;
     const pack = deps.currentPack();
     const stored = stockTotal(contents);
     document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;

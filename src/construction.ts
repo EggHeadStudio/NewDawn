@@ -2,6 +2,7 @@ import { canAfford, spend, type Cost, type Inventory } from './gameplay';
 import { PLANET_WIDTH } from './planet';
 import { isWorkerId, type WorkerId } from './systems/npc/workers';
 import { isFurniture } from './systems/construction/furniture';
+import { isShelterGuest, type ShelterGuest } from './systems/ownership/guest-state';
 
 export type PieceKind = 'floor' | 'stoneFloor' | 'wall' | 'stoneWall' | 'halfWall' | 'porchRailing'
   | 'woodFenceLow' | 'woodFence' | 'metalFenceLow' | 'metalFence' | 'woodGate' | 'metalGate' | 'stoneBarrierLow' | 'stoneBarrier'
@@ -30,6 +31,7 @@ export interface StructuralPiece {
   roofShape?: RoofShape;
   roofCover?: 'clay';
   owner?: StructureOwner;
+  shelterGuest?: ShelterGuest;
 }
 
 export const FLOOR_HEIGHT = 2.4;
@@ -456,6 +458,8 @@ export function isStructuralPiece(value: unknown): value is StructuralPiece {
       && !isBeam(p.kind as PieceKind) && !isLadder(p.kind as PieceKind) && !isFurniture(p.kind as PieceKind) && p.rotation !== 0) || typeof p.open !== 'boolean'
     || (!isSwingingEdge(p.kind as PieceKind) && p.kind !== 'hatch' && p.open)
     || (p.owner !== undefined && (!isFloorPiece(p.kind as PieceKind) || !isStructureOwner(p.owner)))
+    || (p.shelterGuest !== undefined && (!isFloorPiece(p.kind as PieceKind) || p.owner !== 'player'
+      || !isShelterGuest(p.shelterGuest)))
     || (p.roofCover !== undefined && (p.kind !== 'roof' || p.roofCover !== 'clay'))
     || (p.automatic !== undefined && (p.kind !== 'roof' || typeof p.automatic !== 'boolean'))) return false;
   if (p.roofShape !== undefined) {

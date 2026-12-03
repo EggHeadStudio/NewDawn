@@ -67,6 +67,29 @@ function fixture() {
 }
 
 describe('construction placement transaction', () => {
+  it('creates player-owned Storage only after paying its unchanged real cost', () => {
+    const f = fixture();
+    f.input.buildKind = 'storage';
+    f.input.buildRotation = 0.37;
+    f.action.placeBuilding();
+    expect(f.resources.wood).toBe(14);
+    expect(f.buildingRecords).toMatchObject([{ kind: 'storage', owner: 'player', x: 10, y: 2, z: 12, rotation: 0.37 }]);
+    expect(f.buildings[0].position.toArray()).toEqual([10, 2, 12]);
+    expect(f.saveGame).toHaveBeenCalledOnce();
+    expect(f.startBuilding).toHaveBeenCalledWith('storage', f.buildings[0], 'build');
+    const poor = fixture();
+    poor.input.buildKind = 'storage'; poor.resources.wood = 5;
+    poor.action.placeBuilding();
+    expect(poor.buildingRecords).toHaveLength(0);
+    expect(poor.resources.wood).toBe(5);
+    expect(poor.saveGame).not.toHaveBeenCalled();
+    poor.resources.wood = 20;
+    poor.setProblem('Choose dry ground');
+    poor.action.placeBuilding();
+    expect(poor.buildingRecords).toHaveLength(0);
+    expect(poor.resources.wood).toBe(20);
+    expect(poor.saveGame).not.toHaveBeenCalled();
+  });
   it('does not spend, save or modify the world for a missing ghost or invalid placement', () => {
     const f = fixture();
     f.setGhost(null);

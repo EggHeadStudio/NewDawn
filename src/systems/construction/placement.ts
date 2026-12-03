@@ -130,7 +130,7 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
       if (deps.world.findNearest(piece.x, piece.z, 1) || deps.world.findNearestDeposit(piece.x, piece.z, 1)) return 'Clear nearby resources';
       const structuralProblem = replacementProblem(piece, deps.structures, deps.resources, deps.ingots);
       if (structuralProblem) return structuralProblem;
-      if (isFloorPiece(piece.kind) || isPost(piece.kind) || isBeam(piece.kind)
+      if (isFloorPiece(piece.kind) || isPost(piece.kind) || isBeam(piece.kind) || piece.kind === 'roof'
         || (isSupportedEdge(piece.kind) && !replacementTarget(piece, deps.structures))) {
         const supportProblem = checkPlacementSupport(piece, deps.structures, deps.constructionRevision, (x, z) => deps.world.heightAt(x, z));
         if (supportProblem) return supportProblem;

@@ -10,6 +10,8 @@ import { geographicToPlanetPosition, planetPositionToGeographic } from '../../..
 import type { ServiceStation } from '../../../service-station';
 import type { World } from '../../../world';
 import { AtlasRenderer } from '../../atlas/renderer';
+import type { CommunityControls } from '../../settlements/runtime';
+import { renderCommunityControls } from '../../settlements/panel';
 
 export function renderAtlasPanel() {
   return `  <div id="atlasPanel" class="atlas-panel hidden" role="dialog" aria-modal="true" aria-labelledby="atlasTitle">
@@ -26,7 +28,12 @@ export function renderAtlasPanel() {
           <button id="confirmTeleport" class="secondary">CONFIRM TRAVEL</button>
           <button id="cancelTeleport" class="secondary">CANCEL</button>
         </div>
-        <p class="atlas-layers">Old World layer: historical places and borders are not yet mapped or explorable. New World settlements and borders appear only when simulated.</p>
+        <div class="atlas-layers">
+          <label><input id="atlasLivingBorders" type="checkbox" checked>New World: living settlements</label>
+          <label><input id="atlasHistoricalBorders" type="checkbox">Old World: historical reference</label>
+          <p>Green: living influence, not private ownership. Dashed brown: fixed pre-collapse borders and places (Natural Earth 5.1.2), not current settlements or terrain.</p>
+        </div>
+        <details><summary>SETTLEMENTS AND VOTES</summary><p>Owned enclosed homes and living owners determine growth. Limits affect new admissions, never evict existing residents. NPC ballots use trust and housing pressure.</p><p>Limits apply to new homes and follow orders inside the influence area. Overlapping areas use the nearest proportional center, never reassign private property.</p><div id="atlasCommunities"></div></details>
         <label>Marker name <input id="atlasMarkerName" maxlength="32" value="Camp"></label>
         <label>Marker location <select id="atlasMarkerLocation"><option value="player">Player position</option><option value="selection">Map selection</option></select></label>
         <button id="atlasAddMarker" class="secondary">ADD MARKER</button>
@@ -47,6 +54,7 @@ export function renderAtlasPanel() {
 }
 
 export interface AtlasPanelDependencies {
+  readonly communities?: CommunityControls;
   readonly state: AtlasState;
   readonly seed: number;
   readonly world: Pick<World, 'heightAt'>;
@@ -84,6 +92,9 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     get day() { return deps.day; },
     get destination() { return atlasDestination; },
     get routePoints() { return routePoints; },
+    get communities() { return deps.communities?.communities() ?? []; },
+    get livingBorders() { return document.querySelector<HTMLInputElement>('#atlasLivingBorders')!.checked; },
+    get historicalBorders() { return document.querySelector<HTMLInputElement>('#atlasHistoricalBorders')!.checked; },
     atlasZoom,
     atlasPosition,
     visibleAtlasMarkers,
@@ -102,6 +113,7 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     updateAtlasDestination();
     (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
     refreshAtlasMarkers();
+    refreshCommunities();
     const tile = hierarchicalTileId(deps.playerGeographic.latitude, deps.playerGeographic.longitude, 4);
     if (!atlasState.explored.includes(tile)) atlasState.explored.push(tile);
     document.querySelector('#atlasPanel')!.classList.remove('hidden');
@@ -111,6 +123,18 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
 
   function atlasPosition() {
     return { ...deps.playerGeographic, altitude: deps.world.heightAt(deps.player.position.x, deps.player.position.z) };
+  }
+
+  function refreshCommunities() {
+    if (!deps.communities) return;
+    deps.communities.refresh();
+    renderCommunityControls(document.querySelector<HTMLElement>('#atlasCommunities')!, deps.communities, () => {
+      refreshCommunities();
+      drawAtlas();
+    });
+  }
+  for (const id of ['atlasLivingBorders', 'atlasHistoricalBorders']) {
+    document.getElementById(id)!.addEventListener('change', () => drawAtlas());
   }
 
   function atlasZoom() {

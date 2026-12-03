@@ -54,7 +54,7 @@ function fixture() {
     playerMotion: motion,
     get world() { return state.world; },
     runtimeFrame: new PlanetaryRuntimeFrame(player.position),
-    buildingRecords: [], structures: [], serviceStation: null,
+    buildingRecords: [] as MovementRuntimeDependencies['buildingRecords'], structures: [], serviceStation: null,
     divingState,
     wildlifeCollision,
     keys: new Set<string>(), move: new Vector2(), previousInput: new Vector2(),
@@ -99,6 +99,37 @@ afterEach(() => {
 });
 
 describe('movement runtime', () => {
+  it('lets real player input enter Storage through its doorway and stops at its back wall', () => {
+    const f = fixture();
+    f.deps.buildingRecords = [{ kind: 'storage', x: 0, y: 10, z: 0, rotation: 0 }];
+    f.state.player.position.set(0, 10, 2.4);
+    f.state.playerGeographic = planetPositionToGeographic(0, 2.4, 10);
+    f.deps.keys.add('KeyW');
+    for (let i = 0; i < 18; i++) f.update(1 / 30);
+    expect(f.state.player.position.z).toBeLessThan(0.5);
+    expect(f.state.player.position.z).toBeGreaterThan(-0.2);
+    for (let i = 0; i < 30; i++) f.update(1 / 30);
+    expect(f.state.player.position.z).toBeGreaterThan(-0.71);
+    expect(f.state.player.position.z).toBeLessThan(-0.4);
+    expect(f.wildlifeCollision.moveBody).toHaveBeenCalled();
+  });
+
+  it('uses the Storage roof for jumping ceilings and landing, not a decorative pass-through slab', () => {
+    const f = fixture();
+    f.deps.buildingRecords = [{ kind: 'storage', x: 0, y: 10, z: 0, rotation: 0 }];
+    f.motion.grounded = false;
+    f.motion.playerVerticalVelocity = 7.2;
+    let highest = f.state.player.position.y;
+    for (let i = 0; i < 30; i++) { f.update(1 / 30); highest = Math.max(highest, f.state.player.position.y); }
+    expect(highest).toBeLessThanOrEqual(10.700001);
+    expect(highest).toBeGreaterThan(10.6);
+    f.state.player.position.y = 14;
+    f.motion.grounded = false;
+    f.motion.playerVerticalVelocity = -12;
+    for (let i = 0; i < 20; i++) f.update(1 / 30);
+    expect(f.state.player.position.y).toBeCloseTo(12.51);
+    expect(f.motion.grounded).toBe(true);
+  });
   it('delegates ladder travel and clears previous walking input', () => {
     const f = fixture();
     f.motion.climbing = { ladderId: 'ladder', anchor: { x: 0, y: 10, z: 0 }, laneAlong: 0, bottom: 10 };

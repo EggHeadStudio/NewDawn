@@ -19,10 +19,10 @@ describe('bounded scavenging', () => {
 
   it('consumes finite remains in proportion to healing and cannot reuse an exhausted carcass', () => {
     const wolf = animal('wolf', 0, 1);
-    const remains = animal('deer', 1, 0, 897);
+    const remains = animal('deer', 1, 0, 597);
     consumeCarcass(wolf, remains, 3, 100);
     expect(wolf.health).toBeCloseTo(1.05);
-    expect(remains.carcassAge).toBe(900);
+    expect(remains.carcassAge).toBe(600);
     consumeCarcass(wolf, remains, 3, 100);
     consumeCarcass(wolf, remains, 3, NaN);
     expect(wolf.health).toBeCloseTo(1.05);

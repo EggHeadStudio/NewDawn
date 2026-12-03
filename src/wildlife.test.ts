@@ -10,6 +10,44 @@ function animal(species: AnimalState['species'], x: number, z: number): AnimalSt
 }
 
 describe('wildlife', () => {
+  it.each(['wolf', 'fox', 'bear'] as const)('retains natural %s danger, living-target priority and the existing sensing limits while clearing feeding poses', species => {
+    function encounter(playerZ: number, workerX: number, preyZ: number, workerAlive = true, carcassZ = 0.5) {
+      const predator: AnimalState = { ...animal(species, 0, 0), health: 1, behavior: 'rest',
+        activity: 'feed', decisionTimer: 10 };
+      const carcass = { ...animal('sheep', 0, carcassZ), health: 0, carcassAge: 20 };
+      const prey = animal('deer', 0, preyZ);
+      let workerDamage = 0, playerDamage = 0;
+      const worker: CollisionBody = { id: 'worker:test', radius: 0.35, height: 1.8,
+        pose: { position: { x: workerX, z: 0 }, bottomY: 1 } };
+      updateWildlife([predator, carcass, prey], 0.1, 1847, { x: 0, z: playerZ }, () => 1,
+        damage => { playerDamage += damage; }, movePlanetPosition, undefined, undefined, 720, undefined,
+        [{ body: worker, alive: () => workerAlive, hit: damage => { workerDamage += damage; } }],
+        { temperatureC: 22, windMps: 1, weather: 'Clear', season: 'Spring' });
+      return { predator, carcass, workerDamage, playerDamage };
+    }
+    const player = encounter(6, 1.8, 3);
+    expect(player.predator.behavior).toBe('chase');
+    expect(player.predator.z).toBeGreaterThan(0);
+    expect(player.predator.x).toBeCloseTo(0);
+    expect(player.predator.activity).toBeUndefined();
+    expect(player.predator.health).toBe(1);
+    expect(player.carcass.carcassAge).toBeCloseTo(20.1);
+    const worker = encounter(30, 1.8, 3);
+    expect(worker.predator.x).toBeGreaterThan(0);
+    expect(worker.predator.z).toBeCloseTo(0);
+    const prey = encounter(30, 1.8, 3, false);
+    expect(prey.predator.z).toBeGreaterThan(0);
+    expect(prey.predator.x).toBeCloseTo(0);
+    const contact = encounter(0.5, 1.8, 3);
+    expect(contact.playerDamage).toBe(8);
+    expect(contact.workerDamage).toBe(0);
+    // Player/worker: 7 m; living prey and carcass: 9 m. Nothing here
+    // silently widens those ranges or disables a genuine nearby attack.
+    const outside = encounter(7.5, 7.5, 9.5, true, 9.5);
+    expect(outside.predator).toMatchObject({ x: 0, z: 0, behavior: 'rest', health: 1 });
+    expect(outside.playerDamage + outside.workerDamage).toBe(0);
+  });
+
   it('hunts living people without attacking through walls or targeting dead people', () => {
     const wolf = animal('wolf', 0, 0);
     const animals = [wolf];
@@ -97,7 +135,7 @@ describe('wildlife', () => {
     expect(animals).toEqual(createWildlife(1847, spawn));
     expect(new Set(animals.map(item => item.species))).toEqual(new Set([
       'deer', 'rabbit', 'wolf', 'bird', 'bear', 'snake', 'squirrel',
-      'reindeer', 'moose', 'cow', 'sheep', 'fox',
+      'reindeer', 'moose', 'cow', 'sheep', 'fox', 'horse',
     ]));
     expect(isWildlifeState(animals)).toBe(true);
     for (const item of animals) {

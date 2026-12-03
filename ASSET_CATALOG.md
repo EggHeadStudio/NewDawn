@@ -2,6 +2,12 @@
 
 Runtime environment geometry combines locally bundled authored nature assets with original procedural fallbacks. Authored character assets and ground textures are listed below.
 
+## Four-area continuation — horse and historical Atlas
+
+`public/assets/animals/bay-horse.glb` is by [vinish.dev](https://vinish.dev/free-3d-models/horses), **CC BY 4.0**, with bundled attribution in `bay-horse-LICENSE.txt` and the in-game credits. The retained original is `art-source/wildlife-request/bay-horse-original.glb`; `scripts/prepare-request-horse.mjs` verifies it and reproducibly prepares the offline runtime asset: **1,360,436 bytes, 14,986 triangles, 32 joints, eight material draws**, six clips (`idle`, `walk`, `trot`, `gallop`, `graze`, `rear`). Runtime SHA-256: `48a4031c3719d69ccd00c07c905cfd395113e9b06c29b2f207f53720ddfbca0b`. Nine embedded 256/512 JPEG maps imply about **7 MiB** mipmapped RGBA8 before driver overhead, not measured VRAM. It is integrated wildlife, not riding/taming or accepted final sleep/death/juvenile art. Detailed source, gait and cow evidence is in `art-source/wildlife-request/SOURCES.md`.
+
+`public/assets/maps/historical-earth.json` contains **177 country outlines and 243 places** converted from public-domain Natural Earth **5.1.2 / 1:110m** data. `scripts/import-historical-atlas.mjs` verifies pinned source hashes; the bundled license records provenance. This is a fixed historical reference layer, not a claim of current sovereignty, current settlements or terrain-exact borders. Data and licenses are included in the offline shell.
+
 ## Prompt #10 — original alien art
 
 An earlier original Blender candidate was rejected because its smooth face and skin, simple digits and approximate movement did not meet the grounded-realism/horror goal. Its isolated renders are not gameplay evidence. That candidate and its intermediate files remain local studies, not runtime assets.

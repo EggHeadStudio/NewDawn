@@ -80,6 +80,9 @@ import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createRoverVisualRuntime, sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createLivestockBreedingSystem } from './systems/wildlife/breeding-system';
+import { createCommunityRuntime } from './systems/settlements/runtime';
+import { createGuestSession } from './systems/ownership/guest-session';
+import { createWildlifeSession } from './systems/wildlife/session';
 import { createEntityProjection } from './systems/world/entity-projection';
 import { createWorldFrameRuntime, projectGeographicPosition, transportAngle, worldDistance } from './systems/world/frame';
 import { createWorldReset } from './systems/world/reset';
@@ -123,6 +126,7 @@ import { captureSaveSnapshot } from './systems/save/snapshot';
 import type { NpcState } from './systems/npc/taru';
 import { createTaruRuntime } from './systems/npc/taru-runtime';
 import { createAutonomousNpcRuntime, type WorkerRuntime } from './systems/npc/runtime';
+import { createNpcHomeSession } from './systems/npc/home-session';
 import { createPopulationRuntime } from './systems/npc/population';
 import { createPopulationState } from './systems/npc/population-state';
 import { createWorkerSurface } from './systems/npc/surface';
@@ -334,12 +338,26 @@ const { enemyProjectiles, spawnEnemyProjectile, updateEnemyProjectiles, clearEne
   playerDetectionPoint,
   damagePlayer,
 });
+const wildlifeSession = createWildlifeSession({
+  scene,
+  world: () => worldState.world,
+  animals: () => worldState.wildlife,
+  collision: () => wildlifeCollision,
+  toProjected: position => runtimeFrame.renderToProjected(position),
+  renderOrigin: () => renderOrigin,
+  player: () => actorState.player.position,
+  seed: () => worldState.seed,
+  save: () => { void saveGame(false); },
+  reportCollisionUnavailable,
+});
 const { animalModels, resetWildlife, updateAnimalModels } = createWildlifePresentation({
   scene,
   get world() { return worldState.world; },
   get playerGeographic() { return actorState.playerGeographic; },
   get wildlife() { return worldState.wildlife; },
   set wildlife(value) { worldState.wildlife = value; },
+  get environment() { return wildlifeSession.environment; },
+  homeSite: wildlifeSession.homeSite,
 });
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
 const combat = createCombatState();
@@ -484,6 +502,7 @@ const paintRuntime = createPaintRuntime({
 const pointerInput = createPointerInputState();
 
 const constructionLifecycle = createConstructionLifecycle({
+  invalidateCollision: () => { collisionCache.dirty = true; },
   constructionStages, constructionRenderer, structures: constructionState.structures, surfacePaint: constructionState.surfacePaint, roadModels,
   refreshDroppedStoneModels, workerEntries, placeWorkerOnSurface, refreshResidenceMarkers,
 });
@@ -848,10 +867,20 @@ const { refresh: refreshNpcPanel } = installTaruPanel({
   saveGame,
   toast,
 });
+const communityRuntime = createCommunityRuntime({
+  structures: () => constructionState.structures,
+  people: () => [...workerEntries().map(entry => entry.state), { id: 'taru', trust: npcState.trust }],
+  player: () => actorState.player.position,
+  day: () => gameSession.day,
+  save: () => { void saveGame(false); },
+  toast,
+});
 const { refresh: refreshAinoPanel } = installWorkerPanel({
   selectedWorkerEntry,
   resources,
   packCanCollect,
+  canFollow: id => communityRuntime.canFollow(id),
+  transferSupply: (id, material) => npcHomeSession.transferSupply(id, material),
   updateResources,
   saveGame,
   toast,
@@ -895,7 +924,43 @@ const { currentResidenceIndex, currentResidence, propagateNearbyOwnership } = cr
   get playerPosition() { return actorState.player.position; },
 });
 
+const shelterGuests = createGuestSession({
+  structures: constructionState.structures,
+  get revision() { return constructionLifecycle.revision; },
+  enemies,
+  get wildlife() { return worldState.wildlife; },
+  collision: wildlifeCollision,
+  workers: workerEntries,
+  surface: workerSurface,
+  save: () => { void saveGame(false); },
+  toast,
+  reportCollisionUnavailable,
+});
+const npcHomeSession = createNpcHomeSession({
+  world: () => worldState.world, structures: () => constructionState.structures,
+  buildingRecords: () => constructionState.buildingRecords, roads: () => constructionState.roads,
+  workers: () => workerEntries().map(entry => entry.state),
+  actors: () => [
+    { id: 'worker:taru', position: actorState.npc.position, radius: 0.35, height: 1.8 },
+    ...workerEntries().map(({ actor, state }) => ({ id: `worker:${state.id}`, workerId: state.id,
+      position: actor.position, radius: 0.35, height: 1.8, health: state.health })),
+    ...enemies.filter(enemy => !enemy.userData.dead).map(enemy =>
+      ({ id: `enemy:${enemy.uuid}`, position: enemy.position, radius: 0.45, height: 2, health: Number(enemy.userData.health ?? 100) })),
+  ],
+  player: () => ({ id: 'player', position: actorState.player.position, radius: 0.35, height: 1.8, health: combat.health }),
+  vehicle: () => ({ position: vehicle.position, radius: 2, height: 1.6 }),
+  station: () => worldState.serviceStation,
+  animals: () => worldState.wildlife, collision: () => wildlifeCollision,
+  constructionRevision: () => constructionLifecycle.revision,
+  playerStock: () => ({ resources, ingots, tools }),
+  refreshConstruction, refreshInventory: updateResources, saveGame,
+  canSettle: (id, point) => communityRuntime.canSettle(id, point),
+  invitationTarget: id => shelterGuests.destinationFor(id) ?? null,
+  safeShelterTarget: id => shelterGuests.safeDestinationFor(id) ?? null,
+});
 const { ownerName: residenceOwnerName, open: openResidence } = installResidencePanel({
+  guestStaysEnabled: true,
+  canSettle: (id, point) => communityRuntime.canSettle(id, point),
   structures: constructionState.structures,
   get player() { return actorState.player; },
   get npc() { return actorState.npc; },
@@ -965,7 +1030,7 @@ const resetWorldRuntime = createWorldReset({
   },
   updateResources, updateObjective,
 });
-function resetWorld() { resetWorldRuntime(); }
+function resetWorld() { communityRuntime.reset(); shelterGuests.reset(); wildlifeSession.reset(); npcHomeSession.reset(); resetWorldRuntime(); }
 
 const stationRuntime = createStationRuntime({
   scene,
@@ -1418,6 +1483,7 @@ function packCanCollect(amount: number): boolean { return inventoryRuntime.packC
 function applyPack(stock: ResourceStock) { inventoryRuntime.applyPack(stock); }
 
 const storagePanel = installStoragePanel({
+  ownerName: residenceOwnerName,
   buildings: constructionState.buildings,
   buildingRecords: constructionState.buildingRecords,
   playerPosition: () => actorState.player.position,
@@ -1455,6 +1521,8 @@ function nearWaterAt({ x, z }: { x: number; z: number }) {
     .some(([dx, dz]) => worldState.world.heightAt(x + dx, z + dz) <= 0);
 }
 const { updateAutonomousNpc } = createAutonomousNpcRuntime({
+  homeBuilder: npcHomeSession.homeBuilder,
+  shelterDestination: npcHomeSession.shelterDestination,
   get world() { return worldState.world; },
   get player() { return actorState.player; },
   vehicle,
@@ -1498,6 +1566,7 @@ function toast(message: string) {
 }
 
 const atlasPanel = installAtlasPanel({
+  communities: communityRuntime,
   state: atlasState,
   get seed() { return worldState.seed; },
   get world() { return worldState.world; },
@@ -1663,6 +1732,8 @@ gameSystems.register(createSimulationSystem({
   markers: residenceMarkerRuntime, runtimeFrame, wildlifeCollision, preview: buildPreview,
   camera: followCamera, sky, fire: firePresentation,
   get updateEnvironment() { return updateEnvironment; },
+  updateWildlifeEnvironment: (weather, season, wind) => wildlifeSession.updateEnvironment(weather, season, wind,
+    actorState.playerGeographic.latitude, worldState.world.heightAt(actorState.player.position.x, actorState.player.position.z)),
   get updateMovement() { return updateMovement; },
   get updateSurfaceEffects() { return updateSurfaceEffects; },
   get updateEnemies() { return updateEnemies; },
@@ -1675,6 +1746,9 @@ gameSystems.register(createSimulationSystem({
   updateThrownStones, updateEnemyProjectiles, syncConstructionStages, aimRemoval,
 }));
 gameSystems.register(createLivestockBreedingSystem(constructionStages, wildlifeCollision, reportCollisionUnavailable));
+gameSystems.register(shelterGuests.system);
+gameSystems.register(wildlifeSession.system);
+gameSystems.register(communityRuntime.system);
 gameSystems.register(minimapSystem);
 gameSystems.register(autoSaveSystem);
 gameSystems.init();

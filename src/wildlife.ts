@@ -5,11 +5,13 @@ import type { CollisionBody, WildlifeCollision } from './wildlife-collision';
 import { playerStartlesWildlife, type PlayerWildlifeMotion } from './systems/wildlife/startle';
 import { wildlifeRestPeriod } from './systems/wildlife/activity-clock';
 import { advanceCarcasses, CARCASS_LIFETIME_SECONDS, makeCarcass } from './systems/wildlife/carcass';
-import { herdLeader, isHerdSpecies } from './systems/wildlife/herding';
+import { groupMembers, groupMovement, isHerdSpecies, seasonalForageTarget } from './systems/wildlife/herding';
+import type { WildlifeEnvironment } from './systems/wildlife/environment';
 import { consumeCarcass, scavengingTarget } from './systems/wildlife/scavenging';
-import { LIVESTOCK_BREEDING_SECONDS, LIVESTOCK_MATURITY_SECONDS, MAX_WILDLIFE } from './systems/wildlife/breeding';
+import { MAX_WILDLIFE } from './systems/wildlife/breeding';
+import { animalBreedingSeconds, animalMaturitySeconds, supportsAnimalGrowth } from './systems/wildlife/life-cycle';
 
-export type Species = 'deer' | 'rabbit' | 'wolf' | 'bird' | 'bear' | 'snake' | 'squirrel' | 'reindeer' | 'moose' | 'cow' | 'sheep' | 'fox';
+export type Species = 'deer' | 'rabbit' | 'wolf' | 'bird' | 'bear' | 'snake' | 'squirrel' | 'reindeer' | 'moose' | 'cow' | 'sheep' | 'fox' | 'horse';
 export type AnimalBehavior = 'wander' | 'rest' | 'flee' | 'chase' | 'fly';
 type PredatorSpecies = Extract<Species, 'wolf' | 'fox' | 'bear'>;
 export interface AnimalState {
@@ -25,6 +27,10 @@ export interface AnimalState {
   carcassAge?: number;
   juvenileAge?: number;
   breedingProgress?: number;
+  /** Optional, checked additions: old records remain valid. */
+  activity?: 'home' | 'sleep' | 'feed';
+  sex?: 'female' | 'male';
+  birthSerial?: number;
   behavior: AnimalBehavior;
   decisionTimer: number;
   attackTimer: number;
@@ -58,33 +64,45 @@ const speciesCounts: Array<[Species, number]> = [
   ['deer', 3], ['rabbit', 4], ['wolf', 2], ['bird', 3],
   ['bear', 1], ['snake', 2], ['squirrel', 3], ['reindeer', 2],
   ['moose', 1], ['cow', 2], ['sheep', 3], ['fox', 2],
+  ['horse', 2],
 ];
 const maxHealth: Record<Species, number> = {
   deer: 3, rabbit: 1, wolf: 3, bird: 1, bear: 6, snake: 1,
-  squirrel: 1, reindeer: 3, moose: 5, cow: 4, sheep: 3, fox: 2,
+  squirrel: 1, reindeer: 3, moose: 5, cow: 4, sheep: 3, fox: 2, horse: 5,
 };
 const speeds: Record<Species, number> = {
   deer: 2.4, rabbit: 3, wolf: 2.8, bird: 2.5, bear: 1.8,
   snake: 1.2, squirrel: 3.4, reindeer: 2.7, moose: 2.1,
-  cow: 1.1, sheep: 1.2, fox: 3.1,
+  cow: 2.6, sheep: 1.2, fox: 3.1, horse: 7,
 };
+const FLEE_CLEARANCE_SECONDS = 2;
 
-function inHabitat(species: Species, biome: ReturnType<typeof biomeAt>) {
+export function inWildlifeHabitat(species: Species, biome: ReturnType<typeof biomeAt>) {
   if (species === 'wolf' || species === 'fox') return biome === 'forest' || biome === 'grass' || biome === 'rock';
   if (species === 'bear') return biome === 'forest' || biome === 'rock';
   if (species === 'snake') return biome === 'grass' || biome === 'desert' || biome === 'beach';
   if (species === 'squirrel') return biome === 'forest';
   if (species === 'reindeer' || species === 'moose') return biome === 'forest' || biome === 'snow';
-  if (species === 'cow' || species === 'sheep') return biome === 'grass';
+  if (species === 'cow' || species === 'sheep' || species === 'horse') return biome === 'grass';
   if (species === 'deer') return biome === 'forest' || biome === 'grass';
   return biome === 'forest' || biome === 'grass' || (species === 'bird' && biome === 'beach');
+}
+/** Compatibility name for session/reproduction callers. */
+export const inHabitat = inWildlifeHabitat;
+
+export function wildlifeMaxHealth(species: Species) { return maxHealth[species]; }
+
+export function wildlifeMovementSpeed(species: Species, behavior: AnimalBehavior, followingGroup = false) {
+  if (behavior === 'rest') return 0;
+  if (species === 'horse') return behavior === 'wander' ? followingGroup ? 3.5 : 1.5 : 7;
+  return speeds[species] * (followingGroup ? 0.65 : behavior === 'wander' ? 0.35 : 1);
 }
 
 export function createWildlife(seed: number, spawn: { x: number; z: number }): AnimalState[] {
   const animals: AnimalState[] = [];
   for (const [species, count] of speciesCounts) {
     for (let index = 0; index < count; index++) {
-      const leader = isHerdSpecies(species) ? animals.find(animal => animal.species === species) : undefined;
+      const leader = isHerdSpecies(species) || species === 'bird' ? animals.find(animal => animal.species === species) : undefined;
       for (let attempt = 0; attempt < 160; attempt++) {
         const n = index * 173 + attempt;
         const speciesOffset = speciesCounts.findIndex(entry => entry[0] === species) * 311;
@@ -93,9 +111,10 @@ export function createWildlife(seed: number, spawn: { x: number; z: number }): A
         const grouped = leader && attempt < 128;
         const x = Math.round(grouped ? leader.x + Math.sin(angle) * distance : (seededNoise(n + speciesOffset, 10, seed) - 0.5) * 80);
         const z = Math.round(grouped ? leader.z + Math.cos(angle) * distance : (seededNoise(n + speciesOffset, 20, seed) - 0.5) * 80);
-        if (terrainHeight(x, z, seed) < 0.6 || !inHabitat(species, biomeAt(x, z, seed))) continue;
+        if (terrainHeight(x, z, seed) < 0.6 || !inWildlifeHabitat(species, biomeAt(x, z, seed))) continue;
         if (planetDistanceMeters({ x, z }, spawn) < (species === 'wolf' ? 14 : 6)) continue;
-        if (grouped && animals.some(animal => planetDistanceMeters({ x, z }, animal) < 1.5)) continue;
+        if ((grouped || species === 'horse') && animals.some(animal =>
+          planetDistanceMeters({ x, z }, animal) < (species === 'horse' ? 2.8 : 1.5))) continue;
         animals.push({
           id: `${species}-${index}`, species, x, z, geographic: planetPositionToGeographic(x, z, terrainHeight(x, z, seed)),
           homeX: x, homeZ: z,
@@ -113,38 +132,47 @@ export function isWildlifeState(value: unknown): value is AnimalState[] {
   if (!Array.isArray(value) || value.length > MAX_WILDLIFE) return false;
   const ids = new Set<string>();
   return value.every(item => {
-    if (typeof item !== 'object' || item === null) return false;
-    const animal = item as Record<string, unknown>;
-    if (typeof animal.species !== 'string' || !speciesCounts.some(([species]) => species === animal.species)
-      || typeof animal.id !== 'string' || !new RegExp(`^${animal.species}-[0-9]+$`).test(animal.id) || ids.has(animal.id)
-      || typeof animal.behavior !== 'string' || !['wander', 'rest', 'flee', 'chase', 'fly'].includes(animal.behavior)) return false;
-    ids.add(animal.id);
-    if (!['x', 'z', 'homeX', 'homeZ', 'heading', 'health', 'decisionTimer', 'attackTimer', 'decisions'].every(key => typeof animal[key] === 'number' && Number.isFinite(animal[key]))) return false;
-    if ((animal.juvenileAge !== undefined || animal.breedingProgress !== undefined)
-      && animal.species !== 'cow' && animal.species !== 'sheep') return false;
-    if (animal.juvenileAge !== undefined
-      && (typeof animal.juvenileAge !== 'number' || !Number.isFinite(animal.juvenileAge) || animal.juvenileAge < 0 || animal.juvenileAge >= LIVESTOCK_MATURITY_SECONDS)) return false;
-    if (animal.breedingProgress !== undefined
-      && (typeof animal.breedingProgress !== 'number' || !Number.isFinite(animal.breedingProgress) || animal.breedingProgress < 0 || animal.breedingProgress > LIVESTOCK_BREEDING_SECONDS)) return false;
-    const projectedPosition = { x: animal.x as number, z: animal.z as number };
-    if (animal.geographic !== undefined) {
-      const position = animal.geographic as Partial<GeographicPosition>;
-      if (typeof position !== 'object' || position === null || position.planetId !== 'new-dawn-earth'
-        || typeof position.latitude !== 'number' || !Number.isFinite(position.latitude) || position.latitude < -90 || position.latitude > 90
-        || typeof position.longitude !== 'number' || !Number.isFinite(position.longitude) || position.longitude < -180 || position.longitude >= 180
-        || typeof position.altitude !== 'number' || !Number.isFinite(position.altitude) || Math.abs(position.altitude) > 10000
-        || typeof position.regionId !== 'string' || position.regionId.length === 0 || position.regionId.length > 64
-        || geographicDistanceMeters(position as GeographicPosition, planetPositionToGeographic(projectedPosition.x, projectedPosition.z)) >= 1) return false;
+    if (!record(item)) return false;
+    const { species, id, behavior, x, z, homeX, homeZ, heading, health, decisionTimer, attackTimer, decisions,
+      juvenileAge, breedingProgress, carcassAge, activity, sex, birthSerial } = item;
+    if (!isWildlifeSpecies(species) || typeof id !== 'string' || !new RegExp(`^${species}-[0-9]+$`).test(id)
+      || !Number.isSafeInteger(Number(id.split('-')[1])) || ids.has(id)
+      || typeof behavior !== 'string' || !['wander', 'rest', 'flee', 'chase', 'fly'].includes(behavior)) return false;
+    ids.add(id);
+    if (activity !== undefined && (typeof activity !== 'string' || !['home', 'sleep', 'feed'].includes(activity))) return false;
+    if (sex !== undefined && sex !== 'female' && sex !== 'male') return false;
+    if (birthSerial !== undefined && (!finite(birthSerial) || !Number.isSafeInteger(birthSerial)
+      || birthSerial < 0 || birthSerial > 1_000_000)) return false;
+    if (!finite(x) || !finite(z) || !finite(homeX) || !finite(homeZ) || !finite(heading)
+      || !finite(health) || !finite(decisionTimer) || !finite(attackTimer) || !finite(decisions)) return false;
+    if ((juvenileAge !== undefined || breedingProgress !== undefined) && !supportsAnimalGrowth(species)) return false;
+    if (juvenileAge !== undefined && (!finite(juvenileAge) || juvenileAge < 0 || juvenileAge >= animalMaturitySeconds(species))) return false;
+    if (breedingProgress !== undefined && (!finite(breedingProgress) || breedingProgress < 0 || breedingProgress > animalBreedingSeconds(species))) return false;
+    if (item.geographic !== undefined) {
+      if (!record(item.geographic)) return false;
+      const { planetId, latitude, longitude, altitude, regionId } = item.geographic;
+      if (planetId !== 'new-dawn-earth' || !finite(latitude) || latitude < -90 || latitude > 90
+        || !finite(longitude) || longitude < -180 || longitude >= 180 || !finite(altitude) || Math.abs(altitude) > 10000
+        || typeof regionId !== 'string' || regionId.length === 0 || regionId.length > 64) return false;
+      const geographic: GeographicPosition = { planetId, latitude, longitude, altitude, regionId };
+      if (geographicDistanceMeters(geographic, planetPositionToGeographic(x, z)) >= 1) return false;
     }
-    return Math.abs(animal.x as number) <= PLANET_WIDTH * 2 && Math.abs(animal.z as number) <= PLANET_WIDTH * 2
-      && Math.abs(animal.homeX as number) <= PLANET_WIDTH * 2 && Math.abs(animal.homeZ as number) <= PLANET_WIDTH * 2
-      && ((animal.health as number) > 0 && (animal.health as number) <= maxHealth[animal.species as Species]
-        && animal.carcassAge === undefined
-        || animal.health === 0 && typeof animal.carcassAge === 'number' && Number.isFinite(animal.carcassAge)
-        && animal.carcassAge >= 0 && animal.carcassAge < CARCASS_LIFETIME_SECONDS)
-      && (animal.decisionTimer as number) >= 0 && (animal.attackTimer as number) >= 0
-      && Number.isSafeInteger(animal.decisions) && (animal.decisions as number) >= 0;
+    return Math.abs(x) <= PLANET_WIDTH * 2 && Math.abs(z) <= PLANET_WIDTH * 2
+      && Math.abs(homeX) <= PLANET_WIDTH * 2 && Math.abs(homeZ) <= PLANET_WIDTH * 2
+      && (health > 0 && health <= maxHealth[species] && carcassAge === undefined
+        || health === 0 && finite(carcassAge) && carcassAge >= 0 && carcassAge < CARCASS_LIFETIME_SECONDS)
+      && decisionTimer >= 0 && attackTimer >= 0 && Number.isSafeInteger(decisions) && decisions >= 0;
   });
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+export function isWildlifeSpecies(value: unknown): value is Species {
+  return typeof value === 'string' && speciesCounts.some(([species]) => species === value);
 }
 
 export function updateWildlife(
@@ -157,9 +185,14 @@ export function updateWildlife(
   gameMinutes?: number,
   onPreyHit?: (prey: AnimalState) => void,
   people: readonly WildlifePerson[] = [],
+  environment?: WildlifeEnvironment,
 ) {
+  if (!Number.isFinite(dt) || dt < 0) return;
+  const snapshot = animals.map(animal => ({ ...animal }));
   for (const animal of animals) {
     if (animal.health <= 0) continue;
+    const previousHeading = animal.heading;
+    delete animal.activity;
     animal.geographic ??= planetPositionToGeographic(animal.x, animal.z);
     animal.attackTimer = Math.max(0, animal.attackTimer - dt);
     animal.decisionTimer = Math.max(0, animal.decisionTimer - dt);
@@ -220,6 +253,7 @@ export function updateWildlife(
           movementLimit = Math.max(0, distance - (animal.species === 'bear' ? 1.3 : 0.9));
           if (canFeed) {
             animal.behavior = 'rest';
+            animal.activity = 'feed';
             consumeCarcass(animal, carcass, maxHealth[animal.species], dt);
           }
         } else if (!restPeriod && distanceBetween(animal, { x: animal.homeX, z: animal.homeZ }) > 12) {
@@ -228,24 +262,46 @@ export function updateWildlife(
         }
       }
     } else {
-      const threat = animals.find(other => isPredator(other.species) && other.health > 0 && distanceBetween(other, animal) < 5);
-      const startled = playerStartlesWildlife(playerDistance, playerMotion);
+      const members = groupMembers(animal, snapshot);
+      const threat = snapshot.find(other => isPredator(other.species) && other.health > 0
+        && (distanceBetween(other, animal) < 5 || members.some(member => distanceBetween(other, member) < 5)));
+      const startled = playerStartlesWildlife(playerDistance, playerMotion)
+        || members.some(member => playerStartlesWildlife(distanceBetween(player, member), playerMotion));
       if (startled || threat) {
         target = startled ? player : threat;
         flee = true;
         animal.behavior = animal.species === 'bird' ? 'fly' : 'flee';
+        // Existing checked/saved timer also bounds a brief escape after losing
+        // contact. Do not retain an arbitrary old rest timer (possibly 60 s).
+        animal.decisionTimer = FLEE_CLEARANCE_SECONDS;
+      } else if (animal.behavior === 'flee' && animal.decisionTimer > 0) {
+        // Legacy fleeing saves may still carry an unrelated long rest timer.
+        animal.decisionTimer = Math.min(animal.decisionTimer, FLEE_CLEARANCE_SECONDS);
+        // Continue along the accepted escape bearing before resuming cohesion,
+        // seasonal feeding or home-directed sleep. No stale threat references.
+        target = movePlanetPosition(animal, animal.heading * 180 / Math.PI, 1, animal.geographic);
       } else if (!restPeriod) {
-        const leader = herdLeader(animal, animals);
-        if (leader) {
-          target = leader;
+        const groupTarget = groupMovement(animal, snapshot) ?? seasonalForageTarget(animal, snapshot, environment);
+        if (groupTarget) {
+          target = groupTarget;
           herding = true;
-          movementLimit = Math.max(0, distanceBetween(animal, leader) - 4);
-          animal.behavior = 'wander';
+          movementLimit = Math.max(0, distanceBetween(animal, groupTarget) - 0.5);
+          animal.behavior = animal.species === 'bird' ? 'fly' : 'wander';
         }
       }
     }
     if (!target && restPeriod) {
-      animal.behavior = 'rest';
+      const home = { x: animal.homeX, z: animal.homeZ };
+      const distance = distanceBetween(animal, home);
+      if (distance > 0.7) {
+        target = home;
+        animal.behavior = 'wander';
+        animal.activity = 'home';
+        movementLimit = Math.max(0, distance - 0.5);
+      } else {
+        animal.behavior = 'rest';
+        animal.activity = 'sleep';
+      }
       animal.decisionTimer = 0;
     } else if (!target && animal.decisionTimer === 0) {
       animal.decisions++;
@@ -257,7 +313,7 @@ export function updateWildlife(
     if (target) {
       animal.heading = bearingBetween(animal, target) * Math.PI / 180 + (flee ? Math.PI : 0);
     }
-    const speed = speeds[animal.species] * (herding ? 0.65 : animal.behavior === 'wander' ? 0.35 : 1);
+    const speed = wildlifeMovementSpeed(animal.species, animal.behavior, herding);
     const step = animal.behavior === 'rest' ? 0 : Math.min(speed * dt, movementLimit);
     // A resting or already-at-reach animal can still separate from an old
     // save overlap. No overlap means no movement and no changed behavior.
@@ -269,10 +325,10 @@ export function updateWildlife(
         const previousHomeDistance = distanceBetween(animal, home);
         const previousGround = heightAt(animal.x, animal.z);
         const result = collision.moveBody({
-          body: collision.animalBody(animal),
+          body: collision.animalBody(animal.species === 'horse' ? { ...animal, heading: previousHeading } : animal),
           to: collision.animalBody(animal, next).pose,
           dt,
-          recoveryDistance: speed * dt,
+          recoveryDistance: Math.max(speed, 0.4) * dt,
           detour: step > 0,
           canOccupy: point => {
             const homeDistance = distanceBetween(point, home);
@@ -285,7 +341,9 @@ export function updateWildlife(
         });
         if (result.status !== 'incomplete') {
           const position = result.pose.position;
-          if (result.travelledM > 1e-5 && result.status !== 'clear') {
+          if (animal.species === 'horse' && result.pose.bearingDegrees !== undefined) {
+            animal.heading = result.pose.bearingDegrees * Math.PI / 180;
+          } else if (result.travelledM > 1e-5 && result.status !== 'clear') {
             animal.heading = bearingBetween(animal, position) * Math.PI / 180;
           } else if (step > 0 && (result.status === 'blocked' || result.status === 'unresolved') && !target) {
             animal.heading += Math.PI * 0.6;

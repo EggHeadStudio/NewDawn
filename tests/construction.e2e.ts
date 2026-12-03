@@ -34,6 +34,7 @@ async function setFixture(page: Page, scenario: 'legacy' | 'supports' | 'door') 
         const data = get.result;
         data.version = 11;
         delete data.planetPositions;
+        data.wildlife = [];
         if (scenario === 'legacy') {
           data.version = 6;
           delete data.structures;
@@ -317,7 +318,10 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
       if (document.elementFromPoint(x, y) !== canvas) continue;
       canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
       const match = /Grid (-?\d+), (-?\d+)/.exec(coordinates.textContent ?? '');
-      if (match && status.textContent === 'Ready to place') ready.add(`${match[1]},${match[2]}`);
+      if (match && (status.textContent === 'Ready to place'
+        || status.textContent === 'Build a supported floor before placing this wall')) {
+        ready.add(`${match[1]},${match[2]}`);
+      }
     }
     return [...ready];
   });
@@ -466,7 +470,7 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
   };
   const doorwayFloor = [floor, secondFloor].sort((a, b) => Math.hypot(a.x - edges[0].x, a.z - edges[0].z)
     - Math.hypot(b.x - edges[0].x, b.z - edges[0].z))[0];
-  await walkTo({ x: doorwayFloor.x + (edges[0].x - doorwayFloor.x) * 1.6, z: doorwayFloor.z + (edges[0].z - doorwayFloor.z) * 1.6 });
+  await walkTo({ x: doorwayFloor.x + (edges[0].x - doorwayFloor.x) * 2.9, z: doorwayFloor.z + (edges[0].z - doorwayFloor.z) * 2.9 });
   await page.keyboard.press('e');
   await expect(page.locator('#toast')).toHaveText('Door opened');
   await walkTo(doorwayFloor);

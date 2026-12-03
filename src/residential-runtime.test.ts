@@ -49,6 +49,19 @@ function runtime(structures: StructuralPiece[], wood: number) {
 }
 
 describe('residential ownership after structural completion', () => {
+  it('discards the cached index after a world reset even if the revision is reused', () => {
+    let structures: StructuralPiece[] = [];
+    const runtime = createResidenceRuntime({
+      get structures() { return structures; }, revision: 0, playerPosition: { x: 0, y: 2.18, z: 0 },
+    });
+    const initial = runtime.currentResidenceIndex();
+    structures = extension();
+    expect(runtime.currentResidenceIndex()).not.toBe(initial);
+    const second = runtime.currentResidenceIndex();
+    structures.push(piece('roof-b', 'roof', 2, 0));
+    expect(runtime.currentResidenceIndex()).not.toBe(second);
+    expect(runtime.currentResidence()).toMatchObject({ status: 'complete', owner: 'player' });
+  });
   it('refreshes its cached index on construction revision and inspects the live player position', () => {
     const pieces = [
       { ...piece('floor', 'floor', 0, 0), owner: 'player' as const }, piece('roof', 'roof', 0, 0),

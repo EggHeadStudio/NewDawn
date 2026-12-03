@@ -1,7 +1,8 @@
 import { doorOpenLeaf, DOOR_HALF_WIDTH, edgeHeight, FLOOR_HEIGHT, gateOpenLeaf, hatchLidBlocks, isBeam, isDoor, isEdgePiece, isFloorPiece, isGate, isLadder, isPost, isSwingingEdge, pieceBlocks, pieceLocal, type StructuralPiece } from './construction';
 import { PlanetTangentFrame, planetDistanceMeters } from './planet';
+import { storageBodyBlocks, storageRayBlocked } from './systems/storage/collision';
 
-export type SolidBuilding = { kind: string; x: number; z: number; y: number; radius?: number };
+export type SolidBuilding = { kind: string; x: number; z: number; y: number; radius?: number; rotation?: number };
 
 function obstructionHeight(piece: StructuralPiece) {
   const height = edgeHeight(piece.kind);
@@ -27,8 +28,10 @@ export function structuralPieceBlocks(piece: StructuralPiece, x: number, y: numb
   return true;
 }
 
-export function buildingBlocks(building: SolidBuilding, x: number, z: number, radius = 0.35) {
-  const size = building.radius ?? (building.kind === 'shelter' ? 2.4 : building.kind === 'storage' ? 1.7 : 1.35);
+export function buildingBlocks(building: SolidBuilding, x: number, z: number, radius = 0.35, y?: number, height = 1.65) {
+  // An explicit radius is a caller-supplied solid obstacle, not a shed model.
+  if (building.kind === 'storage' && building.radius === undefined) return storageBodyBlocks(building, x, z, radius, y, height);
+  const size = building.radius ?? (building.kind === 'shelter' ? 2.4 : building.kind === 'storage' ? 1.75 : 1.35);
   return Math.hypot(x - building.x, z - building.z) < size + radius;
 }
 
@@ -37,7 +40,7 @@ export function resolveActorMove(
   y: number, pieces: readonly StructuralPiece[], buildings: readonly SolidBuilding[], radius = 0.35,
 ) {
   if (pieces.some(piece => structuralPieceBlocks(piece, nextX, y, nextZ, radius))) return { x: fromX, z: fromZ, blocked: true };
-  if (buildings.some(building => buildingBlocks(building, nextX, nextZ, radius))) return { x: fromX, z: fromZ, blocked: true };
+  if (buildings.some(building => buildingBlocks(building, nextX, nextZ, radius, y))) return { x: fromX, z: fromZ, blocked: true };
   return { x: nextX, z: nextZ, blocked: false };
 }
 
@@ -45,6 +48,11 @@ export function resolvePlanetActorMove(
   fromX: number, fromZ: number, nextX: number, nextZ: number,
   y: number, pieces: readonly StructuralPiece[], buildings: readonly SolidBuilding[], radius = 0.35,
 ) {
+  // Storage render geometry is still projected, like the active construction
+  // renderer. Do not silently reinterpret its wall dimensions as tangent metres.
+  if (buildings.some(building => building.kind === 'storage' && building.radius === undefined && buildingBlocks(building, nextX, nextZ, radius, y))) {
+    return { x: fromX, z: fromZ, blocked: true };
+  }
   const origin = { x: fromX, z: fromZ };
   const destination = { x: nextX, z: nextZ };
   const frame = new PlanetTangentFrame(origin);
@@ -59,7 +67,8 @@ export function resolvePlanetActorMove(
     return [{ ...piece, x: offset.x, z: offset.z }];
   });
   const localBuildings = buildings.flatMap(building => {
-    const size = building.radius ?? (building.kind === 'shelter' ? 2.4 : building.kind === 'storage' ? 1.7 : 1.35);
+    if (building.kind === 'storage' && building.radius === undefined) return [];
+    const size = building.radius ?? (building.kind === 'shelter' ? 2.4 : building.kind === 'storage' ? 1.75 : 1.35);
     if (planetDistanceMeters(origin, building) > travelDistance + size + radius + distanceTolerance) return [];
     const offset = frame.toLocal(building);
     if (Math.hypot(offset.x - target.x, offset.z - target.z) > size + radius) return [];
@@ -155,8 +164,7 @@ export function rayIsObstructed(
       ? segmentsTouch(fromX, fromZ, toX, toZ, a, across, b, across)
       : segmentsTouch(fromX, fromZ, toX, toZ, across, a, across, b))) return true;
   }
-  return buildings.some(building =>
-    segmentDistanceSquared(fromX, fromZ, toX, toZ, building.x, building.z)
-    < (building.radius ?? 1.8) ** 2
-  );
+  return buildings.some(building => building.kind === 'storage' && building.radius === undefined
+    ? storageRayBlocked(building, { x: fromX, y: fromY, z: fromZ }, { x: toX, y: toY, z: toZ })
+    : segmentDistanceSquared(fromX, fromZ, toX, toZ, building.x, building.z) < (building.radius ?? 1.8) ** 2);
 }

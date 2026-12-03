@@ -11,6 +11,7 @@ interface ConstructionLifecycleDependencies {
   readonly structures: readonly StructuralPiece[];
   readonly surfacePaint: readonly SurfacePaint[];
   readonly roadModels: ReadonlyMap<string, Group>;
+  invalidateCollision(): void;
   refreshDroppedStoneModels(force: boolean): void;
   workerEntries(): Array<{ actor: Group; state: WorkerState }>;
   placeWorkerOnSurface(actor: Group, state: WorkerState): void;
@@ -31,6 +32,7 @@ export function createConstructionLifecycle(deps: ConstructionLifecycleDependenc
   }
 
   function refreshConstruction() {
+    deps.invalidateCollision();
     constructionRevision++;
     hiddenConstructionPieces = constructionStages.hiddenPieceIds();
     constructionRenderer.setHiddenPieceIds(hiddenConstructionPieces);

@@ -42,7 +42,12 @@ for (const layout of [
         world.updateChunks(site.x, site.z, true);
         data.version = 11;
         delete data.planetPositions;
-        delete data.autonomousNpc;
+        const workers = [data.autonomousNpc, data.secondSurvivor, ...(data.additionalWorkers ?? [])];
+        workers.forEach((worker, index) => {
+          if (worker) Object.assign(worker, { x: site!.x + 50 + index * 3, z: site!.z + 50, order: 'stay' });
+        });
+        data.pendingAdditionalWorkers = [];
+        data.expandedPopulation = true;
         data.player = { x: site.x, y: site.y + 0.18, z: site.z };
         data.npc = { x: site.x + 30, z: site.z + 30 };
         data.vehicle = { ...data.vehicle, x: site.x + 35, z: site.z + 35 };
