@@ -3,11 +3,14 @@ import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
+import type { SaveData } from '../src/save';
 import { walkTo } from './timber-helpers';
 
 type Animal = { id: string; species: string; x: number; z: number; health: number; heading: number; visualHeading: number | null;
+  carcassAge: number | null; carcassRoll: number | null;
   behavior: string; authored: boolean; animation: string | null };
 type State = { player: { x: number; z: number }; health: number; cameraAngle: number; terrainReady: boolean; wildlife: Animal[] };
+type PopulationState = { population: Array<{ id: string; health?: number; activity: string; order?: string }> };
 
 async function state(page: Page) {
   return page.evaluate(() => (window as Window & { __newDawnState: () => State }).__newDawnState());
@@ -30,8 +33,259 @@ async function savedAnimalIdentities(page: Page) {
   }));
 }
 
+async function primarySave(page: Page) {
+  return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const get = db.transaction('saves').objectStore('saves').get('primary');
+      get.onsuccess = () => { db.close(); resolve(get.result); };
+      get.onerror = () => { db.close(); reject(get.error); };
+    };
+  }));
+}
+
+async function writePrimarySave(page: Page, save: SaveData) {
+  await page.evaluate(data => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('saves', 'readwrite');
+      tx.objectStore('saves').put(data, 'primary');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  }), save);
+}
+
+for (const layout of [
+  { name: 'desktop', width: 1280, height: 720, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+  test(`predator attacks a survivor who defends and saves the outcome: ${layout.name}`, { tag: ['@wildlife', '@npc', '@save'] }, async ({ browser }, testInfo) => {
+    test.setTimeout(90000);
+    const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+      hasTouch: layout.touch, isMobile: layout.touch });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
+      const cameraAngle = (await state(page)).cameraAngle;
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#toast')).toHaveText('World saved');
+      const save = await primarySave(page);
+      const data = await page.evaluate(async ({ save, cameraAngle }) => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const world = new World(save.seed);
+        world.restore(save.terrain);
+        const { x, z } = save.player;
+        const y = world.heightAt(x, z);
+        world.editTerrain(x, z, 18, 'flatten', y);
+        save.terrain = world.snapshot();
+        world.updateChunks(x, z, true);
+        save.depleted = [...new Set([...(save.depleted ?? []), ...world.group.children
+          .filter(object => object.userData.resourceId).map(object => String(object.userData.resourceId))])];
+        world.restoreDepleted(save.depleted);
+        const direction = [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45]
+          .map(offset => ({ x: -Math.sin(cameraAngle + offset), z: -Math.cos(cameraAngle + offset) }))
+          .find(candidate => [8.5, 9.6].every(distance => {
+            const point = { x: x + candidate.x * distance, z: z + candidate.z * distance };
+            const result = world.collisionObstacles({ from: point, to: point, radius: 1.2, limit: 64 });
+            return result.complete && result.obstacles.length === 0;
+          }));
+        if (!direction) throw new Error('No clear predator encounter site');
+        const workerPoint = { x: x + direction.x * 8.5, z: z + direction.z * 8.5 };
+        const wolfPoint = { x: x + direction.x * 9.6, z: z + direction.z * 9.6 };
+        const worker = save.autonomousNpc!;
+        Object.assign(worker, workerPoint, { y, health: 100, hunger: 100, thirst: 100, order: 'stay', activity: 'resting' });
+        const wolf = save.wildlife!.find(animal => animal.species === 'wolf')!;
+        Object.assign(wolf, wolfPoint, { homeX: wolfPoint.x, homeZ: wolfPoint.z, health: 3,
+          behavior: 'chase', decisionTimer: 60, attackTimer: 0 });
+        delete wolf.geographic;
+        save.wildlife = [wolf];
+        save.npc = { x: x + 120, z: z + 120 };
+        if (save.planetPositions) delete save.planetPositions.npc;
+        Object.assign(save.vehicle, { x: x + 120, z: z + 125 });
+        if (save.planetPositions) {
+          const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+          save.planetPositions.vehicle = planetPositionToGeographic(save.vehicle.x, save.vehicle.z, y);
+        }
+        for (const [index, other] of [save.secondSurvivor, ...(save.additionalWorkers ?? [])].entries()) {
+          if (other) Object.assign(other, { x: x + 130 + index * 3, z: z + 130, order: 'stay' });
+        }
+        save.calendar.minute = 720;
+        world.dispose();
+        const { isSaveData } = await import('/NewDawn/src/save.ts');
+        if (!isSaveData(save)) throw new Error('Invalid predator fixture');
+        return save;
+      }, { save, cameraAngle });
+      await writePrimarySave(page, data);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      const population = async () => page.evaluate(() =>
+        (window as Window & { __newDawnState(): PopulationState }).__newDawnState().population);
+      await expect.poll(async () => (await population()).find(person => person.id === 'aino')?.health ?? 100,
+        { timeout: 20000 }).toBeLessThan(100);
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('survivor-under-attack.png') });
+      await expect.poll(async () => (await state(page)).wildlife[0]?.health, { timeout: 20000 }).toBe(0);
+      const worker = (await population()).find(person => person.id === 'aino')!;
+      expect(worker.order).toBe('stay');
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('survivor-predator.png') });
+      if (layout.name === 'portrait') {
+        const sample = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
+          const frames: number[] = [];
+          let start = 0, previous = 0;
+          const next = (now: number) => {
+            if (!start) start = now;
+            if (previous) frames.push(now - previous);
+            previous = now;
+            if (now - start < 5000) return requestAnimationFrame(next);
+            const sorted = [...frames].sort((a, b) => a - b);
+            resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+              over50: frames.filter(frame => frame > 50).length });
+          };
+          requestAnimationFrame(next);
+        }));
+        console.log('Predator encounter frame sample:', JSON.stringify(sample));
+      }
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#toast')).toHaveText('World saved');
+      const saved = await primarySave(page);
+      expect(saved.autonomousNpc!.health).toBeLessThan(100);
+      expect(saved.wildlife![0]).toMatchObject({ health: 0 });
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await population()).find(person => person.id === 'aino')?.health).toBe(saved.autonomousNpc!.health);
+      expect((await state(page)).wildlife[0].health).toBe(0);
+    } finally { await context.close(); }
+  });
+}
+
+for (const layout of [
+  { name: 'desktop', width: 1280, height: 720, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+  test.describe(() => {
+    test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
+    test(`closed livestock pen produces a saved juvenile: ${layout.name}`, { tag: ['@wildlife', '@save', '@construction'] }, async ({ page }, testInfo) => {
+      test.setTimeout(120000);
+      await page.goto('./');
+      await page.locator('#newGame').click();
+      await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#toast')).toHaveText('World saved');
+      const save = await primarySave(page);
+      const cameraAngle = (await state(page)).cameraAngle;
+      const fixture = await page.evaluate(async ({ data, cameraAngle }) => {
+        const { World } = await import('/NewDawn/src/world.ts');
+        const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+        const world = new World(data.seed);
+        world.restore(data.terrain);
+        let site: { x: number; z: number } | undefined;
+        for (let x = -70; x <= 70 && !site; x += 2) for (let z = -70; z <= 70 && !site; z += 2) {
+          if (world.heightAt(x, z) <= 1
+            || data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 16) continue;
+          site = { x, z };
+        }
+        if (!site) throw new Error('No flat livestock pen site');
+        const { x, z } = site;
+        world.editTerrain(x, z, 6, 'flatten', world.heightAt(x, z));
+        data.terrain = world.snapshot();
+        world.updateChunks(x, z, true);
+        data.depleted = [...new Set([...(data.depleted ?? []), ...world.group.children
+          .filter(object => object.userData.resourceId).map(object => String(object.userData.resourceId))])];
+        const piece = (id: string, dx: number, dz: number, rotation: 0 | 1, gate = false) => ({
+          id, kind: gate ? 'woodGate' as const : 'woodFenceLow' as const, x: x + dx, z: z + dz,
+          y: world.heightAt(x + dx, z + dz), level: 0, rotation, open: gate,
+        });
+        data.structures = [
+          ...[-2, 0, 2].flatMap(dx => [piece(`north${dx}`, dx, -3, 0), piece(`south${dx}`, dx, 3, 0, dx === 0)]),
+          ...[-2, 0, 2].flatMap(dz => [piece(`west${dz}`, -3, dz, 1), piece(`east${dz}`, 3, dz, 1)]),
+        ];
+        const template = data.wildlife?.find(animal => animal.species === 'sheep');
+        if (!template) throw new Error('Missing sheep');
+        data.wildlife = [-2, 2].map((dx, index) => {
+          const animal = { ...template, id: `sheep-${index}`, x: x + dx, z, homeX: x + dx, homeZ: z,
+            health: 3, behavior: 'rest' as const, decisionTimer: 60, breedingProgress: 599 };
+          delete animal.geographic;
+          return animal;
+        });
+        const px = x + Math.sin(cameraAngle) * 8, pz = z + Math.cos(cameraAngle) * 8;
+        data.player = { x: px, z: pz, y: world.heightAt(px, pz) };
+        data.npc = { x: x + 120, z: z + 120 };
+        data.vehicle = { ...data.vehicle, x: x + 110, z: z + 110 };
+        if (data.planetPositions) {
+          data.planetPositions.player = planetPositionToGeographic(data.player.x, data.player.z, data.player.y);
+          data.planetPositions.npc = planetPositionToGeographic(data.npc.x, data.npc.z);
+          data.planetPositions.vehicle = planetPositionToGeographic(data.vehicle.x, data.vehicle.z);
+        }
+        for (const [index, worker] of [data.autonomousNpc, data.secondSurvivor, ...(data.additionalWorkers ?? [])].entries()) {
+          if (worker) Object.assign(worker, { x: x + 120 + index * 2, z: z + 120, order: 'stay' });
+        }
+        data.calendar.minute = 720;
+        world.dispose();
+        return data;
+      }, { data: save, cameraAngle });
+      await writePrimarySave(page, fixture);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
+      await page.waitForTimeout(3000);
+      expect((await state(page)).wildlife).toHaveLength(2);
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#toast')).toHaveText('World saved');
+      const closed = await primarySave(page);
+      closed.structures!.find(piece => piece.kind === 'woodGate')!.open = false;
+      closed.wildlife!.forEach(animal => { animal.breedingProgress = 599; });
+      await writePrimarySave(page, closed);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await state(page)).wildlife.length, { timeout: 15000 }).toBe(3);
+      const childId = (await state(page)).wildlife.find(animal => !['sheep-0', 'sheep-1'].includes(animal.id))!.id;
+      await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === childId)?.authored,
+        { timeout: 15000 }).toBe(true);
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('livestock-juvenile.png') });
+      if (layout.name === 'portrait') {
+        const sample = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
+          const frames: number[] = [];
+          let start = 0, last = 0;
+          function frame(now: number) {
+            if (!start) start = last = now;
+            else { frames.push(now - last); last = now; }
+            if (now - start < 5000) requestAnimationFrame(frame);
+            else {
+              const sorted = [...frames].sort((a, b) => a - b);
+              resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+                over50: frames.filter(value => value > 50).length });
+            }
+          }
+          requestAnimationFrame(frame);
+        }));
+        console.log('Livestock pen frame sample:', JSON.stringify(sample));
+      }
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#toast')).toHaveText('World saved');
+      const after = await primarySave(page);
+      expect(after.wildlife!.find(animal => animal.id === childId)?.juvenileAge).toBeGreaterThanOrEqual(0);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect.poll(async () => (await state(page)).wildlife.some(animal => animal.id === childId)).toBe(true);
+    });
+  });
+}
+
 async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow' | 'squirrel' | 'wolf' | 'fox' | 'deer' | 'moose' | 'bear' | 'reindeer',
-  placement?: { side: number; distance: number }) {
+  placement?: { side: number; distance: number; quiet?: boolean; minute?: number; startMoving?: boolean }) {
   await page.goto('./');
   await page.locator('#newGame').click();
   await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
@@ -42,7 +296,7 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
   await page.locator('#cameraFollow').uncheck();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText('World saved');
-  await page.evaluate(({ id, angle, side, distance }) => new Promise<void>((resolve, reject) => {
+  await page.evaluate(({ id, angle, side, distance, quiet, minute, startMoving }) => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
@@ -59,11 +313,24 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
         animal.homeX = animal.x;
         animal.homeZ = animal.z;
         animal.heading = angle + Math.PI / 2;
-        animal.behavior = 'rest';
+        animal.behavior = startMoving ? 'wander' : 'rest';
         animal.decisionTimer = 60;
         delete animal.geographic;
         save.wildlife = [animal];
-        save.calendar.minute = 720;
+        if (quiet) {
+          save.version = 11;
+          delete save.planetPositions;
+          save.npc = { x: save.player.x + 120, z: save.player.z + 120 };
+          let offset = 0;
+          for (const worker of [save.autonomousNpc, save.secondSurvivor, ...(save.additionalWorkers ?? [])]) {
+            if (!worker) continue;
+            worker.x = save.player.x + 123 + offset;
+            worker.z = save.player.z + 120;
+            delete worker.y;
+            offset += 3;
+          }
+        }
+        save.calendar.minute = minute;
         save.calendar.speed = 0.5;
         store.put(save, 'primary');
       };
@@ -71,7 +338,8 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
       tx.onerror = () => { db.close(); reject(tx.error); };
       tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Wildlife fixture aborted')); };
     };
-  }), { id: selected.id, angle: scene.cameraAngle,
+  }), { id: selected.id, angle: scene.cameraAngle, quiet: placement?.quiet ?? false,
+    minute: placement?.minute ?? 720, startMoving: placement?.startMoving ?? false,
     // At side 0 the larger cow starts inside a naturally generated stone and
     // legitimately walks out of it before the idle animation can be observed.
     side: placement?.side ?? (species === 'cow' ? -1.5 : species === 'rabbit' ? 0.8 : species === 'moose' ? -1.2
@@ -81,6 +349,270 @@ async function prepareAnimalScene(page: Page, species: 'sheep' | 'rabbit' | 'cow
   await page.locator('#continueGame').click();
   await expect.poll(async () => (await state(page)).terrainReady, { timeout: 30000 }).toBe(true);
   return selected.id;
+}
+
+for (const layout of [
+  { name: 'desktop', width: 1280, height: 720, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+test.describe(() => {
+test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
+test(`injured predator consumes a carcass and preserves the result: ${layout.name}`, { tag: ['@wildlife', '@save'] }, async ({ page }, testInfo) => {
+  const wolfId = await prepareAnimalScene(page, 'wolf', { side: 1.2, distance: 9, quiet: true });
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  const trees = await page.evaluate(() => {
+    const scene = (window as unknown as { __newDawnState(): { player: { x: number; z: number };
+      trees: Array<{ id: string; x: number; z: number }> } }).__newDawnState();
+    return scene.trees.filter(tree => Math.hypot(tree.x - scene.player.x, tree.z - scene.player.z) < 16).map(tree => tree.id);
+  });
+  await page.evaluate(({ wolfId, trees }) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('saves', 'readwrite');
+      const store = tx.objectStore('saves');
+      const get = store.get('primary');
+      get.onsuccess = () => {
+        const save = get.result;
+        const wolf = save.wildlife.find((animal: Animal) => animal.id === wolfId);
+        if (!wolf) { tx.abort(); return; }
+        wolf.health = 1;
+        const sheep = { ...wolf, id: 'sheep-999', species: 'sheep', x: wolf.x + 1.3, homeX: wolf.x + 1.3,
+          health: 0, carcassAge: 60, behavior: 'rest' };
+        delete sheep.geographic;
+        save.wildlife = [wolf, sheep];
+        save.depleted = [...new Set([...(save.depleted ?? []), ...trees])];
+        store.put(save, 'primary');
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+      tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Scavenging fixture aborted')); };
+    };
+  }), { wolfId, trees });
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === wolfId)?.health,
+    { timeout: 15000 }).toBeGreaterThan(1.05);
+  const animals = (await state(page)).wildlife;
+  expect(animals.find(animal => animal.id === 'sheep-999')!.carcassAge!).toBeGreaterThan(63);
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('scavenging.png') });
+  await page.locator('#pauseButton').click();
+  const before = (await state(page)).wildlife;
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  const saved = await savedAnimalIdentities(page);
+  expect(saved.find(animal => animal.id === wolfId)!.health).toBe(before.find(animal => animal.id === wolfId)!.health);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === wolfId)?.health,
+    { timeout: 30000 }).toBeGreaterThanOrEqual(before.find(animal => animal.id === wolfId)!.health);
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === 'sheep-999')?.carcassAge,
+    { timeout: 30000 }).toBeGreaterThanOrEqual(before.find(animal => animal.id === 'sheep-999')!.carcassAge!);
+});
+
+test(`grazers follow a nearby herd after reload: ${layout.name}`, { tag: ['@wildlife', '@save'] }, async ({ page }, testInfo) => {
+  const id = await prepareAnimalScene(page, 'sheep', { side: -2, distance: 7, quiet: true });
+  const angle = (await state(page)).cameraAngle;
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  await page.evaluate(({ id, angle }) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('saves', 'readwrite');
+      const store = tx.objectStore('saves');
+      const get = store.get('primary');
+      get.onsuccess = () => {
+        const save = get.result;
+        const animal = save.wildlife.find((candidate: Animal) => candidate.id === id);
+        if (!animal) throw new Error('Saved animal is missing');
+        const leader = { ...animal, id: 'sheep-0', behavior: 'rest', decisionTimer: 60 };
+        const follower = { ...animal, id: 'sheep-1', x: animal.x + Math.cos(angle) * 5,
+          z: animal.z - Math.sin(angle) * 5, behavior: 'rest', decisionTimer: 60 };
+        follower.homeX = follower.x;
+        follower.homeZ = follower.z;
+        delete leader.geographic;
+        delete follower.geographic;
+        save.wildlife = [leader, follower];
+        store.put(save, 'primary');
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+      tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Herd fixture aborted')); };
+    };
+  }), { id, angle });
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state(page)).wildlife.filter(animal => animal.species === 'sheep').length,
+    { timeout: 30000 }).toBe(2);
+  const distance = (animals: Animal[]) => {
+    const leader = animals.find(animal => animal.id === 'sheep-0')!;
+    const follower = animals.find(animal => animal.id === 'sheep-1')!;
+    return Math.hypot(follower.x - leader.x, follower.z - leader.z);
+  };
+  const before = distance((await state(page)).wildlife);
+  await expect.poll(async () => distance((await state(page)).wildlife), { timeout: 10000 }).toBeLessThan(before - 0.3);
+  expect((await state(page)).wildlife.find(animal => animal.id === 'sheep-1')?.behavior).toBe('wander');
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('herd.png') });
+});
+
+test(`restores a decaying carcass in the game: ${layout.name}`, { tag: ['@wildlife', '@save'] }, async ({ page }, testInfo) => {
+  const id = await prepareAnimalScene(page, 'sheep', { side: 1.5, distance: 3.5, quiet: true });
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  await page.evaluate(id => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('new-dawn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('saves', 'readwrite');
+      const store = tx.objectStore('saves');
+      const get = store.get('primary');
+      get.onsuccess = () => {
+        const save = get.result;
+        const animal = save.wildlife.find((candidate: Animal) => candidate.id === id);
+        if (!animal) throw new Error('Saved animal is missing');
+        animal.health = 0;
+        animal.carcassAge = 60;
+        animal.behavior = 'rest';
+        store.put(save, 'primary');
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+      tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Carcass fixture aborted')); };
+    };
+  }), id);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
+    .toMatchObject({ health: 0, authored: true, carcassRoll: expect.closeTo(-Math.PI / 2, 2) });
+  const before = (await state(page)).wildlife.find(animal => animal.id === id)!;
+  await page.waitForTimeout(1000);
+  const after = (await state(page)).wildlife.find(animal => animal.id === id)!;
+  expect(after.carcassAge!).toBeGreaterThan(before.carcassAge!);
+  expect(after.x).toBe(before.x);
+  expect(after.z).toBe(before.z);
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('carcass.png') });
+  if (process.env.NEWDAWN_CARCASS_PERF === '1') {
+    const sample = await page.evaluate(() => new Promise<{ frames: number; elapsed: number; p95: number; over50: number }>(resolve => {
+      const start = performance.now();
+      let previous = start;
+      const frames: number[] = [];
+      const tick = (now: number) => {
+        frames.push(now - previous);
+        previous = now;
+        if (now - start < 30000) requestAnimationFrame(tick);
+        else {
+          const sorted = [...frames].sort((a, b) => a - b);
+          resolve({ frames: frames.length, elapsed: now - start, p95: sorted[Math.floor(sorted.length * 0.95)],
+            over50: frames.filter(frame => frame > 50).length });
+        }
+      };
+      requestAnimationFrame(tick);
+    }));
+    console.log(`carcass ${layout.name}: ${(sample.frames * 1000 / sample.elapsed).toFixed(1)} fps, p95 ${sample.p95.toFixed(1)} ms, ${sample.over50} frames >50 ms`);
+  }
+});
+
+test(`nighttime sheep rests and wakes to a sprint after reload: ${layout.name}`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
+  const id = await prepareAnimalScene(page, 'sheep', { side: -2, distance: 6, quiet: true, minute: 0, startMoving: true });
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
+    .toMatchObject({ behavior: 'rest', authored: true, animation: 'idle' });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('night-rest.png') });
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
+    .toMatchObject({ behavior: 'rest', health: 3 });
+  if (layout.touch) {
+    const box = await page.locator('#joystick').boundingBox();
+    if (!box) throw new Error('Joystick is not visible');
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: center.x, y: center.y - 36, id: 1 }] });
+      await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id)?.behavior).toBe('flee');
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    }
+  } else {
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('w');
+    try {
+      await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id)?.behavior).toBe('flee');
+    } finally {
+      await page.keyboard.up('w');
+      await page.keyboard.up('Shift');
+    }
+  }
+});
+});
+}
+
+test('running startles a resting sheep before reaching the normal proximity radius', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
+  const id = await prepareAnimalScene(page, 'sheep', { side: -2, distance: 6, quiet: true });
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
+    .toMatchObject({ behavior: 'rest', authored: true });
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('w');
+  try {
+    await expect.poll(async () => {
+      const current = await state(page);
+      const sheep = current.wildlife.find(animal => animal.id === id);
+      return sheep?.behavior === 'flee' && Math.hypot(sheep.x - current.player.x, sheep.z - current.player.z) > 4;
+    }).toBe(true);
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('startled-sheep.png') });
+  } finally {
+    await page.keyboard.up('w');
+    await page.keyboard.up('Shift');
+  }
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
+    .toMatchObject({ species: 'sheep', health: 3 });
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+test.describe(() => {
+test.use({ viewport, hasTouch: true, isMobile: true });
+test(`joystick running startles a resting sheep at ${viewport.width}x${viewport.height}`, { tag: ['@wildlife'] }, async ({ page }) => {
+  const id = await prepareAnimalScene(page, 'sheep', { side: 0, distance: 6 });
+  await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id))
+    .toMatchObject({ behavior: 'rest', authored: true });
+  const box = await page.locator('#joystick').boundingBox();
+  if (!box) throw new Error('Joystick is not visible');
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...center, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: center.x, y: center.y - 36, id: 1 }],
+    });
+    await expect.poll(async () => {
+      const current = await state(page);
+      const sheep = current.wildlife.find(animal => animal.id === id);
+      return sheep?.behavior === 'flee' && Math.hypot(sheep.x - current.player.x, sheep.z - current.player.z) > 4;
+    }).toBe(true);
+  } finally {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  }
+});
+});
 }
 
 test('observes an existing sheep in the real world and preserves its identity', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
@@ -692,7 +1224,7 @@ for (const scenario of [
 
 test('turns an approaching wolf smoothly without changing its chase behavior', { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   test.setTimeout(120000);
-  const id = await prepareAnimalScene(page, 'wolf', { side: -4, distance: 7 });
+  const id = await prepareAnimalScene(page, 'wolf', { side: -4, distance: 7, quiet: true });
   await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
     .toMatchObject({ species: 'wolf', authored: true, animation: 'idle' });
   const idle = (await state(page)).wildlife.find(animal => animal.id === id)!;
@@ -764,7 +1296,7 @@ for (const predator of [
       test.setTimeout(120000);
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
-      const id = await prepareAnimalScene(page, predator.species);
+      const id = await prepareAnimalScene(page, predator.species, { side: 1.2, distance: 8, quiet: true });
       await expect.poll(async () => (await state(page)).wildlife.find(animal => animal.id === id), { timeout: 30000 })
         .toMatchObject({ species: predator.species, health: predator.health, authored: true, animation: 'idle' });
       if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal.png') });
@@ -954,6 +1486,13 @@ for (const animal of [
           selected.decisionTimer = 60;
           delete selected.geographic;
           save.wildlife = [selected];
+          for (const [index, worker] of [save.autonomousNpc, save.secondSurvivor, ...(save.additionalWorkers ?? [])].entries()) {
+            if (!worker) continue;
+            worker.x = save.player.x + 123 + index * 3;
+            worker.z = save.player.z + 120;
+            worker.order = 'stay';
+            delete worker.y;
+          }
           save.calendar.minute = 720;
           store.put(save, 'primary');
         };

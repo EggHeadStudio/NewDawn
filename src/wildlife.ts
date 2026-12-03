@@ -1,7 +1,13 @@
 import { biomeAt, seededNoise, terrainHeight } from './world';
 import { geographicBearing, geographicDistanceMeters, type GeographicPosition } from './geography';
 import { movePlanetPosition, planetDistanceMeters, planetPositionToGeographic, PLANET_WIDTH } from './planet';
-import type { WildlifeCollision } from './wildlife-collision';
+import type { CollisionBody, WildlifeCollision } from './wildlife-collision';
+import { playerStartlesWildlife, type PlayerWildlifeMotion } from './systems/wildlife/startle';
+import { wildlifeRestPeriod } from './systems/wildlife/activity-clock';
+import { advanceCarcasses, CARCASS_LIFETIME_SECONDS, makeCarcass } from './systems/wildlife/carcass';
+import { herdLeader, isHerdSpecies } from './systems/wildlife/herding';
+import { consumeCarcass, scavengingTarget } from './systems/wildlife/scavenging';
+import { LIVESTOCK_BREEDING_SECONDS, LIVESTOCK_MATURITY_SECONDS, MAX_WILDLIFE } from './systems/wildlife/breeding';
 
 export type Species = 'deer' | 'rabbit' | 'wolf' | 'bird' | 'bear' | 'snake' | 'squirrel' | 'reindeer' | 'moose' | 'cow' | 'sheep' | 'fox';
 export type AnimalBehavior = 'wander' | 'rest' | 'flee' | 'chase' | 'fly';
@@ -16,6 +22,9 @@ export interface AnimalState {
   homeZ: number;
   heading: number;
   health: number;
+  carcassAge?: number;
+  juvenileAge?: number;
+  breedingProgress?: number;
   behavior: AnimalBehavior;
   decisionTimer: number;
   attackTimer: number;
@@ -23,8 +32,14 @@ export interface AnimalState {
 }
 type ActorPosition = { x: number; z: number; geographic?: GeographicPosition };
 
-function isPredator(species: Species): species is PredatorSpecies {
+export function isPredator(species: Species): species is PredatorSpecies {
   return species === 'wolf' || species === 'fox' || species === 'bear';
+}
+
+export interface WildlifePerson {
+  body: CollisionBody;
+  alive(): boolean;
+  hit(damage: number, predator: AnimalState): void;
 }
 
 function geographicPosition(position: ActorPosition) {
@@ -69,13 +84,18 @@ export function createWildlife(seed: number, spawn: { x: number; z: number }): A
   const animals: AnimalState[] = [];
   for (const [species, count] of speciesCounts) {
     for (let index = 0; index < count; index++) {
+      const leader = isHerdSpecies(species) ? animals.find(animal => animal.species === species) : undefined;
       for (let attempt = 0; attempt < 160; attempt++) {
         const n = index * 173 + attempt;
         const speciesOffset = speciesCounts.findIndex(entry => entry[0] === species) * 311;
-        const x = Math.round((seededNoise(n + speciesOffset, 10, seed) - 0.5) * 80);
-        const z = Math.round((seededNoise(n + speciesOffset, 20, seed) - 0.5) * 80);
+        const angle = seededNoise(n + speciesOffset, 40, seed) * Math.PI * 2;
+        const distance = 4 + seededNoise(n + speciesOffset, 50, seed) * 5;
+        const grouped = leader && attempt < 128;
+        const x = Math.round(grouped ? leader.x + Math.sin(angle) * distance : (seededNoise(n + speciesOffset, 10, seed) - 0.5) * 80);
+        const z = Math.round(grouped ? leader.z + Math.cos(angle) * distance : (seededNoise(n + speciesOffset, 20, seed) - 0.5) * 80);
         if (terrainHeight(x, z, seed) < 0.6 || !inHabitat(species, biomeAt(x, z, seed))) continue;
         if (planetDistanceMeters({ x, z }, spawn) < (species === 'wolf' ? 14 : 6)) continue;
+        if (grouped && animals.some(animal => planetDistanceMeters({ x, z }, animal) < 1.5)) continue;
         animals.push({
           id: `${species}-${index}`, species, x, z, geographic: planetPositionToGeographic(x, z, terrainHeight(x, z, seed)),
           homeX: x, homeZ: z,
@@ -90,7 +110,7 @@ export function createWildlife(seed: number, spawn: { x: number; z: number }): A
 }
 
 export function isWildlifeState(value: unknown): value is AnimalState[] {
-  if (!Array.isArray(value) || value.length > 40) return false;
+  if (!Array.isArray(value) || value.length > MAX_WILDLIFE) return false;
   const ids = new Set<string>();
   return value.every(item => {
     if (typeof item !== 'object' || item === null) return false;
@@ -100,6 +120,12 @@ export function isWildlifeState(value: unknown): value is AnimalState[] {
       || typeof animal.behavior !== 'string' || !['wander', 'rest', 'flee', 'chase', 'fly'].includes(animal.behavior)) return false;
     ids.add(animal.id);
     if (!['x', 'z', 'homeX', 'homeZ', 'heading', 'health', 'decisionTimer', 'attackTimer', 'decisions'].every(key => typeof animal[key] === 'number' && Number.isFinite(animal[key]))) return false;
+    if ((animal.juvenileAge !== undefined || animal.breedingProgress !== undefined)
+      && animal.species !== 'cow' && animal.species !== 'sheep') return false;
+    if (animal.juvenileAge !== undefined
+      && (typeof animal.juvenileAge !== 'number' || !Number.isFinite(animal.juvenileAge) || animal.juvenileAge < 0 || animal.juvenileAge >= LIVESTOCK_MATURITY_SECONDS)) return false;
+    if (animal.breedingProgress !== undefined
+      && (typeof animal.breedingProgress !== 'number' || !Number.isFinite(animal.breedingProgress) || animal.breedingProgress < 0 || animal.breedingProgress > LIVESTOCK_BREEDING_SECONDS)) return false;
     const projectedPosition = { x: animal.x as number, z: animal.z as number };
     if (animal.geographic !== undefined) {
       const position = animal.geographic as Partial<GeographicPosition>;
@@ -112,7 +138,10 @@ export function isWildlifeState(value: unknown): value is AnimalState[] {
     }
     return Math.abs(animal.x as number) <= PLANET_WIDTH * 2 && Math.abs(animal.z as number) <= PLANET_WIDTH * 2
       && Math.abs(animal.homeX as number) <= PLANET_WIDTH * 2 && Math.abs(animal.homeZ as number) <= PLANET_WIDTH * 2
-      && (animal.health as number) > 0 && (animal.health as number) <= maxHealth[animal.species as Species]
+      && ((animal.health as number) > 0 && (animal.health as number) <= maxHealth[animal.species as Species]
+        && animal.carcassAge === undefined
+        || animal.health === 0 && typeof animal.carcassAge === 'number' && Number.isFinite(animal.carcassAge)
+        && animal.carcassAge >= 0 && animal.carcassAge < CARCASS_LIFETIME_SECONDS)
       && (animal.decisionTimer as number) >= 0 && (animal.attackTimer as number) >= 0
       && Number.isSafeInteger(animal.decisions) && (animal.decisions as number) >= 0;
   });
@@ -124,6 +153,10 @@ export function updateWildlife(
   damagePlayer: (damage: number, predator: PredatorSpecies) => void,
   move: typeof movePlanetPosition = movePlanetPosition,
   collision?: WildlifeCollision,
+  playerMotion?: PlayerWildlifeMotion,
+  gameMinutes?: number,
+  onPreyHit?: (prey: AnimalState) => void,
+  people: readonly WildlifePerson[] = [],
 ) {
   for (const animal of animals) {
     if (animal.health <= 0) continue;
@@ -133,14 +166,21 @@ export function updateWildlife(
     const playerDistance = distanceBetween(player, animal);
     let target: ActorPosition | undefined;
     let flee = false;
+    let herding = false;
     let movementLimit = Infinity;
+    const restPeriod = wildlifeRestPeriod(animal, gameMinutes, seed);
     if (isPredator(animal.species)) {
       const prey = animals.filter(other => other.health > 0 && (
         animal.species === 'bear' ? ['deer', 'rabbit', 'sheep', 'squirrel'].includes(other.species)
           : ['deer', 'rabbit', 'sheep', 'squirrel'].includes(other.species)))
         .sort((a, b) => distanceBetween(animal, a) - distanceBetween(animal, b))[0];
       const preyDistance = prey ? distanceBetween(animal, prey) : Infinity;
+      const person = people.filter(candidate => candidate.alive()
+        && distanceBetween(animal, candidate.body.pose.position) < 7)
+        .sort((a, b) => distanceBetween(animal, a.body.pose.position) - distanceBetween(animal, b.body.pose.position))[0];
+      const personDistance = person ? distanceBetween(animal, person.body.pose.position) : Infinity;
       if (playerDistance < 7) target = player;
+      else if (person && (personDistance <= preyDistance || preyDistance >= 9)) target = person.body.pose.position;
       else if (prey && preyDistance < 9 && distanceBetween(animal, { x: animal.homeX, z: animal.homeZ }) < 18) target = prey;
       if (target) {
         animal.behavior = 'chase';
@@ -150,26 +190,64 @@ export function updateWildlife(
         let attackAllowed = animal.attackTimer === 0 && distance < attackReach;
         if (collision) {
           const attackerBody = collision.animalBody(animal);
-          const targetBody = target === player ? collision.playerBody() : collision.animalBody(prey!);
+          const targetBody = target === player ? collision.playerBody()
+            : person && target === person.body.pose.position ? person.body : collision.animalBody(prey!);
           separation = Math.max(separation, attackerBody.radius + targetBody.radius + 0.01);
           attackAllowed = animal.attackTimer === 0 && collision.canAttack(attackerBody, targetBody, attackReach).allowed;
         }
         movementLimit = Math.max(0, distance - separation);
         if (attackAllowed) {
           if (target === player) damagePlayer(8, animal.species);
-          else if (prey) prey.health -= 1;
+          else if (person && target === person.body.pose.position) person.hit(8, animal);
+          else if (prey) {
+            prey.health -= 1;
+            onPreyHit?.(prey);
+            if (prey.health <= 0) makeCarcass(prey);
+          }
           animal.attackTimer = 2;
         }
-      } else if (distanceBetween(animal, { x: animal.homeX, z: animal.homeZ }) > 12) target = { x: animal.homeX, z: animal.homeZ };
+      } else {
+        const carcass = distanceBetween(animal, { x: animal.homeX, z: animal.homeZ }) < 18
+          ? scavengingTarget(animal, animals, maxHealth[animal.species]) : undefined;
+        if (carcass) {
+          target = carcass;
+          animal.behavior = 'chase';
+          const distance = distanceBetween(animal, carcass);
+          const reach = animal.species === 'bear' ? 1.5 : 1.1;
+          const canFeed = collision
+            ? collision.canAttack(collision.animalBody(animal), collision.animalBody(carcass), reach).allowed
+            : distance < reach;
+          movementLimit = Math.max(0, distance - (animal.species === 'bear' ? 1.3 : 0.9));
+          if (canFeed) {
+            animal.behavior = 'rest';
+            consumeCarcass(animal, carcass, maxHealth[animal.species], dt);
+          }
+        } else if (!restPeriod && distanceBetween(animal, { x: animal.homeX, z: animal.homeZ }) > 12) {
+          target = { x: animal.homeX, z: animal.homeZ };
+          if (animal.behavior === 'rest') animal.behavior = 'wander';
+        }
+      }
     } else {
       const threat = animals.find(other => isPredator(other.species) && other.health > 0 && distanceBetween(other, animal) < 5);
-      if (playerDistance < 4 || threat) {
-        target = playerDistance < 4 ? player : threat;
+      const startled = playerStartlesWildlife(playerDistance, playerMotion);
+      if (startled || threat) {
+        target = startled ? player : threat;
         flee = true;
         animal.behavior = animal.species === 'bird' ? 'fly' : 'flee';
+      } else if (!restPeriod) {
+        const leader = herdLeader(animal, animals);
+        if (leader) {
+          target = leader;
+          herding = true;
+          movementLimit = Math.max(0, distanceBetween(animal, leader) - 4);
+          animal.behavior = 'wander';
+        }
       }
     }
-    if (!target && animal.decisionTimer === 0) {
+    if (!target && restPeriod) {
+      animal.behavior = 'rest';
+      animal.decisionTimer = 0;
+    } else if (!target && animal.decisionTimer === 0) {
       animal.decisions++;
       const n = seededNoise(animal.decisions, animal.homeX + animal.homeZ, seed);
       animal.heading = n * Math.PI * 2;
@@ -179,7 +257,7 @@ export function updateWildlife(
     if (target) {
       animal.heading = bearingBetween(animal, target) * Math.PI / 180 + (flee ? Math.PI : 0);
     }
-    const speed = speeds[animal.species] * (animal.behavior === 'wander' ? 0.35 : 1);
+    const speed = speeds[animal.species] * (herding ? 0.65 : animal.behavior === 'wander' ? 0.35 : 1);
     const step = animal.behavior === 'rest' ? 0 : Math.min(speed * dt, movementLimit);
     // A resting or already-at-reach animal can still separate from an old
     // save overlap. No overlap means no movement and no changed behavior.
@@ -225,7 +303,5 @@ export function updateWildlife(
       } else animal.heading += Math.PI * 0.6;
     }
   }
-  for (let i = animals.length - 1; i >= 0; i--) {
-    if (animals[i].health <= 0) animals.splice(i, 1);
-  }
+  advanceCarcasses(animals, dt);
 }

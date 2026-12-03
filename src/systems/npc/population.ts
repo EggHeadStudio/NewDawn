@@ -44,8 +44,9 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
       for (let angle = 0; angle < 360; angle += 30) {
         const point = movePlanetPosition(deps.player.position, angle, radius, deps.playerGeographic);
         const ground = deps.world.heightAt(point.x, point.z);
-        if (ground <= 0.6 || Math.abs(deps.world.heightAt(point.x + 0.8, point.z) - ground) > 0.5
-          || Math.abs(deps.world.heightAt(point.x, point.z + 0.8) - ground) > 0.5
+        const heights = [ground, deps.world.heightAt(point.x + 0.8, point.z), deps.world.heightAt(point.x, point.z + 0.8)];
+        if (heights.some(height => !Number.isFinite(height)) || ground <= 0.6
+          || Math.abs(heights[1] - ground) > 0.5 || Math.abs(heights[2] - ground) > 0.5
           || planetDistanceMeters(point, deps.npc.position) < 2 || planetDistanceMeters(point, deps.vehicle.position) < 3
           || deps.workerEntries().some(({ actor }) => planetDistanceMeters(point, actor.position) < 2)
           || reserved.some(person => planetDistanceMeters(point, person) < 2)

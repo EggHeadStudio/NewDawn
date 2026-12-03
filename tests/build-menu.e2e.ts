@@ -19,6 +19,17 @@ for (const layout of [
       else await page.keyboard.press('b');
       await expect(page.locator('[data-build-category="fences"]')).toHaveText('Aidat ja muurit');
       await expect(page.locator('[data-building="woodFenceLow"]')).toBeHidden();
+      await expect(page.locator('[data-build-category="furniture"]')).toHaveText('Kalusteet');
+      await press('[data-build-category="furniture"]');
+      await expect(page.locator('[data-building="woodTable"] strong')).toHaveText('Puupöytä');
+      await expect(page.locator('[data-building="woodBench"] strong')).toHaveText('Puupenkki');
+      await press('#buildBack');
+      await press('[data-build-category="doors"]');
+      await expect(page.locator('[data-building="metalDoor"] strong')).toHaveText('Metalliovi');
+      await press('#buildBack');
+      await press('[data-build-category="windows"]');
+      await expect(page.locator('[data-building="reinforcedWindow"] strong')).toHaveText('Vahvistettu ikkuna');
+      await press('#buildBack');
       if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('build-categories.png') });
       if (layout.touch) await press('[data-build-category="fences"]');
       else {

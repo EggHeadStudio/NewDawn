@@ -6,6 +6,8 @@ import { geographicDistanceMeters, type GeographicPosition } from '../../geograp
 import { planetPositionToGeographic } from '../../planet';
 import type { AnimalState } from '../../wildlife';
 import type { World } from '../../world';
+import { createCarcassVisuals } from './carcass-visual';
+import { livestockScale } from './breeding';
 
 export interface WildlifePresentationDependencies {
   readonly scene: THREE.Scene;
@@ -17,8 +19,10 @@ export interface WildlifePresentationDependencies {
 export function createWildlifePresentation(deps: WildlifePresentationDependencies) {
   const animalModels = new Map<string, THREE.Group>();
   const previousAnimalPositions = new Map<string, GeographicPosition>();
+  const carcasses = createCarcassVisuals(deps.scene);
 
   function removeAnimal(id: string) {
+    carcasses.remove(id);
     const model = animalModels.get(id);
     if (!model) return;
     deps.scene.remove(model);
@@ -30,13 +34,6 @@ export function createWildlifePresentation(deps: WildlifePresentationDependencie
   function resetWildlife(states: AnimalState[]) {
     for (const id of [...animalModels.keys()]) removeAnimal(id);
     deps.wildlife = states.map(animal => ({ ...animal }));
-    for (const animal of deps.wildlife) {
-      const model = createAnimal(animal.species, Number(animal.id.split('-')[1]));
-      attachAuthoredAnimal(model, animal.species, Number(animal.id.split('-')[1]));
-      model.rotation.y = animal.heading;
-      animalModels.set(animal.id, model);
-      deps.scene.add(model);
-    }
     updateAnimalModels(performance.now(), 0);
   }
 
@@ -44,8 +41,26 @@ export function createWildlifePresentation(deps: WildlifePresentationDependencie
     const live = new Set(deps.wildlife.map(animal => animal.id));
     for (const id of animalModels.keys()) if (!live.has(id)) removeAnimal(id);
     for (const animal of deps.wildlife) {
-      const model = animalModels.get(animal.id);
-      if (!model) continue;
+      let model = animalModels.get(animal.id);
+      if (!model) {
+        model = createAnimal(animal.species, Number(animal.id.split('-')[1]));
+        model.userData.wildlifeBaseScale = model.scale.clone();
+        attachAuthoredAnimal(model, animal.species, Number(animal.id.split('-')[1]));
+        model.rotation.y = animal.heading;
+        animalModels.set(animal.id, model);
+        deps.scene.add(model);
+      }
+      if (animal.health > 0 || !model.userData.carcassScaleSet) {
+        model.scale.copy(model.userData.wildlifeBaseScale as THREE.Vector3).multiplyScalar(livestockScale(animal));
+        if (animal.health <= 0) model.userData.carcassScaleSet = true;
+      }
+      if (animal.health <= 0 && animal.carcassAge !== undefined) {
+        model.position.set(animal.x, deps.world.heightAt(animal.x, animal.z), animal.z);
+        const current = animal.geographic ?? planetPositionToGeographic(animal.x, animal.z);
+        carcasses.update(animal.id, model, animal.carcassAge, model.position.y,
+          geographicDistanceMeters(deps.playerGeographic, current) < 25, time);
+        continue;
+      }
       const flying = animal.species === 'bird' && animal.behavior === 'fly';
       let flightHeight = 0;
       if (animal.species === 'bird') {

@@ -4,6 +4,7 @@ import { emptyMinerals } from '../../economy';
 import type { HandTool, Tool } from '../../gameplay';
 import { planetPositionToGeographic } from '../../planet';
 import { World } from '../../world';
+import type { AnimalState } from '../../wildlife';
 import type { CharacterAction } from '../character/animation';
 import { createGatherRuntime, type GatherDependencies } from './gather';
 
@@ -25,7 +26,7 @@ function fixture() {
     player,
     playerGeographic: planetPositionToGeographic(location.x, location.z),
     enemies: [] as THREE.Group[],
-    wildlife: [],
+    wildlife: [] as AnimalState[],
     tools: [] as Tool[],
     selectedWeapon: 'fists' as HandTool,
     resources: { wood: 0, stone: 0, food: 0, water: 0 },
@@ -71,6 +72,28 @@ afterEach(() => {
 });
 
 describe('gather runtime', () => {
+  it('lets the player gather beside a carcass while living wildlife retains combat priority', () => {
+    const f = fixture();
+    const { x, z } = f.deps.player.position;
+    const animal: AnimalState = {
+      id: 'deer-0', species: 'deer', x, z, homeX: x, homeZ: z, heading: 0,
+      health: 0, carcassAge: 1, behavior: 'rest', decisionTimer: 1, attackTimer: 0, decisions: 0,
+    };
+    f.deps.wildlife.push(animal);
+    f.deps.tools.push('pickaxe');
+    f.deps.selectedWeapon = 'pickaxe';
+    f.updateGatherHint(0);
+    expect(f.accessible()).toBe('Mine iron ore');
+    f.gather();
+    expect(f.deps.meleeAttack).not.toHaveBeenCalled();
+    expect(f.deps.mineralInventory.ironOre).toBe(1);
+    animal.health = 3;
+    delete animal.carcassAge;
+    f.deps.attackCooldown = 0;
+    f.gather();
+    expect(f.deps.meleeAttack).toHaveBeenCalledOnce();
+  });
+
   it('updates tool hints and only mines after the pickaxe is crafted and selected', () => {
     const f = fixture();
     const id = f.deposit.userData.depositId as string;

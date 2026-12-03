@@ -27,7 +27,7 @@ export function installWorkerPanel(deps: WorkerPanelDependencies) {
     const messages = {
       resting: `${name} is resting`, waiting: `${name} is waiting`, gathering: `${name} is gathering stone`, scouting: `${name} is exploring`,
       delivering: `${name} is carrying stone to storage`, eating: `${name} is looking for food`,
-      drinking: `${name} is looking for water`, following: `${name} is following you`,
+      drinking: `${name} is looking for water`, following: `${name} is following you`, fleeing: `${name} is fleeing`,
     } as const;
     const dead = (state.health ?? 100) <= 0;
     const angry = (state.grudgeSeconds ?? 0) > 0;

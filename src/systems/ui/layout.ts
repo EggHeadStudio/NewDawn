@@ -20,6 +20,7 @@ import { renderControlsGuide } from './panels/controls-guide';
 import { renderUpdatePanel } from './panels/update';
 import { renderPerformancePanel } from './panels/performance';
 import { renderToast } from './panels/toast';
+import { renderRoofConfirm } from './panels/roof-confirm';
 
 export function renderGameLayout() {
   return `
@@ -31,5 +32,5 @@ export function renderGameLayout() {
     + renderResidencePanel() + renderPackPanel() + renderStoragePanel()
     + renderStationPanel() + renderSmelterPanel() + renderPausePanel()
     + renderControlsGuide() + renderUpdatePanel() + renderPerformancePanel()
-    + renderToast();
+    + renderRoofConfirm() + renderToast();
 }

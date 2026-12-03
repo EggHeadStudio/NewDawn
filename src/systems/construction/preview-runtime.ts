@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isEdgePiece, pieceIronCost, replacementTarget, type StructuralPiece } from '../../construction';
+import { isEdgePiece, isWindow, pieceIronCost, replacementTarget, type StructuralPiece } from '../../construction';
 import { createPieceGhost } from '../../construction-render';
 import type { ConstructionInputState } from '../../game/construction-input';
 import { buildingRadius, type BuildingKind } from '../../gameplay';
@@ -72,7 +72,7 @@ export function createBuildPreview(deps: BuildPreviewDependencies) {
     document.querySelector('#floorLevel')!.textContent = `LEVEL ${deps.input.buildLevel}`;
     const item = catalog.find(entry => entry.kind === kind)!;
     const costs = Object.entries(item.cost).map(([resource, amount]) => `${amount} ${resource}`);
-    if (kind === 'window') costs.push('1 glass');
+    if (isPieceKind(kind) && isWindow(kind)) costs.push('1 glass');
     if (isPieceKind(kind) && pieceIronCost(kind)) costs.push(`${pieceIronCost(kind)} iron ingots`);
     document.querySelector('#placementName')!.textContent = `${item.name} · ${costs.join(' / ')}`;
     updatePlacement();

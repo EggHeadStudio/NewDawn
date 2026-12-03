@@ -45,6 +45,7 @@ uniform vec3 moonDirection;
 uniform float daylight;
 uniform float twilight;
 uniform float cloudiness;
+uniform float cloudVisibility;
 uniform float drift;
 uniform float moonPhase;
 uniform samplerCube cloudMap;
@@ -128,12 +129,12 @@ void main() {
   color = mix(color, moonColor, moonDisc * lit);
   if (volumeClouds > 0.5) {
     vec4 cloudSample = textureCube(cloudMap, direction);
-    color = color * (1.0 - cloudSample.a) + cloudSample.rgb;
+    color = color * (1.0 - cloudSample.a * cloudVisibility) + cloudSample.rgb * cloudVisibility;
   } else {
     vec2 cloudUV = direction.xz / max(direction.y + 0.22, 0.25) * 2.5 + vec2(drift, drift * 0.35);
     float cloudNoise = noise(cloudUV) * 0.65 + noise(cloudUV * 2.4 + 19.0) * 0.35;
     float cloud = smoothstep(0.76 - cloudiness * 0.35, 0.86 - cloudiness * 0.35, cloudNoise);
-    cloud *= smoothstep(-0.02, 0.12, direction.y);
+    cloud *= smoothstep(-0.02, 0.12, direction.y) * cloudVisibility;
     vec3 cloudColor = mix(vec3(0.055, 0.075, 0.12), vec3(0.92, 0.94, 0.91), daylight);
     cloudColor *= 1.0 - cloudiness * 0.32;
     float cloudOpacity = mix(0.82, 1.0, smoothstep(0.7, 1.0, cloudiness));
@@ -233,6 +234,7 @@ export class Sky {
     daylight: { value: 0 },
     twilight: { value: 0 },
     cloudiness: { value: 0.2 },
+    cloudVisibility: { value: 1 },
     drift: { value: 0 },
     moonPhase: { value: 0 },
     cloudMap: this.cloudMap,
@@ -316,7 +318,7 @@ export class Sky {
   }
 
   update(camera: THREE.Vector3, celestial: ReturnType<typeof celestialState>,
-    daylight: number, twilight: number, horizon: THREE.Color, weather: Weather, wind: number, dt: number) {
+    daylight: number, twilight: number, horizon: THREE.Color, weather: Weather, wind: number, dt: number, cloudless = false) {
     this.mesh.position.copy(camera);
     this.uniforms.sunDirection.value.copy(celestial.sun);
     this.uniforms.moonDirection.value.copy(celestial.moon);
@@ -328,9 +330,10 @@ export class Sky {
     const cloud = weather === 'Storm' ? 1 : weather === 'Rain' ? 0.85
       : weather === 'Snow' ? 0.8 : weather === 'Cloudy' ? 0.7 : 0.2;
     this.uniforms.cloudiness.value = THREE.MathUtils.damp(this.uniforms.cloudiness.value, cloud, 0.35, dt);
+    this.uniforms.cloudVisibility.value = cloudless ? 0 : 1;
     this.uniforms.drift.value = (this.uniforms.drift.value + dt * Math.min(1.6, wind) * 0.012) % 1000;
     this.cloudElapsed += dt;
-    if (this.cloudCamera && this.cloudElapsed >= 0.2) {
+    if (!cloudless && this.cloudCamera && this.cloudElapsed >= 0.2) {
       // Cache the expensive volume, not the full-resolution stars or celestial discs.
       this.cloudCamera.update(this.renderer, this.cloudScene);
       this.cloudElapsed = 0;

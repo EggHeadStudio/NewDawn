@@ -561,10 +561,10 @@ test('normally harvests timber, pays for Storage, deposits and retrieves resourc
     if (captureScreenshots) await production.screenshot({ path: testInfo.outputPath('storage-offline.png') });
     await production.locator('#closeStorage').tap();
     await saveGame(production);
-    expect(totals(await readSave(production))).toEqual(totals(final));
+    await expectNaturalConservation(page, final, await readSave(production));
     await continueGame(production);
     await saveGame(production);
-    expect(totals(await readSave(production))).toEqual(totals(final));
+    await expectNaturalConservation(page, final, await readSave(production));
   } finally {
     await context.setOffline(false);
     await context.close();

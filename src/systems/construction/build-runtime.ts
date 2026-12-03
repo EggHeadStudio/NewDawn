@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { addPiece, isFloorPiece, isRoomWall, replacePiece, replacementTarget, type StructuralPiece } from '../../construction';
+import { addPiece, isFloorPiece, isRoomWall, isWindow, replacePiece, replacementTarget, type StructuralPiece } from '../../construction';
 import type { ConstructionStages } from '../../construction-animation';
 import type { Effects } from '../../effects';
 import type { ConstructionInputState } from '../../game/construction-input';
@@ -75,8 +75,8 @@ export function createBuildAction(deps: BuildActionDependencies) {
       const placed = replacing ? deps.structures.find(candidate => candidate.id === replaced!.id)! : piece;
       deps.constructionStages.startPiece(placed, 'build');
       (0, deps.markStructureCollisionDirty)();
-      if (piece.kind === 'window') deps.ingots.glass--;
-      const roofMessage = isRoomWall(piece.kind) ? (0, deps.reconcileRoofs)(piece) : null;
+      if (isWindow(piece.kind)) deps.ingots.glass--;
+      const roofMessage = isRoomWall(piece.kind) || isFloorPiece(piece.kind) ? (0, deps.reconcileRoofs)(piece) : null;
       (0, deps.refreshConstruction)();
       if ((0, deps.propagateNearbyOwnership)(piece)) (0, deps.refreshResidenceMarkers)();
       if (deps.roads.some(road => road.kind === 'paving')) (0, deps.refreshRoads)();

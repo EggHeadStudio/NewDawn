@@ -1,11 +1,13 @@
 import { canAfford, spend, type Cost, type Inventory } from './gameplay';
 import { PLANET_WIDTH } from './planet';
 import { isWorkerId, type WorkerId } from './systems/npc/workers';
+import { isFurniture } from './systems/construction/furniture';
 
 export type PieceKind = 'floor' | 'stoneFloor' | 'wall' | 'stoneWall' | 'halfWall' | 'porchRailing'
-  | 'woodFenceLow' | 'woodFence' | 'metalFenceLow' | 'metalFence' | 'stoneBarrierLow' | 'stoneBarrier'
-  | 'doorframe' | 'door' | 'windowframe' | 'window' | 'roof' | 'stairs' | 'hatch'
-  | 'woodLadder' | 'metalLadder';
+  | 'woodFenceLow' | 'woodFence' | 'metalFenceLow' | 'metalFence' | 'woodGate' | 'metalGate' | 'stoneBarrierLow' | 'stoneBarrier'
+  | 'doorframe' | 'door' | 'metalDoor' | 'windowframe' | 'window' | 'reinforcedWindow' | 'roof' | 'stairs' | 'hatch'
+  | 'woodLadder' | 'metalLadder' | 'woodPost' | 'metalPost' | 'woodBeam' | 'metalBeam'
+  | 'woodTable' | 'woodBench';
 export type PieceRotation = 0 | 1 | 2 | 3;
 export type RoofStyle = 'flat' | 'gable' | 'single';
 export type RoofShape = { style: 'gable' | 'single'; axis: 0 | 1; heights: [number, number, number] };
@@ -44,24 +46,43 @@ export const pieceCosts: Record<PieceKind, Cost> = {
   woodFence: { wood: 4 },
   metalFenceLow: {},
   metalFence: {},
+  woodGate: { wood: 4 },
+  metalGate: {},
   stoneBarrierLow: { stone: 2 },
   stoneBarrier: { stone: 4 },
   doorframe: { wood: 2 },
   door: { wood: 2 },
+  metalDoor: {},
   windowframe: { wood: 2 },
   window: { wood: 1 },
+  reinforcedWindow: {},
   roof: { wood: 2 },
   stairs: { wood: 3 },
   hatch: { wood: 3 },
   woodLadder: { wood: 4 },
   metalLadder: {},
+  woodPost: { wood: 2 },
+  woodBeam: { wood: 2 },
+  metalPost: {},
+  metalBeam: {},
+  woodTable: { wood: 4 },
+  woodBench: { wood: 2 },
 };
 
 export function pieceIronCost(kind: PieceKind) {
-  return kind === 'metalFenceLow' ? 2 : kind === 'metalFence' || kind === 'metalLadder' ? 4 : 0;
+  return kind === 'metalFenceLow' || kind === 'metalPost' || kind === 'metalBeam' || kind === 'reinforcedWindow' ? 2
+    : kind === 'metalFence' || kind === 'metalLadder' || kind === 'metalGate' || kind === 'metalDoor' ? 4 : 0;
 }
 
 export function isLadder(kind: PieceKind) { return kind === 'woodLadder' || kind === 'metalLadder'; }
+export function isPost(kind: PieceKind) { return kind === 'woodPost' || kind === 'metalPost'; }
+export function isBeam(kind: PieceKind) { return kind === 'woodBeam' || kind === 'metalBeam'; }
+export function isGate(kind: PieceKind) { return kind === 'woodGate' || kind === 'metalGate'; }
+export function isDoor(kind: PieceKind) { return kind === 'door' || kind === 'metalDoor'; }
+export function isWindow(kind: PieceKind) { return kind === 'window' || kind === 'reinforcedWindow'; }
+export function isSwingingEdge(kind: PieceKind) { return isDoor(kind) || isGate(kind); }
+export const DOOR_HALF_WIDTH = 0.725;
+export const GATE_HALF_WIDTH = 0.98;
 
 /** Rotate the local +z exit axis exactly as the rendered quarter-turn. */
 export function pieceOffset(rotation: PieceRotation, x: number, z: number) {
@@ -74,11 +95,23 @@ export function pieceLocal(piece: StructuralPiece, x: number, z: number) {
   return pieceOffset(((4 - piece.rotation) % 4) as PieceRotation, dx, dz);
 }
 
+export function gateOpenLeaf(piece: StructuralPiece): StructuralPiece {
+  const offset = pieceOffset(piece.rotation, -GATE_HALF_WIDTH, -GATE_HALF_WIDTH);
+  return { ...piece, x: piece.x + offset.x, z: piece.z + offset.z,
+    rotation: ((piece.rotation + 1) % 2) as PieceRotation, open: false };
+}
+
+export function doorOpenLeaf(piece: StructuralPiece): StructuralPiece {
+  const offset = pieceOffset(piece.rotation, -DOOR_HALF_WIDTH, -DOOR_HALF_WIDTH);
+  return { ...piece, x: piece.x + offset.x, z: piece.z + offset.z,
+    rotation: ((piece.rotation + 1) % 2) as PieceRotation, open: false };
+}
+
 export function isEdgePiece(kind: PieceKind) {
   return kind === 'wall' || kind === 'stoneWall' || kind === 'halfWall' || kind === 'porchRailing'
-    || kind === 'woodFenceLow' || kind === 'woodFence' || kind === 'metalFenceLow' || kind === 'metalFence'
+    || kind === 'woodFenceLow' || kind === 'woodFence' || kind === 'metalFenceLow' || kind === 'metalFence' || isGate(kind)
     || kind === 'stoneBarrierLow' || kind === 'stoneBarrier'
-    || kind === 'doorframe' || kind === 'door' || kind === 'windowframe' || kind === 'window';
+    || kind === 'doorframe' || isDoor(kind) || kind === 'windowframe' || isWindow(kind);
 }
 
 export function isFloorPiece(kind: PieceKind) {
@@ -86,7 +119,7 @@ export function isFloorPiece(kind: PieceKind) {
 }
 
 export function isBoundaryPiece(kind: PieceKind) {
-  return kind === 'woodFenceLow' || kind === 'woodFence' || kind === 'metalFenceLow' || kind === 'metalFence'
+  return kind === 'woodFenceLow' || kind === 'woodFence' || kind === 'metalFenceLow' || kind === 'metalFence' || isGate(kind)
     || kind === 'stoneBarrierLow' || kind === 'stoneBarrier';
 }
 
@@ -112,10 +145,14 @@ export function isRoomWall(kind: PieceKind) {
 
 export function edgeHeight(kind: PieceKind) {
   return kind === 'halfWall' || kind === 'porchRailing' || kind === 'woodFenceLow'
-    || kind === 'metalFenceLow' || kind === 'stoneBarrierLow' ? 1.15 : 2.3;
+    || kind === 'metalFenceLow' || kind === 'stoneBarrierLow' || isGate(kind) ? 1.15 : 2.3;
 }
 
 export function snapPiece(kind: PieceKind, x: number, z: number, rotation: PieceRotation) {
+  if (isPost(kind)) return { x: Math.round((x - 1) / 2) * 2 + 1, z: Math.round((z - 1) / 2) * 2 + 1 };
+  if (isBeam(kind)) return rotation === 0
+    ? { x: Math.round(x / 2) * 2, z: Math.round((z - 1) / 2) * 2 + 1 }
+    : { x: Math.round((x - 1) / 2) * 2 + 1, z: Math.round(z / 2) * 2 };
   if (!isEdgePiece(kind)) return { x: Math.round(x / 2) * 2, z: Math.round(z / 2) * 2 };
   return rotation === 0
     ? { x: Math.round(x / 2) * 2, z: Math.round((z - 1) / 2) * 2 + 1 }
@@ -161,10 +198,10 @@ export function replacementTarget(piece: StructuralPiece, pieces: readonly Struc
 export function replacementProblem(piece: StructuralPiece, pieces: readonly StructuralPiece[], inventory: Inventory, metals?: { iron: number }) {
   const previous = replacementTarget(piece, pieces);
   if (!previous) return pieceProblem(piece, pieces, inventory, metals);
-  if (previous.kind === 'doorframe' && pieces.some(other => other.kind === 'door' && sameSlot(previous, other))) {
+  if (previous.kind === 'doorframe' && pieces.some(other => isDoor(other.kind) && sameSlot(previous, other))) {
     return 'Remove the door before replacing its frame';
   }
-  if (previous.kind === 'windowframe' && pieces.some(other => other.kind === 'window' && sameSlot(previous, other))) {
+  if (previous.kind === 'windowframe' && pieces.some(other => isWindow(other.kind) && sameSlot(previous, other))) {
     return 'Remove the glass before replacing its frame';
   }
   const available = { ...inventory };
@@ -201,11 +238,17 @@ export function pieceProblem(piece: StructuralPiece, pieces: readonly Structural
   if ((isLadder(piece.kind) || piece.kind === 'stairs') && slot.some(other => isLadder(other.kind) || other.kind === 'stairs')) {
     return 'Remove the stairs or ladder first';
   }
-  if (piece.kind === 'door' && !slot.some(other => other.kind === 'doorframe')) return 'Build a door frame first';
-  if (piece.kind === 'window' && !slot.some(other => other.kind === 'windowframe')) return 'Build a window frame first';
+  if (isDoor(piece.kind) && !slot.some(other => other.kind === 'doorframe')) return 'Build a door frame first';
+  if (isWindow(piece.kind) && !slot.some(other => other.kind === 'windowframe')) return 'Build a window frame first';
   if (slot.some(other => {
-    if (piece.kind === 'door' || other.kind === 'door' || piece.kind === 'window' || other.kind === 'window') return piece.kind === other.kind;
+    if ((isFurniture(piece.kind) && (isFurniture(other.kind) || isLadder(other.kind) || other.kind === 'stairs'))
+      || (isFurniture(other.kind) && (isLadder(piece.kind) || piece.kind === 'stairs'))) return true;
+    if (isGate(piece.kind) || isGate(other.kind)) return isEdgePiece(piece.kind) && isEdgePiece(other.kind);
+    if (isDoor(piece.kind) || isDoor(other.kind) || isWindow(piece.kind) || isWindow(other.kind)) {
+      return (isDoor(piece.kind) && isDoor(other.kind)) || (isWindow(piece.kind) && isWindow(other.kind));
+    }
     if (isEdgePiece(piece.kind) && isEdgePiece(other.kind)) return true;
+    if ((isPost(piece.kind) && isPost(other.kind)) || (isBeam(piece.kind) && isBeam(other.kind))) return true;
     return piece.kind === other.kind;
   })) return 'That slot is occupied';
   if (!canAfford(inventory, pieceCosts[piece.kind])) return 'Not enough resources';
@@ -222,10 +265,10 @@ export function addPiece(piece: StructuralPiece, pieces: StructuralPiece[], inve
 }
 
 export function pieceRemovalProblem(piece: StructuralPiece, pieces: readonly StructuralPiece[]) {
-  if (piece.kind === 'doorframe' && pieces.some(other => other.kind === 'door' && sameSlot(piece, other))) {
+  if (piece.kind === 'doorframe' && pieces.some(other => isDoor(other.kind) && sameSlot(piece, other))) {
     return 'Remove the door before its frame';
   }
-  if (piece.kind === 'windowframe' && pieces.some(other => other.kind === 'window' && sameSlot(piece, other))) {
+  if (piece.kind === 'windowframe' && pieces.some(other => isWindow(other.kind) && sameSlot(piece, other))) {
     return 'Remove the glass before its frame';
   }
   return null;
@@ -247,16 +290,26 @@ export function removePiece(id: string, pieces: StructuralPiece[], inventory: In
 }
 
 export function pieceBlocks(piece: StructuralPiece, x: number, y: number, z: number, radius = 0.3) {
+  if (isGate(piece.kind) && piece.open) return pieceBlocks(gateOpenLeaf(piece), x, y, z, radius);
+  if (isDoor(piece.kind) && piece.open) return pieceBlocks(doorOpenLeaf(piece), x, y, z, radius);
   if (hatchLidBlocks(piece, x, y, z, radius)) return true;
+  if (isPost(piece.kind)) return y + 1.5 > piece.y && y < piece.y + FLOOR_HEIGHT
+    && Math.abs(x - piece.x) < 0.12 + radius && Math.abs(z - piece.z) < 0.12 + radius;
+  if (isBeam(piece.kind)) {
+    const along = piece.rotation === 0 ? x - piece.x : z - piece.z;
+    const across = piece.rotation === 0 ? z - piece.z : x - piece.x;
+    return y + 1.5 > piece.y + FLOOR_HEIGHT - 0.24 && y < piece.y + FLOOR_HEIGHT
+      && Math.abs(along) < 1 + radius && Math.abs(across) < 0.12 + radius;
+  }
   if (isLadder(piece.kind)) {
     const local = pieceLocal(piece, x, z);
     return y + 1.5 > piece.y && y < piece.y + 2.58 - 1e-5
       && Math.abs(local.x) < 0.35 + radius && Math.abs(local.z - 0.78) < 0.05 + radius;
   }
-  if (!isEdgePiece(piece.kind) || (piece.kind === 'door' && piece.open) || y + 1.5 <= piece.y || y >= piece.y + edgeHeight(piece.kind)) return false;
+  if (!isEdgePiece(piece.kind) || (isSwingingEdge(piece.kind) && piece.open) || y + 1.5 <= piece.y || y >= piece.y + edgeHeight(piece.kind)) return false;
   const along = piece.rotation === 0 ? x - piece.x : z - piece.z;
   const across = piece.rotation === 0 ? z - piece.z : x - piece.x;
-  if (Math.abs(across) >= 0.1 + radius || Math.abs(along) >= 1 + radius) return false;
+  if (Math.abs(across) >= 0.1 + radius || Math.abs(along) >= (isDoor(piece.kind) ? DOOR_HALF_WIDTH : 1) + radius) return false;
   if (piece.kind === 'doorframe') return Math.abs(along) > 0.65 - radius;
   return true;
 }
@@ -375,10 +428,14 @@ export function floorCeiling(pieces: readonly StructuralPiece[], x: number, z: n
   let lowest = hatchCeiling(pieces, x, z, fromY, toY, height);
   if (toY <= fromY) return lowest;
   for (const piece of pieces) {
-    if (!isSolidFloor(piece) || Math.abs(x - piece.x) >= 0.98 + floorBodyRadius
-      || Math.abs(z - piece.z) >= 0.98 + floorBodyRadius
-      || fromY + height > piece.y + 1e-6 || toY + height <= piece.y) continue;
-    const ceiling = piece.y - height;
+    const beam = isBeam(piece.kind);
+    const halfX = beam && piece.rotation === 1 ? 0.12 : beam ? 1 : 0.98;
+    const halfZ = beam && piece.rotation === 0 ? 0.12 : beam ? 1 : 0.98;
+    const underside = beam ? piece.y + FLOOR_HEIGHT - 0.24 : piece.y;
+    if ((!beam && !isSolidFloor(piece)) || Math.abs(x - piece.x) >= halfX + floorBodyRadius
+      || Math.abs(z - piece.z) >= halfZ + floorBodyRadius
+      || fromY + height > underside + 1e-6 || toY + height <= underside) continue;
+    const ceiling = underside - height;
     if (lowest === undefined || ceiling < lowest) lowest = ceiling;
   }
   return lowest;
@@ -394,10 +451,10 @@ export function isStructuralPiece(value: unknown): value is StructuralPiece {
     || typeof p.y !== 'number' || !Number.isFinite(p.y) || Math.abs(p.y) > 10000
     || typeof p.level !== 'number' || !Number.isInteger(p.level) || p.level < MIN_BUILD_LEVEL || p.level > MAX_BUILD_LEVEL
     || (p.rotation !== 0 && p.rotation !== 1 && p.rotation !== 2 && p.rotation !== 3)
-    || (isEdgePiece(p.kind as PieceKind) && p.rotation !== 0 && p.rotation !== 1)
+    || ((isEdgePiece(p.kind as PieceKind) || isBeam(p.kind as PieceKind)) && p.rotation !== 0 && p.rotation !== 1)
     || (!isEdgePiece(p.kind as PieceKind) && p.kind !== 'stairs' && p.kind !== 'hatch'
-      && !isLadder(p.kind as PieceKind) && p.rotation !== 0) || typeof p.open !== 'boolean'
-    || (p.kind !== 'door' && p.kind !== 'hatch' && p.open)
+      && !isBeam(p.kind as PieceKind) && !isLadder(p.kind as PieceKind) && !isFurniture(p.kind as PieceKind) && p.rotation !== 0) || typeof p.open !== 'boolean'
+    || (!isSwingingEdge(p.kind as PieceKind) && p.kind !== 'hatch' && p.open)
     || (p.owner !== undefined && (!isFloorPiece(p.kind as PieceKind) || !isStructureOwner(p.owner)))
     || (p.roofCover !== undefined && (p.kind !== 'roof' || p.roofCover !== 'clay'))
     || (p.automatic !== undefined && (p.kind !== 'roof' || typeof p.automatic !== 'boolean'))) return false;

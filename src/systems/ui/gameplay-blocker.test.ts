@@ -3,7 +3,7 @@ import { createGameplayBlocker } from './gameplay-blocker';
 
 const panels = [
   '#buildPanel', '#craftPanel', '#smelterPanel', '#storagePanel', '#stationPanel',
-  '#npcPanel', '#ainoPanel', '#residencePanel', '#updatePanel', '#atlasPanel',
+  '#npcPanel', '#ainoPanel', '#residencePanel', '#updatePanel', '#atlasPanel', '#roofConfirm',
 ];
 
 function fixture() {

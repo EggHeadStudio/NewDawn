@@ -94,6 +94,7 @@ describe('build catalog controller', () => {
   it('shows special material costs and exits construction before opening the road tool', () => {
     const f = fixture();
     expect(f.button('building', 'window').innerHTML).toContain('1 glass');
+    expect(f.button('building', 'reinforcedWindow').innerHTML).toContain('1 glass 2 iron ingots');
     expect(f.button('building', 'metalFence').innerHTML).toContain('4 iron ingots');
     f.button('buildCategory', 'roads').dispatch('click');
     const road = f.button('buildRoad', '');

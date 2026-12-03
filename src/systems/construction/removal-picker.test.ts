@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import type { StructuralPiece } from '../../construction';
 import type { StageTarget } from '../../construction-animation';
+import type { ConstructionRenderer } from '../../construction-render';
 import type { RoadSegment } from '../../roads';
 import { createRemovalPicker, removalTargetKey, type RemovalPickerDependencies } from './removal-picker';
 
@@ -32,7 +33,7 @@ function fixture() {
     removalVisuals: [] as THREE.Group[],
     roads: [] as RoadSegment[], roadModels: new Map<string, THREE.Group>(),
   };
-  const raycast = vi.fn(() => [{ piece, distance: 8, point: new THREE.Vector3() }]);
+  const raycast = vi.fn<ConstructionRenderer['raycast']>(() => [{ piece, distance: 8, point: new THREE.Vector3() }]);
   const terrainRay = vi.fn(() => state.terrain ? new THREE.Vector3() : undefined);
   const deps: RemovalPickerDependencies<{ id: string }> = {
     canvas: { getBoundingClientRect() {
@@ -83,6 +84,19 @@ describe('construction removal and paint picking', () => {
     f.state.stages = [{ frame: f.stageFrame, target: { category: 'piece', id: f.staged.id } }];
     expect(f.pick(100, 100)).toEqual({ category: 'piece', piece: f.staged });
     f.state.stages = [{ frame: f.stageFrame, target: { category: 'piece', id: 'missing' } }];
+    expect(f.pick(100, 100)).toEqual({ category: 'piece', piece: f.piece });
+  });
+
+  it('prefers a visible target behind camera-faded construction but can still target the faded piece alone', () => {
+    const f = fixture();
+    f.building.visible = false;
+    const floor = { ...f.piece, id: 'floor', kind: 'floor' as const };
+    f.raycast.mockReturnValue([
+      { piece: f.piece, distance: 4, point: new THREE.Vector3(), cameraFaded: true },
+      { piece: floor, distance: 8, point: new THREE.Vector3(), cameraFaded: false },
+    ]);
+    expect(f.pick(100, 100)).toEqual({ category: 'piece', piece: floor });
+    f.raycast.mockReturnValue([{ piece: f.piece, distance: 4, point: new THREE.Vector3(), cameraFaded: true }]);
     expect(f.pick(100, 100)).toEqual({ category: 'piece', piece: f.piece });
   });
 

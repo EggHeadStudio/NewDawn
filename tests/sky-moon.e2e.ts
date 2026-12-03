@@ -3,6 +3,168 @@ import { expect, test } from '@playwright/test';
 import sharp from 'sharp';
 import type { Mesh, ShaderMaterial, SphereGeometry } from 'three';
 
+for (const layout of [
+  { name: 'desktop', width: 1280, height: 720, touch: false },
+  { name: 'portrait', width: 390, height: 844, touch: true },
+  { name: 'landscape', width: 844, height: 390, touch: true },
+]) {
+test.describe(() => {
+test.use({ viewport: { width: layout.width, height: layout.height }, hasTouch: layout.touch, isMobile: layout.touch });
+test(`desert gameplay stays dry across save and reload on a cloudy day: ${layout.name}`, { tag: ['@environment'] }, async ({ page }, testInfo) => {
+  await page.goto('./');
+  const seed = await page.evaluate(async () => {
+    const { weatherForDay } = await import('/NewDawn/src/calendar.ts');
+    const result = Array.from({ length: 1000 }, (_, value) => value).find(value => weatherForDay(1, value) === 'Cloudy');
+    if (result === undefined) throw new Error('No cloudy-day seed found');
+    return result;
+  });
+  await page.locator('#worldSeed').fill(String(seed));
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  await page.evaluate(async () => {
+    const { biomeAt, terrainHeight } = await import('/NewDawn/src/world.ts');
+    const { PLANET_WIDTH } = await import('/NewDawn/src/planet.ts');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('new-dawn', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const save = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const request = db.transaction('saves').objectStore('saves').get('primary');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const seed = Number(save.seed);
+    let site: { x: number; y: number; z: number } | undefined;
+    for (let fraction = -0.5; fraction < 0.5 && !site; fraction += 0.002) {
+      const x = fraction * PLANET_WIDTH;
+      const y = terrainHeight(x, 0, seed);
+      if (biomeAt(x, 0, seed) === 'desert' && y > 1
+        && Math.abs(terrainHeight(x + 2, 0, seed) - y) < 0.5) site = { x, y, z: 0 };
+    }
+    if (!site) throw new Error('No safe desert site found');
+    save.version = 11;
+    delete save.planetPositions;
+    save.player = site;
+    save.npc = { x: site.x + 50, z: 50 };
+    save.vehicle = { x: site.x + 40, z: 40 };
+    save.wildlife = [];
+    save.calendar = { minute: 720, day: 1, speed: 0.5 };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('saves', 'readwrite');
+      tx.objectStore('saves').put(save, 'primary');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#seasonText')).toContainText('DAY 1 · CLEAR');
+  await expect.poll(async () => page.evaluate(() => (window as Window & {
+    __newDawnState(): { terrainReady: boolean };
+  }).__newDawnState().terrainReady), { timeout: 30000 }).toBe(true);
+  if (captureScreenshots) {
+    if (!layout.touch) {
+      await page.mouse.move(600, 350);
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.move(600, 200);
+      await page.mouse.up({ button: 'right' });
+      await page.waitForTimeout(500);
+    }
+    await page.screenshot({ path: testInfo.outputPath('desert-gameplay.png') });
+    if (!layout.touch) await page.evaluate(() => document.exitPointerLock());
+  }
+  if (process.env.NEWDAWN_MEASURE_DESERT === '1' && layout.name === 'portrait') {
+    const sample = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
+      const frames: number[] = [];
+      const start = performance.now();
+      let previous = start;
+      function frame(now: number) {
+        frames.push(now - previous);
+        previous = now;
+        if (now - start < 30000) requestAnimationFrame(frame);
+        else {
+          const sorted = [...frames].sort((a, b) => a - b);
+          resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+            over50: frames.filter(time => time > 50).length });
+        }
+      }
+      requestAnimationFrame(frame);
+    }));
+    console.log(`Desert touch-emulation performance: ${JSON.stringify(sample)}`);
+  }
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#toast')).toHaveText('World saved');
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#seasonText')).toContainText('DAY 1 · CLEAR');
+});
+});
+}
+
+test('desert skies suppress both cloud renderers and restore clouds outside', { tag: ['@environment'] }, async ({ page }) => {
+  await page.goto('./');
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && /shader|webglprogram/i.test(message.text())) errors.push(message.text());
+  });
+  const results = await page.evaluate(async () => {
+    const THREE = await import('/NewDawn/node_modules/three/build/three.module.js');
+    const { Sky } = await import('/NewDawn/src/sky.ts');
+    const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: true });
+    renderer.setSize(96, 96);
+    const scene = new THREE.Scene();
+    const sky = new Sky(scene, renderer);
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 200);
+    camera.lookAt(0, 0.6, -1);
+    const hidden = new THREE.Vector3(0, -1, 0);
+    const celestial = { sun: hidden, moon: hidden, illumination: 0 };
+    const horizon = new THREE.Color('#416580');
+    const material = (scene.children[0] as Mesh<SphereGeometry, ShaderMaterial>).material;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 96;
+    const context = canvas.getContext('2d')!;
+    const render = () => {
+      renderer.render(scene, camera);
+      context.drawImage(renderer.domElement, 0, 0);
+      return context.getImageData(0, 0, 96, 96).data;
+    };
+    const difference = (a: Uint8ClampedArray, b: Uint8ClampedArray) =>
+      a.reduce((sum, value, index) => sum + Math.abs(value - b[index]), 0);
+    const values = [];
+    for (const quality of ['low', 'medium'] as const) {
+      sky.setQuality(quality);
+      sky.update(camera.position, celestial, 1, 0, horizon, 'Storm', 0, 20);
+      const cloudy = render();
+      sky.update(camera.position, celestial, 1, 0, horizon, 'Storm', 0, 0, true);
+      const desert = render();
+      material.uniforms.volumeClouds.value = 0;
+      material.uniforms.cloudiness.value = -2;
+      material.uniforms.cloudVisibility.value = 1;
+      const clearReference = render();
+      sky.update(camera.position, celestial, 1, 0, horizon, 'Storm', 0, 20);
+      const restored = render();
+      values.push({ hidden: difference(desert, clearReference), cloudy: difference(cloudy, desert),
+        restored: difference(restored, desert) });
+    }
+    sky.dispose();
+    renderer.dispose();
+    return values;
+  });
+  for (const result of results) {
+    expect(result.hidden).toBeLessThan(100);
+    expect(result.cloudy).toBeGreaterThan(1000);
+    expect(result.restored).toBeGreaterThan(1000);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('below-horizon sky matches fully fogged geometry with and without tone mapping', { tag: ['@environment'] }, async ({ page }) => {
   await page.goto('./');
   const errors: string[] = [];
@@ -505,7 +667,7 @@ test('a moonless storm keeps the player area visible without removing the weathe
   await page.route('**/src/systems/environment/runtime.ts*', async route => {
     const response = await route.fetch();
     const body = await response.text();
-    const weather = /const weather = climate[\s\S]+?: weatherBase;/;
+    const weather = /const weather = cloudless[\s\S]+?: weatherBase;/;
     if (!weather.test(body)) throw new Error('Storm weather substitution did not match');
     await route.fulfill({ response, body: body.replace(weather, 'const weather = "Storm";') });
   });

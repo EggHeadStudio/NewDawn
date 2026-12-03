@@ -3,6 +3,7 @@ import type { Effects } from '../../effects';
 import { buildingRadius, type BuildingPosition, type Position } from '../../gameplay';
 import { STATION_RADIUS } from '../../service-station';
 import type { World } from '../../world';
+import { terrainBrushTouchesStructures, terrainTouchesStructures } from './structure-protection';
 
 export type TerrainOperation = 'lower' | 'raise' | 'flatten' | 'smooth' | 'slope';
 
@@ -31,7 +32,8 @@ export function createTerrainRuntime(deps: TerrainRuntimeDependencies) {
     if (performance.now() - terrainApplyCooldown < 180) return;
     const point = deps.terrainPoint(clientX, clientY);
     if (!point) { deps.terrainStatus.textContent = 'Point at the terrain'; return; }
-    if (deps.structures.some(piece => Math.hypot(piece.x - point.x, piece.z - point.z) < 2.2)
+    if (deps.structures.some(piece => Math.hypot(piece.x - point.x, piece.z - point.z) < Math.max(2.2, deps.terrainBrush + Math.SQRT2))
+      || terrainBrushTouchesStructures(point, deps.terrainBrush, deps.structures)
       || deps.buildingRecords.some(record => Math.hypot(record.x - point.x, record.z - point.z) < buildingRadius(record.kind) + 1)
       || deps.roads.some(road => Math.hypot(road.x - point.x, road.z - point.z) < 2)
       || deps.stationDistance(point) < STATION_RADIUS + deps.terrainBrush + 1) {
@@ -55,8 +57,13 @@ export function createTerrainRuntime(deps: TerrainRuntimeDependencies) {
   }
 
   function undoTerrain() {
-    const changes = terrainHistoryLimit.pop();
+    const changes = terrainHistoryLimit.at(-1);
     if (!changes) { deps.toast('No terrain edit to undo'); return; }
+    if (terrainTouchesStructures(new Set(changes.map(change => change.key)), deps.structures)) {
+      deps.toast('Cannot undo terrain under construction');
+      return;
+    }
+    terrainHistoryLimit.pop();
     deps.world.undoTerrain(changes);
     deps.refreshDroppedStoneModels(true);
     deps.toast('Terrain edit undone');

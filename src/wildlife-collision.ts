@@ -2,8 +2,8 @@ import {
   EARTH_RADIUS_METERS, geographicDistanceMeters, geographicToLocal, localToGeographic,
   type GeographicPosition,
 } from './geography';
-import { geographicToPlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from './planet';
-import { edgeHeight, isEdgePiece, isLadder, pieceOffset, type StructuralPiece } from './construction';
+import { geographicToPlanetPosition, nearestPlanetPosition, PlanetTangentFrame, planetPositionToGeographic } from './planet';
+import { DOOR_HALF_WIDTH, edgeHeight, FLOOR_HEIGHT, GATE_HALF_WIDTH, isBeam, isDoor, isEdgePiece, isGate, isLadder, isPost, isSwingingEdge, pieceOffset, type StructuralPiece } from './construction';
 import type { SolidBuilding } from './physics';
 import type { AnimalState, Species } from './wildlife';
 
@@ -55,6 +55,7 @@ export interface WildlifeCollision {
 }
 export interface WildlifeCollisionOptions {
   animals: () => readonly AnimalState[];
+  actors?: () => readonly CollisionBody[];
   player: () => { body: CollisionBody; driving: boolean };
   rover: () => CollisionBody | null;
   groundY: (animal: AnimalState, at: PlanetPoint) => number;
@@ -206,7 +207,19 @@ export function combineCollisionQueries(query: CollisionQuery, ...results: Colli
 }
 
 function structureObstacles(piece: StructuralPiece): CollisionObstacle[] {
-  if (piece.kind === 'door' && piece.open) return [];
+  if (isSwingingEdge(piece.kind) && piece.open) {
+    const frame = new PlanetTangentFrame(piece);
+    const hinge = isGate(piece.kind) ? GATE_HALF_WIDTH : DOOR_HALF_WIDTH;
+    const point = (z: number) => frame.toPlanet(pieceOffset(piece.rotation, -hinge, z));
+    return [{ type: 'segment', id: `structure:${piece.id}:0`, a: point(0), b: point(-2 * hinge),
+      radius: 0.1, bottomY: piece.y, topY: piece.y + edgeHeight(piece.kind) }];
+  }
+  if (isPost(piece.kind)) return [{ type: 'circle', id: `structure:${piece.id}:0`,
+    position: { x: piece.x, z: piece.z }, radius: 0.17, bottomY: piece.y, topY: piece.y + FLOOR_HEIGHT }];
+  if (isBeam(piece.kind)) return [{ type: 'segment', id: `structure:${piece.id}:0`,
+    a: { x: piece.x - (piece.rotation === 0 ? 1 : 0), z: piece.z - (piece.rotation === 1 ? 1 : 0) },
+    b: { x: piece.x + (piece.rotation === 0 ? 1 : 0), z: piece.z + (piece.rotation === 1 ? 1 : 0) },
+    radius: 0.12, bottomY: piece.y + FLOOR_HEIGHT - 0.24, topY: piece.y + FLOOR_HEIGHT }];
   if ((piece.kind === 'hatch' && piece.open) || isLadder(piece.kind)) {
     const hatch = piece.kind === 'hatch';
     const point = (along: number) => {
@@ -218,7 +231,8 @@ function structureObstacles(piece: StructuralPiece): CollisionObstacle[] {
       radius: hatch ? 0.09 : 0.05, bottomY: piece.y, topY: piece.y + (hatch ? 1.96 : 2.58) - 1e-5 }];
   }
   if (!isEdgePiece(piece.kind)) return [];
-  const intervals = piece.kind === 'doorframe' ? [[-1, -0.65], [0.65, 1]] : [[-1, 1]];
+  const intervals = piece.kind === 'doorframe' ? [[-1, -0.65], [0.65, 1]]
+    : isDoor(piece.kind) ? [[-DOOR_HALF_WIDTH, DOOR_HALF_WIDTH]] : [[-1, 1]];
   return intervals.map(([start, end], index) => {
     const point = (along: number) => piece.rotation === 0
       ? { x: piece.x + along, z: piece.z }
@@ -552,6 +566,10 @@ export function createWildlifeCollision(options: WildlifeCollisionOptions): Wild
     }
     if (!player.driving) dynamic.push(player.body);
     if (rover) dynamic.push(rover);
+    for (const body of options.actors?.() ?? []) {
+      if (!validBody(body)) return { complete: false, reason: 'unavailable' };
+      if (!ignored.has(body.id) && collisionObstacleNearQuery(query, bodyObstacle(body))) dynamic.push(body);
+    }
     const obstacles: CollisionObstacle[] = [];
     for (const obstacle of staticResult.obstacles) {
       if (!validObstacle(obstacle)) return { complete: false, reason: 'unavailable' };
@@ -562,6 +580,7 @@ export function createWildlifeCollision(options: WildlifeCollisionOptions): Wild
       const obstacle = bodyObstacle(body);
       if (!ignored.has(body.id) && collisionObstacleNearQuery(query, obstacle)) obstacles.push(obstacle);
     }
+    if (obstacles.length > Math.min(query.limit, MAX_COLLISION_OBSTACLES)) return { complete: false, reason: 'overflow' };
     obstacles.sort((a, b) => a.id.localeCompare(b.id));
     return { complete: true, obstacles };
   };

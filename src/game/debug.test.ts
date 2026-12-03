@@ -20,6 +20,7 @@ import { createGameSessionState } from './session';
 import { createVehicleMotionState } from './vehicle-motion';
 import { createWorldRuntimeState } from './world-state';
 import { createActorState } from './actor-state';
+import { createConstructionState } from './construction-state';
 
 describe('development diagnostics', () => {
   it('reads replacement actors, world and shared state after a reset', () => {
@@ -31,7 +32,8 @@ describe('development diagnostics', () => {
       const actorState = createActorState(new Group(), new Group(), createHandTorch(), vehicle);
       const context: GameContext = {
         scene: new Scene(), camera: new PerspectiveCamera(),
-        actorState, get player() { return actorState.player; }, worldState, get world() { return worldState.world; },
+        actorState, worldState, constructionState: createConstructionState(),
+        get player() { return actorState.player; }, get world() { return worldState.world; },
         motion: createPlayerMotionState(), cameraInput: createCameraInputState({}),
         session: createGameSessionState(), constructionInput: createConstructionInputState(),
         vehicleMotion: createVehicleMotionState(), combat: createCombatState(),

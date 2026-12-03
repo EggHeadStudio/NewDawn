@@ -1,4 +1,4 @@
-import { pieceCosts, pieceIronCost, type PieceKind } from '../../../construction';
+import { isWindow, pieceCosts, pieceIronCost, type PieceKind } from '../../../construction';
 import { buildingCosts, type BuildingKind, type Inventory } from '../../../gameplay';
 
 export type BuildKind = BuildingKind | PieceKind;
@@ -12,23 +12,33 @@ export const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Inven
   { kind: 'stoneFloor', name: 'Stone floor', cost: pieceCosts.stoneFloor, icon: '▦' },
   { kind: 'wall', name: 'Wood wall', cost: pieceCosts.wall, icon: '▤' },
   { kind: 'stoneWall', name: 'Stone wall', cost: pieceCosts.stoneWall, icon: '▤' },
+  { kind: 'woodPost', name: 'Wood post', cost: pieceCosts.woodPost, icon: '▏' },
+  { kind: 'woodBeam', name: 'Wood beam', cost: pieceCosts.woodBeam, icon: '━' },
+  { kind: 'metalPost', name: 'Metal post', cost: pieceCosts.metalPost, icon: '▏' },
+  { kind: 'metalBeam', name: 'Metal beam', cost: pieceCosts.metalBeam, icon: '━' },
   { kind: 'halfWall', name: 'Wood half wall', cost: pieceCosts.halfWall, icon: '▤' },
   { kind: 'porchRailing', name: 'Porch railing', cost: pieceCosts.porchRailing, icon: '⊓' },
   { kind: 'woodFenceLow', name: 'Low wood fence', cost: pieceCosts.woodFenceLow, icon: '▥' },
   { kind: 'woodFence', name: 'Tall wood fence', cost: pieceCosts.woodFence, icon: '▥' },
+  { kind: 'woodGate', name: 'Wood gate', cost: pieceCosts.woodGate, icon: '⊓' },
   { kind: 'metalFenceLow', name: 'Low metal fence', cost: pieceCosts.metalFenceLow, icon: '▥' },
   { kind: 'metalFence', name: 'Tall metal fence', cost: pieceCosts.metalFence, icon: '▥' },
+  { kind: 'metalGate', name: 'Metal gate', cost: pieceCosts.metalGate, icon: '⊓' },
   { kind: 'stoneBarrierLow', name: 'Low stone boundary', cost: pieceCosts.stoneBarrierLow, icon: '▤' },
   { kind: 'stoneBarrier', name: 'Tall stone boundary', cost: pieceCosts.stoneBarrier, icon: '▤' },
   { kind: 'doorframe', name: 'Door frame', cost: pieceCosts.doorframe, icon: '⊓' },
   { kind: 'door', name: 'Wood door', cost: pieceCosts.door, icon: '▯' },
+  { kind: 'metalDoor', name: 'Metal door', cost: pieceCosts.metalDoor, icon: '▯' },
   { kind: 'windowframe', name: 'Window frame', cost: pieceCosts.windowframe, icon: '⊞' },
   { kind: 'window', name: 'Glass window', cost: pieceCosts.window, icon: '◫' },
+  { kind: 'reinforcedWindow', name: 'Reinforced window', cost: pieceCosts.reinforcedWindow, icon: '▦' },
   { kind: 'roof', name: 'Wood roof', cost: pieceCosts.roof, icon: '▱' },
   { kind: 'stairs', name: 'Wood stairs', cost: pieceCosts.stairs, icon: '◢' },
   { kind: 'hatch', name: 'Wood hatch', cost: pieceCosts.hatch, icon: '▣' },
   { kind: 'woodLadder', name: 'Wood ladder', cost: pieceCosts.woodLadder, icon: '♯' },
   { kind: 'metalLadder', name: 'Metal ladder', cost: pieceCosts.metalLadder, icon: '♯' },
+  { kind: 'woodTable', name: 'Wood table', cost: pieceCosts.woodTable, icon: '▰' },
+  { kind: 'woodBench', name: 'Wood bench', cost: pieceCosts.woodBench, icon: '▱' },
   { kind: 'shelter', name: 'Shelter', cost: buildingCosts.shelter, icon: '⌂' },
   { kind: 'storage', name: 'Storage', cost: buildingCosts.storage, icon: '▣' },
   { kind: 'lamp', name: 'Lamp', cost: buildingCosts.lamp, icon: '◉' },
@@ -42,11 +52,12 @@ export const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Inven
 
 const catalogPaths: Record<BuildKind, string> = {
   floor: 'floors', stoneFloor: 'floors', hatch: 'floors',
-  wall: 'walls', stoneWall: 'walls', halfWall: 'walls', porchRailing: 'walls',
-  doorframe: 'doors', door: 'doors', windowframe: 'windows', window: 'windows',
+  wall: 'walls', stoneWall: 'walls', woodPost: 'walls', woodBeam: 'walls', metalPost: 'walls', metalBeam: 'walls', halfWall: 'walls', porchRailing: 'walls',
+  doorframe: 'doors', door: 'doors', metalDoor: 'doors', windowframe: 'windows', window: 'windows', reinforcedWindow: 'windows',
   roof: 'roofs', stairs: 'stairs', woodLadder: 'stairs', metalLadder: 'stairs',
-  woodFenceLow: 'fences/wood', woodFence: 'fences/wood',
-  metalFenceLow: 'fences/metal', metalFence: 'fences/metal',
+  woodTable: 'furniture', woodBench: 'furniture',
+  woodFenceLow: 'fences/wood', woodFence: 'fences/wood', woodGate: 'fences/wood',
+  metalFenceLow: 'fences/metal', metalFence: 'fences/metal', metalGate: 'fences/metal',
   stoneBarrierLow: 'fences/stone', stoneBarrier: 'fences/stone',
   lamp: 'lights', torchpost: 'lights', shelter: 'facilities', storage: 'facilities',
   smelter: 'facilities', generator: 'power', turbine: 'power', battery: 'power', cable: 'power',
@@ -55,6 +66,7 @@ const catalogCategories: Array<{ path: string; label: string }> = [
   { path: 'floors', label: 'Floors' }, { path: 'walls', label: 'Walls' },
   { path: 'windows', label: 'Windows' }, { path: 'doors', label: 'Doors' },
   { path: 'roofs', label: 'Roofs' }, { path: 'stairs', label: 'Stairs and ladders' },
+  { path: 'furniture', label: 'Furniture' },
   { path: 'fences', label: 'Fences and boundaries' }, { path: 'fences/wood', label: 'Wood' },
   { path: 'fences/metal', label: 'Metal' }, { path: 'fences/stone', label: 'Stone' },
   { path: 'lights', label: 'Lights' }, { path: 'facilities', label: 'Facilities' },
@@ -99,7 +111,7 @@ export function installBuildCatalog(deps: BuildCatalogDependencies) {
     button.dataset.building = item.kind;
     button.dataset.menuPath = catalogPaths[item.kind];
     const iron = isPieceKind(item.kind) ? pieceIronCost(item.kind) : 0;
-    button.innerHTML = `<span>${item.icon}</span><strong>${item.name}</strong><small>${item.cost.wood ? `${item.cost.wood} wood ` : ''}${item.cost.stone ? `${item.cost.stone} stone ` : ''}${item.kind === 'window' ? '1 glass' : ''}${iron ? `${iron} iron ingots` : ''}</small>`;
+    button.innerHTML = `<span>${item.icon}</span><strong>${item.name}</strong><small>${item.cost.wood ? `${item.cost.wood} wood ` : ''}${item.cost.stone ? `${item.cost.stone} stone ` : ''}${isPieceKind(item.kind) && isWindow(item.kind) ? '1 glass ' : ''}${iron ? `${iron} iron ingots` : ''}</small>`;
     button.addEventListener('click', () => deps.selectBuild(item.kind));
     buildCatalog.append(button);
   });

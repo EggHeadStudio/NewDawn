@@ -160,7 +160,11 @@ describe('rover drive proposal', () => {
     const building = { kind: 'storage' as const, x: 65, z: 0 };
     expect(roverHitsExistingObjects(start, end, 0, [], [wall])).toBe(true);
     expect(roverHitsExistingObjects(start, end, 0, [building], [])).toBe(true);
-    expect(roverHitsExistingObjects(start, end, 0, [], [{ ...wall, kind: 'door', open: true }])).toBe(false);
+    const openDoor = { ...wall, kind: 'door' as const, open: true };
+    expect(roverHitsExistingObjects(start, end, 0, [], [openDoor])).toBe(true);
+    expect(roverHitsExistingObjects({ x: 0, z: 4 }, { x: 100, z: 4 }, 0, [], [openDoor])).toBe(false);
+    const gate = { ...wallAt(0, 0), kind: 'woodGate' as const, rotation: 0 as const, open: true };
+    expect(roverHitsExistingObjects({ x: -4, z: -1 }, { x: 2, z: -1 }, 0, [], [gate])).toBe(true);
     expect(roverHitsExistingObjects({ x: 45, z: 0 }, end, 0, [], [wall])).toBe(false);
     expect(roverPathBlocked(start, { x: 6, z: 0 }, x => x >= 2 && x < 3)).toBe(true);
     expect(roverPathBlocked({ x: 2, z: 0 }, { x: 4, z: 0 }, x => x >= 2 && x < 3)).toBe(false);
@@ -262,12 +266,12 @@ describe('active legacy rover collision branch at the new speed', () => {
     }
   });
 
-  it('passes an open door and still blocks at the longitude seam', () => {
+  it('stops at an open door leaf and still blocks at the longitude seam', () => {
     const open = activeDriveFixture();
     open.context.structures.push(wallAt(open.point.x + 5, open.point.z, true));
     for (let i = 0; i < 20; i++) open.context.step(1 / 30);
-    expect(open.context.vehicle.position.x).toBeGreaterThan(open.point.x + 8);
-    expect(open.context.vehicleSpeed).toBe(14);
+    expect(open.context.vehicle.position.x).toBeLessThan(open.point.x + 5);
+    expect(open.context.vehicleSpeed).toBe(0);
 
     const seam = activeDriveFixture(0, 179.99999);
     seam.context.structures.push(wallAt(seam.point.x + 5, seam.point.z));

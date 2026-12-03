@@ -1,4 +1,4 @@
-import { edgeHeight, hatchLidBlocks, isEdgePiece, isFloorPiece, isLadder, pieceBlocks, pieceLocal, type StructuralPiece } from './construction';
+import { doorOpenLeaf, DOOR_HALF_WIDTH, edgeHeight, FLOOR_HEIGHT, gateOpenLeaf, hatchLidBlocks, isBeam, isDoor, isEdgePiece, isFloorPiece, isGate, isLadder, isPost, isSwingingEdge, pieceBlocks, pieceLocal, type StructuralPiece } from './construction';
 import { PlanetTangentFrame, planetDistanceMeters } from './planet';
 
 export type SolidBuilding = { kind: string; x: number; z: number; y: number; radius?: number };
@@ -9,9 +9,11 @@ function obstructionHeight(piece: StructuralPiece) {
 }
 
 export function structuralPieceBlocks(piece: StructuralPiece, x: number, y: number, z: number, radius = 0.35) {
-  if (piece.kind === 'door' && piece.open) return false;
+  if (isGate(piece.kind) && piece.open) return structuralPieceBlocks(gateOpenLeaf(piece), x, y, z, radius);
+  if (isDoor(piece.kind) && piece.open) return structuralPieceBlocks(doorOpenLeaf(piece), x, y, z, radius);
+  if (isSwingingEdge(piece.kind) && piece.open) return false;
   if (hatchLidBlocks(piece, x, y, z, radius)) return true;
-  if (isLadder(piece.kind)) return pieceBlocks(piece, x, y, z, radius);
+  if (isLadder(piece.kind) || isPost(piece.kind) || isBeam(piece.kind)) return pieceBlocks(piece, x, y, z, radius);
   if (isFloorPiece(piece.kind) || piece.kind === 'roof') {
     if (isFloorPiece(piece.kind)) return false;
     if (piece.kind === 'roof' && y > piece.y - 0.1 && y < piece.y + 0.35) return true;
@@ -20,7 +22,7 @@ export function structuralPieceBlocks(piece: StructuralPiece, x: number, y: numb
   if (y + 1.45 <= piece.y || y >= piece.y + obstructionHeight(piece)) return false;
   const along = piece.rotation === 0 ? x - piece.x : z - piece.z;
   const across = piece.rotation === 0 ? z - piece.z : x - piece.x;
-  if (Math.abs(across) > 0.18 + radius || Math.abs(along) > 1 + radius) return false;
+  if (Math.abs(across) > 0.18 + radius || Math.abs(along) > (isDoor(piece.kind) ? DOOR_HALF_WIDTH : 1) + radius) return false;
   if (piece.kind === 'doorframe') return Math.abs(along) > 0.58 - radius;
   return true;
 }
@@ -50,9 +52,10 @@ export function resolvePlanetActorMove(
   const travelDistance = planetDistanceMeters(origin, destination);
   const distanceTolerance = 0.01;
   const localPieces = pieces.flatMap(piece => {
-    if (planetDistanceMeters(origin, piece) > travelDistance + radius + 1.5 + distanceTolerance) return [];
+    const extent = isSwingingEdge(piece.kind) && piece.open ? 2.3 : 1.5;
+    if (planetDistanceMeters(origin, piece) > travelDistance + radius + extent + distanceTolerance) return [];
     const offset = frame.toLocal(piece);
-    if (Math.hypot(offset.x - target.x, offset.z - target.z) > radius + 1.5) return [];
+    if (Math.hypot(offset.x - target.x, offset.z - target.z) > radius + extent) return [];
     return [{ ...piece, x: offset.x, z: offset.z }];
   });
   const localBuildings = buildings.flatMap(building => {
@@ -92,14 +95,8 @@ function segmentsTouch(ax: number, az: number, bx: number, bz: number, cx: numbe
     || segmentDistanceSquared(cx, cz, dx, dz, bx, bz) <= tolerance;
 }
 
-function segmentIntersectsHatch(from: [number, number, number], to: [number, number, number], piece: StructuralPiece) {
+function segmentIntersectsBox(from: [number, number, number], to: [number, number, number], bounds: number[][]) {
   let start = 0, end = 1;
-  const a = pieceLocal(piece, from[0], from[2]), b = pieceLocal(piece, to[0], to[2]);
-  from = [a.x, from[1], a.z];
-  to = [b.x, to[1], b.z];
-  const bounds = piece.open
-    ? [[-0.98, 0.98], [piece.y, piece.y + 1.96], [-1.07, -0.89]]
-    : [[-0.98, 0.98], [piece.y, piece.y + 0.18], [-0.98, 0.98]];
   for (let axis = 0; axis < 3; axis++) {
     const delta = to[axis] - from[axis];
     const [min, max] = bounds[axis];
@@ -115,17 +112,37 @@ function segmentIntersectsHatch(from: [number, number, number], to: [number, num
   return true;
 }
 
+function segmentIntersectsHatch(from: [number, number, number], to: [number, number, number], piece: StructuralPiece) {
+  const a = pieceLocal(piece, from[0], from[2]), b = pieceLocal(piece, to[0], to[2]);
+  return segmentIntersectsBox([a.x, from[1], a.z], [b.x, to[1], b.z], piece.open
+    ? [[-0.98, 0.98], [piece.y, piece.y + 1.96], [-1.07, -0.89]]
+    : [[-0.98, 0.98], [piece.y, piece.y + 0.18], [-0.98, 0.98]]);
+}
+
 export function rayIsObstructed(
   fromX: number, fromY: number, fromZ: number,
   toX: number, toY: number, toZ: number,
   pieces: readonly StructuralPiece[], buildings: readonly SolidBuilding[],
 ) {
-  for (const piece of pieces) {
+  for (const original of pieces) {
+    const piece = original.open && isGate(original.kind) ? gateOpenLeaf(original)
+      : original.open && isDoor(original.kind) ? doorOpenLeaf(original) : original;
+    if (isPost(piece.kind) || isBeam(piece.kind)) {
+      const post = isPost(piece.kind);
+      const halfX = post || piece.rotation === 1 ? 0.12 : 1;
+      const halfZ = post || piece.rotation === 0 ? 0.12 : 1;
+      if (segmentIntersectsBox([fromX, fromY, fromZ], [toX, toY, toZ], [
+        [piece.x - halfX, piece.x + halfX],
+        [piece.y + (post ? 0 : FLOOR_HEIGHT - 0.24), piece.y + FLOOR_HEIGHT],
+        [piece.z - halfZ, piece.z + halfZ],
+      ])) return true;
+      continue;
+    }
     if (piece.kind === 'hatch') {
       if (segmentIntersectsHatch([fromX, fromY, fromZ], [toX, toY, toZ], piece)) return true;
       continue;
     }
-    if (piece.kind === 'door' && piece.open) continue;
+    if (isSwingingEdge(piece.kind) && piece.open) continue;
     if (!isEdgePiece(piece.kind) && piece.kind !== 'roof') continue;
     if (piece.kind === 'roof' && Math.min(fromY, toY) >= piece.y + 0.25) continue;
     if (Math.max(fromY, toY) < piece.y - 0.1 || Math.min(fromY, toY) > piece.y + obstructionHeight(piece)) continue;
@@ -133,7 +150,7 @@ export function rayIsObstructed(
     const across = piece.rotation === 0 ? piece.z : piece.x;
     const spans = piece.kind === 'doorframe'
       ? [[along - 1, along - 0.58], [along + 0.58, along + 1]]
-      : [[along - 1, along + 1]];
+      : [[along - (isDoor(piece.kind) ? DOOR_HALF_WIDTH : 1), along + (isDoor(piece.kind) ? DOOR_HALF_WIDTH : 1)]];
     if (spans.some(([a, b]) => piece.rotation === 0
       ? segmentsTouch(fromX, fromZ, toX, toZ, a, across, b, across)
       : segmentsTouch(fromX, fromZ, toX, toZ, across, a, across, b))) return true;

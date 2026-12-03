@@ -21,7 +21,7 @@ async function readRecord(page: Page, key = 'primary') {
   }), key);
 }
 
-async function setFixture(page: Page, scenario: 'legacy' | 'door') {
+async function setFixture(page: Page, scenario: 'legacy' | 'supports' | 'door') {
   await page.evaluate(scenario => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
     request.onerror = () => reject(request.error);
@@ -41,9 +41,16 @@ async function setFixture(page: Page, scenario: 'legacy' | 'door') {
           delete data.roofStyle;
           delete data.roofAxis;
           data.resources.wood = 50;
+        } else if (scenario === 'supports') {
+          const floor = data.structures.find((piece: Piece) => piece.kind === 'floor');
+          data.structures.push(
+            { id: 'fixture-support-north', kind: 'wall', x: floor.x, y: floor.y, z: floor.z - 1, level: floor.level, rotation: 0, open: false },
+            { id: 'fixture-support-south', kind: 'wall', x: floor.x, y: floor.y, z: floor.z + 1, level: floor.level, rotation: 0, open: false },
+          );
+          data.resources.wood -= 4;
         } else {
           const door = data.structures.find((piece: Piece) => piece.kind === 'door');
-          data.player = { x: door.x, y: door.y, z: door.z + 1.2 };
+          data.player = { x: door.x + (door.rotation === 1 ? 1.2 : 0), y: door.y, z: door.z + (door.rotation === 0 ? 1.2 : 0) };
           data.npc = { x: door.x + 15, z: door.z + 15 };
           data.vehicle = { x: door.x - 15, z: door.z - 15 };
         }
@@ -321,6 +328,8 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
   const verticalWalls = new Set(await survey());
   await page.locator('#rotateBuild').click();
   await choose('floor');
+  await expect(page.locator('#autoRoof')).not.toBeChecked();
+  await page.locator('#autoRoof').check();
   const sites = [...floors].map(key => {
     const [x, z] = key.split(',').map(Number);
     return { x, z };
@@ -388,6 +397,10 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
     await choose('wall');
     await aim(edges[index]);
     await page.locator('#confirmBuild').click();
+    if (index === 5) {
+      await expect(page.locator('#roofConfirm')).toBeVisible();
+      await page.locator('#roofConfirmYes').click();
+    }
     await expect.poll(async () => (await readRecord(page)).structures.filter(piece => piece.kind !== 'roof').length).toBe(index + 3);
   }
   for (const [index, kind] of ['doorframe', 'windowframe'].entries()) {
@@ -478,6 +491,66 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
   expect(errors).toEqual([]);
 });
 
+test('terrain undo waits until the later foundation is removed', { tag: ['@construction', '@world'] }, async ({ page }, testInfo) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await save(page);
+  await setFixture(page, 'legacy');
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await page.locator('[data-tool="build"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
+  let point: { x: number; y: number } | undefined;
+  for (const y of [500, 600, 700, 400]) {
+    for (const x of [720, 500, 950, 350, 1100]) {
+      await page.mouse.move(x, y);
+      if (await page.locator('#placementStatus').innerText() === 'Ready to place') { point = { x, y }; break; }
+    }
+    if (point) break;
+  }
+  expect(point).toBeDefined();
+  const terrain = async () => (await readRecord(page) as World & { terrain: Record<string, number> }).terrain;
+  const before = await terrain();
+  await page.keyboard.press('Escape');
+  await page.locator('#toolHubButton').click();
+  await page.locator('[data-hub="terrain"]').click();
+  await page.locator('[data-terrain="raise"]').click();
+  await page.locator('#terrainBrush').fill('1');
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('terrain-before.png') });
+  await page.mouse.click(point!.x, point!.y);
+  await expect(page.locator('#terrainStatus')).toContainText('RAISE');
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('terrain-after.png') });
+  await save(page);
+  const raised = await terrain();
+  expect(raised).not.toEqual(before);
+  await page.locator('#terrainExit').click();
+  await page.locator('[data-tool="build"]').click();
+  await selectBuildItem(page, '[data-building="floor"]');
+  await page.mouse.move(point!.x, point!.y);
+  await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
+  await page.locator('#confirmBuild').click();
+  await expect.poll(async () => (await readRecord(page)).structures.length).toBe(1);
+  const floor = (await readRecord(page)).structures[0];
+  await page.keyboard.press('Escape');
+  await page.locator('#toolHubButton').click();
+  await page.locator('[data-hub="terrain"]').click();
+  await page.locator('#terrainUndo').click();
+  await expect(page.locator('#toast')).toHaveText('Cannot undo terrain under construction');
+  await save(page);
+  expect(await terrain()).toEqual(raised);
+  await page.locator('#terrainExit').click();
+  await removePiece(page, floor);
+  await page.locator('#toolHubButton').click();
+  await page.locator('[data-hub="terrain"]').click();
+  await page.locator('#terrainUndo').click();
+  await expect(page.locator('#toast')).toHaveText('Terrain edit undone');
+  await save(page);
+  const undone = await terrain();
+  for (const key of Object.keys(raised)) expect(undone[key] ?? 0).toBeCloseTo(before[key] ?? 0);
+});
+
 for (const viewport of [
   { name: 'desktop', width: 1440, height: 900, touch: false },
   { name: 'mobile portrait', width: 390, height: 844, touch: true },
@@ -486,7 +559,7 @@ for (const viewport of [
   test.describe(viewport.name, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
 
-    test('places and restores structural pieces and operates a persistent door', { tag: ['@construction', '@smoke'] }, async ({ page }) => {
+    test('places and restores structural pieces and operates a persistent door', { tag: ['@construction', '@smoke'] }, async ({ page }, testInfo) => {
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       if (!viewport.touch) await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
@@ -526,28 +599,110 @@ for (const viewport of [
         await expect(page.locator('#floorControls')).toBeVisible();
       };
       await choose('floor');
-      await findTarget();
+      const floorPoint = await findTarget();
       await place();
       await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(1);
       await page.locator('#floorUp').click();
       await expect(page.locator('#floorLevel')).toHaveText('LEVEL 1');
+      await expect(page.locator('#placementStatus')).toHaveText('Build supports before placing this floor');
+      const feedbackBounds = await page.evaluate(() => {
+        const toolbar = document.querySelector('#placementToolbar')!.getBoundingClientRect();
+        const header = document.querySelector('#placementToolbar header')!.getBoundingClientRect();
+        const status = document.querySelector('#placementStatus')!.getBoundingClientRect();
+        return { toolbarBottom: toolbar.bottom, headerTop: header.top, headerBottom: header.bottom,
+          statusTop: status.top, statusBottom: status.bottom };
+      });
+      expect(feedbackBounds.statusTop).toBeGreaterThanOrEqual(feedbackBounds.headerTop);
+      expect(feedbackBounds.statusBottom).toBeLessThanOrEqual(feedbackBounds.headerBottom);
+      expect(feedbackBounds.statusBottom).toBeLessThanOrEqual(feedbackBounds.toolbarBottom + 1);
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('unsupported-floor.png') });
+      await place();
+      const refused = await readRecord(page);
+      expect(refused.structures).toHaveLength(1);
+      expect(refused.resources.wood).toBe(48);
+      await page.locator('#changeBuild').click();
+      await choose('stairs');
+      await aim(floorPoint.x, floorPoint.y);
+      await expect(page.locator('#placementStatus')).toHaveText('Build a floor under the stairs');
+      await place();
+      const refusedStairs = await readRecord(page);
+      expect(refusedStairs.structures).toEqual(refused.structures);
+      expect(refusedStairs.resources).toEqual(refused.resources);
+      if (viewport.touch) await page.locator('#actionB').tap();
+      else await page.keyboard.press('Escape');
+      await save(page);
+      await setFixture(page, 'supports');
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect(page.locator('#pauseButton')).toBeVisible();
+      await page.locator('[data-tool="build"]').click();
+      await choose('floor');
+      await aim(floorPoint.x, floorPoint.y);
+      await page.locator('#floorUp').click();
+      await aim(floorPoint.x, floorPoint.y);
       await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
       await place();
-      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(2);
+      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(4);
+      await page.locator('#changeBuild').click();
+      await choose('wall');
+      const upperFloor = (await readRecord(page)).structures.find(piece => piece.kind === 'floor' && piece.level === 1)!;
+      const scanUpperWall = () => page.evaluate(({ upperFloor, touch }) => {
+        const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+        const coordinates = document.querySelector('#placementCoordinates')!;
+        const seen = new Set<string>();
+        for (let y = 12; y < innerHeight - (touch ? 59 : 12); y += 12) {
+          for (let x = 12; x < innerWidth - 12; x += 12) {
+            if (document.elementFromPoint(x, y) !== canvas
+              || (touch && document.elementFromPoint(x, y + 55) !== canvas)) continue;
+            canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x, clientY: y }));
+            const grid = /Grid (-?\d+), (-?\d+)/.exec(coordinates.textContent ?? '');
+            if (grid && Math.abs(Number(grid[1]) - upperFloor.x) + Math.abs(Number(grid[2]) - upperFloor.z) === 1) {
+              const status = document.querySelector('#placementStatus')?.textContent ?? '';
+              seen.add(`${grid[1]},${grid[2]}: ${status}`);
+              if (status === 'Ready to place') return { point: { x, y: y + (touch ? 55 : 0) }, seen: [...seen] };
+            }
+          }
+        }
+        return { point: null, seen: [...seen] };
+      }, { upperFloor, touch: viewport.touch });
+      let wallPoint = await scanUpperWall();
+      if (!wallPoint.point && viewport.touch) {
+        const cdp = await page.context().newCDPSession(page);
+        for (let attempt = 0; attempt < 4 && !wallPoint.point; attempt++) {
+          const first = { x: viewport.width * 0.62, y: viewport.height * 0.62, id: 1 };
+          const second = { x: viewport.width * 0.82, y: viewport.height * 0.62, id: 2 };
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+            touchPoints: [{ ...first, x: first.x - 75 }, { ...second, x: second.x - 75 }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await page.waitForTimeout(300);
+          wallPoint = await scanUpperWall();
+        }
+        await cdp.detach();
+      }
+      expect(wallPoint.point, `No visible supported upper-wall target: ${wallPoint.seen.join('; ')}`).not.toBeNull();
+      await aim(wallPoint.point!.x, wallPoint.point!.y);
+      await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
+      await place();
+      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(5);
+      const upperWall = (await readRecord(page)).structures.find(piece => piece.kind === 'wall' && piece.level === 1);
+      expect(upperWall).toBeDefined();
+      expect(Math.abs(upperWall!.x - upperFloor.x) + Math.abs(upperWall!.z - upperFloor.z)).toBe(1);
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('supported-upper-wall.png') });
       await page.locator('#floorDown').click();
       await page.locator('#changeBuild').click();
       await choose('doorframe');
       const framePoint = await findTarget();
       await place();
-      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(3);
+      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(6);
       await page.locator('#changeBuild').click();
       await choose('door');
       await aim(framePoint.x, framePoint.y);
       await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
       await place();
-      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(4);
+      await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(7);
       const built = await readRecord(page);
-      expect(built.resources.wood).toBe(42);
+      expect(built.resources.wood).toBe(36);
       expect(built.structures.filter(piece => piece.kind === 'floor').map(piece => piece.level)).toEqual([0, 1]);
       if (viewport.touch) await page.locator('#actionB').tap();
       else await page.keyboard.press('Escape');
@@ -706,6 +861,95 @@ test('climbs fixture-built stairs and renders a roof after reloading', { tag: ['
   expect(errors).toEqual([]);
 });
 
+for (const viewport of [
+  { name: 'portrait FI', width: 390, height: 844, language: 'fi', accept: false },
+  { name: 'landscape EN', width: 844, height: 390, language: 'en', accept: true },
+]) {
+  test(`automatic roof confirmation works on ${viewport.name}`, { tag: ['@construction'] }, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    try {
+      await page.goto('./');
+      await page.locator('#newGame').tap();
+      await save(page);
+      await setFixture(page, 'legacy');
+      await page.reload();
+      await page.locator('#continueGame').tap();
+      await page.locator('[data-tool="build"]').tap();
+      await selectBuildItem(page, '[data-building="wall"]');
+      let point: { x: number; y: number } | undefined;
+      for (const y of [0.55, 0.65, 0.75, 0.45, 0.8]) {
+        for (const x of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+          const target = { x: Math.round(viewport.width * x), y: Math.round(viewport.height * y) };
+          await page.touchscreen.tap(target.x, target.y);
+          if (await page.locator('#placementStatus').innerText() === 'Ready to place') { point = target; break; }
+        }
+        if (point) break;
+      }
+      expect(point).toBeDefined();
+      const coordinates = await page.locator('#placementCoordinates').innerText();
+      const match = /Grid (-?\d+), (-?\d+) · Level 0 · Elev (-?[\d.]+)/.exec(coordinates);
+      expect(match).not.toBeNull();
+      const target = { x: Number(match![1]), z: Number(match![2]), y: Number(match![3]) };
+      await page.locator('#actionB').tap();
+      await save(page);
+      await page.evaluate(({ target, language }) => new Promise<void>((resolve, reject) => {
+        localStorage.setItem('new-dawn-language', language);
+        const request = indexedDB.open('new-dawn', 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('saves', 'readwrite');
+          const store = tx.objectStore('saves');
+          const get = store.get('primary');
+          get.onsuccess = () => {
+            const data = get.result;
+            const common = { y: target.y, level: 0, open: false };
+            data.autoRoof = false;
+            data.structures = [
+              { ...common, id: 'floor', kind: 'floor', x: target.x, z: target.z - 1, rotation: 0 },
+              { ...common, id: 'back', kind: 'wall', x: target.x, z: target.z - 2, rotation: 0 },
+              { ...common, id: 'left', kind: 'wall', x: target.x - 1, z: target.z - 1, rotation: 1 },
+              { ...common, id: 'right', kind: 'wall', x: target.x + 1, z: target.z - 1, rotation: 1 },
+              { ...common, id: 'front', kind: 'wall', x: target.x, z: target.z, rotation: 0 },
+            ];
+            store.put(data, 'primary');
+          };
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+      }), { target, language: viewport.language });
+      await page.reload();
+      await page.locator('#continueGame').tap();
+      await page.locator('[data-tool="build"]').tap();
+      await selectBuildItem(page, '[data-building="wall"]');
+      await page.touchscreen.tap(point!.x, point!.y);
+      await page.locator('#autoRoof').check();
+      await expect(page.locator('#roofConfirm')).toBeVisible();
+      await expect(page.locator('#roofConfirmTitle')).toHaveText(viewport.language === 'fi'
+        ? 'Rakennetaanko automaattinen katto?' : 'Build the automatic roof?');
+      const panel = await page.locator('#roofConfirm').boundingBox();
+      expect(panel).not.toBeNull();
+      expect(panel!.x).toBeGreaterThanOrEqual(0);
+      expect(panel!.y).toBeGreaterThanOrEqual(0);
+      expect(panel!.x + panel!.width).toBeLessThanOrEqual(viewport.width);
+      expect(panel!.y + panel!.height).toBeLessThanOrEqual(viewport.height);
+      if (viewport.width > viewport.height) expect(panel!.height).toBeLessThanOrEqual(viewport.height * 0.6 + 1);
+      for (const selector of ['#roofConfirmYes', '#roofConfirmNo', '#roofConfirmClose']) {
+        const box = await page.locator(selector).boundingBox();
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('roof-confirmation.png') });
+      await page.locator(viewport.accept ? '#roofConfirmYes' : '#roofConfirmNo').tap();
+      await expect(page.locator('#roofConfirm')).toBeHidden();
+      await expect.poll(async () => (await readRecord(page)).structures.filter(piece => piece.kind === 'roof').length)
+        .toBe(viewport.accept ? 1 : 0);
+      expect((await readRecord(page)).resources.wood).toBe(viewport.accept ? 48 : 50);
+    } finally { await context.close(); }
+  });
+}
+
 test('completes and demolishes a fixture-assisted room with a paid automatic roof', { tag: ['@construction'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -767,6 +1011,15 @@ test('completes and demolishes a fixture-assisted room with a paid automatic roo
   await expect(page.locator('#placementCoordinates')).toHaveText(coordinates);
   await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
   await page.locator('#confirmBuild').click();
+  await expect(page.locator('#roofConfirm')).toBeVisible();
+  await page.locator('#roofConfirmNo').click();
+  await expect(page.locator('#roofConfirm')).toBeHidden();
+  expect((await readRecord(page)).structures.filter(piece => piece.kind === 'roof')).toHaveLength(0);
+  expect((await readRecord(page)).resources.wood).toBe(48);
+  await page.locator('#autoRoof').uncheck();
+  await page.locator('#autoRoof').check();
+  await expect(page.locator('#roofConfirm')).toBeVisible();
+  await page.locator('#roofConfirmYes').click();
   await expect(page.locator('#toast')).toHaveText('Room roofed · 2 wood');
   await expect.poll(async () => (await readRecord(page)).structures.filter(piece => piece.kind === 'roof').length).toBe(1);
   expect((await readRecord(page)).resources.wood).toBe(46);
@@ -844,6 +1097,8 @@ test('retries an unpaid roof after gathering wood and reloads without duplicate 
   await page.mouse.move(point!.x, point!.y);
   await expect(page.locator('#placementCoordinates')).toHaveText(coordinates);
   await page.locator('#confirmBuild').click();
+  await expect(page.locator('#roofConfirm')).toBeVisible();
+  await page.locator('#roofConfirmYes').click();
   await expect(page.locator('#toast')).toHaveText('Room enclosed; need 2 wood for its roof');
   await expect.poll(async () => (await readRecord(page)).pendingRoofs?.length).toBe(1);
   expect((await readRecord(page)).resources.wood).toBe(0);
@@ -892,6 +1147,8 @@ test('retries an unpaid roof after gathering wood and reloads without duplicate 
   expect(treeId).toBeDefined();
   await sawTree(page, treeId!);
   await timberAction(page);
+  await expect(page.locator('#roofConfirm')).toBeVisible();
+  await page.locator('#roofConfirmYes').click();
   await expect(page.locator('#toast')).toHaveText('Room roofed · 2 wood');
   await expect.poll(async () => (await readRecord(page)).structures.filter(piece => piece.kind === 'roof').length).toBe(1);
   const finished = await readRecord(page);

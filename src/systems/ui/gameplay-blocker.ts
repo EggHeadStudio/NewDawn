@@ -8,7 +8,7 @@ interface GameplayBlockerDependencies {
 
 const blockingPanels = [
   '#buildPanel', '#craftPanel', '#smelterPanel', '#storagePanel', '#stationPanel',
-  '#npcPanel', '#ainoPanel', '#residencePanel', '#updatePanel', '#atlasPanel',
+  '#npcPanel', '#ainoPanel', '#residencePanel', '#updatePanel', '#atlasPanel', '#roofConfirm',
 ];
 
 export function createGameplayBlocker(deps: GameplayBlockerDependencies) {

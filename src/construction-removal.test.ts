@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { defaultAppearance } from './appearance';
 import { addPiece, boundaryGroundIsSupported, edgeHeight, enclosedCells, pieceBlocks, pieceCosts, pieceIronCost, type PieceKind, type StructuralPiece } from './construction';
-import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval } from './construction-removal';
+import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval as planRemoval, planRoadRemoval } from './construction-removal';
 import { emptyMinerals } from './economy';
 import { buildingCosts, type BuildingKind, type Inventory } from './gameplay';
 import { translate } from './language';
 import { roadCosts, type RoadKind, type RoadSegment } from './roads';
 import { isSaveData } from './save';
 import { emptyStock, stockRoom, stockTotal } from './storage';
+
+const planPieceRemoval = (id: string, pieces: readonly StructuralPiece[], room: number) =>
+  planRemoval(id, pieces, room, () => 0);
 
 function piece(id: string, kind: PieceKind, x = 0, z = 1, rotation: 0 | 1 = 0): StructuralPiece {
   return { id, kind, x, z, y: 2, level: 0, rotation, open: false };
@@ -23,6 +26,45 @@ function road(kind: RoadKind): RoadSegment {
 }
 
 describe('conserving demolition plans', () => {
+  it('removes and refunds only automatic roofs above the last removed floor, subject to capacity', () => {
+    const floor = piece('floor', 'floor', 0, 0);
+    const automatic = { ...piece('automatic', 'roof', 0, 0), automatic: true, roofCover: 'clay' as const };
+    const manual = piece('manual', 'roof', 2, 0);
+    const otherLevel = { ...piece('upper', 'roof', 0, 0), y: 4.4, automatic: true };
+    const legacy = { ...piece('legacy', 'roof', 4, 0), automatic: true };
+    const pieces = [floor, automatic, manual, otherLevel, legacy];
+    expect(planPieceRemoval(floor.id, pieces, 2)).toEqual({ ok: false, reason: 'Free space in Pack for returned materials' });
+    expect(pieces).toEqual([floor, automatic, manual, otherLevel, legacy]);
+    const plan = planPieceRemoval(floor.id, pieces, 3);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.removed.map(item => item.id)).toEqual(['floor', 'automatic']);
+    expect(plan.remaining).toEqual([manual, otherLevel, legacy]);
+    expect(plan.refund).toMatchObject({ wood: 2, clay: 1 });
+    const manualSameCell = piece('manual-same-cell', 'roof', 0, 0);
+    const manualPlan = planPieceRemoval(floor.id, [floor, manualSameCell], 1);
+    expect(manualPlan.ok && manualPlan.remaining).toEqual([manualSameCell]);
+    const otherFloor = piece('other-floor', 'stoneFloor', 0, 0);
+    const redundantPlan = planPieceRemoval(floor.id, [floor, otherFloor, automatic], 1);
+    expect(redundantPlan.ok && redundantPlan.remaining).toEqual([otherFloor, automatic]);
+  });
+
+  it('prevents refunding an elevated floor until its ladder is removed', () => {
+    const floor = piece('floor', 'floor', 0, 0);
+    const ladder = piece('ladder', 'woodLadder', 0, 0);
+    const pieces = [floor, ladder];
+    expect(planPieceRemoval(floor.id, pieces, 20))
+      .toEqual({ ok: false, reason: 'Remove the ladder before its supporting floor' });
+    expect(pieces).toEqual([floor, ladder]);
+    const removal = planPieceRemoval(ladder.id, pieces, 20);
+    expect(removal.ok).toBe(true);
+    if (!removal.ok) return;
+    expect(removal.refund.wood).toBe(2);
+    const floorRemoval = planPieceRemoval(floor.id, removal.remaining, 20);
+    expect(floorRemoval.ok).toBe(true);
+    if (floorRemoval.ok) expect(floorRemoval.refund.wood).toBe(1);
+  });
+
   it('includes tiled roof clay in capacity checks and the returned resources', () => {
     const roof = { ...piece('auto', 'roof', 0, 0), automatic: true, roofCover: 'clay' as const };
     expect(planPieceRemoval('north', [...room(), roof], 2)).toEqual({ ok: false, reason: 'Free space in Pack for returned materials' });
@@ -120,6 +162,17 @@ describe('conserving demolition plans', () => {
     expect(inventory.wood).toBe(4);
     expect(next.remaining).toEqual([]);
     expect(pieces).toEqual([frame, glass]);
+  });
+
+  it('returns reinforced glass and half the iron without removing its frame', () => {
+    const frame = piece('frame', 'windowframe');
+    const glass = piece('reinforced', 'reinforcedWindow');
+    const result = planPieceRemoval(glass.id, [frame, glass], 2);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.refund).toMatchObject({ glass: 1, iron: 1 });
+    expect(result.remaining).toEqual([frame]);
+    expect(planPieceRemoval(glass.id, [frame, glass], 1)).toEqual({ ok: false, reason: 'Free space in Pack for returned materials' });
   });
 
   it.each(['floor', 'wall', 'doorframe', 'door', 'windowframe', 'window', 'roof', 'stairs'] as PieceKind[])(

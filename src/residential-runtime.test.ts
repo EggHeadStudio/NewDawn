@@ -21,20 +21,31 @@ function extension() {
 
 type Runtime = {
   reconcileRoofs(request: RoofRequest): string | null;
+  confirmRoof(): string;
   propagateNearbyOwnership(piece: StructuralPiece, indexed?: ReturnType<typeof indexResidentialShelter>): boolean;
 };
 
 function runtime(structures: StructuralPiece[], wood: number) {
   const ownership = createResidenceRuntime({ structures, revision: 0, playerPosition: { x: 0, y: 2.18, z: 0 } });
   let roofId = 0;
+  let answer: ((accepted: boolean) => void) | null = null;
+  let lastMessage = '';
   const roof = createRoofRuntime({
     structures, resources: { wood, stone: 0, food: 0, water: 0 }, mineralInventory: { clay: 0 },
     pendingRoofs: new Map(), autoRoof: true, roofStyle: 'flat', roofAxis: 'auto',
     constructionStages: { startPiece() {} }, newPieceId: () => `automatic-${++roofId}`,
     propagateNearbyOwnership: ownership.propagateNearbyOwnership,
-    refreshConstruction() {}, updatePlacement() {}, toast() {}, async saveGame() { return true; },
+    refreshConstruction() {}, updatePlacement() {}, updateResources() {},
+    requestConfirmation(callback) { answer = callback; return true; },
+    toast(message) { lastMessage = message; }, async saveGame() { return true; },
   });
-  return { reconcileRoofs: roof.reconcileRoofs, propagateNearbyOwnership: ownership.propagateNearbyOwnership } satisfies Runtime;
+  return { reconcileRoofs: roof.reconcileRoofs, confirmRoof() {
+    if (!answer) throw new Error('No roof confirmation');
+    const callback = answer;
+    answer = null;
+    callback(true);
+    return lastMessage;
+  }, propagateNearbyOwnership: ownership.propagateNearbyOwnership } satisfies Runtime;
 }
 
 describe('residential ownership after structural completion', () => {
@@ -66,7 +77,8 @@ describe('residential ownership after structural completion', () => {
   it('propagates ownership when a deferred automatic roof completes an extension', () => {
     const pieces = extension();
     const game = runtime(pieces, 2);
-    expect(game.reconcileRoofs({ y: 2, level: 0 })).toContain('Room roofed');
+    game.reconcileRoofs({ y: 2, level: 0 });
+    expect(game.confirmRoof()).toContain('Room roofed');
     expect(pieces.find(item => item.id === 'floor-b')?.owner).toBe('player');
   });
 
@@ -76,7 +88,8 @@ describe('residential ownership after structural completion', () => {
       piece('floor-c', 'floor', 4, 0), piece('north-c', 'wall', 4, -1), piece('south-c', 'wall', 4, 1),
       piece('east-c', 'wall', 5, 0, 1));
     const game = runtime(pieces, 2);
-    expect(game.reconcileRoofs({ y: 2, level: 0 })).toContain('need 2 wood');
+    game.reconcileRoofs({ y: 2, level: 0 });
+    expect(game.confirmRoof()).toContain('need 2 wood');
     expect(pieces.find(item => item.id === 'floor-b')?.owner).toBe('player');
     expect(pieces.find(item => item.id === 'floor-c')?.owner).toBeUndefined();
   });
@@ -85,7 +98,8 @@ describe('residential ownership after structural completion', () => {
     const pieces = extension();
     pieces.find(item => item.id === 'floor-b')!.owner = 'leena';
     const game = runtime(pieces, 2);
-    expect(game.reconcileRoofs({ y: 2, level: 0 })).toContain('Room roofed');
+    game.reconcileRoofs({ y: 2, level: 0 });
+    expect(game.confirmRoof()).toContain('Room roofed');
     expect(pieces.find(item => item.id === 'floor-a')?.owner).toBe('player');
     expect(pieces.find(item => item.id === 'floor-b')?.owner).toBe('leena');
   });

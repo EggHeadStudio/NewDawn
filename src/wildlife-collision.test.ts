@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { geographicDistanceMeters } from './geography';
-import { geographicToPlanetPosition, movePlanetPosition, planetPositionToGeographic } from './planet';
+import { geographicToPlanetPosition, movePlanetPosition, PlanetTangentFrame, planetPositionToGeographic } from './planet';
 import type { StructuralPiece } from './construction';
 import type { AnimalState } from './wildlife';
 import {
@@ -35,6 +35,47 @@ function distance(a: PlanetPoint, b: PlanetPoint) {
 }
 
 describe('bounded wildlife collision', () => {
+  it('includes posts and elevated beams in swept wildlife collision', () => {
+    const post: StructuralPiece = { id: 'post', kind: 'woodPost', x: 1, z: 1, y: 0, level: 0, rotation: 0, open: false };
+    const beam: StructuralPiece = { id: 'beam', kind: 'woodBeam', x: 0, z: 1, y: 0, level: 0, rotation: 0, open: false };
+    const system = collision({ obstacles: createStructureCollisionQuery([post, beam], []), rover: () => null });
+    const low = system.moveBody({ body: body('animal:low', 0, 0, 0.2, 0.5),
+      to: { position: { x: 0, z: 2 }, bottomY: 0 }, dt: 1 });
+    expect(low.status).toBe('clear');
+    const tall = system.moveBody({ body: body('animal:tall', 0, 0, 0.2, 2.3),
+      to: { position: { x: 0, z: 2 }, bottomY: 0 }, dt: 1 });
+    expect(tall.blocker).toBe('structure:beam:0');
+    const towardPost = system.moveBody({ body: body('animal:post', 1, 0, 0.2, 0.5),
+      to: { position: { x: 1, z: 2 }, bottomY: 0 }, dt: 1 });
+    expect(towardPost.blocker).toBe('structure:post:0');
+  });
+
+  it('prevents living actors, animals and the player crossing each other without blocking self', () => {
+    const first = body('worker:aino', 0, 0);
+    const second = body('worker:leena', 2, 0);
+    const system = collision({ actors: () => [first, second] });
+    const worker = system.moveBody({ body: first, to: { position: { x: 4, z: 0 }, bottomY: 0 }, dt: 1 });
+    expect(worker.blocker).toBe('worker:leena');
+    expect(distance(worker.pose.position, second.pose.position)).toBeGreaterThanOrEqual(0.7);
+    const player = system.moveBody({ body: body('player', 4, 0),
+      to: { position: { x: 0, z: 0 }, bottomY: 0 }, dt: 1 });
+    expect(player.blocker).toBe('worker:leena');
+    const rabbit = system.moveBody({ body: body('animal:rabbit-0', 4, 0, 0.2, 0.5),
+      to: { position: { x: 0, z: 0 }, bottomY: 0 }, dt: 1 });
+    expect(rabbit.blocker).toBe('worker:leena');
+    const above = system.moveBody({ body: body('worker:upstairs', 0, 0, 0.35, 1.8, 3),
+      to: { position: { x: 4, z: 0 }, bottomY: 3 }, dt: 1 });
+    expect(above.status).toBe('clear');
+  });
+
+  it('stops safely when nearby dynamic bodies exceed the bounded query', () => {
+    const actors = Array.from({ length: 65 }, (_, index) => body(`worker:${index}`, 1, 0));
+    const result = collision({ actors: () => actors }).moveBody({
+      body: body('player', 0, 0), to: { position: { x: 2, z: 0 }, bottomY: 0 }, dt: 1,
+    });
+    expect(result).toMatchObject({ status: 'incomplete', reason: 'overflow', travelledM: 0 });
+  });
+
   it('sweeps through a large step instead of tunnelling through a tree', () => {
     const tree = circle('tree', 2, 0, 0.3);
     const system = collision({ obstacles: () => ({ complete: true, obstacles: [tree] }) });
@@ -297,6 +338,43 @@ describe('bounded wildlife collision', () => {
     expect(attempt([frame]).status).toBe('clear');
     expect(attempt([frame, door]).pose.position.z).toBeLessThan(0);
     expect(attempt([frame, { ...door, open: true }]).status).toBe('clear');
+  });
+
+  it.each(['door', 'metalDoor'] as const)('blocks wildlife on the swung %s leaf, not in the open doorway', kind => {
+    const door: StructuralPiece = { id: 'door', kind, x: 0, z: 0, y: 0, level: 0, rotation: 0, open: true };
+    const query = createStructureCollisionQuery([door], []);
+    const system = collision({ obstacles: query, rover: () => null });
+    const side = body('animal:sheep-0', -2, -0.7, 0.4, 1);
+    expect(system.moveBody({ body: side, to: { position: { x: 0, z: -0.7 }, bottomY: 0 }, dt: 1 })
+      .pose.position.x).toBeLessThan(-0.725);
+    const center = body('animal:sheep-0', 0, -2, 0.4, 1);
+    expect(system.moveBody({ body: center, to: { position: { x: 0, z: 2 }, bottomY: 0 }, dt: 1 }).status).toBe('clear');
+  });
+
+  it.each(['woodGate', 'metalGate'] as const)('blocks wildlife through a closed %s and permits an open one', kind => {
+    const gate: StructuralPiece = { id: 'gate', kind, x: 0, z: 0, y: 0, level: 0, rotation: 0, open: false };
+    const mover = body('animal:sheep-0', 0, -2, 0.4, 1);
+    const attempt = () => collision({ obstacles: createStructureCollisionQuery([gate], []), rover: () => null })
+      .moveBody({ body: mover, to: { position: { x: 0, z: 2 }, bottomY: 0 }, dt: 1 });
+    expect(attempt().pose.position.z).toBeLessThan(0);
+    gate.open = true;
+    expect(attempt().status).toBe('clear');
+    const side = body('animal:sheep-0', -2, -1, 0.4, 1);
+    const blocked = collision({ obstacles: createStructureCollisionQuery([gate], []), rover: () => null })
+      .moveBody({ body: side, to: { position: { x: 0, z: -1 }, bottomY: 0 }, dt: 1 });
+    expect(blocked.pose.position.x).toBeLessThan(-0.98);
+  });
+
+  it('indexes the open gate leaf at high latitude using local meter offsets', () => {
+    const position = geographicToPlanetPosition(80, 179.99999);
+    const frame = new PlanetTangentFrame(position);
+    const gate: StructuralPiece = { id: 'gate', kind: 'woodGate', ...position, y: 0, level: 0, rotation: 0, open: true };
+    const start = frame.toPlanet({ x: -2, z: -1 });
+    const end = frame.toPlanet({ x: 0, z: -1 });
+    const mover = body('animal:sheep-0', start.x, start.z, 0.4, 1);
+    const result = collision({ obstacles: createStructureCollisionQuery([gate], []), rover: () => null })
+      .moveBody({ body: mover, to: { position: end, bottomY: 0 }, dt: 1 });
+    expect(frame.toLocal(result.pose.position).x).toBeLessThan(-0.98);
   });
 
   it('uses canonical geography at high latitude and across the longitude seam', () => {

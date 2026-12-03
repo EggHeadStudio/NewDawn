@@ -15,7 +15,7 @@ describe('roof settings restoration', () => {
     state.autoRoof = false;
     state.roofAxis = 'x';
     resetRoofSettings(state);
-    expect([state.autoRoof, state.roofStyle, state.roofAxis]).toEqual([true, 'gable', 'auto']);
+    expect([state.autoRoof, state.roofStyle, state.roofAxis]).toEqual([false, 'gable', 'auto']);
     expect(state.pendingRoofs).toBe(pending);
   });
 

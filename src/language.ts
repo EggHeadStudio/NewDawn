@@ -21,12 +21,23 @@ const text: Record<string, string> = {
   'Select a destination on the map.': 'Valitse määränpää kartalta.',
   'TRAVEL TO SELECTION': 'SIIRRY VALITTUUN PAIKKAAN', 'RETURN TO PREVIOUS PLACE': 'PALAA EDELLISEEN PAIKKAAN',
   'Confirm map travel': 'Vahvista karttasiirtymä', 'Travel to this location?': 'Siirry tähän paikkaan?',
+  'Build the automatic roof?': 'Rakennetaanko automaattinen katto?',
+  'Only enclosed areas with floors will be roofed.': 'Vain suljetut lattialliset alueet katetaan.',
+  'YES, RIGHT AWAY': 'KYLLÄ, HETI', 'NO, NOT YET': 'EI VIELÄ', 'Not yet': 'Ei vielä',
   'CONFIRM TRAVEL': 'VAHVISTA SIIRTYMINEN', CANCEL: 'PERUUTA',
   'Old World layer: historical places and borders are not yet mapped or explorable. New World settlements and borders appear only when simulated.':
     'Vanhan maailman taso: historiallisia paikkoja ja rajoja ei ole vielä kartoitettu tai toteutettu. Uuden maailman kylät ja rajat näytetään vain todellisen simulaation perusteella.',
   'Marker name': 'Merkin nimi', 'ADD MARKER': 'LISÄÄ MERKKI', 'MEASURE ROUTE': 'MITTAA REITTI',
+  'Marker location': 'Merkin sijainti', 'Player position': 'Pelaajan sijainti', 'Map selection': 'Valittu karttakohta',
+  'Tap the map to add route points. Distances are straight-line on the globe, not travel paths.':
+    'Lisää reittipisteitä painamalla karttaa. Etäisyydet ovat suoria maapallon pinnalla, eivät kulkureittejä.',
+  'FINISH ROUTE': 'VALMIS', 'CANCEL ROUTE': 'PERU REITTI',
+  'Select a destination on the map first': 'Valitse ensin kohta kartalta',
+  'Map marker added': 'Karttamerkki lisätty', 'Map marker removed': 'Karttamerkki poistettu',
+  'Marker limit reached': 'Karttamerkkien enimmäismäärä saavutettu',
+  'Route point limit reached': 'Reittipisteiden enimmäismäärä saavutettu',
   'Map terrain is unavailable': 'Karttamaasto ei ole käytettävissä',
-  'Exit the vehicle, ladder or tool before map travel': 'Poistu ajoneuvosta, tikkailta tai työkalusta ennen karttasiirtymää',
+  'Exit the ladder or tool before map travel': 'Poistu tikkailta tai työkalusta ennen karttasiirtymää',
   'Map travel unavailable: collision data could not be verified': 'Karttasiirtymä ei onnistu: törmäystietoja ei voitu varmistaa',
   'No safe landing found near the selected point': 'Valitun kohdan läheltä ei löytynyt turvallista paikkaa',
   'Map travel failed; the previous location was retained': 'Karttasiirtymä epäonnistui; aiempi sijainti säilyi',
@@ -58,13 +69,14 @@ const text: Record<string, string> = {
   'Select a category, then a structure to start placing it.': 'Valitse luokka ja sitten sijoitettava rakennelma.',
   BACK: 'TAKAISIN', Floors: 'Lattiat', Walls: 'Seinät', Windows: 'Ikkunat', Doors: 'Ovet',
   Roofs: 'Katot', 'Stairs and ladders': 'Portaat ja tikkaat', 'Fences and boundaries': 'Aidat ja muurit',
-  Wood: 'Puu', Metal: 'Metalli', Stone: 'Kivi', Lights: 'Valot', Facilities: 'Rakennukset',
+  Wood: 'Puu', Metal: 'Metalli', Stone: 'Kivi', Lights: 'Valot', Facilities: 'Rakennukset', Furniture: 'Kalusteet',
   Power: 'Sähkö', 'Roads and paving': 'Tiet ja kiveykset', 'Road and paving tool': 'Tie- ja kiveystyökalu',
   'Place a wood hatch at the upper level above stairs. E or B opens and closes it from nearby.':
     'Sijoita puuluukku portaiden yläpuolelle ylempään kerrokseen. E tai B avaa ja sulkee luukun sen lähellä.',
   'Rotate the ladder and hatch with R or Rotate so the hatch opens away from the ladder exit. Place a floor on the exit side. Open the hatch, stand at the ladder and press V or Jump. W/S or the joystick climbs; hold up to step onto the landing, then release before walking. Reload returns to the landing where you started.':
     'Käännä tikapuut ja luukku R:llä tai Käännä-painikkeella niin, että luukku avautuu poispäin tikkaiden poistumispuolelta. Sijoita lattia poistumispuolelle. Avaa luukku, seiso tikkaiden luona ja paina V:tä tai hyppyä. W/S tai ohjaustikku kiipeää; pidä ylös astuaksesi tasanteelle ja vapauta ennen kävelyä. Lataus palauttaa lähtötasanteelle.',
   'Wood ladder': 'Puutikapuut', 'Metal ladder': 'Metallitikapuut',
+  'Wood post': 'Puupilari', 'Wood beam': 'Puupalkki', 'Metal post': 'Metallipilari', 'Metal beam': 'Metallipalkki',
   'Build a hatch above the ladder': 'Rakenna luukku tikkaiden yläpuolelle',
   'Build a floor on the ladder exit side': 'Rakenna lattia tikkaiden poistumispuolelle',
   'Ladder exit north': 'Tikkaiden poistuminen pohjoiseen', 'Ladder exit east': 'Tikkaiden poistuminen itään',
@@ -238,7 +250,7 @@ const text: Record<string, string> = {
     'Uusilla luoduilla selviytyjillä on yksilölliset nimet, ulkonäkö ja tarpeiden tärkeysjärjestys. Nykyiset selviytyjät säilyttävät tallennetut identiteettinsä.',
   'Water given to survivor': 'Vettä annettu selviytyjälle',
   'Survivor water recovered': 'Selviytyjän vesi otettu',
-  'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa', 'Aino is exploring': 'Aino tutkii ympäristöä',
+  'Aino is resting': 'Aino lepää', 'Aino is waiting': 'Aino odottaa', 'Aino is exploring': 'Aino tutkii ympäristöä', 'Aino is fleeing': 'Aino pakenee',
   'Aino is gathering stone': 'Aino kerää kiveä', 'Aino is carrying stone to storage': 'Aino kuljettaa kiveä varastoon',
   'Aino is looking for food': 'Aino etsii ruokaa', 'Aino is looking for water': 'Aino etsii vettä',
   'Aino is following you': 'Aino seuraa sinua', 'Aino is too hungry to join': 'Aino on liian nälkäinen liittyäkseen',
@@ -251,7 +263,7 @@ const text: Record<string, string> = {
   'Aino has died': 'Aino on kuollut',
   "TAKE AINO'S STONE": 'OTA AINON KIVET', "Aino's stone recovered": 'Ainon kivet otettu',
   "TAKE AINO'S FOOD": 'OTA AINON RUOKA', "Aino's food recovered": 'Ainon ruoka otettu',
-  'Leena is resting': 'Leena lepää', 'Leena is waiting': 'Leena odottaa', 'Leena is exploring': 'Leena tutkii ympäristöä',
+  'Leena is resting': 'Leena lepää', 'Leena is waiting': 'Leena odottaa', 'Leena is exploring': 'Leena tutkii ympäristöä', 'Leena is fleeing': 'Leena pakenee',
   'Leena is gathering stone': 'Leena kerää kiveä', 'Leena is carrying stone to storage': 'Leena kuljettaa kiveä varastoon',
   'Leena is looking for food': 'Leena etsii ruokaa', 'Leena is looking for water': 'Leena etsii vettä',
   'Leena is following you': 'Leena seuraa sinua',
@@ -282,10 +294,36 @@ const text: Record<string, string> = {
   'Room is too large to check its automatic roofs': 'Huone on liian suuri automaattikattojen tarkistamiseen',
   'Construction no longer exists': 'Rakennelmaa ei enää ole',
   'Cannot remove this piece': 'Tätä osaa ei voi purkaa',
+  'Cannot verify structural support': 'Rakenteen tukea ei voida varmistaa',
+  'Build supports before placing this floor': 'Rakenna tuet ennen lattian sijoittamista',
+  'Build supported posts at both ends of the beam': 'Rakenna tuetut pilarit palkin molempiin päihin',
+  'Build a supported floor or post below this post': 'Rakenna tuettu lattia tai pilari tämän pilarin alle',
+  'Remove supported posts before this piece': 'Poista tuetut pilarit ennen tätä osaa',
+  'Remove supported beams before this piece': 'Poista tuetut palkit ennen tätä osaa',
+  'Build a supported floor before placing this wall': 'Rakenna tuettu lattia ennen seinän sijoittamista',
+  'Remove supported walls before this piece': 'Pura tuetut seinät ennen tätä osaa',
+  'Build a supported floor before placing this edge': 'Rakenna tuettu lattia ennen kaiteen tai aidan sijoittamista',
+  'Remove supported edges before this piece': 'Pura tuetut kaiteet ja aidat ennen tätä osaa',
+  'Cannot undo terrain under construction': 'Maaston muokkausta ei voi kumota rakennelman alla',
+  'Cannot dig under construction': 'Rakennelman alla ei voi kaivaa',
+  'Remove the ladder before its supporting floor': 'Pura tikkaat ennen niitä tukevaa lattiaa',
+  'Build a floor under the stairs': 'Rakenna lattia portaiden alle',
+  'Remove the stairs before their supporting floor': 'Pura portaat ennen niitä tukevaa lattiaa',
+  'Remove supported floors before this piece': 'Pura tuetut lattiat ennen tätä osaa',
+  'Rover travel unavailable: collision data could not be verified': 'Roverin siirto ei onnistu: törmäystietoja ei voitu varmistaa',
+  'No safe landing found for the rover': 'Roverille ei löytynyt turvallista paikkaa',
+  'Map travel complete; rover remains in place because collision data could not be verified': 'Karttasiirtymä valmis; rover jäi paikalleen, koska törmäystietoja ei voitu varmistaa',
+  'Map travel complete; no safe rover location, rover remains at its previous position': 'Karttasiirtymä valmis; roverille ei löytynyt turvallista paikkaa, joten se jäi aiempaan paikkaansa',
   'Wood floor': 'Puulattia', 'Wood wall': 'Puuseinä', 'Door frame': 'Oven karmi',
   'Stone floor': 'Kivilattia', 'Stone wall': 'Kiviseinä', 'Wood half wall': 'Puinen puoliseinä', 'Porch railing': 'Kuistikaide',
   'Low wood fence': 'Matala puuaita', 'Tall wood fence': 'Korkea puuaita',
   'Low metal fence': 'Matala metalliaita', 'Tall metal fence': 'Korkea metalliaita',
+  'Wood gate': 'Puuportti', 'Metal gate': 'Metalliportti',
+  'Metal door': 'Metalliovi',
+  'Reinforced window': 'Vahvistettu ikkuna',
+  'Wood table': 'Puupöytä', 'Wood bench': 'Puupenkki',
+  'Build a floor under the furniture': 'Rakenna lattia kalusteen alle',
+  'Remove furniture before its supporting floor': 'Pura kaluste ennen sitä tukevaa lattiaa',
   'Low stone boundary': 'Matala kivimuuri', 'Tall stone boundary': 'Korkea kivimuuri',
   'Need 2 iron ingots': 'Tarvitset 2 rautaharkkoa', 'Need 4 iron ingots': 'Tarvitset 4 rautaharkkoa',
   'Ready to place': 'Valmis sijoitettavaksi', 'Point at the terrain': 'Osoita maastoa',
@@ -300,7 +338,13 @@ const text: Record<string, string> = {
   'Wood roof': 'Puukatto', 'Wood stairs': 'Puuportaat', 'Wood hatch': 'Puuluukku', Shelter: 'Suoja',
   'Hatch opened': 'Luukku avattu', 'Hatch closed': 'Luukku suljettu', 'Step clear of the hatch first': 'Siirry ensin pois luukun tieltä',
   'Someone is in the doorway': 'Joku on oven tiellä',
+  'Keep the door swing clear': 'Pidä oven liikealue vapaana',
   'Open hatch': 'Avaa luukku', 'Close hatch': 'Sulje luukku',
+  'Open gate': 'Avaa portti', 'Close gate': 'Sulje portti',
+  'Gate opened': 'Portti avattu', 'Gate closed': 'Portti suljettu',
+  'Keep the gate swing clear': 'Pidä portin liikealue vapaana',
+  'Cannot verify gate clearance': 'Portin liikealueen turvallisuutta ei voida tarkistaa',
+  'Cannot verify door clearance': 'Oviaukon turvallisuutta ei voida tarkistaa',
   Lamp: 'Lamppu', Generator: 'Generaattori', 'Wind Turbine': 'Tuulivoimala',
   Battery: 'Akku', 'Cable post': 'Kaapelipylväs', Smelter: 'Sulatto',
   'Wooden Torch Post': 'Puinen soihtupylväs', 'Dirt road': 'Maantie',
@@ -381,8 +425,10 @@ export function translate(message: string, language: Language): string {
   if (attackedWorker && attackedWorker[1] !== 'Aino' && attackedWorker[1] !== 'Leena') {
     return `Alien hyökkäsi: ${attackedWorker[1]}`;
   }
-  const generatedWorker = /^(\p{L}[\p{L}\p{M}'-]{0,23}) · (?:resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness /u.exec(message)
-    ?? /^(\p{L}[\p{L}\p{M}'-]{0,23}) (?:is resting|is waiting|is exploring|is gathering stone|is carrying stone to storage|is looking for food|is looking for water|is following you|is too hungry to join|joined your settlement|remembers your attack(?: and refuses to join)?|is defending (?:themself|herself)|has died)$/u.exec(message)
+  const predatorAttackedWorker = /^A predator attacked (\p{L}[\p{L}\p{M}'-]{0,23})$/u.exec(message);
+  if (predatorAttackedWorker) return `Petoeläin hyökkäsi: ${predatorAttackedWorker[1]}`;
+  const generatedWorker = /^(\p{L}[\p{L}\p{M}'-]{0,23}) · (?:resting|waiting|gathering|delivering|eating|drinking|scouting|following|fleeing) · fullness /u.exec(message)
+    ?? /^(\p{L}[\p{L}\p{M}'-]{0,23}) (?:is resting|is waiting|is exploring|is gathering stone|is carrying stone to storage|is looking for food|is looking for water|is following you|is fleeing|is too hungry to join|joined your settlement|remembers your attack(?: and refuses to join)?|is defending (?:themself|herself)|has died)$/u.exec(message)
     ?? /^(\p{L}[\p{L}\p{M}'-]{0,23}) · SURVIVOR$/u.exec(message)
     ?? /^RECRUIT (\p{L}[\p{L}\p{M}'-]{0,23})$/u.exec(message);
   if (generatedWorker && !['Aino', 'Leena', 'AINO', 'LEENA'].includes(generatedWorker[1])) {
@@ -411,10 +457,10 @@ export function translate(message: string, language: Language): string {
   if (buildCost) return message.replace(value, `${buildCost[1]} ${{ wood: 'puuta', stone: 'kiveä', glass: 'lasia', 'iron ingots': 'rautaharkkoa' }[buildCost[2]]}`);
   const needs = /^Fullness (\d+)% · Hydration (\d+)%$/.exec(value);
   if (needs) return message.replace(value, `Kylläisyys ${needs[1]} % · Nesteytys ${needs[2]} %`);
-  const worker = /^(Aino|Leena) · (resting|waiting|gathering|delivering|eating|drinking|scouting|following) · fullness (\d+) · hydration (\d+) · stone (\d+)(?: · food (\d+))?(?: · water (\d+))?(?: · health (\d+))?$/.exec(value);
+  const worker = /^(Aino|Leena) · (resting|waiting|gathering|delivering|eating|drinking|scouting|following|fleeing) · fullness (\d+) · hydration (\d+) · stone (\d+)(?: · food (\d+))?(?: · water (\d+))?(?: · health (\d+))?$/.exec(value);
   if (worker) {
     const activity: Record<string, string> = { resting: 'lepää', waiting: 'odottaa', gathering: 'kerää kiveä',
-      delivering: 'kuljettaa kiveä', eating: 'syö', drinking: 'juo', scouting: 'tutkii ympäristöä', following: 'seuraa sinua' };
+      delivering: 'kuljettaa kiveä', eating: 'syö', drinking: 'juo', scouting: 'tutkii ympäristöä', following: 'seuraa sinua', fleeing: 'pakenee' };
     return message.replace(value, `${worker[1]} · ${activity[worker[2]]} · kylläisyys ${worker[3]} · nesteytys ${worker[4]} · kivi ${worker[5]}${worker[6] === undefined ? '' : ` · ruoka ${worker[6]}`}${worker[7] === undefined ? '' : ` · vesi ${worker[7]}`}${worker[8] === undefined ? '' : ` · terveys ${worker[8]}`}`);
   }
   const leena = /^Leena · (resting|waiting|gathering|delivering|eating|scouting|following) · fullness (\d+) · stone (\d+)$/.exec(value);
@@ -459,7 +505,7 @@ export function installLanguageSelection(root: HTMLElement, notify: (message: st
     console.error('Could not read language setting', error);
     queueMicrotask(() => notify('Could not read language setting'));
   }
-  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildPanel, #placementToolbar, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #residencePanel, #atlasPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
+  const scope = '#menu .menu-card, #pausePanel, #pauseButton, #controlsGuide, #toolHub, #toolHubButton, #removeToolbar, #roadToolbar, #buildPanel, #placementToolbar, #roofConfirm, #craftPanel, #storagePanel, #stationPanel, #npcPanel, #ainoPanel, #residencePanel, #atlasPanel, #actionB, #jumpButton, #objectiveText, #controlsHint, #toast, #panelNotification, #packHud, #needsHud, #airVital, #restStatus';
   const originals = new WeakMap<Node, { base: string; shown: string }>();
   const attributes = new WeakMap<Element, Map<string, { base: string; shown: string }>>();
   const selectors: HTMLSelectElement[] = [];

@@ -88,7 +88,7 @@ describe('construction placement transaction', () => {
     expect(f.structures).toMatchObject([{ id: 'new-id', kind: 'floor' }]);
     expect(f.startPiece).toHaveBeenCalledWith(f.structures[0], 'build');
     expect(f.setFloorCover).toHaveBeenCalledWith(f.structures, f.roads);
-    expect(f.events).toEqual(['stage-piece', 'collision', 'construction', 'owner', 'floor', 'animate', 'effects', 'resources', 'objective', 'placement', 'toast:Wood floor constructed', 'save']);
+    expect(f.events).toEqual(['stage-piece', 'collision', 'roof', 'construction', 'owner', 'floor', 'animate', 'effects', 'resources', 'objective', 'placement', 'toast:Wood floor constructed', 'save']);
   });
 
   it('retains a replaced wall ID and updates ownership before and after the replacement', () => {
@@ -126,6 +126,21 @@ describe('construction placement transaction', () => {
     f.resources.wood = 2;
     f.action.placeBuilding();
     expect(f.ingots.glass).toBe(1);
+    expect(f.structures).toHaveLength(2);
+  });
+
+  it('charges iron and glass only after reinforced glazing is installed', () => {
+    const f = fixture();
+    const frame: StructuralPiece = { id: 'frame', kind: 'windowframe', x: 10, y: 2, z: 12, level: 0, rotation: 0, open: false };
+    f.structures.push(frame);
+    f.select({ ...frame, id: '', kind: 'reinforcedWindow' });
+    f.ingots.iron = 1;
+    f.action.placeBuilding();
+    expect(f.ingots).toEqual({ iron: 1, glass: 2 });
+    expect(f.structures).toHaveLength(1);
+    f.ingots.iron = 2;
+    f.action.placeBuilding();
+    expect(f.ingots).toEqual({ iron: 0, glass: 1 });
     expect(f.structures).toHaveLength(2);
   });
 

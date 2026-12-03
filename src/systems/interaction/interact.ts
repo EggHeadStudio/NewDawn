@@ -1,5 +1,5 @@
 import type { Vector3 } from 'three';
-import type { StructuralPiece } from '../../construction';
+import { isDoor, isGate, type StructuralPiece } from '../../construction';
 import type { Effects } from '../../effects';
 import type { PlayerMotionState } from '../../game/player-motion';
 import { planetDistanceMeters } from '../../planet';
@@ -8,6 +8,7 @@ import type { World } from '../../world';
 import type { CharacterAction } from '../character/animation';
 import { togglePostFlame, type TorchState } from '../fire/torch';
 import type { WorkerId } from '../npc/workers';
+import { terrainTouchesStructures, terrainVertexKey } from '../terrain/structure-protection';
 
 export interface InteractionBuilding {
   kind: string;
@@ -62,7 +63,7 @@ export function runInteract<T extends InteractionBuilding>(deps: InteractDepende
     deps.roverInteraction.exit();
     return;
   }
-  const door = deps.structures.filter(piece => (piece.kind === 'door' && Math.abs(piece.y - deps.player.position.y) < 2)
+  const door = deps.structures.filter(piece => ((isDoor(piece.kind) || isGate(piece.kind)) && Math.abs(piece.y - deps.player.position.y) < 2)
     || (piece.kind === 'hatch' && Math.abs(piece.y - deps.player.position.y) < 2.7))
     .map(piece => ({ piece, distance: planetDistanceMeters(piece, deps.player.position) }))
     .filter(candidate => candidate.distance < 2.5)
@@ -122,6 +123,11 @@ export function runInteract<T extends InteractionBuilding>(deps: InteractDepende
     (0, deps.openResidencePanel)();
   } else {
     if (stationRange < STATION_RADIUS + 1) { (0, deps.toast)('The service station ground is protected'); return; }
+    const vertex = terrainVertexKey(Math.round(deps.player.position.x), Math.round(deps.player.position.z));
+    if (terrainTouchesStructures(new Set([vertex]), deps.structures)) {
+      (0, deps.toast)('Cannot dig under construction');
+      return;
+    }
     deps.world.dig(deps.player.position.x, deps.player.position.z);
     deps.animationAction = 'mine';
     deps.animationActionTime = 0.6;

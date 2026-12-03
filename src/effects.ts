@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Weather } from './calendar';
 import type { ShelterIndex } from './shelter';
 
-type ImpactKind = 'wood' | 'stone' | 'soil' | 'food' | 'build' | 'damage';
+type ImpactKind = 'wood' | 'stone' | 'soil' | 'food' | 'build' | 'damage' | 'blood';
 type Particle = { mesh: THREE.Mesh; velocity: THREE.Vector3; life: number; duration: number };
 
 export class Effects {
@@ -14,6 +14,7 @@ export class Effects {
     food: new THREE.PlaneGeometry(0.12, 0.06),
     dust: new THREE.IcosahedronGeometry(0.18, 1),
     damage: new THREE.IcosahedronGeometry(0.06, 0),
+    blood: new THREE.IcosahedronGeometry(0.04, 0),
   };
   private readonly materials = {
     wood: new THREE.MeshStandardMaterial({ color: '#b98a53' }),
@@ -22,6 +23,7 @@ export class Effects {
     food: new THREE.MeshStandardMaterial({ color: '#728b4e', side: THREE.DoubleSide }),
     build: new THREE.MeshStandardMaterial({ color: '#efd29a' }),
     damage: new THREE.MeshStandardMaterial({ color: '#d8c3a9' }),
+    blood: new THREE.MeshStandardMaterial({ color: '#772c27', roughness: 0.8 }),
     dust: new THREE.MeshBasicMaterial({ color: '#b2a791', transparent: true, opacity: 0.3, depthWrite: false }),
   };
   private focus: THREE.Vector3 | null = null;
@@ -47,7 +49,7 @@ export class Effects {
     for (const particle of this.particles) {
       if (particle.life > 0) continue;
       if (emitted >= limit) break;
-      const dust = kind !== 'damage' && emitted % 3 === 0;
+      const dust = kind !== 'damage' && kind !== 'blood' && emitted % 3 === 0;
       const geometry = dust ? this.geometries.dust : this.geometries[kind === 'build' ? 'wood' : kind];
       const mesh = particle.mesh;
       mesh.geometry = geometry;

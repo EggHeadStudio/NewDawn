@@ -125,7 +125,7 @@ for (const viewport of [
       const dx = position.x - tree.x, dz = position.z - tree.z;
       const distance = Math.hypot(dx, dz);
       const direction = distance > 0.1 ? { x: dx / distance, z: dz / distance } : { x: 1, z: 0 };
-      await walkTo(page, { x: tree.x + direction.x * 3, z: tree.z + direction.z * 3 }, viewport.touch);
+      await walkTo(page, { x: tree.x + direction.x * 2.4, z: tree.z + direction.z * 2.4 }, viewport.touch, 0.4);
       const farther = (await state(page)).player;
       expect(Math.hypot(farther.x - tree.x, farther.z - tree.z)).toBeGreaterThan(1.5);
       expect(Math.hypot(farther.x - tree.x, farther.z - tree.z)).toBeLessThan(3.2);

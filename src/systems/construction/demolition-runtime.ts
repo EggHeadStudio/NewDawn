@@ -23,7 +23,7 @@ interface DemolitionDependencies<T extends RemovableBuilding> {
   readonly paintHistory: PaintHistoryEntry<T>[];
   readonly pendingRoofs: Map<string, RoofRequest>;
   readonly constructionStages: Pick<ConstructionStages, 'startPiece' | 'startRoad' | 'startBuilding'>;
-  readonly world: Pick<World, 'setFloorCover'>;
+  readonly world: Pick<World, 'setFloorCover' | 'heightAt'>;
   packRoom(): number;
   createRoadVisual(road: RoadSegment, slots: ReadonlySet<string>, structures: readonly StructuralPiece[]): THREE.Group;
   propagateNearbyOwnership(piece: StructuralPiece): boolean;
@@ -46,7 +46,7 @@ interface DemolitionDependencies<T extends RemovableBuilding> {
 
 export function createDemolitionRuntime<T extends RemovableBuilding>(deps: DemolitionDependencies<T>) {
   function dismantlePiece(piece: StructuralPiece) {
-    const plan = planPieceRemoval(piece.id, deps.structures, (0, deps.packRoom)());
+    const plan = planPieceRemoval(piece.id, deps.structures, (0, deps.packRoom)(), (x, z) => deps.world.heightAt(x, z));
     if (!plan.ok) {
       (0, deps.showRemovalFeedback)({ category: 'piece', piece }, plan.reason, true);
       return false;

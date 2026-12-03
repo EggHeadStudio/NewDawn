@@ -53,6 +53,8 @@ test(`a survivor can open a hatch and use stairs between floors in ${layout.name
     data.depleted = world.group.children.filter(object => object.userData.resourceId).map(object => object.userData.resourceId);
     data.structures = [
       { id: 'stairs', kind: 'stairs', x: site.x, z: site.z, y: site.y, level: 0, rotation: 0, open: false },
+      { id: 'west-support', kind: 'wall', x: site.x - 1, z: site.z, y: site.y, level: 0, rotation: 1, open: false },
+      { id: 'east-support', kind: 'wall', x: site.x + 1, z: site.z, y: site.y, level: 0, rotation: 1, open: false },
       { id: 'upper', kind: 'floor', x: site.x, z: site.z + 2, y: site.y + 2.4, level: 1, rotation: 0, open: false },
     ];
     data.resources.wood = 10;

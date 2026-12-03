@@ -30,6 +30,7 @@ import { GameSystemRegistry } from './system';
 import { createVehicleMotionState } from './vehicle-motion';
 import { createWorldRuntimeState } from './world-state';
 import { createActorState } from './actor-state';
+import { createConstructionState } from './construction-state';
 
 function fixture() {
   const calls: string[] = [];
@@ -51,7 +52,8 @@ function fixture() {
   const toast = vi.fn((_message: string) => { calls.push('toast'); });
   const context: GameContext = {
     scene, camera: new PerspectiveCamera(),
-    actorState, get player() { return live.actorState.player; },
+    actorState, constructionState: createConstructionState(),
+    get player() { return live.actorState.player; },
     worldState, get world() { return live.worldState.world; },
     motion: createPlayerMotionState(), cameraInput: createCameraInputState({}), session: createGameSessionState(),
     constructionInput: createConstructionInputState(), vehicleMotion: createVehicleMotionState(),
@@ -65,7 +67,7 @@ function fixture() {
   const worker = { actor: new Group(), state: newAutonomousNpc(1847, 0, 0), runtime: newWorkerRuntime() };
   const celestial = celestialState(360, 1, 0);
   const lighting = environmentLighting(360, 'Clear', celestial.sun.y);
-  const environment = { season: 'Spring' as const, weather: 'Clear' as const, celestial, lighting };
+  const environment = { season: 'Spring' as const, weather: 'Clear' as const, celestial, lighting, cloudless: false };
   const updateMovement = vi.fn(() => {
     calls.push('movement');
     return { actualMovement: 0, roverTravel: 2, roverTurn: 0.1, length: 0 };
@@ -73,7 +75,8 @@ function fixture() {
   const updateWildlifeSpy = vi.fn((..._args: Parameters<typeof updateWildlife>) => { calls.push('wildlife'); });
   const updateRest = vi.fn((_dt: number, _resting: boolean) => { calls.push('rest'); });
   const damagePlayer = vi.fn((_damage: number, _message: string) => { calls.push('damage'); });
-  const effects = { update: vi.fn((_dt: number, _focus?: Vector3, _wind?: number, _quality?: 'low' | 'medium' | 'high') => { calls.push('effects'); }) };
+  const effects = { update: vi.fn((_dt: number, _focus?: Vector3, _wind?: number, _quality?: 'low' | 'medium' | 'high') => { calls.push('effects'); }),
+    burst: vi.fn() };
   const cameraGlobalPosition = new Vector3(0, -1, 0);
   const runtimeFrame = new PlanetaryRuntimeFrame(live.actorState.player.position);
   const wildlifeCollision = createWildlifeCollision({
@@ -108,7 +111,7 @@ function fixture() {
     spawnPendingAdditionalWorkers: () => { calls.push('spawn'); return true; },
     workerEntries: () => { calls.push('entries'); return [worker]; },
     updateAutonomousNpc: mark('worker'), updateWorkerReplacements: mark('replacements'),
-    updateWildlife: updateWildlifeSpy, damagePlayer, updateAnimalModels: mark('animals'),
+    updateWildlife: updateWildlifeSpy, hurtWorkerByPredator: vi.fn(), damagePlayer, updateAnimalModels: mark('animals'),
     updateMelee: mark('melee'), updateThrownStones: mark('thrown'),
     updateEnemyProjectiles: mark('projectiles'), syncConstructionStages: mark('stages'), aimRemoval: mark('aim'),
   };
@@ -141,7 +144,7 @@ describe('fixed-step simulation', () => {
         'jump', 'frame', 'needs', 'effects', 'water', 'melee', 'smelting',
         'environment', 'movement', 'surface', 'frame', 'rebase', 'chunks', 'project', 'stones',
         'distance', 'toast', 'save', 'rover', 'construction', 'markers', 'npc', 'spawn', 'save',
-        'entries', 'worker', 'replacements', 'storage', 'wildlife', 'animals', 'turbines', 'animate', 'power',
+        'entries', 'worker', 'replacements', 'storage', 'entries', 'wildlife', 'animals', 'turbines', 'animate', 'power',
         'enemies', 'thrown', 'projectiles', 'preview', 'camera', 'sky', 'occlusion', 'pose', 'fire',
         'stages', 'aim', 'hint', 'rest', 'minimap', 'save',
       ]);
@@ -226,7 +229,16 @@ describe('fixed-step simulation', () => {
       expect(wildlifeCall[2]).toBe(77);
       expect(wildlifeCall[3]).toEqual({ x: 12, z: 17, geographic: f.live.actorState.playerGeographic });
       expect(wildlifeCall[4](9, 8)).toBe(3);
+      expect(wildlifeCall[9]).toBe(f.context.session.gameMinutes);
       expect(heightAt).toHaveBeenCalledWith(9, 8);
+      const prey = { id: 'rabbit-0', species: 'rabbit' as const, x: 13, z: 17, homeX: 13, homeZ: 17,
+        heading: 0, health: 1, behavior: 'wander' as const, decisionTimer: 1, attackTimer: 0, decisions: 0 };
+      wildlifeCall[10]!(prey);
+      expect(f.effects.burst).toHaveBeenCalledWith(new Vector3(13, 3.6, 17), 'blood');
+      wildlifeCall[10]!({ ...prey, x: 1000 });
+      heightAt.mockReturnValue(NaN);
+      wildlifeCall[10]!(prey);
+      expect(f.effects.burst).toHaveBeenCalledOnce();
       wildlifeCall[5](4, 'wolf');
       expect(f.damagePlayer).toHaveBeenCalledExactlyOnceWith(4, 'A wolf attacked!');
       f.context.vehicleMotion.driving = true;

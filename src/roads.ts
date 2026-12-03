@@ -1,4 +1,4 @@
-import { isEdgePiece, type StructuralPiece } from './construction';
+import { isDoor, isEdgePiece, type StructuralPiece } from './construction';
 
 export type RoadKind = 'dirt' | 'gravel' | 'stone' | 'paving';
 
@@ -34,11 +34,11 @@ export function pavingBounds(x: number, z: number, height: number, pieces: reado
   for (const piece of pavingBoundary(x, z, pieces) ?? []) {
     if (Math.abs(piece.y - height) > 0.25) continue;
     const depth = piece.kind === 'stoneBarrierLow' || piece.kind === 'stoneBarrier'
-      || piece.kind === 'woodFenceLow' || piece.kind === 'woodFence' ? 0.15
+      || piece.kind === 'woodFenceLow' || piece.kind === 'woodFence' || piece.kind === 'woodGate' ? 0.15
       : piece.kind === 'windowframe' ? 0.12
         : piece.kind === 'stoneWall' || piece.kind === 'doorframe'
-          || piece.kind === 'metalFenceLow' || piece.kind === 'metalFence' ? 0.1
-          : piece.kind === 'porchRailing' ? 0.09 : piece.kind === 'door' ? 0.065 : 0.08;
+          || piece.kind === 'metalFenceLow' || piece.kind === 'metalFence' || piece.kind === 'metalGate' ? 0.1
+          : piece.kind === 'porchRailing' ? 0.09 : isDoor(piece.kind) ? 0.065 : 0.08;
     if (piece.rotation === 0) {
       if (piece.z < z) minZ = Math.max(minZ, -1 + depth);
       else maxZ = Math.min(maxZ, 1 - depth);

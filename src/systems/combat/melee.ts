@@ -7,6 +7,7 @@ import { geographicDistanceMeters, type GeographicPosition } from '../../geograp
 import { rayIsObstructed, type SolidBuilding } from '../../physics';
 import { planetPositionToGeographic } from '../../planet';
 import type { AnimalState } from '../../wildlife';
+import { makeCarcass } from '../wildlife/carcass';
 import type { World } from '../../world';
 import type { CharacterAction } from '../character/animation';
 import type { WorkerRuntime } from '../npc/runtime';
@@ -44,7 +45,6 @@ export interface MeleeDependencies {
   workerEntries(): WorkerEntry[];
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
   hurtWorker(entry: WorkerEntry): void;
-  removeAnimal(id: string): void;
   updateResources(): void;
   toast(message: string): void;
 }
@@ -88,7 +88,7 @@ export function createMeleeRuntime(deps: MeleeDependencies) {
       pendingMelee = { target, kind: 'worker', damage: 1, time: 0.28 };
       return;
     }
-    const animal = deps.wildlife.find(item => geographicDistanceMeters(
+    const animal = deps.wildlife.find(item => item.health > 0 && geographicDistanceMeters(
       item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2);
     if (animal) {
       if (rayIsObstructed(deps.player.position.x, deps.player.position.y + 1, deps.player.position.z,
@@ -143,21 +143,20 @@ export function createMeleeRuntime(deps: MeleeDependencies) {
           }
         } else {
           const animal = pending.target;
-          if (deps.wildlife.includes(animal)) {
+          if (animal.health > 0 && deps.wildlife.includes(animal)) {
             const blocked = rayIsObstructed(deps.player.position.x, deps.player.position.y + 1, deps.player.position.z,
               animal.x, deps.world.heightAt(animal.x, animal.z) + 1, animal.z, deps.structures, deps.buildingRecords);
             if (!blocked && geographicDistanceMeters(
               animal.geographic ?? planetPositionToGeographic(animal.x, animal.z), deps.playerGeographic) <= 2.2) {
               animal.health -= pending.damage;
-              deps.effects.burst(new THREE.Vector3(animal.x, deps.world.heightAt(animal.x, animal.z) + 0.6, animal.z), 'damage');
+              deps.effects.burst(new THREE.Vector3(animal.x, deps.world.heightAt(animal.x, animal.z) + 0.6, animal.z), 'blood');
               if (animal.health <= 0) {
-                deps.wildlife.splice(deps.wildlife.indexOf(animal), 1);
-                deps.removeAnimal(animal.id);
+                makeCarcass(animal);
                 if (animal.species !== 'wolf') {
                   deps.resources.food += animal.species === 'deer' ? 3 : 1;
                   deps.updateResources();
                 }
-                deps.toast(animal.species === 'wolf' ? 'Wolf driven off' : 'Food collected');
+                deps.toast(animal.species === 'wolf' ? 'Wolf defeated' : 'Food collected');
               } else deps.toast(`${animal.species} hit`);
             }
           }

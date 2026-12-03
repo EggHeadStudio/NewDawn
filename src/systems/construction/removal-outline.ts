@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { edgeHeight, FLOOR_HEIGHT, isFloorPiece, type StructuralPiece } from '../../construction';
+import { edgeHeight, FLOOR_HEIGHT, isBeam, isDoor, isFloorPiece, isGate, isPost, isSwingingEdge, isWindow, type StructuralPiece } from '../../construction';
 import { buildingRadius, type BuildingKind } from '../../gameplay';
 import type { RoadSegment } from '../../roads';
+import { isFurniture } from './furniture';
 
 type OutlineTarget =
   | { category: 'piece'; piece: StructuralPiece }
@@ -26,18 +27,31 @@ export function positionRemovalOutline(removalOutline: THREE.Group, target: Outl
     removalOutline.scale.set(2.05, 0.12, 2.05);
   } else {
     const piece = target.piece;
+    if (isFurniture(piece.kind)) {
+      const table = piece.kind === 'woodTable';
+      removalOutline.position.set(piece.x, piece.y + (table ? 0.58 : 0.45), piece.z);
+      removalOutline.rotation.y = piece.rotation * Math.PI / 2;
+      removalOutline.scale.set(table ? 1.58 : 1.48, table ? 0.84 : 0.58, table ? 0.98 : 0.53);
+      removalOutline.visible = true;
+      return;
+    }
     const roofHeight = piece.roofShape ? Math.max(...piece.roofShape.heights) : 0;
     const horizontal = isFloorPiece(piece.kind) || piece.kind === 'roof';
-    const width = piece.kind === 'door' ? 1.55 : piece.kind === 'window' ? 1.35 : 2.02;
+    const width = isPost(piece.kind) ? 0.32 : isDoor(piece.kind) ? 1.55 : isWindow(piece.kind) ? 1.35 : 2.02;
     const height = isFloorPiece(piece.kind) ? 0.23 : piece.kind === 'roof' ? 0.22 + roofHeight
-      : piece.kind === 'stairs' ? FLOOR_HEIGHT : piece.kind === 'window' ? 1.12 : edgeHeight(piece.kind) + 0.05;
+      : isBeam(piece.kind) ? 0.32 : isPost(piece.kind) ? FLOOR_HEIGHT + 0.08
+        : piece.kind === 'stairs' ? FLOOR_HEIGHT : isWindow(piece.kind) ? 1.12 : edgeHeight(piece.kind) + 0.05;
     const centerY = isFloorPiece(piece.kind) ? piece.y + 0.1 : piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT + roofHeight / 2
-      : piece.kind === 'window' ? piece.y + 1.43 : piece.y + height / 2;
+      : isBeam(piece.kind) ? piece.y + FLOOR_HEIGHT - 0.12
+        : isPost(piece.kind) ? piece.y + FLOOR_HEIGHT / 2
+          : isWindow(piece.kind) ? piece.y + 1.43 : piece.y + height / 2;
     removalOutline.position.set(piece.x, centerY, piece.z);
     removalOutline.rotation.y = piece.rotation * Math.PI / 2;
-    removalOutline.scale.set(width, height, horizontal || piece.kind === 'stairs' ? 2.02 : 0.26);
-    if (piece.kind === 'door' && piece.open) {
-      const offset = new THREE.Vector3(-0.725, 0, -0.725).applyAxisAngle(new THREE.Vector3(0, 1, 0), removalOutline.rotation.y);
+    removalOutline.scale.set(width, height, horizontal || piece.kind === 'stairs' ? 2.02
+      : isPost(piece.kind) || isBeam(piece.kind) ? 0.32 : 0.26);
+    if (isSwingingEdge(piece.kind) && piece.open) {
+      const hinge = isGate(piece.kind) ? 0.98 : 0.725;
+      const offset = new THREE.Vector3(-hinge, 0, -hinge).applyAxisAngle(new THREE.Vector3(0, 1, 0), removalOutline.rotation.y);
       removalOutline.position.add(offset);
       removalOutline.rotation.y += Math.PI / 2;
     }

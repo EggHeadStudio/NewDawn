@@ -1,11 +1,12 @@
 import { MathUtils, type Object3D } from 'three';
 import { atlasPointAt } from '../../atlas/detail';
 import { AtlasGesture } from '../../atlas/gesture';
+import { formatAtlasDistance, MAX_ATLAS_ROUTE_POINTS, measureAtlasRoute, type AtlasRoutePoint } from '../../atlas/measurement';
 import {
-  MAX_ATLAS_ZOOM, geographicDistanceMeters, hierarchicalTileId, normalizeLongitude,
+  MAX_ATLAS_ZOOM, hierarchicalTileId, normalizeLongitude,
   type AtlasState, type GeographicPosition, type MapMarker,
 } from '../../../geography';
-import { planetPositionToGeographic } from '../../../planet';
+import { geographicToPlanetPosition, planetPositionToGeographic } from '../../../planet';
 import type { ServiceStation } from '../../../service-station';
 import type { World } from '../../../world';
 import { AtlasRenderer } from '../../atlas/renderer';
@@ -27,10 +28,17 @@ export function renderAtlasPanel() {
         </div>
         <p class="atlas-layers">Old World layer: historical places and borders are not yet mapped or explorable. New World settlements and borders appear only when simulated.</p>
         <label>Marker name <input id="atlasMarkerName" maxlength="32" value="Camp"></label>
+        <label>Marker location <select id="atlasMarkerLocation"><option value="player">Player position</option><option value="selection">Map selection</option></select></label>
         <button id="atlasAddMarker" class="secondary">ADD MARKER</button>
         <button id="atlasMeasure" class="secondary">MEASURE ROUTE</button>
+        <div id="atlasRouteControls" class="hidden">
+          <p>Tap the map to add route points. Distances are straight-line on the globe, not travel paths.</p>
+          <button id="atlasFinishRoute" class="secondary" disabled>FINISH ROUTE</button>
+          <button id="atlasCancelRoute" class="secondary">CANCEL ROUTE</button>
+        </div>
+        <div id="atlasRouteResult" class="atlas-route-result" aria-live="polite" data-no-translate></div>
         <div id="atlasCoordinates" class="atlas-coordinates"></div>
-        <div id="atlasMarkerList" class="atlas-marker-list" data-no-translate></div>
+        <div id="atlasMarkerList" class="atlas-marker-list"></div>
       </aside>
       <canvas id="atlasCanvas" width="920" height="620" aria-label="Interactive world atlas"></canvas>
     </div>
@@ -64,7 +72,8 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
   const atlasState = deps.state;
   const atlasCanvas = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!;
   const atlasGesture = new AtlasGesture();
-  let atlasMeasureStart: MapMarker | null = null;
+  let routeMeasuring = false;
+  let routePoints: AtlasRoutePoint[] = [];
   let atlasDestination: { latitude: number; longitude: number } | null = null;
   let atlasTravelPending = false;
   let atlasTravelChoice: 'selection' | 'return' | null = null;
@@ -74,6 +83,7 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     get world() { return deps.world; },
     get day() { return deps.day; },
     get destination() { return atlasDestination; },
+    get routePoints() { return routePoints; },
     atlasZoom,
     atlasPosition,
     visibleAtlasMarkers,
@@ -88,6 +98,7 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     atlasRenderer.clear();
     atlasGesture.reset();
     atlasDestination = null;
+    clearAtlasRoute();
     updateAtlasDestination();
     (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
     refreshAtlasMarkers();
@@ -141,8 +152,8 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
 
   function confirmAtlasTravel(choice: 'selection' | 'return') {
     if (atlasTravelPending || (choice === 'selection' ? !atlasDestination : !atlasState.returnPosition)) return;
-    if (deps.driving || deps.climbing || deps.buildMode || deps.toolMode !== 'normal') {
-      deps.toast('Exit the vehicle, ladder or tool before map travel');
+    if (deps.climbing || deps.buildMode || deps.toolMode !== 'normal') {
+      deps.toast('Exit the ladder or tool before map travel');
       return;
     }
     atlasTravelChoice = choice;
@@ -158,15 +169,36 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     const list = document.querySelector('#atlasMarkerList')!;
     list.replaceChildren();
     for (const marker of visibleAtlasMarkers()) {
+      const row = document.createElement('div');
+      row.className = 'atlas-marker-row';
       const button = document.createElement('button');
       button.type = 'button';
+      button.setAttribute('data-no-translate', '');
       button.textContent = `${marker.name} · ${marker.latitude.toFixed(2)}, ${marker.longitude.toFixed(2)}`;
       button.addEventListener('click', () => {
         atlasState.centerLatitude = marker.latitude;
         atlasState.centerLongitude = marker.longitude;
         drawAtlas();
       });
-      list.append(button);
+      row.append(button);
+      if (atlasState.markers.includes(marker)) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'atlas-marker-remove';
+        remove.textContent = '×';
+        remove.setAttribute('aria-label', `${document.documentElement.lang === 'fi' ? 'Poista merkki' : 'Remove marker'}: ${marker.name}`);
+        remove.setAttribute('data-no-translate', '');
+        remove.addEventListener('click', async () => {
+          const index = atlasState.markers.indexOf(marker);
+          if (index < 0) return;
+          atlasState.markers.splice(index, 1);
+          refreshAtlasMarkers();
+          drawAtlas();
+          if (await deps.saveGame(false)) deps.toast('Map marker removed');
+        });
+        row.append(remove);
+      }
+      list.append(row);
     }
   }
 
@@ -180,19 +212,37 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
   function closeAtlas() {
     if (atlasTravelPending) return;
     atlasGesture.reset();
+    clearAtlasRoute();
     atlasTravelChoice = null;
     document.querySelector('#atlasTeleportConfirm')!.classList.add('hidden');
     document.querySelector('#atlasPanel')!.classList.add('hidden');
     void deps.saveGame(false);
   }
 
-  function addAtlasMarker() {
-    const position = atlasPosition();
+  async function addAtlasMarker() {
+    const selection = document.querySelector<HTMLSelectElement>('#atlasMarkerLocation')!.value === 'selection';
+    if (selection && !atlasDestination) { deps.toast('Select a destination on the map first'); return; }
+    let position = atlasPosition();
+    if (selection && atlasDestination) {
+      const point = geographicToPlanetPosition(atlasDestination.latitude, atlasDestination.longitude);
+      let altitude: number;
+      try { altitude = deps.world.heightAt(point.x, point.z); }
+      catch (error) {
+        console.error('Could not sample marker terrain', error);
+        deps.toast('Map terrain is unavailable');
+        return;
+      }
+      if (!Number.isFinite(altitude)) { deps.toast('Map terrain is unavailable'); return; }
+      position = { ...position, ...atlasDestination, altitude };
+    }
     const nameInput = document.querySelector<HTMLInputElement>('#atlasMarkerName')!;
     const name = nameInput.value.trim() || 'Camp';
     if (atlasState.markers.length >= 100) { deps.toast('Marker limit reached'); return; }
+    let suffix = 0;
+    const timestamp = Date.now();
+    while (atlasState.markers.some(marker => marker.id === `marker-${timestamp}-${suffix}`)) suffix++;
     const marker: MapMarker = {
-      id: `marker-${Date.now()}-${atlasState.markers.length}`,
+      id: `marker-${timestamp}-${suffix}`,
       name: name.slice(0, 32),
       latitude: position.latitude,
       longitude: position.longitude,
@@ -202,8 +252,7 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     atlasState.markers.push(marker);
     refreshAtlasMarkers();
     drawAtlas();
-    void deps.saveGame(false);
-    deps.toast('Map marker added');
+    if (await deps.saveGame(false)) deps.toast('Map marker added');
   }
 
   document.querySelector('#closeAtlas')!.addEventListener('click', closeAtlas);
@@ -222,18 +271,35 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     (document.querySelector('#atlasLevel') as HTMLSelectElement).value = atlasState.level;
     drawAtlas();
   });
+  function clearAtlasRoute() {
+    routeMeasuring = false;
+    routePoints = [];
+    document.querySelector('#atlasRouteControls')!.classList.add('hidden');
+    document.querySelector('#atlasRouteResult')!.textContent = '';
+    (document.querySelector('#atlasFinishRoute') as HTMLButtonElement).disabled = true;
+  }
   document.querySelector('#atlasMeasure')!.addEventListener('click', () => {
-    if (!atlasMeasureStart) {
-      const position = atlasPosition();
-      atlasMeasureStart = { id: 'measure-start', name: 'Start', ...position, kind: 'landmark' };
-      deps.toast('Route start set at your position');
-    } else {
-      const position = atlasPosition();
-      const distance = geographicDistanceMeters(atlasMeasureStart, position);
-      const estimate = distance / 1000 / 35;
-      deps.toast(`Approx. route: ${(distance / 1000).toFixed(1)} km · ${estimate.toFixed(1)} h on foot`);
-      atlasMeasureStart = null;
-    }
+    clearAtlasRoute();
+    routeMeasuring = true;
+    document.querySelector('#atlasRouteControls')!.classList.remove('hidden');
+    drawAtlas();
+  });
+  document.querySelector('#atlasCancelRoute')!.addEventListener('click', () => {
+    clearAtlasRoute();
+    drawAtlas();
+  });
+  document.querySelector('#atlasFinishRoute')!.addEventListener('click', () => {
+    if (!routeMeasuring || routePoints.length < 2) return;
+    routeMeasuring = false;
+    document.querySelector('#atlasRouteControls')!.classList.add('hidden');
+    const measurement = measureAtlasRoute(routePoints);
+    const finnish = document.documentElement.lang === 'fi';
+    document.querySelector('#atlasRouteResult')!.textContent = [
+      ...measurement.segments.map((distance, index) => `${index + 1} → ${index + 2}: ${formatAtlasDistance(distance)}`),
+      `${finnish ? 'Yhteensä' : 'Total'}: ${formatAtlasDistance(measurement.total)}`,
+      finnish ? 'Suorat etäisyydet maapallon pinnalla' : 'Straight-line distances on the globe',
+    ].join('\n');
+    drawAtlas();
   });
   document.querySelector('#atlasTeleport')!.addEventListener('click', () => confirmAtlasTravel('selection'));
   document.querySelector('#atlasReturn')!.addEventListener('click', () => confirmAtlasTravel('return'));
@@ -266,6 +332,15 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
     const rect = atlasCanvas.getBoundingClientRect();
     atlasDestination = atlasPointAt(atlasState.centerLatitude, atlasState.centerLongitude, atlasZoom(),
       (update.point.x - rect.left) / rect.width, (update.point.y - rect.top) / rect.height);
+    if (routeMeasuring && atlasDestination) {
+      if (routePoints.length >= MAX_ATLAS_ROUTE_POINTS) deps.toast('Route point limit reached');
+      else {
+        routePoints.push(atlasDestination);
+        (document.querySelector('#atlasFinishRoute') as HTMLButtonElement).disabled = routePoints.length < 2;
+        const finnish = document.documentElement.lang === 'fi';
+        document.querySelector('#atlasRouteResult')!.textContent = `${finnish ? 'Pisteitä' : 'Points'}: ${routePoints.length}`;
+      }
+    }
     updateAtlasDestination();
     drawAtlas();
   }

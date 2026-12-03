@@ -24,7 +24,7 @@ function fixture() {
   const surfacePaint: SurfacePaint[] = [];
   const paintHistory: PaintHistoryEntry<Building>[] = [];
   const pendingRoofs = new Map<string, RoofRequest>();
-  const state = { room: 20, storage: null as Building | null, smelter: null as Building | null };
+  const state = { room: 20, ground: 0, storage: null as Building | null, smelter: null as Building | null };
   const calls: string[] = [];
   const runtime = createDemolitionRuntime<Building>({
     structures, roads, buildings, buildingRecords, resources, ingots, mineralInventory,
@@ -34,7 +34,7 @@ function fixture() {
       startRoad(road, direction) { calls.push(`${direction}:${road.id}`); },
       startBuilding(kind, _model, direction) { calls.push(`${direction}:${kind}`); },
     },
-    world: { setFloorCover(_pieces, remainingRoads) {
+    world: { heightAt: () => state.ground, setFloorCover(_pieces, remainingRoads) {
       if (!remainingRoads) throw new Error('Expected current road state');
       calls.push(`cover:${remainingRoads.length}`);
     } },
@@ -62,6 +62,19 @@ function fixture() {
 }
 
 describe('demolition runtime', () => {
+  it('refuses to remove a wall supporting an upper floor without spending or saving', () => {
+    const f = fixture();
+    f.state.ground = 1;
+    const north: StructuralPiece = { id: 'north', kind: 'wall', x: 0, y: 1, z: -1, level: 0, rotation: 0, open: false };
+    const south: StructuralPiece = { ...north, id: 'south', z: 1 };
+    const upper: StructuralPiece = { ...north, id: 'upper', kind: 'floor', y: 3.4, z: 0, level: 1 };
+    f.structures.push(north, south, upper);
+    f.runtime.dismantleTarget({ category: 'piece', piece: north });
+    expect(f.structures).toEqual([north, south, upper]);
+    expect(f.resources.wood).toBe(0);
+    expect(f.calls).toEqual(['feedback:true:Remove supported floors before this piece']);
+  });
+
   it('refuses a frame with its door without mutating or saving', () => {
     const f = fixture();
     const frame: StructuralPiece = { id: 'frame', kind: 'doorframe', x: 0, y: 1, z: 0, level: 0, rotation: 0, open: false };

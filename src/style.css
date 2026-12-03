@@ -90,6 +90,10 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 .panel { position: fixed; z-index: 30; right: max(24px, env(safe-area-inset-right)); top: calc(max(16px, env(safe-area-inset-top)) + 62px); width: min(280px, calc(100vw - max(24px, env(safe-area-inset-left)) - max(24px, env(safe-area-inset-right)))); max-height: calc(100dvh - 120px - env(safe-area-inset-bottom)); overflow: auto; border: 1px solid rgba(232,239,218,.18); border-radius: 16px; padding: 18px; background: rgba(13,43,44,.94); backdrop-filter: blur(14px); box-shadow: 0 18px 50px rgba(5,20,22,.35); }
 .panel { overscroll-behavior: contain; touch-action: pan-y; }
 .panel h2 { margin: 0 0 14px; padding-right: 36px; letter-spacing: 3px; font-size: 13px; }
+.roof-confirm-backdrop { position: fixed; inset: 0; z-index: 59; }
+.panel.roof-confirm { z-index: 60; top: 50%; left: 50%; right: auto; width: min(320px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); transform: translate(-50%, -50%); }
+.roof-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.roof-confirm-actions button { min-height: 44px; flex: 1 1 120px; border: 1px solid #728e7a; border-radius: 7px; color: #edf4df; background: #244b45; }
 .panel p { color: #b7c8b1; font-size: 11px; }
 .pack-panel { width: min(340px, calc(100vw - max(24px, env(safe-area-inset-left)) - max(24px, env(safe-area-inset-right)))); }
 .station-header, .panel-header { position: sticky; top: -18px; z-index: 32; display: flex; align-items: center; gap: 8px; margin: -18px -18px 0; padding: 12px 12px 8px 18px; background: #102d2c; }
@@ -129,6 +133,7 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 #buildBack { min-height: 44px; margin-bottom: 8px; }
 .placement-toolbar { position: fixed; z-index: 12; top: calc(max(16px, env(safe-area-inset-top)) + 56px); right: max(10px, env(safe-area-inset-right)); width: min(250px, calc(100vw - 20px)); max-height: calc(100dvh - 85px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scroll-padding-top: 52px; padding: 9px 10px; border: 1px solid rgba(232,239,218,.3); border-radius: 12px; background: rgba(10,38,40,.88); box-shadow: 0 5px 20px rgba(0,0,0,.2); }
 .placement-toolbar header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -9px -10px 0; padding: 4px 10px; background: #123b3b; }
+.placement-toolbar header div { min-width: 0; }
 .placement-toolbar header button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; color: white; background: rgba(255,255,255,.08); }
 .placement-toolbar strong, .placement-toolbar span { display: block; font-size: 12px; }
 .placement-toolbar span { margin-top: 3px; color: #a6ffce; }
@@ -216,7 +221,10 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
 .atlas-buttons span { text-align: center; font-weight: 800; }
 .atlas-coordinates { margin-top: 10px; padding: 8px; border-top: 1px solid rgba(73,76,58,.25); font: 700 10px monospace; line-height: 1.6; }
 .atlas-marker-list { display: grid; gap: 5px; margin-top: 8px; }
+.atlas-marker-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 4px; }
 .atlas-marker-list button { width: 100%; min-height: 36px; border: 1px solid #a29a70; border-radius: 7px; color: #263b36; background: #eee3bd; font-size: 10px; }
+.atlas-marker-list .atlas-marker-remove { min-height: 44px; font-size: 18px; }
+.atlas-route-result { white-space: pre-line; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 #atlasCanvas { width: 100%; height: 100%; min-height: 0; border: 1px solid #8d865f; border-radius: 10px; background: #82aaa1; touch-action: none; cursor: crosshair; }
 @media (pointer: coarse), (max-width: 800px) {
   .atlas-layout { grid-template-columns: 150px minmax(0,1fr); }
@@ -229,7 +237,7 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
   .atlas-controls { max-height: 170px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .atlas-controls label, .atlas-controls .atlas-buttons, .atlas-coordinates, .atlas-marker-list { margin: 0; }
   .atlas-controls label:nth-of-type(2) { grid-column: 1; }
-  .atlas-controls #atlasAddMarker, .atlas-controls #atlasMeasure { min-height: 38px; }
+  .atlas-controls #atlasAddMarker, .atlas-controls #atlasMeasure { min-height: 44px; }
 }
 
 @media (pointer: coarse), (max-width: 800px) {
@@ -278,6 +286,7 @@ button:focus-visible { outline: 2px solid #d9b56b; outline-offset: 2px; }
   .character-options { overflow: visible; padding: 14px; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
+  .panel.roof-confirm { max-height: 60dvh; }
   .panel { top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); max-height: calc(100dvh - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom))); }
   .placement-toolbar { top: calc(max(16px, env(safe-area-inset-top)) + 48px); }
   #minimap { width: 80px; height: 80px; }

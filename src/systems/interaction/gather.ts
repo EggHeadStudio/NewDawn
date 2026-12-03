@@ -114,7 +114,8 @@ export function createGatherRuntime(deps: GatherDependencies) {
       }
     }
     if (deps.enemies.some(item => deps.worldDistance(item.position, deps.player.position) < 2.8)
-      || deps.wildlife.some(item => geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2)) {
+      || deps.wildlife.some(item => item.health > 0
+        && geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2)) {
       deps.gatherHint = 'attack';
     }
     const actionLabel = deps.actionA.querySelector('span')!;
@@ -127,7 +128,8 @@ export function createGatherRuntime(deps: GatherDependencies) {
     if (deps.prone || deps.proneBlend >= 0.05) { deps.toast('Stand up first'); return; }
     if (includeCombat && (deps.enemies.some(item => deps.worldDistance(item.position, deps.player.position) < 2.8)
       || deps.hostileWorkerInReach()
-      || deps.wildlife.some(item => geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2))) {
+      || deps.wildlife.some(item => item.health > 0
+        && geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2))) {
       deps.meleeAttack();
       return;
     }

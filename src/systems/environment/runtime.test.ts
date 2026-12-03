@@ -1,7 +1,10 @@
 import { Color, DirectionalLight, Fog, Group, HemisphereLight, Scene, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { weatherForDay, type Weather } from '../../calendar';
+import { climateZone } from '../../geography';
+import { PLANET_WIDTH } from '../../planet';
 import { ShelterIndex } from '../../shelter';
+import { isDesertRegion } from '../../world';
 import { createEnvironmentRuntime } from './runtime';
 
 function fixture() {
@@ -48,6 +51,38 @@ afterEach(() => {
 });
 
 describe('environment runtime', () => {
+  it.each(['Rain', 'Cloudy'] as const)('keeps the actual desert region cloudless during %s, including high ground', weather => {
+    const f = fixture();
+    const seed = Array.from({ length: 1000 }, (_, value) => value)
+      .find(value => weatherForDay(1, value) === weather);
+    expect(seed).toBeDefined();
+    f.live.seed = seed!;
+    const x = (Math.PI / 4 - f.live.seed * 0.02) * PLANET_WIDTH / (4 * Math.PI);
+    f.live.player.position.set(x, 10, 0);
+    expect(isDesertRegion(x, 0, f.live.seed)).toBe(true);
+    for (const height of [2, 9]) {
+      f.live.world.heightAt.mockReturnValue(height);
+      const desert = f.update(0.25, 0);
+      expect(desert.weather).toBe('Clear');
+      expect(desert.cloudless).toBe(true);
+      expect(f.precipitation.update).toHaveBeenLastCalledWith('Clear', f.live.player.position, 0.25, f.shelter, 0);
+    }
+    f.live.world.heightAt.mockReturnValue(0);
+    const ocean = f.update(0.25, 0);
+    expect(ocean.cloudless).toBe(false);
+    expect(ocean.weather).toBe(weather);
+  });
+
+  it('retains rain in non-desert savanna', () => {
+    const f = fixture();
+    const seed = Array.from({ length: 1000 }, (_, value) => value)
+      .find(value => weatherForDay(1, value) === 'Rain' && climateZone(30, 10, 800, 0.5, value) === 'savanna');
+    expect(seed).toBeDefined();
+    f.live.seed = seed!;
+    f.live.latitude = 30;
+    expect(f.update(0.25, 0)).toMatchObject({ weather: 'Rain', cloudless: false });
+  });
+
   it('uses the live location and vehicle for seasonal weather and shelter', () => {
     const f = fixture();
     const rainySeed = Array.from({ length: 100 }, (_, seed) => seed)

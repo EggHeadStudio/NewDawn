@@ -17,6 +17,13 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('accepts a saved survivor who was fleeing without changing legacy saves', () => {
+    const save = oldSave();
+    expect(isSaveData(save)).toBe(true);
+    const worker = { ...newAutonomousNpc(save.seed, 2, 3), health: 20, activity: 'fleeing' };
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save, autonomousNpc: worker })))).toBe(true);
+  });
+
   it('round-trips a replacement without losing the dead person or allowing duplicate lineage', () => {
     const parent = { ...newAutonomousNpc(1847, 2, 3), health: 0, carrying: 2 as const,
       replacement: { remaining: 0, successor: 'wanderer-1' as const } };
@@ -194,6 +201,10 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, structures: [frame, frame] })).toBe(false);
     expect(isSaveData({ ...save, structures: [{ ...frame, x: 23 }] })).toBe(false);
     expect(isSaveData({ ...save, structures: [{ ...frame, y: NaN }] })).toBe(false);
+    const metalDoor = { ...door, id: 'metal', kind: 'metalDoor' };
+    expect(isSaveData({ ...save, structures: [frame, metalDoor] })).toBe(true);
+    expect(isSaveData({ ...save, structures: [metalDoor] })).toBe(false);
+    expect(isSaveData({ ...save, structures: [frame, door, metalDoor] })).toBe(false);
   });
   it('persists new structural kinds without permitting overlapping floor or edge variants', () => {
     const base = { ...oldSave(), version: 7, appearance: defaultAppearance(), playerName: 'Survivor',
@@ -208,6 +219,18 @@ describe('saved worlds', () => {
     expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
     expect(isSaveData({ ...save, structures: [...save.structures, { ...floor, id: 'wood', kind: 'floor' }] })).toBe(false);
     expect(isSaveData({ ...save, structures: [...save.structures, { ...half, id: 'clash', kind: 'wall' }] })).toBe(false);
+  });
+  it('preserves rotated furniture and rejects furniture sharing a cell with other furniture or stairs', () => {
+    const base = { ...oldSave(), version: 7, appearance: defaultAppearance(), playerName: 'Survivor',
+      npcAppearanceSeed: 53917, wildlife: [], player: { x: 0, y: 2, z: 0 } };
+    const floor = { id: 'floor', kind: 'floor', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false };
+    const table = { ...floor, id: 'table', kind: 'woodTable', rotation: 3 };
+    const bench = { ...floor, id: 'bench', kind: 'woodBench' };
+    const stairs = { ...floor, id: 'stairs', kind: 'stairs' };
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...base, structures: [floor, table] })))).toBe(true);
+    expect(isSaveData({ ...base, structures: [floor, table, bench] })).toBe(false);
+    expect(isSaveData({ ...base, structures: [floor, stairs, table] })).toBe(false);
+    expect(isSaveData({ ...base, structures: [floor, table, stairs] })).toBe(false);
   });
   it('validates version 8 mining state without changing legacy saves', () => {
     const save = { ...oldSave(), version: 8, appearance: defaultAppearance(), playerName: 'Survivor',
@@ -236,6 +259,10 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...save, version: 8 })).toBe(false);
     expect(isSaveData({ ...save, structures: [window] })).toBe(false);
     expect(isSaveData({ ...save, structures: [frame, window, { ...window, id: 'duplicate' }] })).toBe(false);
+    const reinforced = { ...window, id: 'reinforced', kind: 'reinforcedWindow' };
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...save, structures: [frame, reinforced] })))).toBe(true);
+    expect(isSaveData({ ...save, structures: [reinforced] })).toBe(false);
+    expect(isSaveData({ ...save, structures: [frame, window, reinforced] })).toBe(false);
     expect(isSaveData({ ...save, ingots: { iron: 0, copper: 0 } })).toBe(false);
     expect(isSaveData({ ...save, ingots: { iron: 0, copper: 0, glass: -1 } })).toBe(false);
     expect(isSaveData({ ...save, pendingRoofs: [{ y: 2, level: 0 }] })).toBe(true);

@@ -8,10 +8,39 @@ function wall(id: string, x: number, z: number, rotation: 0 | 1): StructuralPiec
 
 function room() {
   return [wall('north', 0, -1, 0), wall('south', 0, 1, 0),
-    wall('west', -1, 0, 1), wall('east', 1, 0, 1)];
+    wall('west', -1, 0, 1), wall('east', 1, 0, 1),
+    { id: 'floor', kind: 'floor' as const, x: 0, z: 0, y: 2, level: 0, rotation: 0 as const, open: false }];
 }
 
 describe('automatic roof reconciliation', () => {
+  it('roofs enclosed floors but leaves an open courtyard for an optional manual roof', () => {
+    const pieces: StructuralPiece[] = [];
+    for (const x of [0, 2, 4]) {
+      pieces.push(wall(`north-${x}`, x, -1, 0), wall(`south-${x}`, x, 5, 0));
+      for (const z of [0, 2, 4]) {
+        if (x !== 2 || z !== 2) pieces.push({ ...room()[4], id: `floor-${x}-${z}`, x, z });
+      }
+    }
+    for (const z of [0, 2, 4]) pieces.push(wall(`west-${z}`, -1, z, 1), wall(`east-${z}`, 5, z, 1));
+    const stock = { wood: 30, stone: 0, food: 0, water: 0 };
+    let id = 0;
+    expect(reconcileRoof(pieces, stock, { y: 2, level: 0, style: 'flat' }, true, () => `roof-${++id}`))
+      .toMatchObject({ status: 'built', spent: 16 });
+    expect(pieces.filter(piece => piece.kind === 'roof')).toHaveLength(8);
+    expect(pieces.some(piece => piece.kind === 'roof' && piece.x === 2 && piece.z === 2)).toBe(false);
+    pieces.push({ id: 'manual', kind: 'roof', x: 2, z: 2, y: 2, level: 0, rotation: 0, open: false });
+    expect(reconcileRoof(pieces, stock, { y: 2, level: 0 }, true, () => 'duplicate').status).toBe('complete');
+    expect(pieces.find(piece => piece.id === 'manual')?.automatic).toBeUndefined();
+  });
+
+  it('does not build or charge for an enclosed room with no floor', () => {
+    const pieces = room().filter(piece => piece.kind !== 'floor');
+    const stock = { wood: 10, stone: 0, food: 0, water: 0 };
+    expect(reconcileRoof(pieces, stock, { y: 2, level: 0 }, true, () => 'roof').status).toBe('complete');
+    expect(stock.wood).toBe(10);
+    expect(pieces.some(piece => piece.kind === 'roof')).toBe(false);
+  });
+
   it('tiles a real roof once using clay and coal and refunds clay if the room opens', () => {
     const pieces = room();
     const stock = { wood: 2, stone: 0, food: 0, water: 0 };
@@ -32,7 +61,7 @@ describe('automatic roof reconciliation', () => {
     expect(stock.wood).toBe(1);
   });
   it('covers an enclosed stone-walled room and retains it until a stone wall is removed', () => {
-    const pieces: StructuralPiece[] = room().map(piece => ({ ...piece, kind: 'stoneWall' }));
+    const pieces: StructuralPiece[] = room().map(piece => piece.kind === 'wall' ? { ...piece, kind: 'stoneWall' } : piece);
     const stock = { wood: 2, stone: 0, food: 0, water: 0 };
     const request = { y: 2, level: 0 };
     expect(reconcileRoof(pieces, stock, request, true, () => 'roof').status).toBe('built');
@@ -48,7 +77,7 @@ describe('automatic roof reconciliation', () => {
     const request = { y: 2, level: 0 };
     expect(reconcileRoof(pieces, stock, request, true, () => 'roof')).toMatchObject({ status: 'insufficient', required: 2 });
     expect(stock.wood).toBe(1);
-    expect(pieces).toHaveLength(4);
+    expect(pieces).toHaveLength(5);
     stock.wood++;
     expect(reconcileRoof(pieces, stock, request, true, () => 'roof')).toMatchObject({ status: 'built' });
     expect(stock.wood).toBe(0);
@@ -101,10 +130,10 @@ describe('automatic roof reconciliation', () => {
       const pieces = room();
       pieces.push({ id: 'manual', kind: 'roof', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false });
       expect(reshapeRoof(pieces, { y: 2, level: 0, style: 'gable' }, 0, 0).status).toBe('incomplete');
-      pieces[4].automatic = true;
+      pieces.find(piece => piece.id === 'manual')!.automatic = true;
       pieces.push({ id: 'upper-wall', kind: 'wall', x: 0, z: 1, y: 4.4, level: 1, rotation: 0, open: false });
       expect(reshapeRoof(pieces, { y: 2, level: 0, style: 'gable' }, 0, 0).status).toBe('upper-conflict');
-      expect(pieces[4].roofShape).toBeUndefined();
+      expect(pieces.find(piece => piece.id === 'manual')!.roofShape).toBeUndefined();
     });
 
     it('retries a pitched roof with its original style after an insufficient payment', () => {
@@ -139,7 +168,7 @@ describe('automatic roof reconciliation', () => {
   });
 
   it('roofs separate rooms independently without charging a room twice', () => {
-    const pieces = [...room(), wall('north2', 2, -1, 0), wall('south2', 2, 1, 0), wall('east2', 3, 0, 1)];
+    const pieces = [...room(), { ...room()[4], id: 'floor2', x: 2 }, wall('north2', 2, -1, 0), wall('south2', 2, 1, 0), wall('east2', 3, 0, 1)];
     const stock = { wood: 2, stone: 0, food: 0, water: 0 };
     let id = 0;
     const request = { y: 2, level: 0 };
@@ -155,7 +184,7 @@ describe('automatic roof reconciliation', () => {
   });
 
   it('keeps a demolished roof absent while a separate pending room is paid and built', () => {
-    const pieces = [...room(), wall('north2', 2, -1, 0), wall('south2', 2, 1, 0), wall('east2', 3, 0, 1)];
+    const pieces = [...room(), { ...room()[4], id: 'floor2', x: 2 }, wall('north2', 2, -1, 0), wall('south2', 2, 1, 0), wall('east2', 3, 0, 1)];
     const stock = { wood: 2, stone: 0, food: 0, water: 0 };
     let id = 0;
     const request = { y: 2, level: 0 };

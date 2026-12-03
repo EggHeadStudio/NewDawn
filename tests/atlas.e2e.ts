@@ -2,7 +2,8 @@ import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { hierarchicalTileId } from '../src/geography';
+import { geographicDistanceMeters, hierarchicalTileId } from '../src/geography';
+import { formatAtlasDistance } from '../src/systems/atlas/measurement';
 
 async function expectGeneratedTerrain(page: Page, x: number, y: number, centerLongitude: number, zoom: number) {
   const expected = await page.evaluate(async ({ x, y, centerLongitude, zoom }) => {
@@ -74,6 +75,103 @@ test('opens the world atlas, zooms, marks and restores an explored position', { 
   if (captureScreenshots) await page.screenshot({ path: join(desktopFolder, 'desktop-atlas.png') });
   await page.locator('#closeAtlas').click();
 });
+
+test('marker save failures are reported without claiming persistence', { tag: ['@atlas'] }, async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#minimap').click();
+  await page.locator('#atlasMarkerName').fill('Saved');
+  await page.locator('#atlasAddMarker').click();
+  await expect(page.locator('#panelNotification')).toHaveText('Map marker added');
+  await page.evaluate(() => {
+    const original = indexedDB.open.bind(indexedDB);
+    const target = window as Window & { markerOpenCount: number; restoreMarkerDatabase(): void };
+    target.markerOpenCount = 0;
+    target.restoreMarkerDatabase = () => { indexedDB.open = original; };
+    indexedDB.open = () => {
+      target.markerOpenCount++;
+      throw new DOMException('Storage blocked for test', 'SecurityError');
+    };
+  });
+  await page.locator('#atlasMarkerName').fill('Unsaved');
+  await page.locator('#atlasAddMarker').click();
+  await expect(page.locator('#panelNotification')).toContainText('Could not save');
+  await expect(page.locator('#atlasMarkerList')).toContainText('Unsaved');
+  await page.getByRole('button', { name: 'Remove marker: Saved', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { markerOpenCount: number }).markerOpenCount)).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#panelNotification')).toContainText('Could not save');
+  await expect(page.getByRole('button', { name: 'Remove marker: Saved', exact: true })).toHaveCount(0);
+  await page.evaluate(() => (window as Window & { restoreMarkerDatabase(): void }).restoreMarkerDatabase());
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await page.locator('#minimap').click();
+  await expect(page.locator('#atlasMarkerList')).toContainText('Saved');
+  await expect(page.locator('#atlasMarkerList')).not.toContainText('Unsaved');
+});
+
+for (const viewport of [
+  { name: 'desktop', width: 1440, height: 900, touch: false, language: 'en' },
+  { name: 'portrait', width: 390, height: 844, touch: true, language: 'fi' },
+  { name: 'landscape', width: 844, height: 390, touch: true, language: 'en' },
+]) {
+  test(`markers and multi-point route measurement in ${viewport.name}`, { tag: ['@atlas'] }, async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height },
+      hasTouch: viewport.touch, isMobile: viewport.touch });
+    const page = await context.newPage();
+    const press = async (selector: string) => viewport.touch ? page.locator(selector).tap() : page.locator(selector).click();
+    const tapMap = async (x: number, y: number) => {
+      const box = (await page.locator('#atlasCanvas').boundingBox())!;
+      if (viewport.touch) await page.touchscreen.tap(box.x + box.width * x, box.y + box.height * y);
+      else await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+      return page.locator('#atlasDestination').evaluate(element => ({
+        latitude: Number((element as HTMLElement).dataset.latitude),
+        longitude: Number((element as HTMLElement).dataset.longitude),
+      }));
+    };
+    try {
+      await page.goto('./');
+      await page.evaluate(language => localStorage.setItem('new-dawn-language', language), viewport.language);
+      await page.reload();
+      await press('#newGame');
+      await press('#minimap');
+      await expect(page.locator('#atlasPanel')).toBeVisible();
+      await page.locator('#atlasMarkerName').fill('Home');
+      await press('#atlasAddMarker');
+      const selected = await tapMap(0.7, 0.4);
+      await page.locator('#atlasMarkerName').fill('Cross');
+      await page.locator('#atlasMarkerLocation').selectOption('selection');
+      await press('#atlasAddMarker');
+      const cross = page.locator('.atlas-marker-row').filter({ hasText: 'Cross' });
+      await expect(cross).toContainText(`${selected.latitude.toFixed(2)}, ${selected.longitude.toFixed(2)}`);
+      await press('#atlasMeasure');
+      await expect(page.locator('#atlasFinishRoute')).toBeDisabled();
+      const points = [await tapMap(0.3, 0.45), await tapMap(0.5, 0.55), await tapMap(0.7, 0.4)];
+      await expect(page.locator('#atlasFinishRoute')).toBeEnabled();
+      await press('#atlasFinishRoute');
+      const segments = [geographicDistanceMeters(points[0], points[1]), geographicDistanceMeters(points[1], points[2])];
+      await expect(page.locator('#atlasRouteResult')).toContainText(`1 → 2: ${formatAtlasDistance(segments[0])}`);
+      await expect(page.locator('#atlasRouteResult')).toContainText(`2 → 3: ${formatAtlasDistance(segments[1])}`);
+      await expect(page.locator('#atlasRouteResult')).toContainText(`${viewport.language === 'fi' ? 'Yhteensä' : 'Total'}: ${formatAtlasDistance(segments[0] + segments[1])}`);
+      if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('atlas-route.png') });
+      await press('#closeAtlas');
+      await page.reload();
+      await press('#continueGame');
+      await press('#minimap');
+      await expect(page.locator('#atlasMarkerList')).toContainText('Cross');
+      await expect(page.locator('#atlasMarkerList')).toContainText('Home');
+      const remove = page.locator('.atlas-marker-row').filter({ hasText: 'Cross' }).locator('.atlas-marker-remove');
+      if (viewport.touch) await remove.tap(); else await remove.click();
+      await expect(page.locator('#atlasMarkerList')).not.toContainText('Cross');
+      await expect(page.locator('#atlasMarkerList')).toContainText('Home');
+      await press('#closeAtlas');
+      await page.reload();
+      await press('#continueGame');
+      await press('#minimap');
+      await expect(page.locator('#atlasMarkerList')).not.toContainText('Cross');
+      await expect(page.locator('#atlasMarkerList')).toContainText('Home');
+    } finally { await context.close(); }
+  });
+}
 
 test('world atlas is usable in portrait and landscape viewports', { tag: ['@atlas'] }, async ({ page }) => {
   test.setTimeout(90000);

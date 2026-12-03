@@ -15,6 +15,7 @@ type TravelPanel = {
 export interface AtlasTravelDependencies {
   readonly state: AtlasState;
   readonly player: Pick<Object3D, 'position'>;
+  readonly vehicle: Pick<Object3D, 'position'>;
   readonly world: Pick<World, 'updateChunks'>;
   readonly destination: { latitude: number; longitude: number } | null;
   readonly driving: boolean;
@@ -27,6 +28,9 @@ export interface AtlasTravelDependencies {
   pending: boolean;
   choice: 'selection' | 'return' | null;
   playerGeographic: GeographicPosition;
+  vehicleGeographic: GeographicPosition;
+  vehicleSpeed: number;
+  roverSteeringYaw: number;
   swimming: boolean;
   grounded: boolean;
   playerVerticalVelocity: number;
@@ -39,6 +43,8 @@ export interface AtlasTravelDependencies {
   cameraReady: boolean;
   controls(): Iterable<TravelControl>;
   landingProbe(destination: GeographicPosition, returning: boolean): (position: GeographicPosition) => LandingProbe;
+  roverLanding(position: GeographicPosition, reference: { x: number; z: number }):
+    { status: 'clear'; position: GeographicPosition; x: number; z: number } | { status: 'blocked' | 'unavailable' };
   toast(message: string): void;
   saveGame(notify: boolean): Promise<boolean>;
   clearMovement(): void;
@@ -47,13 +53,17 @@ export interface AtlasTravelDependencies {
   rebaseWorld(): void;
   projectWorldEntities(): void;
   updateAtlasDestination(): void;
+  resetRoverVisual(): void;
 }
+
+// Temporary development aid; disabling it does not change the save format.
+const BRING_ROVER_WITH_ATLAS = true;
 
 export function createAtlasTravel(deps: AtlasTravelDependencies) {
   return async function travelFromAtlas() {
     if (deps.pending || !deps.choice) return;
-    if (deps.driving || deps.climbing || deps.buildMode || deps.toolMode !== 'normal') {
-      deps.toast('Exit the vehicle, ladder or tool before map travel');
+    if (deps.climbing || deps.buildMode || deps.toolMode !== 'normal') {
+      deps.toast('Exit the ladder or tool before map travel');
       return;
     }
     const destination = deps.choice === 'return' ? deps.state.returnPosition
@@ -65,6 +75,8 @@ export function createAtlasTravel(deps: AtlasTravelDependencies) {
     const previous = {
       position: deps.player.position.clone(),
       geographic: { ...deps.playerGeographic },
+      vehiclePosition: deps.vehicle.position.clone(), vehicleGeographic: { ...deps.vehicleGeographic },
+      vehicleSpeed: deps.vehicleSpeed, roverSteeringYaw: deps.roverSteeringYaw,
       returnPosition: deps.state.returnPosition && { ...deps.state.returnPosition },
       swimming: deps.swimming, grounded: deps.grounded, verticalVelocity: deps.playerVerticalVelocity,
       diving: { ...deps.divingState }, surfacing: deps.surfacing, diveStartTime: deps.diveStartTime,
@@ -80,6 +92,10 @@ export function createAtlasTravel(deps: AtlasTravelDependencies) {
     const restore = () => {
       deps.player.position.copy(previous.position);
       deps.playerGeographic = previous.geographic;
+      deps.vehicle.position.copy(previous.vehiclePosition);
+      deps.vehicleGeographic = previous.vehicleGeographic;
+      deps.vehicleSpeed = previous.vehicleSpeed;
+      deps.roverSteeringYaw = previous.roverSteeringYaw;
       deps.state.returnPosition = previous.returnPosition;
       deps.swimming = previous.swimming;
       deps.grounded = previous.grounded;
@@ -103,9 +119,21 @@ export function createAtlasTravel(deps: AtlasTravelDependencies) {
       }
       const raw = geographicToPlanetPosition(landing.position.latitude, landing.position.longitude);
       const point = nearestPlanetPosition(raw.x, raw.z, previous.position.x, previous.position.z);
+      const rover = BRING_ROVER_WITH_ATLAS ? deps.roverLanding(landing.position, point) : null;
+      if (deps.driving && (!rover || rover.status !== 'clear')) {
+        deps.toast(rover?.status === 'unavailable' ? 'Rover travel unavailable: collision data could not be verified'
+          : 'No safe landing found for the rover');
+        return;
+      }
       deps.world.updateChunks(point.x, point.z, true);
       deps.player.position.set(point.x, landing.position.altitude, point.z);
       deps.playerGeographic = { ...landing.position };
+      if (rover?.status === 'clear') {
+        deps.vehicle.position.set(rover.x, rover.position.altitude, rover.z);
+        deps.vehicleGeographic = { ...rover.position };
+        deps.vehicleSpeed = 0;
+        deps.roverSteeringYaw = 0;
+      }
       deps.state.returnPosition = planetPositionToGeographic(previous.position.x, previous.position.z, previous.position.y);
       deps.swimming = landing.water;
       deps.grounded = !landing.water;
@@ -121,14 +149,27 @@ export function createAtlasTravel(deps: AtlasTravelDependencies) {
       deps.setJumpLabel();
       if (!await deps.saveGame(false)) { restore(); return; }
       saved = true;
+      if (deps.driving && rover?.status === 'clear') {
+        deps.player.position.copy(deps.vehicle.position);
+        deps.player.position.y += 1;
+        deps.playerGeographic = { ...deps.vehicleGeographic };
+        deps.swimming = false;
+        deps.grounded = true;
+        deps.setJumpLabel();
+      }
       deps.updateRuntimeFrame();
       deps.rebaseWorld();
       deps.projectWorldEntities();
+      if (rover?.status === 'clear') deps.resetRoverVisual();
       deps.cameraReady = false;
       deps.choice = null;
       deps.confirmation.classList.add('hidden');
       deps.panel.classList.add('hidden');
-      deps.toast('Map travel complete');
+      deps.toast(rover?.status === 'unavailable'
+        ? 'Map travel complete; rover remains in place because collision data could not be verified'
+        : rover?.status === 'blocked'
+          ? 'Map travel complete; no safe rover location, rover remains at its previous position'
+          : 'Map travel complete');
     } catch (error) {
       console.error('Could not complete map travel', error);
       if (!saved) {

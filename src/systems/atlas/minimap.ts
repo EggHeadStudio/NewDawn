@@ -49,6 +49,7 @@ export const minimapSystem: GameSystem = {
       ctx.fillRect(map.width / 2 + (enemy.position.x - player.position.x) * scale, map.height / 2 - (enemy.position.z - player.position.z) * scale, 4, 4);
     });
     wildlife.forEach(animal => {
+      if (animal.health <= 0) return;
       ctx.fillStyle = animal.species === 'wolf' ? '#9a5962' : '#f2e4a5';
       ctx.fillRect(map.width / 2 + (animal.x - player.position.x) * scale, map.height / 2 - (animal.z - player.position.z) * scale, 3, 3);
     });

@@ -9,6 +9,8 @@ import { climateZone, EARTH_RADIUS_METERS, geographicDistanceMeters } from './ge
 import { createTerrainMaterial, TerrainTextures } from './terrain-material';
 import { NatureAssets, type NatureTreeVariant } from './nature-assets';
 import { GroundNatureAssets, type GroundAssetKind } from './ground-nature-assets';
+import { CactusAssets } from './systems/vegetation/cactus';
+import { editedTerrainAt } from './systems/vegetation/terrain-cover';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import { isFloorPiece, type StructuralPiece } from './construction';
 import type { RoadSegment } from './roads';
@@ -83,6 +85,17 @@ export function terrainHeight(x: number, z: number, seed: number) {
   return THREE.MathUtils.lerp(islandHeight(point.x, point.z, seed), outside, blend * blend * (3 - 2 * blend));
 }
 
+function desertCoordinates(point: { x: number; z: number }, seed: number): boolean {
+  if (Math.max(Math.abs(point.x), Math.abs(point.z)) <= 72
+    || Math.abs(point.z) >= PLANET_HEIGHT * 0.22) return false;
+  const dry = Math.sin(point.x * Math.PI * 4 / PLANET_WIDTH + seed * 0.02) * Math.cos(point.z * Math.PI / PLANET_HEIGHT);
+  return dry > 0.58;
+}
+
+export function isDesertRegion(x: number, z: number, seed: number): boolean {
+  return desertCoordinates(planetCoordinates(x, z), seed);
+}
+
 export function biomeAt(x: number, z: number, seed: number): Biome {
   const point = planetCoordinates(x, z);
   const h = terrainHeight(x, z, seed);
@@ -90,8 +103,7 @@ export function biomeAt(x: number, z: number, seed: number): Biome {
   if (h < 0.45) return 'beach';
   if (Math.max(Math.abs(point.x), Math.abs(point.z)) > 72) {
     if (Math.abs(point.z) > PLANET_HEIGHT * 0.36 || h > 7) return 'snow';
-    const dry = Math.sin(point.x * Math.PI * 4 / PLANET_WIDTH + seed * 0.02) * Math.cos(point.z * Math.PI / PLANET_HEIGHT);
-    if (dry > 0.58 && Math.abs(point.z) < PLANET_HEIGHT * 0.22) return 'desert';
+    if (desertCoordinates(point, seed)) return 'desert';
   }
   const n = seededNoise(Math.floor(point.x / 5), Math.floor(point.z / 5), seed);
   if (h > 4.4) return 'rock';
@@ -216,6 +228,7 @@ export class World {
   private season: Season = 'Spring';
   private readonly waterTime = { value: 0 };
   private readonly waterWind = { value: 0 };
+  private readonly cactusAssets = new CactusAssets();
   private readonly terrainTextures = typeof document === 'undefined' ? null : new TerrainTextures();
   private readonly natureAssets: NatureAssets | null;
   private readonly groundAssets: GroundNatureAssets | null;
@@ -832,9 +845,11 @@ export class World {
     }
     const matrix = new THREE.Matrix4();
     const basis = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+    const changedVertex = (x: number, z: number) => Math.abs(this.terrainMod.get(coordinateKey(x, z)) ?? 0) > 1e-8;
     for (const [mesh, coordinates] of chunk.coverCoordinates) {
       let hidden = chunk.hiddenCover.get(mesh);
-      if (!hidden && !floors.size) continue;
+      const editedGrass = mesh.userData.groundCover === 'grass' && this.terrainMod.size > 0;
+      if (!hidden && !floors.size && !editedGrass) continue;
       if (!hidden) { hidden = new Map(); chunk.hiddenCover.set(mesh, hidden); }
       let changed = false;
       for (let i = 0; i < coordinates.length / 2; i++) {
@@ -844,7 +859,8 @@ export class World {
         const centerX = Math.round(x / 2) * 2, centerZ = Math.round(z / 2) * 2;
         const xs = Math.abs(x - centerX) === 1 ? [centerX, centerX - 2] : [centerX];
         const zs = Math.abs(z - centerZ) === 1 ? [centerZ, centerZ - 2] : [centerZ];
-        const covered = xs.some(fx => zs.some(fz => (floors.get(`${fx},${fz}`) ?? []).some(floor =>
+        const covered = editedGrass && editedTerrainAt(x, z, changedVertex)
+          || xs.some(fx => zs.some(fz => (floors.get(`${fx},${fz}`) ?? []).some(floor =>
             Math.abs(floor.x - x) <= 1 && Math.abs(floor.z - z) <= 1
             && ground <= floor.y + 0.18 && ground >= floor.y - 0.85)));
         const old = hidden.get(i);
@@ -1294,6 +1310,7 @@ export class World {
     this.terrainTextures?.dispose();
     this.groundAssets?.dispose();
     this.natureAssets?.dispose();
+    this.cactusAssets.dispose();
   }
 
   intersectTerrain(ray: THREE.Raycaster) {
@@ -1609,22 +1626,9 @@ export class World {
     const plant = new THREE.Group();
     plant.position.set(x, y, z);
     plant.scale.setScalar(0.75 + seededNoise(seedX, seedZ, this.seed) * 0.5);
+    plant.rotation.y = seededNoise(seedX, seedZ, this.seed + 23) * Math.PI * 2;
     plant.userData.vegetationFamily = 'cactus';
-    const material = new THREE.MeshStandardMaterial({ color: '#558653', roughness: 1 });
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 1.45, 6), material);
-    stem.position.y = 0.72;
-    stem.castShadow = true;
-    plant.add(stem);
-    for (const side of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.4, 5), material);
-      arm.rotation.z = Math.PI / 2;
-      arm.position.set(side * 0.22, 0.65, 0);
-      plant.add(arm);
-      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.48, 5), material);
-      branch.position.set(side * 0.4, 0.88, 0);
-      branch.castShadow = true;
-      plant.add(branch);
-    }
+    plant.add(this.cactusAssets.create(Math.floor(seededNoise(seedX, seedZ, this.seed + 17) * 3)));
     return plant;
   }
 

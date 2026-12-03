@@ -94,8 +94,9 @@ for (const layout of [
       initial.player = { x: rock.x + 1, y: 1, z: rock.z };
       initial.npc = { x: rock.x + 20, z: rock.z + 20 };
       initial.vehicle = { x: rock.x + 30, z: rock.z + 30 };
-      if (initial.autonomousNpc) Object.assign(initial.autonomousNpc, { x: rock.x + 100, z: rock.z + 100 });
-      if (initial.secondSurvivor) Object.assign(initial.secondSurvivor, { x: rock.x + 100, z: rock.z + 100 });
+      for (const [index, worker] of [initial.autonomousNpc, initial.secondSurvivor, ...(initial.additionalWorkers ?? [])].entries()) {
+        if (worker) Object.assign(worker, { x: rock.x + 100 + index * 3, z: rock.z + 100, order: 'stay' });
+      }
       initial.planetPositions!.player = planetPositionToGeographic(initial.player.x, initial.player.z, 1);
       initial.planetPositions!.npc = planetPositionToGeographic(initial.npc.x, initial.npc.z, 1);
       initial.planetPositions!.vehicle = planetPositionToGeographic(initial.vehicle.x, initial.vehicle.z, 1);

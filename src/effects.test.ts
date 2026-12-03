@@ -101,5 +101,19 @@ describe('precipitation shelter', () => {
       expect(stone.every(mesh => mesh.geometry !== woodGeometry)).toBe(true);
       effects.dispose();
     });
+
+    it('uses the bounded particle pool for brief blood impacts without dust', () => {
+      const scene = new THREE.Scene();
+      const effects = new Effects(scene);
+      effects.update(0, new THREE.Vector3(), 0, 'low');
+      effects.burst(new THREE.Vector3(), 'blood');
+      expect(effects.activeCount).toBe(4);
+      expect(effects.lastImpact).toBe('blood');
+      const active = scene.children.filter(child => child.visible) as THREE.Mesh[];
+      expect(active.every(mesh => (mesh.material as THREE.MeshStandardMaterial).color.getHexString() === '772c27')).toBe(true);
+      effects.update(2);
+      expect(effects.activeCount).toBe(0);
+      effects.dispose();
+    });
   });
 });

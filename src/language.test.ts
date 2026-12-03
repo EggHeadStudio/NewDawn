@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 import { translate } from './language';
 
+it('translates fleeing status for fixed and generated survivors', () => {
+  expect(translate('Aino is fleeing', 'fi')).toBe('Aino pakenee');
+  expect(translate('Élodie is fleeing', 'fi')).toBe('Élodie pakenee');
+  expect(translate('Élodie · fleeing · fullness 37 · hydration 15 · stone 2', 'fi'))
+    .toBe('Élodie · pakenee · kylläisyys 37 · nesteytys 15 · kivi 2');
+});
+
 it('translates live resource counts, costs and ownership labels without changing the numbers', () => {
   expect(translate('Pack 65/120 units', 'fi')).toBe('Reppu 65/120 yksikköä');
   expect(translate('Open tools, pickaxe selected', 'fi')).toBe('Avaa työkalut, hakku valittu');

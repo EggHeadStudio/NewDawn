@@ -55,6 +55,19 @@ afterEach(() => {
 });
 
 describe('survivor population runtime', () => {
+  it('does not spawn a survivor where terrain or nearby slope is unavailable', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let samples = 0;
+    for (const heightAt of [() => NaN, () => ++samples % 3 === 0 ? NaN : 2]) {
+      const f = fixture();
+      f.setClear(true);
+      f.deps.world.heightAt = heightAt;
+      f.initializeAutonomousNpc();
+      expect(f.deps.state.population).toHaveLength(0);
+      expect(f.toast).toHaveBeenCalledWith('No safe site found for Aino');
+    }
+  });
+
   it('retains a saved founder and retries unsited legacy founders when collision data becomes safe', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const f = fixture();

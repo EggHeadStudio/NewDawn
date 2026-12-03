@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { edgeHeight, FLOOR_HEIGHT, isFloorPiece, type StructuralPiece } from './construction';
+import { edgeHeight, FLOOR_HEIGHT, isDoor, isFloorPiece, isWindow, type StructuralPiece } from './construction';
 import { createRemovedPieceVisual } from './construction-render';
 import type { BuildingKind } from './gameplay';
 import type { RoadSegment } from './roads';
@@ -103,17 +103,17 @@ export class ConstructionStages {
         this.beam(group, 0, 0.12 + index * 0.55, -0.85 + index * 0.43, 1.7, 0.11, 0.18);
       }
     } else {
-      const width = piece.kind === 'door' ? 1.45 : piece.kind === 'window' ? 1.24 : 1.9;
-      const bottom = piece.kind === 'window' ? 0.92 : 0.08;
-      const top = piece.kind === 'window' ? 1.94 : piece.kind === 'door' ? 2.04 : edgeHeight(piece.kind) - 0.05;
+      const width = isDoor(piece.kind) ? 1.45 : isWindow(piece.kind) ? 1.24 : 1.9;
+      const bottom = isWindow(piece.kind) ? 0.92 : 0.08;
+      const top = isWindow(piece.kind) ? 1.94 : isDoor(piece.kind) ? 2.04 : edgeHeight(piece.kind) - 0.05;
       for (const x of [-width / 2, width / 2]) this.beam(group, x, (top + bottom) / 2, 0, 0.12, top - bottom, 0.16);
       for (const y of [bottom, top]) this.beam(group, 0, y, 0, width, 0.12, 0.16);
       if (piece.kind === 'wall') {
         for (const x of [-0.48, 0, 0.48]) this.beam(group, x, 1.15, 0, 0.1, 2.2, 0.13);
-      } else if (piece.kind === 'window' || piece.kind === 'windowframe') {
-        this.beam(group, 0, 1.43, 0, 0.08, piece.kind === 'window' ? 1 : 1.05, 0.12);
+      } else if (isWindow(piece.kind) || piece.kind === 'windowframe') {
+        this.beam(group, 0, 1.43, 0, 0.08, isWindow(piece.kind) ? 1 : 1.05, 0.12);
         this.beam(group, 0, 0.87, 0, width, 0.1, 0.14);
-      } else if (piece.kind === 'door') {
+      } else if (isDoor(piece.kind)) {
         this.beam(group, 0, 1, 0, width, 0.1, 0.12);
       }
     }

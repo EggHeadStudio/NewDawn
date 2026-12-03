@@ -1,8 +1,9 @@
-import { enclosedCells, isRoomWall, pieceRemovalProblem, removePiece, type StructuralPiece } from './construction';
+import { enclosedCells, isFloorPiece, isRoomWall, isWindow, pieceRemovalProblem, removePiece, type StructuralPiece } from './construction';
 import { buildingCosts, type BuildingKind, type Cost, type Inventory } from './gameplay';
 import { roadCosts, type RoadSegment } from './roads';
 import { stockTotal, type ResourceStock } from './storage';
 import type { SmeltingJob } from './smelting';
+import { supportRemovalProblem } from './systems/construction/support';
 
 export type RemovalRefund = Inventory & { glass: number; iron: number; clay: number };
 type RemovalFailure = { ok: false; reason: string };
@@ -27,11 +28,11 @@ function capacityProblem(refund: RemovalRefund, freeCapacity: number) {
 
 /**
  * Plan against copies first. Opening a room removes its no-longer-supported
- * automatic roofs, but demolition must never buy new roofs as a side effect.
+ * automatic roofs, as does removing their last floor. Demolition never buys roofs.
  * Manual roofs remain independent, as in the existing construction model.
  */
 export function planPieceRemoval(
-  id: string, pieces: readonly StructuralPiece[], freeCapacity: number,
+  id: string, pieces: readonly StructuralPiece[], freeCapacity: number, heightAt: (x: number, z: number) => number,
 ): RemovalPlan<{ remaining: StructuralPiece[]; removed: StructuralPiece[] }> {
   const piece = pieces.find(candidate => candidate.id === id);
   if (!piece) return { ok: false, reason: 'Construction no longer exists' };
@@ -41,7 +42,16 @@ export function planPieceRemoval(
   const refund = emptyRefund();
   if (!removePiece(id, remaining, refund, refund, refund)) return { ok: false, reason: 'Cannot remove this piece' };
   // A window additionally consumed one whole glass pane. Preserve that pane.
-  if (piece.kind === 'window') refund.glass = 1;
+  if (isWindow(piece.kind)) refund.glass = 1;
+  if (isFloorPiece(piece.kind) && !remaining.some(other => isFloorPiece(other.kind)
+    && other.x === piece.x && other.z === piece.z && Math.abs(other.y - piece.y) < 0.05)) {
+    for (const roof of pieces) {
+      if (roof.kind === 'roof' && roof.automatic && roof.x === piece.x && roof.z === piece.z
+        && Math.abs(roof.y - piece.y) < 0.05 && !removePiece(roof.id, remaining, refund, refund, refund)) {
+        return { ok: false, reason: 'Cannot remove this piece' };
+      }
+    }
+  }
   if (isRoomWall(piece.kind)) {
     const automatic = pieces.filter(other => other.kind === 'roof' && other.automatic
       && Math.abs(other.y - piece.y) < 0.05);
@@ -61,6 +71,8 @@ export function planPieceRemoval(
       }
     }
   }
+  const supportProblem = supportRemovalProblem(piece, pieces, remaining, heightAt);
+  if (supportProblem) return { ok: false, reason: supportProblem };
   const capacity = capacityProblem(refund, freeCapacity);
   if (capacity) return { ok: false, reason: capacity };
   const retained = new Set(remaining);

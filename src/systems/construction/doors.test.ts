@@ -14,6 +14,8 @@ function fixture() {
   const deps = {
     player, npc, structureCollisionDirty: false,
     workerEntries: () => [{ actor: worker, state: workerState }],
+    gateClearance: vi.fn<(_piece: StructuralPiece) => 'blocked' | 'unavailable' | null>(() => null),
+    doorClearance: vi.fn<(_piece: StructuralPiece) => 'blocked' | 'unavailable' | null>(() => null),
     refreshConstruction: vi.fn(),
     saveGame: vi.fn().mockResolvedValue(true),
     toast: vi.fn(),
@@ -22,6 +24,26 @@ function fixture() {
 }
 
 describe('door and hatch interaction', () => {
+  it('refuses a gate swing that is occupied or unverifiable, and saves clear changes', () => {
+    const f = fixture();
+    const gate: StructuralPiece = { id: 'gate', kind: 'woodGate', x: 0, z: 1, y: 2, level: 0, rotation: 0, open: false };
+    f.deps.gateClearance.mockReturnValueOnce('blocked').mockReturnValueOnce('unavailable').mockReturnValue(null);
+    f.interact(gate);
+    expect(gate.open).toBe(false);
+    expect(f.deps.toast).toHaveBeenLastCalledWith('Keep the gate swing clear');
+    f.interact(gate);
+    expect(gate.open).toBe(false);
+    expect(f.deps.toast).toHaveBeenLastCalledWith('Cannot verify gate clearance');
+    expect(f.deps.saveGame).not.toHaveBeenCalled();
+    f.interact(gate);
+    expect(gate.open).toBe(true);
+    expect(f.deps.structureCollisionDirty).toBe(true);
+    expect(f.deps.saveGame).toHaveBeenCalledOnce();
+    f.interact(gate);
+    expect(gate.open).toBe(false);
+    expect(f.deps.saveGame).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses to close a door on the player or a living worker, then saves a clear closure', () => {
     const f = fixture();
     const door: StructuralPiece = { id: 'door', kind: 'door', x: 0, z: 1, y: 2, level: 0, rotation: 0, open: true };
@@ -43,6 +65,22 @@ describe('door and hatch interaction', () => {
     expect(f.deps.structureCollisionDirty).toBe(true);
     expect(f.deps.saveGame).toHaveBeenCalledWith(false);
     expect(f.deps.toast).toHaveBeenLastCalledWith('Door closed');
+  });
+
+  it('refuses to close a metal door when an animal or enemy blocks it or clearance is unknown', () => {
+    const f = fixture();
+    const door: StructuralPiece = { id: 'door', kind: 'metalDoor', x: 0, z: 1, y: 2, level: 0, rotation: 0, open: true };
+    f.deps.doorClearance.mockReturnValueOnce('blocked').mockReturnValueOnce('unavailable').mockReturnValue(null);
+    f.interact(door);
+    expect(door.open).toBe(true);
+    expect(f.deps.toast).toHaveBeenLastCalledWith('Keep the door swing clear');
+    f.interact(door);
+    expect(door.open).toBe(true);
+    expect(f.deps.toast).toHaveBeenLastCalledWith('Cannot verify door clearance');
+    expect(f.deps.saveGame).not.toHaveBeenCalled();
+    f.interact(door);
+    expect(door.open).toBe(false);
+    expect(f.deps.saveGame).toHaveBeenCalledOnce();
   });
 
   it('checks both hatch closure and its open sweep before rebuilding and saving', () => {

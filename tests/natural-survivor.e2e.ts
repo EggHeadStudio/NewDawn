@@ -35,16 +35,31 @@ for (const layout of [
       await page.locator('#saveGame').click();
       await expect(page.locator('#toast')).toHaveText('World saved');
       await page.reload();
+      await page.evaluate(() => {
+        const target = window as Window & { __newDawnState: () => GameState; restoredSurvivors?: Promise<GameState> };
+        const menu = document.querySelector('#menu')!;
+        target.restoredSurvivors = new Promise(resolve => {
+          const observer = new MutationObserver(() => {
+            if (menu.classList.contains('active')) return;
+            observer.disconnect();
+            resolve(target.__newDawnState());
+          });
+          observer.observe(menu, { attributes: true, attributeFilter: ['class'] });
+        });
+      });
       await page.locator('#continueGame').click();
-      await expect.poll(async () => {
-        const loaded = await read();
-        return Boolean(loaded.autonomousNpc && loaded.secondSurvivor
-          && paused.autonomousNpc && paused.secondSurvivor
-          && Math.hypot(loaded.autonomousNpc.x - paused.autonomousNpc.x, loaded.autonomousNpc.z - paused.autonomousNpc.z) < 0.5
-          && Math.hypot(loaded.secondSurvivor.x - paused.secondSurvivor.x, loaded.secondSurvivor.z - paused.secondSurvivor.z) < 0.5
-          && loaded.autonomousNpc.carrying === paused.autonomousNpc.carrying
-          && loaded.secondSurvivor.carrying === paused.secondSurvivor.carrying);
-      }).toBe(true);
+      const loaded = await page.evaluate(() =>
+        (window as Window & { restoredSurvivors: Promise<GameState> }).restoredSurvivors);
+      expect(loaded.autonomousNpc).not.toBeNull();
+      expect(loaded.secondSurvivor).not.toBeNull();
+      expect(paused.autonomousNpc).not.toBeNull();
+      expect(paused.secondSurvivor).not.toBeNull();
+      expect(Math.hypot(loaded.autonomousNpc!.x - paused.autonomousNpc!.x,
+        loaded.autonomousNpc!.z - paused.autonomousNpc!.z)).toBeLessThan(0.5);
+      expect(Math.hypot(loaded.secondSurvivor!.x - paused.secondSurvivor!.x,
+        loaded.secondSurvivor!.z - paused.secondSurvivor!.z)).toBeLessThan(0.5);
+      expect(loaded.autonomousNpc!.carrying).toBe(paused.autonomousNpc!.carrying);
+      expect(loaded.secondSurvivor!.carrying).toBe(paused.secondSurvivor!.carrying);
     } finally {
       await context.close();
     }

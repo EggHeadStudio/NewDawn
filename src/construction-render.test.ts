@@ -6,6 +6,59 @@ import { geographicToPlanetPosition, PlanetTangentFrame } from './planet';
 import { resolvePlanetActorMove } from './physics';
 
 describe('construction visibility', () => {
+  it('rotates all parts of an open metal door around one hinge', () => {
+    const door: StructuralPiece = { id: 'door', kind: 'metalDoor', x: 0, z: 1, y: 0, level: 0, rotation: 0, open: false };
+    const renderer = new ConstructionRenderer();
+    renderer.refresh([door]);
+    const meshes = renderer.group.children.filter((child): child is THREE.InstancedMesh =>
+      child instanceof THREE.InstancedMesh && child.userData.constructionKind === 'metalDoor');
+    expect(meshes.length).toBeGreaterThan(1);
+    door.open = true;
+    renderer.update(2, new THREE.Vector3(5, 0, 5));
+    for (const mesh of meshes) {
+      const matrix = new THREE.Matrix4();
+      mesh.getMatrixAt(0, matrix);
+      expect(matrix.elements[0]).toBeCloseTo(0, 3);
+      expect(mesh.boundingSphere?.containsPoint(new THREE.Vector3().setFromMatrixPosition(matrix))).toBe(true);
+    }
+  });
+
+  it.each(['door', 'metalDoor'] as const)('moves all parts of an open %s to the collision position immediately', kind => {
+    const door: StructuralPiece = { id: 'door', kind, x: 0, z: 1, y: 0, level: 0, rotation: 0, open: false };
+    const renderer = new ConstructionRenderer();
+    renderer.refresh([door]);
+    door.open = true;
+    renderer.update(1 / 60, new THREE.Vector3(5, 0, 5));
+    const meshes = renderer.group.children.filter((child): child is THREE.InstancedMesh =>
+      child instanceof THREE.InstancedMesh && child.userData.constructionKind === kind);
+    expect(meshes.length).toBeGreaterThan(0);
+    for (const mesh of meshes) {
+      const matrix = new THREE.Matrix4();
+      mesh.getMatrixAt(0, matrix);
+      expect(matrix.elements[0]).toBeCloseTo(0, 3);
+    }
+    renderer.refresh([]);
+  });
+
+  it.each(['woodGate', 'metalGate'] as const)('moves every part of a %s to its open collision position in one frame', kind => {
+    const gate: StructuralPiece = { id: 'gate', kind, x: 0, z: 1, y: 0, level: 0, rotation: 0, open: false };
+    const renderer = new ConstructionRenderer();
+    renderer.refresh([gate]);
+    const meshes = renderer.group.children.filter((child): child is THREE.InstancedMesh =>
+      child instanceof THREE.InstancedMesh && child.userData.constructionKind === kind);
+    expect(meshes.length).toBeGreaterThan(1);
+    gate.open = true;
+    renderer.update(1 / 60, new THREE.Vector3(5, 0, 5));
+    for (const mesh of meshes) {
+      const matrix = new THREE.Matrix4();
+      const rotation = new THREE.Quaternion();
+      mesh.getMatrixAt(0, matrix);
+      matrix.decompose(new THREE.Vector3(), rotation, new THREE.Vector3());
+      expect(new THREE.Euler().setFromQuaternion(rotation).y).toBeCloseTo(Math.PI / 2, 2);
+    }
+    renderer.refresh([]);
+  });
+
   it.each([undefined, { style: 'gable' as const, axis: 0 as const, heights: [0, 0.9, 0] as [number, number, number] }])(
     'renders clay roof waves above the original surface for flat and pitched roofs', roofShape => {
       const roof: StructuralPiece = { id: 'roof', kind: 'roof', x: 0, z: 0, y: 0, level: 0, rotation: 0,

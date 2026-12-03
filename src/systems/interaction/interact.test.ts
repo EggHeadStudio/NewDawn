@@ -16,7 +16,7 @@ function actor(x: number) {
   return result;
 }
 
-function piece(id: string, kind: 'door' | 'hatch', x: number, y = 0): StructuralPiece {
+function piece(id: string, kind: 'door' | 'metalDoor' | 'hatch', x: number, y = 0): StructuralPiece {
   return { id, kind, x, y, z: 0, level: 0, rotation: 0, open: false };
 }
 
@@ -134,6 +134,12 @@ afterEach(() => {
 const searched = ['blocked?', 'post?', 'station?', 'worker?'];
 
 describe('interact target selection', () => {
+  it('selects a nearby metal door for interaction', () => {
+    const f = fixture();
+    f.state.structures = [piece('steel', 'metalDoor', 1)];
+    expect(f.call()).toEqual([...searched, 'door:steel']);
+  });
+
   it('retains the guard, prone and driving order with live state', () => {
     const f = fixture();
     f.state.gameStarted = false;
@@ -239,6 +245,16 @@ describe('interact target selection', () => {
       'burst:soil', 'toast:Excavated terrain']);
     expect(f.state.world.dig).toHaveBeenCalledExactlyOnceWith(0, 0);
     expect(f.deps.saveGame).not.toHaveBeenCalled();
+  });
+
+  it('refuses to dig a supporting vertex and allows digging after the structure is removed', () => {
+    const f = fixture();
+    f.state.structures = [{ id: 'floor', kind: 'floor', x: 0, y: 1, z: 0, level: 0, rotation: 0, open: false }];
+    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Cannot dig under construction']);
+    expect(f.state.world.dig).not.toHaveBeenCalled();
+    f.state.structures = [];
+    expect(f.call()).toEqual([...searched, 'residence?', 'dig:0,0', 'action:mine', 'time:0.6',
+      'burst:soil', 'toast:Excavated terrain']);
   });
 
   it('uses replacement player, world and building arrays rather than reset-time snapshots', () => {

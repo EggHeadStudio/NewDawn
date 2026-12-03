@@ -68,8 +68,8 @@ export function createRemovalPicker<T>(deps: RemovalPickerDependencies<T>) {
     removalRay.near = 0;
     removalRay.far = Infinity;
     removalRay.setFromCamera(pointer, deps.camera);
-    const candidates: Array<{ target: RemovalTarget<T>; distance: number }> = deps.constructionRenderer.raycast(removalRay)
-      .map(hit => ({ target: { category: 'piece', piece: hit.piece }, distance: hit.distance }));
+    const candidates: Array<{ target: RemovalTarget<T>; distance: number; cameraFaded?: boolean }> = deps.constructionRenderer.raycast(removalRay)
+      .map(hit => ({ target: { category: 'piece', piece: hit.piece }, distance: hit.distance, cameraFaded: hit.cameraFaded }));
 
     const roots = new Map<THREE.Object3D, RemovalTarget<T>>();
     deps.buildings.forEach((model, index) => {
@@ -92,7 +92,7 @@ export function createRemovalPicker<T>(deps: RemovalPickerDependencies<T>) {
       const hit = removalRay.intersectObject(frame, true).find(intersection => visibleInScene(intersection.object));
       if (hit) candidates.push({ target, distance: hit.distance });
     }
-    candidates.sort((a, b) => a.distance - b.distance);
+    candidates.sort((a, b) => Number(Boolean(a.cameraFaded)) - Number(Boolean(b.cameraFaded)) || a.distance - b.distance);
     const closest = candidates[0];
     if (!closest) return null;
 

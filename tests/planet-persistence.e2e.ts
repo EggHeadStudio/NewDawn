@@ -343,6 +343,12 @@ test('a structure and terrain edit at high latitude and distant longitude surviv
   await page.locator('#toolHubButton').tap();
   await page.locator('[data-hub="terrain"]').tap();
   await page.locator('[data-terrain="raise"]').tap();
+  await page.touchscreen.tap(25, 570);
+  await expect(page.locator('#terrainStatus')).toHaveText('Protected construction or road');
+  await page.locator('#terrainBrush').evaluate((input: HTMLInputElement) => {
+    input.value = '1';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   for (const point of [{ x: 25, y: 380 }, { x: 25, y: 480 }, { x: 25, y: 570 }]) {
     await page.touchscreen.tap(point.x, point.y);
     if ((await page.locator('#terrainStatus').innerText()).startsWith('RAISE')) break;

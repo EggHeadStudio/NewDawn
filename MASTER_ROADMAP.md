@@ -4,6 +4,42 @@ This is the durable vision, not a claim that the features exist. See [IMPLEMENTA
 
 At the start of every development batch, read these four documents, identify the highest-priority unfinished dependencies and continue from the existing code. At the end, update the tracker, completed and partial work, blockers, executed tests and next milestone. Preserve unfinished requirements and save compatibility.
 
+Prompt #13 is authorized on the existing, incompletely verified Prompt #14 baseline. A local Atlas rover development aid now relocates the existing rover when a nearby dry site can be verified; see the tracker and test report for its limitations. The wider Prompt #13 vision and structural support remain unfinished, and this work has not been published.
+The user authorized another full release check on 2026-12-03. Its frozen-source browser result was **690/693**, failed; after test-only corrections the failed journeys and viewport neighbors passed **12/12**, with another **36/36** population checks and fresh units/build passing. No application source changed after that full run. These targeted results do not turn it or the earlier **662/692** run into a pass or complete Prompt #13. See the test report for release evidence and the tracker's remaining-requirements table for the paused backlog.
+
+Local continuation adds player-position or selected-point Atlas markers with deletion, bounded multi-point route measurement, explicit automatic-roof confirmation and floor-only automatic coverage, and partial living-body collision. These are incremental, not completion of Atlas, structural support, NPC navigation or Prompt #13. See the tracker and test report for remaining limits and actual evidence.
+Removing the last floor in a cell now also removes and refunds its automatic roof, while retaining manual roofs; complete roof support and removal behavior still needs work.
+
+New survivor spawn checks also refuse unavailable ground or slope samples; broader spawn and navigation guarantees remain open.
+
+Injured active workers can now retreat from a detected hostile enemy or remembered alien attacker and resume their prior order when it is gone. Broader tactical response, shelter selection and survival behavior remain open.
+Active workers can also try a collision-checked, short local detour around an obstruction while pursuing a destination, scouting or fleeing. It does not replace general pathfinding or establish safety in complex buildings.
+
+Local desert land weather is clear and cloudless, including elevated ground in the same dry region; rain remains possible outside it. Terrain, vegetation, mountains and broader weather acceptance remain open.
+Grass on heightfield triangles affected by terrain editing is now masked locally and restored on undo; old terrain edits use the same saved data. Natural visual acceptance and broader vegetation and terrain work remain open.
+
+Desert cacti now use shared ribbed procedural silhouettes locally. This is an incremental visual improvement, not completion of the warm-biome vegetation or realism gate.
+
+Prey can now be startled by a nearby running player before ordinary close approach. This does not complete wildlife ecology, animal animation or herds.
+Existing animals now have a first seeded day/night rest rhythm; threats override it. Nests, sleeping poses, realistic species schedules and herd ecology remain open.
+Player and predator kills now leave saved, time-limited carcasses with an approximate collapse and nearby flies. Detailed death animation, scavenging and wider carcass ecology remain open.
+Injured predators can now recover some health by consuming nearby carcasses when physical access is clear. Hunger, visible feeding animation and complete scavenger ecology remain open.
+New worlds attempt small herbivore groups, and nearby sheep, cows, deer and reindeer follow a living leader when not resting or fleeing. Full herds, migration, flocks and species ecology remain open.
+Animal hits now use a bounded, short-lived blood-colored impact; lasting blood, richer wounds and ecology remain open.
+
+Local wood and metal gates can be built, opened and closed with a clearance check and saved state. Visual and physical leaf positions change together without a swing animation; broader enclosure validation and animated swings remain open.
+Sheep and cows have a bounded, save-compatible breeding slice for small closed fence/gate pens, with scaled juvenile visuals and conservative collision. Other barriers, polar/seam enclosures, natural husbandry and dedicated juvenile models remain open.
+Wood tables and benches can be built, painted and removed on supported solid floors. A basic metal door fits existing frames and costs iron; both door types use an occupied-swing check and a solid open leaf. Reinforced glazing adds an iron-barred fixed window. These are first slices; door animation and structural swing obstacles, other furnishings, further window and door variants and visual refinement remain open.
+
+Nearby wolf, fox and bear encounters can now involve autonomous survivors, whose health, retaliation and death use existing simulation and save paths. Threat reasoning, shelter seeking, encounter balance and animal attack animation remain incomplete.
+
+The local structural-support model validates new floors, full-height room walls, wood/metal posts and beams, and guards demolition of previously supported pieces in that model. Other component support and NPC builders still need consistent rules. This does not complete the structural-support milestone.
+Half walls, railings, fences and barriers now receive the same ground-or-supported-floor placement and safe-demolition checks locally; roof dependencies and other pieces remain open.
+
+The local terrain continuation protects structural height samples against brush edits, digging and undo, including canonical seam/pole vertex checks; broader component support and foundation behavior remain unfinished. See the test report for actual coverage.
+
+New stairs and ladders require ground or a supported floor, and demolition protects the floor below an elevated ascent. Further dependencies remain unfinished.
+
 Prompt #14 prioritizes completing the ownership release, then incrementally separating the game runtime and adding test tiers before Prompt #13. File-length goals are guidance, and systems need not all use one event bus. The ownership and test-tier checkpoint was published as `63aad0f17cd8f8c0e6970d1704e894dc1ae65b19`; its [Pages workflow](https://github.com/EggHeadStudio/NewDawn/actions/runs/46753876872) succeeded. The ownership full regression was interrupted; its separate continuation passed 478/481 cases, followed by focused corrections, reruns and a passing 32-case smoke. Runtime extraction remains open; see the test report.
 
 The first runtime-extraction checkpoint was published as `3b595124f3b869189d18957a5640070a972729e7`; its [Pages workflow](https://github.com/EggHeadStudio/NewDawn/actions/runs/46759557740) succeeded. It moves legacy backup transactions, UI markup and the controls-guide controller, the minimap and Atlas renderer into modules. A live shared context and a tested lifecycle registry are in use; `main.ts` is 7,478 lines, down from 8,072 at the start of Prompt #14. Most state, gameplay and panel controllers are still in the entry point, so modularity and the final full gate remain unfinished.
@@ -96,7 +132,9 @@ Commit `95365e6e9c54e217312778f58323a23cc10b6f5c` extracts fixed-step orchestrat
 
 Commit `f72ec2640a9cd5741534a417a7c986625c3e7a5d` extracts Pack capacity, transfers and resource refresh, moves selection into its owner and shares session/camera state. `main.ts` was 1,899 lines; TypeScript, 961 units, build and 24 focused browser cases passed. Its first smoke failed 31/32 on the recurring smelter swipe; the unchanged failed case and viewport neighbors passed 6/6 and a later smoke passed 32/32. [Pages workflow 46902127132](https://github.com/EggHeadStudio/NewDawn/actions/runs/46902127132) succeeded and live files matched CI. The cause remains unknown.
 
-The local world/actor continuation groups resettable world, station, wildlife, actor and geographic references in the shared context, and extracts collision caching and warning throttling. `main.ts` is 1,886 lines with no top-level `let` declarations. TypeScript, 966 units, build, 27/27 focused serial Chrome journeys and 32/32 serial pre-push smoke pass; further extraction and the final full regression remain open.
+Commit `227a301` groups resettable world, station, wildlife, actor and geographic references in the shared context, and extracts collision caching and warning throttling. `main.ts` is 1,886 lines with no top-level `let` declarations. TypeScript, 966 units, build, 27/27 focused serial Chrome journeys and 32/32 serial pre-push smoke pass; [Pages workflow 46909597051](https://github.com/EggHeadStudio/NewDawn/actions/runs/46909597051) succeeded and live files match CI. Further extraction and the final full regression remain open.
+
+The local construction-state continuation groups buildings, structures, roads and terrain-paint histories in `GameContext`. It preserves shared array identities and save behavior; `main.ts` is 1,883 lines with no top-level `let` declarations. TypeScript, 966 units, build, 14/14 focused serial Chrome journeys and 32/32 serial smoke pass. The single final full run completed 614/615 in 2.1 hours; its house-site failure passed in targeted reruns, but remains an unresolved full-run failure. Prompt #14 is not fully verified.
 
 The Prompt #12 ownership continuation recognizes bounded complete residential shells and lets the player claim or gift connected homes to an eligible person inside, with saved trust and vacancy on registered-worker death. Newly completed roofed extensions propagate an unambiguous owner, and Taru can be recognized on a reachable raised floor; existing unowned floors cannot safely infer a lost owner. Nearby homes show an owner plaque; shell closure is not yet a guarantee of protection. This is a partial checkpoint, not completion of ownership or shelter: invitations, overnight behavior and trust, reciprocal recruitment, Taru's general lifecycle and routefinding, and owned/enterable Storage remain open. Removing the last owned floor removes the ownership anchor. See the tracker and test report for actual evidence and release state.
 

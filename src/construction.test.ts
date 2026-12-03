@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPiece, enclosedCells, excavatedPlacementClear, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, hatchCeiling, isStructuralPiece, pieceBlocks, pieceProblem, removePiece, replacePiece, replacementProblem, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type StructuralPiece } from './construction';
+import { addPiece, enclosedCells, excavatedPlacementClear, floorBlocksBody, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksBody, hatchCeiling, isStructuralPiece, pieceBlocks, pieceProblem, pieceRemovalProblem, removePiece, replacePiece, replacementProblem, snapPiece, suggestFloorEdge, workerFloorBlocksMove, type PieceKind, type StructuralPiece } from './construction';
 import type { Inventory } from './gameplay';
 
 function piece(kind: PieceKind, x = 0, z = 1, y = 2, level = 0): StructuralPiece {
@@ -8,6 +8,61 @@ function piece(kind: PieceKind, x = 0, z = 1, y = 2, level = 0): StructuralPiece
 function inventory(): Inventory { return { wood: 12, stone: 0, food: 0, water: 0 }; }
 
 describe('modular construction', () => {
+  it('requires a frame and four iron for a metal door and protects the frame', () => {
+    const door = piece('metalDoor');
+    const frame = piece('doorframe');
+    const stock = inventory();
+    const metals = { iron: 4 };
+    const pieces: StructuralPiece[] = [];
+    expect(pieceProblem(door, pieces, stock, metals)).toBe('Build a door frame first');
+    expect(addPiece(frame, pieces, stock, metals)).toBe(true);
+    expect(pieceProblem(door, pieces, stock, { iron: 3 })).toBe('Need 4 iron ingots');
+    expect(addPiece(door, pieces, stock, metals)).toBe(true);
+    expect(metals.iron).toBe(0);
+    expect(pieceBlocks(door, 0, 2, 1)).toBe(true);
+    expect(pieceProblem(piece('door'), pieces, stock, metals)).toBe('That slot is occupied');
+    expect(removePiece(frame.id, pieces, stock, metals)).toBe(false);
+    door.open = true;
+    expect(pieceBlocks(door, 0, 2, 1)).toBe(false);
+    expect(isStructuralPiece(JSON.parse(JSON.stringify(door)))).toBe(true);
+    expect(removePiece(door.id, pieces, stock, metals)).toBe(true);
+    expect(metals.iron).toBe(2);
+  });
+
+  it.each(['woodTable', 'woodBench'] as const)('pays for, rotates, walks through and removes a %s', kind => {
+    const furniture = { ...piece(kind, 0, 0), rotation: 3 as const };
+    const floor = piece('floor', 0, 0);
+    const pieces = [floor];
+    const stock = inventory();
+    expect(isStructuralPiece(JSON.parse(JSON.stringify(furniture)))).toBe(true);
+    expect(addPiece(furniture, pieces, stock)).toBe(true);
+    expect(stock.wood).toBe(kind === 'woodTable' ? 8 : 10);
+    expect(pieceBlocks(furniture, 0, 2, 0)).toBe(false);
+    expect(pieceProblem(piece(kind === 'woodTable' ? 'woodBench' : 'woodTable', 0, 0), pieces, stock)).toBe('That slot is occupied');
+    expect(pieceProblem(piece('stairs', 0, 0), pieces, stock)).toBe('That slot is occupied');
+    expect(removePiece(furniture.id, pieces, stock)).toBe(true);
+    expect(stock.wood).toBe(kind === 'woodTable' ? 10 : 11);
+  });
+
+  it.each(['woodGate', 'metalGate'] as const)('pays for, saves, opens and refunds a %s', kind => {
+    const gate = piece(kind);
+    const stock = inventory();
+    const metals = { iron: 4 };
+    const pieces: StructuralPiece[] = [];
+    expect(snapPiece(kind, 0, 1, 0)).toEqual({ x: 0, z: 1 });
+    expect(addPiece(gate, pieces, stock, metals)).toBe(true);
+    expect(kind === 'woodGate' ? stock.wood : metals.iron).toBe(kind === 'woodGate' ? 8 : 0);
+    expect(pieceBlocks(gate, 0, 2, 1)).toBe(true);
+    gate.open = true;
+    expect(pieceBlocks(gate, 0, 2, 1)).toBe(false);
+    expect(pieceBlocks(gate, -0.98, 2, 0)).toBe(true);
+    expect(isStructuralPiece(JSON.parse(JSON.stringify(gate)))).toBe(true);
+    expect(pieceProblem(piece('woodFence'), pieces, stock, metals)).toBe('That slot is occupied');
+    expect(pieceProblem(piece('door'), pieces, stock, metals)).toBe('Build a door frame first');
+    expect(removePiece(gate.id, pieces, stock, metals)).toBe(true);
+    expect(kind === 'woodGate' ? stock.wood : metals.iron).toBe(kind === 'woodGate' ? 10 : 2);
+  });
+
   it('lets an overlapping worker escape a floor without entering or moving deeper into it', () => {
     for (const kind of ['floor', 'stoneFloor', 'hatch', 'stairs'] as const) {
       const floor = piece(kind, 0, 0, 2);
@@ -48,6 +103,56 @@ describe('modular construction', () => {
     expect(snapPiece('floor', -1.2, 24.9, 0)).toEqual({ x: -2, z: 24 });
     expect(snapPiece('wall', 24.1, 23.8, 0)).toEqual({ x: 24, z: 23 });
     expect(snapPiece('wall', 24.1, 23.8, 1)).toEqual({ x: 25, z: 24 });
+  });
+
+  it('snaps, saves, pays for and refunds posts and beams', () => {
+    expect(snapPiece('woodPost', -0.8, 24.9, 0)).toEqual({ x: -1, z: 25 });
+    expect(snapPiece('woodBeam', 24.1, 23.8, 0)).toEqual({ x: 24, z: 23 });
+    expect(snapPiece('woodBeam', 24.1, 23.8, 1)).toEqual({ x: 25, z: 24 });
+    const post = piece('woodPost', 1, 1);
+    const beam = { ...piece('woodBeam', 1, 0), rotation: 1 as const };
+    const pieces: StructuralPiece[] = [];
+    const stock = inventory();
+    expect(isStructuralPiece(JSON.parse(JSON.stringify(post)))).toBe(true);
+    expect(isStructuralPiece(JSON.parse(JSON.stringify(beam)))).toBe(true);
+    expect(isStructuralPiece({ ...beam, rotation: 2 })).toBe(false);
+    expect(addPiece(post, pieces, stock)).toBe(true);
+    expect(addPiece(beam, pieces, stock)).toBe(true);
+    expect(stock.wood).toBe(8);
+    expect(removePiece(post.id, pieces, stock)).toBe(true);
+    expect(removePiece(beam.id, pieces, stock)).toBe(true);
+    expect(stock.wood).toBe(10);
+  });
+
+  it('stops upward movement at either rotated beam underside without blocking nearby jumps', () => {
+    const beam = piece('woodBeam', 0, 0, 2);
+    expect(floorCeiling([beam], 0.8, 0, 2, 4)).toBeCloseTo(2.51);
+    expect(floorCeiling([beam], 0, 0.6, 2, 4)).toBeUndefined();
+    expect(floorCeiling([{ ...beam, rotation: 1 }], 0, 0.8, 2, 4)).toBeCloseTo(2.51);
+    expect(floorCeiling([{ ...beam, rotation: 1 }], 0.6, 0, 2, 4)).toBeUndefined();
+    expect(floorCeiling([beam], 0, 0, 3, 2)).toBeUndefined();
+  });
+
+  it('uses iron for metal posts and beams and prevents mixed-material duplicates', () => {
+    const stock = inventory();
+    const metals = { iron: 4 };
+    const post = piece('metalPost', 1, 1);
+    const beam = { ...piece('metalBeam', 1, 0), rotation: 1 as const };
+    const pieces: StructuralPiece[] = [];
+    expect(snapPiece('metalPost', -0.8, 24.9, 0)).toEqual({ x: -1, z: 25 });
+    expect(snapPiece('metalBeam', 24.1, 23.8, 1)).toEqual({ x: 25, z: 24 });
+    expect(isStructuralPiece(JSON.parse(JSON.stringify(beam)))).toBe(true);
+    expect(addPiece(post, pieces, stock)).toBe(false);
+    expect(addPiece(post, pieces, stock, metals)).toBe(true);
+    expect(addPiece(beam, pieces, stock, metals)).toBe(true);
+    expect(metals.iron).toBe(0);
+    expect(stock.wood).toBe(12);
+    expect(pieceProblem({ ...post, kind: 'woodPost' }, pieces, stock)).toBe('That slot is occupied');
+    expect(pieceProblem({ ...beam, kind: 'woodBeam' }, pieces, stock)).toBe('That slot is occupied');
+    expect(removePiece(post.id, pieces, stock, metals)).toBe(true);
+    expect(removePiece(beam.id, pieces, stock, metals)).toBe(true);
+    expect(metals.iron).toBe(2);
+    expect(floorCeiling([beam], 1, 0.8, 2, 4)).toBeCloseTo(2.51);
   });
 
   it('suggests the nearest exposed floor edge on irregular footprints and the selected level', () => {
@@ -104,6 +209,22 @@ describe('modular construction', () => {
     expect(removePiece(glass.id, pieces, stock)).toBe(true);
     expect(replacePiece(wall, pieces, stock)).toBe(true);
     expect(pieces[0]).toMatchObject({ id: wall.id, kind: 'wall' });
+  });
+
+  it('charges iron for reinforced glazing and protects its frame and slot', () => {
+    const frame = piece('windowframe');
+    const glass = piece('reinforcedWindow');
+    const stock = inventory();
+    const metals = { iron: 2 };
+    expect(pieceProblem(glass, [], stock, metals)).toBe('Build a window frame first');
+    expect(pieceProblem(glass, [frame], stock, { iron: 1 })).toBe('Need 2 iron ingots');
+    const pieces = [frame];
+    expect(addPiece(glass, pieces, stock, metals)).toBe(true);
+    expect(metals.iron).toBe(0);
+    expect(pieceProblem(piece('window'), pieces, stock, metals)).toBe('That slot is occupied');
+    expect(pieceRemovalProblem(frame, pieces)).toBe('Remove the glass before its frame');
+    expect(removePiece(glass.id, pieces, stock, metals)).toBe(true);
+    expect(metals.iron).toBe(1);
   });
 
   it('charges only for valid slots, permits vertical stacking, and refunds once', () => {

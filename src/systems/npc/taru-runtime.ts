@@ -5,8 +5,10 @@ import { pieceBlocks, type StructuralPiece } from '../../construction';
 import { geographicBearing, geographicDistanceMeters, type GeographicPosition } from '../../geography';
 import { nearestPlanetPosition, planetOffset, planetPositionToGeographic } from '../../planet';
 import type { PlanetaryRuntimeFrame } from '../../runtime-frame';
+import { serviceStationWall } from '../../service-station-render';
 import { emptyStock, stockRoom, STORAGE_CAPACITY, type ResourceStock } from '../../storage';
 import type { World } from '../../world';
+import type { WildlifeCollision } from '../../wildlife-collision';
 import { chooseNpcActivity, type NpcState } from './taru';
 
 type TaruBuilding = { kind: string; x: number; z: number; contents?: ResourceStock };
@@ -19,8 +21,11 @@ export interface TaruRuntimeDependencies {
   readonly buildings: readonly THREE.Group[];
   readonly buildingRecords: readonly TaruBuilding[];
   readonly structures: readonly StructuralPiece[];
+  readonly serviceStation: { x: number; z: number } | null;
   readonly enemies: readonly THREE.Group[];
   readonly runtimeFrame: Pick<PlanetaryRuntimeFrame, 'move'>;
+  readonly wildlifeCollision: Pick<WildlifeCollision, 'moveBody'>;
+  reportCollisionUnavailable(reason: string): void;
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
   updateResources(): void;
   updateObjective(): void;
@@ -110,6 +115,7 @@ export function createTaruRuntime(deps: TaruRuntimeDependencies) {
       parcel.name = 'cargo';
       npc.add(parcel);
     } else if (!npcState.carrying && cargo) { npc.remove(cargo); disposeCharacter(cargo); }
+    let recovering = false;
     if (destination) {
       const destinationPosition = { x: destination.x, z: destination.z };
       const destinationGeographic = planetPositionToGeographic(destinationPosition.x, destinationPosition.z);
@@ -119,23 +125,55 @@ export function createTaruRuntime(deps: TaruRuntimeDependencies) {
       const blocker = deps.buildingRecords.find(b => geographicDistanceMeters(next.geographic,
         planetPositionToGeographic(b.x, b.z)) < 1.65
         && geographicDistanceMeters(destinationGeographic, planetPositionToGeographic(b.x, b.z)) > 2);
+      let candidate = next;
       if (blocker) {
         const offset = planetOffset(blocker, npc.position);
         const tangentBearing = Math.atan2(-offset.z, offset.x) * 180 / Math.PI;
-        const tangentStep = deps.runtimeFrame.move(npc.position, deps.npcGeographic, tangentBearing, dt * 1.6);
-        npc.position.x = tangentStep.x;
-        npc.position.z = tangentStep.z;
-        deps.npcGeographic = planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
-      } else if (!deps.structures.some(piece => pieceBlocks(piece, next.x, npc.position.y, next.z))) {
-        npc.position.x = next.x;
-        npc.position.z = next.z;
-        deps.npcGeographic = next.geographic;
+        candidate = deps.runtimeFrame.move(npc.position, deps.npcGeographic, tangentBearing, dt * 1.6);
+      }
+      if (blocker || !deps.structures.some(piece => pieceBlocks(piece, candidate.x, npc.position.y, candidate.z))) {
+        const result = deps.wildlifeCollision.moveBody({
+          body: { id: 'worker:taru', pose: { position: { x: npc.position.x, z: npc.position.z, geographic: deps.npcGeographic },
+            bottomY: npc.position.y }, radius: 0.35, height: 1.8 },
+          to: { position: candidate, bottomY: npc.position.y }, dt, includeStatic: false, recoveryDistance: dt * 1.6,
+        });
+        if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
+        if (result.travelledM > 0.00001) {
+          npc.position.x = result.pose.position.x;
+          npc.position.z = result.pose.position.z;
+          deps.npcGeographic = result.pose.position.geographic ?? planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
+        }
       }
       npc.rotation.y = dampAngle(npc.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
+    } else if (dt > 0) {
+      const currentGround = deps.world.heightAt(npc.position.x, npc.position.z);
+      if (!Number.isFinite(currentGround)) deps.reportCollisionUnavailable('unavailable');
+      else {
+        const result = deps.wildlifeCollision.moveBody({
+          body: { id: 'worker:taru', pose: { position: { x: npc.position.x, z: npc.position.z, geographic: deps.npcGeographic },
+            bottomY: npc.position.y }, radius: 0.35, height: 1.8 },
+          to: { position: { x: npc.position.x, z: npc.position.z, geographic: deps.npcGeographic }, bottomY: npc.position.y },
+          dt, recoveryDistance: dt * 1.6,
+          canOccupy: point => {
+            const ground = deps.world.heightAt(point.x, point.z);
+            const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, point.x, point.z);
+            return Number.isFinite(ground) && Math.abs(ground - currentGround) < 0.5
+              && (currentGround <= 0.1 ? ground >= currentGround - 1e-5 : ground > 0.1)
+              && !(station && serviceStationWall(point.x, point.z, station, 0.35));
+          },
+        });
+        if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
+        if (result.travelledM > 0.00001) {
+          npc.position.x = result.pose.position.x;
+          npc.position.z = result.pose.position.z;
+          deps.npcGeographic = result.pose.position.geographic ?? planetPositionToGeographic(npc.position.x, npc.position.z, npc.position.y);
+          recovering = true;
+        }
+      }
     }
     npc.position.y = deps.world.heightAt(npc.position.x, npc.position.z);
     deps.npcGeographic = { ...deps.npcGeographic, altitude: npc.position.y };
-    deps.animateCharacter(npc, dt, destination ? 1 : 0, false, npc.userData.workTimer > 0
+    deps.animateCharacter(npc, dt, destination || recovering ? 1 : 0, false, npc.userData.workTimer > 0
       ? (npcState.job === 'stone' ? 'mine' : npcState.carrying ? 'gather' : 'saw') : undefined,
     Boolean(npcState.carrying) && npc.userData.workTimer === 0, npc.userData.workTimer as number);
   }

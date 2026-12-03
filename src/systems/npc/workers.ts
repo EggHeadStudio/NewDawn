@@ -1,7 +1,7 @@
 import { PLANET_WIDTH } from '../../planet';
 import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorkerIdentity } from './identity';
 
-export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting';
+export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting' | 'fleeing';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';
 export type WandererId = `wanderer-${number}`;
 export interface ReplacementState {
@@ -203,7 +203,7 @@ function isWorker(value: unknown, id: string, name: string): boolean {
       && ((npc.inventory as WorkerInventory).water === undefined
         || (Number.isInteger((npc.inventory as WorkerInventory).water)
           && (npc.inventory as WorkerInventory).water! >= 0 && (npc.inventory as WorkerInventory).water! <= 2))))
-    && ['resting', 'waiting', 'gathering', 'delivering', 'eating', 'drinking', 'following', 'scouting'].includes(String(npc.activity))
+    && ['resting', 'waiting', 'gathering', 'delivering', 'eating', 'drinking', 'following', 'scouting', 'fleeing'].includes(String(npc.activity))
     && (npc.order === undefined || npc.order === 'follow' || npc.order === 'stay' || npc.order === 'work')
     && (npc.health === undefined || (typeof npc.health === 'number' && Number.isFinite(npc.health) && npc.health >= 0 && npc.health <= 100))
     && (npc.grudgeSeconds === undefined || (typeof npc.grudgeSeconds === 'number' && Number.isFinite(npc.grudgeSeconds)

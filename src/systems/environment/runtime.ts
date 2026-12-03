@@ -5,7 +5,7 @@ import { atmosphericFogRange, environmentLighting, moonlitSceneLighting, shadowS
 import { climateZone, seasonsForLatitude } from '../../geography';
 import type { ShelterIndex } from '../../shelter';
 import { celestialState } from '../../sky';
-import type { World } from '../../world';
+import { isDesertRegion, type World } from '../../world';
 
 interface EnvironmentDependencies {
   scene: THREE.Scene;
@@ -46,10 +46,9 @@ export function createEnvironmentRuntime(deps: EnvironmentDependencies) {
     const season = Math.abs(mapPosition.latitude) >= 23.5 ? seasonsForLatitude(mapPosition.latitude, deps.day) : seasonForDay(deps.day);
     const weatherBase = weatherForDay(deps.day, deps.seed);
     const positionHeight = deps.world.heightAt(deps.player.position.x, deps.player.position.z);
+    const cloudless = positionHeight >= 0.45 && isDesertRegion(deps.player.position.x, deps.player.position.z, deps.seed);
     const climate = climateZone(mapPosition.latitude, positionHeight, 800, 0.5, deps.seed);
-    const weather = climate === 'hot-desert' || climate === 'savanna' || climate === 'steppe'
-      ? (weatherBase === 'Rain' || weatherBase === 'Storm' || weatherBase === 'Snow' ? 'Clear' : weatherBase)
-      : climate === 'polar-ice' || climate === 'tundra'
+    const weather = cloudless ? 'Clear' : climate === 'polar-ice' || climate === 'tundra'
         ? (weatherBase === 'Rain' || weatherBase === 'Storm' ? 'Snow' : weatherBase)
         : weatherBase;
     document.querySelector('#seasonText')!.textContent = `${season.toUpperCase()} · DAY ${deps.day} · ${weather.toUpperCase()}`;
@@ -81,6 +80,6 @@ export function createEnvironmentRuntime(deps: EnvironmentDependencies) {
     nightSky.lerp(twilightSky, lighting.twilight * 0.35);
     if (deps.scene.background instanceof THREE.Color) deps.scene.background.lerp(nightSky, 1 - Math.exp(-5 * dt));
     if (deps.scene.fog instanceof THREE.Fog && deps.scene.background instanceof THREE.Color) deps.scene.fog.color.copy(deps.scene.background);
-    return { season, weather, celestial, lighting };
+    return { season, weather, celestial, lighting, cloudless };
   };
 }

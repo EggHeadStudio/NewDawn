@@ -38,7 +38,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, { tag: ['
     await page.locator('#pauseButton').click();
     await page.locator('#saveGame').click();
     await expect(page.locator('#panelNotification')).toHaveText('World saved');
-    const site = await page.evaluate(async () => {
+    const site = await page.evaluate(async axes => {
       const { World } = await import('/NewDawn/src/world.ts');
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open('new-dawn', 1);
@@ -55,6 +55,8 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, { tag: ['
       for (let x = -30; x <= 30 && !site; x += 2) for (let z = -30; z <= 30 && !site; z += 2) {
         const y = world.heightAt(x, z);
         if (y < 1 || [-1, 0, 1, 2, 3].some(dx => [-1, 0, 1, 2, 3].some(dz => Math.abs(world.heightAt(x + dx, z + dz) - y) > 0.25))
+          || [-1, 1].some(side => Math.abs(world.heightAt(x + axes.z * 2 + (axes.x ? side : 0),
+            z - axes.x * 2 + (axes.z ? side : 0)) - y) > 0.3)
           || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 15)) continue;
         site = { x, y, z };
       }
@@ -83,6 +85,12 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, { tag: ['
           id: `upper:${dx}:${dz}`, kind: 'floor' as const, x: site!.x + dx, z: site!.z + dz,
           y: site!.y + 2.4, level: 1, rotation: 0 as const, open: false,
         }))),
+        ...[-1, 1].map(side => ({
+          id: `support:${side}`, kind: 'wall' as const,
+          x: site!.x + axes.z * 2 + (axes.x ? side : 0),
+          z: site!.z - axes.x * 2 + (axes.z ? side : 0),
+          y: site!.y, level: 0, rotation: (axes.x ? 1 : 0) as 0 | 1, open: false,
+        })),
       ];
       data.resources.wood = 16;
       data.ingots = { iron: 10, copper: 0, glass: 0 };
@@ -97,7 +105,7 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, { tag: ['
       });
       db.close();
       return site;
-    });
+    }, axes);
     await page.reload();
     await page.locator('#continueGame').click();
     await page.locator('#pauseButton').click();
@@ -231,7 +239,8 @@ test(`${kind} paid hatch traversal and safe reload in ${layout.name}`, { tag: ['
       }
     };
     if (rotation === 1) {
-      await walkTo(offset(site, 1.6, 1.5));
+      await walkTo(offset(site, 1.6, -1.5));
+      await walkTo(offset(site, 0.2, -1.5), 0.1);
       await walkTo(offset(site, 0.2, 1.5), 0.1);
     }
     await walkTo(offset(site, 0.35), 0.15);

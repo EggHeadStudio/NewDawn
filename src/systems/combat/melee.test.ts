@@ -38,7 +38,6 @@ function fixture() {
     workerEntries: () => workers,
     worldDistance: (a: THREE.Vector3, b: THREE.Vector3) => a.distanceTo(b),
     hurtWorker: vi.fn(),
-    removeAnimal: vi.fn(),
     updateResources: vi.fn(),
     toast: vi.fn(),
   } satisfies MeleeDependencies;
@@ -105,9 +104,14 @@ describe('player melee runtime', () => {
     f.live.selectedWeapon = 'axe';
     f.meleeAttack();
     f.updateMelee(0.3);
-    expect(f.live.wildlife).toHaveLength(0);
+    expect(f.live.wildlife).toEqual([expect.objectContaining({ id: 'deer-1', health: 0, carcassAge: 0 })]);
     expect(f.live.resources.food).toBe(3);
-    expect(f.live.removeAnimal).toHaveBeenCalledWith('deer-1');
+    expect(f.live.effects.burst).toHaveBeenCalledWith(expect.any(THREE.Vector3), 'blood');
+    expect(f.live.updateResources).toHaveBeenCalledOnce();
+    f.live.attackCooldown = 0;
+    f.meleeAttack();
+    f.updateMelee(0.3);
+    expect(f.live.resources.food).toBe(3);
     expect(f.live.updateResources).toHaveBeenCalledOnce();
   });
 });

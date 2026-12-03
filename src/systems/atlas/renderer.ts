@@ -1,6 +1,8 @@
 import { atlasBiomeAtCell, atlasBiomeColors } from './biomes';
 import { ATLAS_TILE_SIZE, AtlasDetailCache, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from './detail';
-import { climateZone, regionIdForCoordinates, seasonsForLatitude, type AtlasState, type GeographicPosition, type MapMarker } from '../../geography';
+import type { AtlasRoutePoint } from './measurement';
+import { climateZone, geographicBearing, geographicDistanceMeters, moveGeographic, regionIdForCoordinates, seasonsForLatitude,
+  type AtlasState, type GeographicPosition, type MapMarker } from '../../geography';
 import type { World } from '../../world';
 
 interface AtlasRenderSource {
@@ -9,6 +11,7 @@ interface AtlasRenderSource {
   readonly world: Pick<World, 'heightAt'>;
   readonly day: number;
   readonly destination: { latitude: number; longitude: number } | null;
+  readonly routePoints: readonly AtlasRoutePoint[];
   atlasZoom(): number;
   atlasPosition(): GeographicPosition;
   visibleAtlasMarkers(): MapMarker[];
@@ -56,7 +59,7 @@ export class AtlasRenderer {
   }
 
   private readonly render = () => {
-    const { state: atlasState, seed, world, day, destination: atlasDestination,
+    const { state: atlasState, seed, world, day, destination: atlasDestination, routePoints,
       atlasZoom, atlasPosition, visibleAtlasMarkers, toast } = this.source;
     this.frame = null;
     if (document.querySelector('#atlasPanel')!.classList.contains('hidden')) return;
@@ -149,6 +152,42 @@ export class AtlasRenderer {
       ctx.stroke();
     }
     ctx.restore();
+
+    if (routePoints.length) {
+      ctx.save();
+      ctx.strokeStyle = '#b93b2e';
+      ctx.fillStyle = '#b93b2e';
+      ctx.lineWidth = 3;
+      const worldWidth = width * zoom;
+      for (let index = 1; index < routePoints.length; index++) {
+        const from = routePoints[index - 1], to = routePoints[index];
+        const distance = geographicDistanceMeters(from, to), bearing = geographicBearing(from, to);
+        let previous = project(from.latitude, from.longitude);
+        for (let step = 1; step <= 16; step++) {
+          const currentGeo = step === 16 ? to : moveGeographic({ ...from, altitude: 0 }, bearing, distance * step / 16);
+          const current = project(currentGeo.latitude, currentGeo.longitude);
+          let x = current.x;
+          if (x - previous.x > worldWidth / 2) x -= worldWidth;
+          if (previous.x - x > worldWidth / 2) x += worldWidth;
+          for (const shift of [-worldWidth, 0, worldWidth]) {
+            ctx.beginPath();
+            ctx.moveTo(previous.x + shift, previous.y);
+            ctx.lineTo(x + shift, current.y);
+            ctx.stroke();
+          }
+          previous = current;
+        }
+      }
+      routePoints.forEach((point, index) => {
+        const projected = project(point.latitude, point.longitude);
+        if (projected.x < 0 || projected.x > width || projected.y < 0 || projected.y > height) return;
+        ctx.beginPath();
+        ctx.arc(projected.x, projected.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillText(String(index + 1), projected.x + 8, projected.y - 7);
+      });
+      ctx.restore();
+    }
 
     const position = atlasPosition();
     const player = project(position.latitude, position.longitude);

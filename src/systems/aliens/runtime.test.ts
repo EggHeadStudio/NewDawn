@@ -6,7 +6,7 @@ import { enemyProfiles } from '../../enemies';
 import { planetPositionToGeographic } from '../../planet';
 import { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import type { ServiceStation } from '../../service-station';
-import type { CollisionMoveRequest } from '../../wildlife-collision';
+import { createWildlifeCollision, type CollisionMoveRequest, type CollisionMoveResult } from '../../wildlife-collision';
 import { newWorkerRuntime } from '../npc/runtime';
 import { newAutonomousNpc } from '../npc/workers';
 import { createEnemyRuntime, type EnemyRuntimeDependencies } from './runtime';
@@ -33,7 +33,7 @@ function fixture() {
     animationActionTime: 0,
     runtimeFrame: new PlanetaryRuntimeFrame(player.position),
     wildlifeCollision: {
-      moveBody: vi.fn((query: CollisionMoveRequest) => ({
+      moveBody: vi.fn((query: CollisionMoveRequest): CollisionMoveResult => ({
         pose: query.to, travelledM: 0, status: 'clear' as const,
       })),
     },
@@ -93,10 +93,62 @@ describe('enemy update runtime', () => {
     f.live.structures.length = 0;
     alien.userData.attackAnimation = 0.6;
     f.updateEnemies(0.13, 0, { daylight: 1 }, 0, false);
-    expect(f.live.hurtWorkerByAlien).toHaveBeenCalledWith(worker, enemyProfiles.alien.damage);
+    expect(f.live.hurtWorkerByAlien).toHaveBeenCalledWith(worker, enemyProfiles.alien.damage, alien);
     f.updateEnemies(0.13, 0, { daylight: 1 }, 0, false);
     expect(f.live.hurtWorkerByAlien).toHaveBeenCalledOnce();
     expect(f.live.damagePlayer).not.toHaveBeenCalled();
+  });
+
+  it('uses dynamic body collision for non-alien enemies before applying their movement', () => {
+    const f = fixture();
+    const raider = alienAt(15, 20);
+    raider.userData.enemyKind = 'raider';
+    raider.userData.awareness = { mode: 'chasing', target: { x: 20, z: 20 }, remaining: 10 };
+    f.live.enemies.push(raider);
+    f.updateEnemies(0.1, 0, { daylight: 1 }, 0, false);
+    expect(f.live.wildlifeCollision.moveBody).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({ id: `enemy:${raider.id}`, height: 1.8 }), includeStatic: false,
+    }));
+    expect(raider.position.x).toBe(15);
+  });
+
+  it.each(['alien', 'raider'] as const)('separates an idle overlapping %s from the player', kind => {
+    const f = fixture();
+    const enemy = alienAt(20, 20);
+    enemy.userData.enemyKind = kind;
+    enemy.userData.attackAnimation = 0;
+    f.live.enemies.push(enemy);
+    const collision = createWildlifeCollision({
+      animals: () => [],
+      actors: () => [{ id: `enemy:${enemy.id}`, pose: { position: enemy.position, bottomY: enemy.position.y },
+        radius: 0.35, height: kind === 'alien' ? 1 : 1.8 }],
+      player: () => ({ body: { id: 'player', pose: { position: f.live.player.position, bottomY: f.live.player.position.y },
+        radius: 0.35, height: 1.8 }, driving: false }),
+      rover: () => null, groundY: () => 2, obstacles: () => ({ complete: true, obstacles: [] }),
+    });
+    f.live.wildlifeCollision.moveBody.mockImplementation(request => collision.moveBody(request));
+    for (let i = 0; i < 30; i++) f.updateEnemies(0.1, 0, { daylight: 1 }, 0, false);
+    expect(enemy.position.distanceTo(f.live.player.position)).toBeGreaterThanOrEqual(0.7);
+    const position = enemy.position.clone();
+    f.updateEnemies(0.1, 0, { daylight: 1 }, 0, false);
+    expect(enemy.position.distanceTo(position)).toBeLessThan(0.00001);
+  });
+
+  it('refuses idle recovery onto unavailable terrain', () => {
+    const f = fixture();
+    const enemy = alienAt(20, 20);
+    enemy.userData.attackAnimation = 0;
+    f.live.enemies.push(enemy);
+    f.live.world.heightAt = (x, z) => x === 20 && z === 20 ? 2 : NaN;
+    const collision = createWildlifeCollision({
+      animals: () => [], actors: () => [],
+      player: () => ({ body: { id: 'player', pose: { position: f.live.player.position, bottomY: f.live.player.position.y },
+        radius: 0.35, height: 1.8 }, driving: false }),
+      rover: () => null, groundY: () => 2, obstacles: () => ({ complete: true, obstacles: [] }),
+    });
+    f.live.wildlifeCollision.moveBody.mockImplementation(request => collision.moveBody(request));
+    f.updateEnemies(0.5, 0, { daylight: 1 }, 0, false);
+    expect(enemy.position.distanceTo(f.live.player.position)).toBe(0);
   });
 
   it('removes a distant alien from both the scene and the enemy collection', () => {

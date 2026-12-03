@@ -15,13 +15,14 @@ function fixture() {
   const frame: StructuralPiece = { id: 'frame', kind: 'doorframe', x: 0, y: 0, z: 0, level: 0, rotation: 0, open: false };
   const door: StructuralPiece = { ...frame, id: 'door', kind: 'door' };
   const structures = [frame, door];
-  const state = { room: 12, revision: 1, time: 0, picked: null as Target | null, invalid: false };
+  const state = { room: 12, ground: 0, revision: 1, time: 0, picked: null as Target | null, invalid: false };
   const name = { textContent: '' };
   const status = { textContent: '', classList: { toggle: (_token: string, force?: boolean) => (state.invalid = Boolean(force)) } };
   const outline = new THREE.Group();
   const lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial());
   const fill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
-  const piecePlan = vi.fn(planPieceRemoval);
+  const piecePlan = vi.fn((id: string, pieces: readonly StructuralPiece[], room: number) =>
+    planPieceRemoval(id, pieces, room, () => state.ground));
   const pick = vi.fn(() => state.picked);
   const selection = createRemovalSelection<Building>({
     structures, catalog: [{ kind: 'doorframe', name: 'Door frame' }, { kind: 'storage', name: 'Storage' }],
@@ -36,6 +37,18 @@ function fixture() {
 }
 
 describe('removal selection', () => {
+  it('shows the same support refusal as demolition before a wall is removed', () => {
+    const f = fixture();
+    f.state.ground = 1;
+    const north: StructuralPiece = { id: 'north', kind: 'wall', x: 0, y: 1, z: -1, level: 0, rotation: 0, open: false };
+    const south: StructuralPiece = { ...north, id: 'south', z: 1 };
+    const upper: StructuralPiece = { ...north, id: 'upper', kind: 'floor', y: 3.4, z: 0, level: 1 };
+    f.structures.splice(0, f.structures.length, north, south, upper);
+    f.selection.setRemovalTarget({ category: 'piece', piece: north });
+    expect(f.status.textContent).toBe('Remove supported floors before this piece');
+    expect(f.state.invalid).toBe(true);
+  });
+
   it('caches a piece decision until the structure revision, Pack room or object changes', () => {
     const f = fixture();
     const target: Target = { category: 'piece', piece: f.frame };

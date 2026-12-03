@@ -7,14 +7,16 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { collectTree, sawTree, walkTo } from './timber-helpers';
 import { removePiece } from './removal-helpers';
+import { pieceLocal, pieceOffset } from '../src/construction';
 
-type Piece = { id: string; kind: string; x: number; y: number; z: number; open: boolean; owner?: string;
+type Piece = { id: string; kind: string; x: number; y: number; z: number; rotation: 0 | 1 | 2 | 3; open: boolean; owner?: string;
   roofShape?: { style: string; axis: number } };
 type Save = { resources: { wood: number }; structures: Piece[]; depleted: string[]; roofStyle?: string;
   playerName?: string; player: { x: number; z: number } };
 type Tree = { id: string; x: number; z: number; harvest: unknown };
 type State = { player: { x: number; z: number }; cameraAngle: number; terrainReady: boolean;
   animationActionTime: number; attackCooldown: number;
+  vehicle: { x: number; z: number }; serviceStation: { x: number; z: number } | null;
   npcVisual: { x: number; z: number };
   population: Array<{ x: number; z: number; health?: number }>;
   wildlife: Array<{ species: string; x: number; z: number; health: number }>;
@@ -232,22 +234,43 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
   await writeFile(testInfo.outputPath('harvested-save.json'), JSON.stringify(await readSave(page)));
   await press('#resumeGame');
   const people = await state(page);
-  const destination = await page.evaluate(async ({ origin, actors, seed }) => {
+  const destination = await page.evaluate(async ({ origin, actors, seed, depleted, station, vehicle }) => {
     const { World } = await import('/NewDawn/src/world.ts');
+    const { planetDistanceMeters } = await import('/NewDawn/src/planet.ts');
+    const { STATION_RADIUS } = await import('/NewDawn/src/service-station.ts');
     const world = new World(seed);
     try {
-      const candidates = Array.from({ length: 16 }, (_, index) => {
-        const angle = index * Math.PI / 8;
-        const x = origin.x + 14 * Math.cos(angle), z = origin.z + 14 * Math.sin(angle);
+      world.restoreDepleted(depleted);
+      const candidates = Array.from({ length: 48 }, (_, index) => {
+        const angle = (index % 16) * Math.PI / 8;
+        const radius = [14, 22, 30][Math.floor(index / 16)];
+        const x = origin.x + radius * Math.cos(angle), z = origin.z + radius * Math.sin(angle);
         const y = world.heightAt(x, z);
         return { x, z, y, clearance: Math.min(...actors.map(actor => Math.hypot(x - actor.x, z - actor.z))) };
       }).filter(point => point.y > 1 && [-3, 0, 3].every(dx => [-3, 0, 3].every(dz =>
         Math.abs(world.heightAt(point.x + dx, point.z + dz) - point.y) < 0.6)));
-      return candidates.sort((a, b) => b.clearance - a.clearance)[0] ?? null;
+      for (const point of candidates.sort((a, b) => b.clearance - a.clearance)) {
+        world.updateChunks(point.x, point.z, true);
+        const baseX = Math.round(point.x / 2) * 2, baseZ = Math.round(point.z / 2) * 2;
+        for (let dx = -6; dx <= 6; dx += 2) for (let dz = -6; dz <= 6; dz += 2) {
+          const x = baseX + dx, z = baseZ + dz;
+          if (Math.hypot(x - point.x, z - point.z) < 4 || Math.hypot(x - point.x, z - point.z) > 5) continue;
+          const positions = [{ x, z }, { x: x + 2, z }, { x, z: z - 1 }, { x, z: z + 1 },
+            { x: x + 2, z: z - 1 }, { x: x + 2, z: z + 1 }, { x: x - 1, z }, { x: x + 3, z }];
+          if (positions.every(position => world.heightAt(position.x, position.z) > 0.15
+            && (!station || planetDistanceMeters(station, position) >= STATION_RADIUS + 1.5)
+            && Math.hypot(position.x - vehicle.x, position.z - vehicle.z) >= 1.5
+            && !world.findNearest(position.x, position.z, 1)
+            && !world.findNearestDeposit(position.x, position.z, 1))) return { ...point, floor: { x, z } };
+        }
+      }
+      return null;
     } finally { world.dispose(); }
-  }, { origin: spawn, actors: [people.npcVisual, ...people.population], seed: 1847 });
+  }, { origin: spawn, actors: [people.npcVisual, ...people.population], seed: 1847, depleted: (await readSave(page)).depleted,
+    station: people.serviceStation, vehicle: people.vehicle });
   expect(destination, 'No natural building area away from other people').not.toBeNull();
   await walkTo(page, destination!, viewport.touch);
+  await walkPrecisely(page, destination!, viewport.touch, 0.4);
   const start = (await state(page)).player;
   await press('[data-tool="build"]');
   await press('[data-building="floor"]');
@@ -279,56 +302,6 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
     await press('#changeBuild');
     await press(`[data-building="${kind}"]`);
   };
-  const excluded: string[] = [];
-  const rejected: string[] = [];
-  let floorPoint: Awaited<ReturnType<typeof scan>> = null;
-  let accessibleEdges: string[] = [];
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const candidate = await scan(undefined, true, excluded);
-    if (!candidate) break;
-    excluded.push(`${candidate.grid.x},${candidate.grid.z}`);
-    const { x, z } = candidate.grid;
-    const entrances = await page.evaluate(async ({ x, z }) => {
-      const { World } = await import('/NewDawn/src/world.ts');
-      const world = new World(1847);
-      try {
-        const base = Math.round(world.heightAt(x, z) * 4) / 4;
-        const edges = [
-          { x, z: z - 1, cx: x, cz: z }, { x, z: z + 1, cx: x, cz: z },
-          { x: x + 2, z: z - 1, cx: x + 2, cz: z }, { x: x + 2, z: z + 1, cx: x + 2, cz: z },
-          { x: x - 1, z, cx: x, cz: z }, { x: x + 3, z, cx: x + 2, cz: z },
-        ];
-        return edges.filter(edge => [1.3, 1.4, 1.6].every(distance =>
-          base + 0.18 - world.heightAt(edge.cx + (edge.x - edge.cx) * distance,
-            edge.cz + (edge.z - edge.cz) * distance) < 0.48)).map(edge => `${edge.x},${edge.z}`);
-      } finally { world.dispose(); }
-    }, { x, z });
-    if (!entrances.length) {
-      rejected.push(`${x},${z}: no accessible entrance`);
-      continue;
-    }
-    if (!await scan({ x: x + 2, z })) {
-      rejected.push(`${x},${z}: second floor`);
-      continue;
-    }
-    await choose('wall');
-    const north = await scan({ x, z: z - 1 });
-    const south = await scan({ x, z: z + 1 });
-    const north2 = await scan({ x: x + 2, z: z - 1 });
-    const south2 = await scan({ x: x + 2, z: z + 1 });
-    await press('#rotateBuild');
-    const west = await scan({ x: x - 1, z });
-    const east = await scan({ x: x + 3, z });
-    await press('#rotateBuild');
-    await choose('floor');
-    if (north && south && north2 && south2 && west && east) {
-      floorPoint = await scan(candidate.grid);
-      accessibleEdges = entrances;
-      break;
-    }
-    rejected.push(`${x},${z}: ${[north, south, north2, south2, west, east].map(Boolean).join(',')}`);
-  }
-  expect(floorPoint, `No clear site for a two-cell house: ${rejected.join('; ')}`).not.toBeNull();
   const orbitBuildCamera = async () => {
     const points = await page.evaluate(() => {
       const canvas = document.querySelector('#game');
@@ -364,6 +337,88 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
     await page.waitForTimeout(500);
     expect(Math.abs((await state(page)).cameraAngle - before), 'Build camera gesture did not orbit').toBeGreaterThan(0.01);
   };
+  const probe = async (target: { x: number; z: number }, onlyReady = true) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const point = await scan(target, onlyReady);
+      if (point) return point;
+      if (attempt < 3) await orbitBuildCamera();
+    }
+    return null;
+  };
+  const excluded: string[] = [];
+  const rejected: string[] = [];
+  let floorPoint: Awaited<ReturnType<typeof scan>> = null;
+  let accessibleEdges: string[] = [];
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const target = attempt === 0 ? destination!.floor : undefined;
+    let candidate = await scan(target, true, excluded);
+    for (let turn = 0; !candidate && turn < 3; turn++) {
+      await orbitBuildCamera();
+      candidate = await scan(target, true, excluded);
+    }
+    if (!candidate && target) {
+      const visible = await scan(target, false);
+      rejected.push(`${target.x},${target.z}: preferred floor ${visible ? await page.locator('#placementStatus').textContent() : 'not visible'}`);
+      candidate = await scan(undefined, true, excluded);
+    }
+    if (!candidate) break;
+    excluded.push(`${candidate.grid.x},${candidate.grid.z}`);
+    const { x, z } = candidate.grid;
+    const site = await page.evaluate(async ({ x, z, depleted }) => {
+      const { World } = await import('/NewDawn/src/world.ts');
+      const world = new World(1847);
+      try {
+        world.restoreDepleted(depleted);
+        world.updateChunks(x, z, true);
+        const base = Math.round(world.heightAt(x, z) * 4) / 4;
+        const edges = [
+          { x, z: z - 1, cx: x, cz: z }, { x, z: z + 1, cx: x, cz: z },
+          { x: x + 2, z: z - 1, cx: x + 2, cz: z }, { x: x + 2, z: z + 1, cx: x + 2, cz: z },
+          { x: x - 1, z, cx: x, cz: z }, { x: x + 3, z, cx: x + 2, cz: z },
+        ];
+        return {
+          blocked: edges.some(edge => world.findNearest(edge.x, edge.z, 1) || world.findNearestDeposit(edge.x, edge.z, 1)),
+          entrances: edges.filter(edge => [1.3, 1.4, 1.6].every(distance =>
+          base + 0.18 - world.heightAt(edge.cx + (edge.x - edge.cx) * distance,
+            edge.cz + (edge.z - edge.cz) * distance) < 0.48)).map(edge => `${edge.x},${edge.z}`),
+        };
+      } finally { world.dispose(); }
+    }, { x, z, depleted: (await readSave(page)).depleted });
+    if (site.blocked) {
+      rejected.push(`${x},${z}: resources at wall`);
+      continue;
+    }
+    if (!site.entrances.length) {
+      rejected.push(`${x},${z}: no accessible entrance`);
+      continue;
+    }
+    if (!await probe({ x: x + 2, z })) {
+      const visible = await scan({ x: x + 2, z }, false);
+      const status = visible ? await page.locator('#placementStatus').textContent() : 'not visible';
+      rejected.push(`${x},${z}: second floor ${status}`);
+      continue;
+    }
+    await choose('wall');
+    // Walls gain floor support later; at this stage only check that their targets are visible.
+    const north = await probe({ x, z: z - 1 }, false);
+    const south = await probe({ x, z: z + 1 }, false);
+    const north2 = await probe({ x: x + 2, z: z - 1 }, false);
+    const south2 = await probe({ x: x + 2, z: z + 1 }, false);
+    await press('#rotateBuild');
+    const west = await probe({ x: x - 1, z }, false);
+    const east = await probe({ x: x + 3, z }, false);
+    await press('#rotateBuild');
+    await choose('floor');
+    if (north && south && north2 && south2 && west && east) {
+      floorPoint = await probe(candidate.grid);
+      if (floorPoint) {
+        accessibleEdges = site.entrances;
+        break;
+      }
+    }
+    rejected.push(`${x},${z}: ${[north, south, north2, south2, west, east].map(Boolean).join(',')}`);
+  }
+  expect(floorPoint, `No clear site for a two-cell house: ${rejected.join('; ')}`).not.toBeNull();
   const aim = async (target: { x: number; z: number }, onlyReady = true) => {
     for (let attempt = 0; attempt < 20; attempt++) {
       if (await scan(target, false)) break;
@@ -376,16 +431,18 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
       if (!point) {
         const probe = await scan(target, false);
         const status = probe ? await page.locator('#placementStatus').textContent() : 'not visible';
-        const people = (await state(page)).population.map(({ x, z }) => ({ x, z }));
+        const people = (await state(page)).population.map(({ x, z, health }) => ({ x, z, health }));
         throw new Error(`No target for ${target.x},${target.z}: ${status}; people ${JSON.stringify(people)}`);
       }
       if (viewport.touch) await page.touchscreen.tap(point!.x, point!.y);
       else await page.mouse.move(point!.x, point!.y);
       await expect(page.locator('#placementCoordinates')).toContainText(`Grid ${target.x}, ${target.z}`, { timeout: 250 });
       if (onlyReady) await expect(page.locator('#placementStatus')).toHaveText(/Ready to place|Replace wall/, { timeout: 250 });
-    }).toPass({ timeout: 5000, intervals: [100, 250, 500] });
+    }).toPass({ timeout: 20000, intervals: [100, 250, 500, 1000] });
   };
   const place = async () => press(viewport.touch ? '#actionA' : '#confirmBuild');
+  await expect(page.locator('#autoRoof')).not.toBeChecked();
+  await page.locator('#autoRoof').check();
   await aim(floorPoint!.grid);
   await place();
   await expect.poll(async () => (await readSave(page)).structures.length).toBe(1);
@@ -396,6 +453,7 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
     { x: secondFloor.x, z: secondFloor.z - 1 }, { x: secondFloor.x, z: secondFloor.z + 1 },
     { x: floor.x - 1, z: floor.z }, { x: secondFloor.x + 1, z: secondFloor.z },
   ].sort((a, b) => Number(accessibleEdges.includes(`${b.x},${b.z}`)) - Number(accessibleEdges.includes(`${a.x},${a.z}`))
+    || Number(b.x !== floor.x - 1 && b.z !== floor.z - 1) - Number(a.x !== floor.x - 1 && a.z !== floor.z - 1)
     || Math.hypot(a.x - start.x, a.z - start.z) - Math.hypot(b.x - start.x, b.z - start.z));
   await aim(secondFloor);
   await place();
@@ -406,6 +464,8 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
     await place();
     await expect.poll(async () => (await readSave(page)).structures.filter(piece => piece.kind !== 'roof').length).toBe(index + 3);
   }
+  await expect(page.locator('#roofConfirm')).toBeVisible();
+  await press('#roofConfirmYes');
   await choose('doorframe');
   await aim(edges[0]);
   await expect(page.locator('#placementStatus')).toContainText('Replace wall');
@@ -447,8 +507,11 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
 
   const doorwayFloor = [floor, secondFloor].sort((a, b) => Math.hypot(a.x - edges[0].x, a.z - edges[0].z)
     - Math.hypot(b.x - edges[0].x, b.z - edges[0].z))[0];
-  const outside = { x: doorwayFloor.x + (edges[0].x - doorwayFloor.x) * 1.6,
-    z: doorwayFloor.z + (edges[0].z - doorwayFloor.z) * 1.6 };
+  const door = built.structures.find(piece => piece.kind === 'door')!;
+  const outward = pieceLocal(door, door.x + edges[0].x - doorwayFloor.x, door.z + edges[0].z - doorwayFloor.z);
+  const outsideDistance = outward.z < 0 ? 3 : 1.6;
+  const outside = { x: doorwayFloor.x + (edges[0].x - doorwayFloor.x) * outsideDistance,
+    z: doorwayFloor.z + (edges[0].z - doorwayFloor.z) * outsideDistance };
   await walkTo(page, outside, viewport.touch);
   await walkPrecisely(page, outside, viewport.touch);
   if (viewport.touch) await press('#actionB');
@@ -494,6 +557,12 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
   await press('#claimResidence');
   await expect(page.locator('#residenceStatus')).toHaveText(`Owner: ${built.playerName ?? 'Survivor'}`);
   await press('#closeResidence');
+  if (!viewport.touch) {
+    const interior = pieceLocal(door, doorwayFloor.x, doorwayFloor.z);
+    const safeOffset = pieceOffset(door.rotation, interior.z < 0 ? 0.5 : 0, interior.z < 0 ? -1.45 : 0.85);
+    await walkPrecisely(page, { x: door.x + safeOffset.x, z: door.z + safeOffset.z }, false, 0.12);
+    await expect(page.locator('#shelterStatus')).toHaveText('SHELTERED');
+  }
   await press('#pauseButton');
   await press('#saveGame');
   await expect(page.locator('#toast')).toHaveText('World saved');
@@ -508,6 +577,10 @@ test('saws timber and builds, enters and reloads a paid gable house', { tag: ['@
   expect((await readSave(page)).structures).toEqual(entered.structures);
   expect((await readSave(page)).roofStyle).toBe('gable');
   if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('reloaded-inside.png') });
+  if (!viewport.touch) {
+    await walkPrecisely(page, doorwayFloor, false, 0.08);
+    await walkPrecisely(page, door, false, 0.12);
+  }
   await walkPrecisely(page, outside, viewport.touch, 0.35);
   await expect(page.locator('#shelterStatus')).not.toHaveText('SHELTERED');
   if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('outside.png') });

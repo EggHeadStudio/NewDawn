@@ -273,6 +273,8 @@ for (const layout of layouts) test.describe(`residence ownership ${layout.name}`
     fixture.resources.wood = 2;
     await writeSave(page, fixture);
     await reloadGame(page, layout.touch);
+    await expect(page.locator('#roofConfirm')).toBeVisible();
+    await activate(page.locator('#roofConfirmYes'), layout.touch);
     await expect.poll(async () => (await readSave(page)).structures?.some(piece =>
       piece.kind === 'roof' && piece.automatic && piece.x === site.x && piece.z === site.z - 2)).toBe(true);
     expect(await savedOwners(page)).toEqual(['player', 'player']);
@@ -373,11 +375,18 @@ for (const layout of layouts) test.describe(`residence ownership ${layout.name}`
   });
 
   test('reports an open exterior door without losing ownership', { tag: ['@ownership'] }, async ({ page }) => {
-    await prepareHouse(page, layout, { roof: true, recipient: 'outside', health: 100 });
+    const site = await prepareHouse(page, layout, { roof: true, recipient: 'outside', health: 100 });
     await openHome(page, layout.touch);
     await activate(page.locator('#claimResidence'), layout.touch);
     await expect(page.locator('#residenceStatus')).toHaveText('Owner: Player');
     await closeHome(page, layout.touch);
+    const fixture = await readSave(page);
+    fixture.version = 11;
+    delete fixture.planetPositions;
+    fixture.player = { x: site.x + 0.5, y: site.y + 0.18, z: site.z - 0.6 };
+    if (fixture.autonomousNpc) Object.assign(fixture.autonomousNpc, { x: site.x + 60, z: site.z + 60, order: 'stay' });
+    await writeSave(page, fixture);
+    await reloadGame(page, layout.touch);
     if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
     await expect.poll(async () => (await readSave(page)).structures?.find(piece => piece.id === 'door')?.open).toBe(true);
     await openHome(page, layout.touch);

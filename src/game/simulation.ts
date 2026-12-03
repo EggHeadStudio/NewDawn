@@ -1,7 +1,7 @@
-import { Color, Fog, type DirectionalLight, type Vector3 } from 'three';
+import { Color, Fog, Vector3, type DirectionalLight } from 'three';
 import type { ConstructionRenderer } from '../construction-render';
 import type { Effects } from '../effects';
-import { planetPositionToGeographic } from '../planet';
+import { planetDistanceMeters, planetPositionToGeographic } from '../planet';
 import type { PlanetaryRuntimeFrame } from '../runtime-frame';
 import type { ShelterIndex } from '../shelter';
 import type { Sky } from '../sky';
@@ -20,7 +20,7 @@ import type { createResidenceMarkerRuntime } from '../systems/ownership/marker-r
 import type { createSurvivalRuntime } from '../systems/survival/runtime';
 import type { createSurfaceEffects } from '../systems/survival/surface-effects';
 import type { WaterEffects } from '../water-effects';
-import type { updateWildlife } from '../wildlife';
+import type { AnimalState, updateWildlife } from '../wildlife';
 import type { WildlifeCollision } from '../wildlife-collision';
 import type { GameSystem } from './system';
 
@@ -30,7 +30,7 @@ export interface SimulationDependencies {
   readonly waterLevel: number;
   readonly sun: DirectionalLight;
   readonly moon: DirectionalLight;
-  readonly effects: Pick<Effects, 'update'>;
+  readonly effects: Pick<Effects, 'update' | 'burst'>;
   readonly waterEffects: Pick<WaterEffects, 'update'>;
   readonly survival: Pick<ReturnType<typeof createSurvivalRuntime>, 'updateNeeds' | 'updateRest'>;
   readonly utilities: Pick<ReturnType<typeof createBuildingUtilities>, 'updateSmelting' | 'updateStorageVisuals' | 'rotateTurbines' | 'updatePower'>;
@@ -62,6 +62,7 @@ export interface SimulationDependencies {
   updateAutonomousNpc: ReturnType<typeof createAutonomousNpcRuntime>['updateAutonomousNpc'];
   updateWorkerReplacements(dt: number): void;
   updateWildlife: typeof updateWildlife;
+  hurtWorkerByPredator(entry: WorkerEntry, damage: number, predator: AnimalState): void;
   damagePlayer(damage: number, message: string): void;
   updateAnimalModels(elapsed: number, dt: number): void;
   updateMelee(dt: number): void;
@@ -92,7 +93,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
       combat.animationActionTime = Math.max(0, combat.animationActionTime - dt);
       gameSession.gameMinutes += dt * gameSession.gameSpeed;
       if (gameSession.gameMinutes >= 1440) { gameSession.gameMinutes -= 1440; gameSession.day++; }
-      const { season, weather, celestial, lighting } = (0, deps.updateEnvironment)(dt, wind);
+      const { season, weather, celestial, lighting, cloudless } = (0, deps.updateEnvironment)(dt, wind);
 
       const { actualMovement, roverTravel, roverTurn, length } = (0, deps.updateMovement)(dt);
       (0, deps.updateSurfaceEffects)(dt, actualMovement, season, weather);
@@ -129,7 +130,18 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
       }, (x, z) => context.world.heightAt(x, z), (damage, predator) => {
         if (!vehicleMotion.driving) (0, deps.damagePlayer)(damage, `A ${predator} attacked!`);
       }, (position, bearing, distance, geographic) => deps.runtimeFrame.move(position,
-        geographic ?? planetPositionToGeographic(position.x, position.z), bearing, distance), deps.wildlifeCollision);
+        geographic ?? planetPositionToGeographic(position.x, position.z), bearing, distance), deps.wildlifeCollision,
+      { movement: actualMovement, running: !vehicleMotion.driving && playerMotion.playerRunning }, gameSession.gameMinutes,
+      prey => {
+        if (planetDistanceMeters(context.player.position, prey) >= 45) return;
+        const height = context.world.heightAt(prey.x, prey.z);
+        if (Number.isFinite(height)) deps.effects.burst(new Vector3(prey.x, height + 0.6, prey.z), 'blood');
+      }, (0, deps.workerEntries)().filter(({ actor, state }) => actor.visible && (state.health ?? 100) > 0)
+        .map(entry => ({
+          body: { id: `worker:${entry.state.id}`, pose: { position: entry.actor.position, bottomY: entry.actor.position.y }, radius: 0.35, height: 1.8 },
+          alive: () => (entry.state.health ?? 100) > 0,
+          hit: (damage: number, predator: AnimalState) => (0, deps.hurtWorkerByPredator)(entry, damage, predator),
+        })));
       (0, deps.updateAnimalModels)(elapsed, dt);
 
       deps.utilities.rotateTurbines(dt);
@@ -149,7 +161,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
         context.scene.fog.far = Math.min(context.scene.fog.far, 28);
       }
       if (context.scene.background instanceof Color) {
-        deps.sky.update(deps.cameraGlobalPosition, celestial, lighting.daylight, lighting.twilight, context.scene.background, weather, wind, dt);
+        deps.sky.update(deps.cameraGlobalPosition, celestial, lighting.daylight, lighting.twilight, context.scene.background, weather, wind, dt, cloudless);
       }
       context.world.updateTreeOcclusion(deps.cameraGlobalPosition, focus, dt);
 

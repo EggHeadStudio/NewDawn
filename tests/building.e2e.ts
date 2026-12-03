@@ -1,6 +1,7 @@
 import { selectBuildItem, revealBuildItem } from './build-menu';
 import { test, expect, type Page } from '@playwright/test';
 import { collectTree, sawTree, walkTo } from './timber-helpers';
+import { captureScreenshots } from './screenshot-policy';
 
 const viewports = [
   { name: 'portrait', width: 390, height: 844, touch: true },
@@ -382,7 +383,7 @@ test.describe('touch camera gestures', () => {
     await expect(page.locator('#placementToolbar')).toBeHidden();
   });
 
-  test('menus and existing gameplay remain usable', { tag: ['@construction'] }, async ({ page }) => {
+  test('menus and existing gameplay remain usable', { tag: ['@construction'] }, async ({ page }, testInfo) => {
     await page.goto('./');
     await page.locator('#customizeCharacter').click();
     await expect(page.locator('#characterPanel')).toBeVisible();
@@ -458,10 +459,21 @@ test.describe('touch camera gestures', () => {
     await page.locator('#continueGame').click();
     await expect(page.locator('#pauseButton')).toBeVisible();
     await page.keyboard.press('Space');
-    await expect(page.locator('#toast')).toHaveText('Wolf driven off');
+    await expect(page.locator('#toast')).toHaveText('Wolf defeated');
+    await expect.poll(() => page.evaluate(() => (window as Window & {
+      __newDawnState: () => { lastImpactEffect: string | null }
+    }).__newDawnState().lastImpactEffect)).toBe('blood');
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('animal-impact.png') });
     await save(page);
     const afterCombat = await readSave(page);
-    expect(afterCombat.wildlife).toHaveLength(0);
+    expect(afterCombat.wildlife).toEqual([expect.objectContaining({ species: 'wolf', health: 0, carcassAge: expect.any(Number) })]);
     expect(afterCombat.calendar.minute).toBeGreaterThanOrEqual(1200);
+    await page.reload();
+    await page.locator('#continueGame').click();
+    await expect.poll(() => page.evaluate(() => (window as Window & {
+      __newDawnState: () => { wildlife: Array<{ species: string; health: number; carcassAge: number | null; carcassRoll: number | null }> }
+    }).__newDawnState().wildlife)).toEqual([
+      expect.objectContaining({ species: 'wolf', health: 0, carcassAge: expect.any(Number), carcassRoll: expect.any(Number) }),
+    ]);
   });
 });

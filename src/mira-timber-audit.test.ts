@@ -239,6 +239,14 @@ function fixture(requiredRemainder?: 1 | 2) {
     get npcGeographic() { return ctx.npcGeographic; },
     set npcGeographic(value: GeographicPosition) { ctx.npcGeographic = value; },
   };
+  ctx.constructionState = {
+    buildings: ctx.buildings,
+    buildingRecords: ctx.buildingRecords,
+    structures: ctx.structures,
+    roads: ctx.roads,
+    surfacePaint: ctx.surfacePaint,
+    paintHistory: ctx.paintHistory,
+  };
   ctx.populationState = {
     get autonomousNpcState() { return ctx.autonomousNpcState; },
     get secondSurvivorState() { return ctx.secondSurvivorState; },
@@ -439,8 +447,13 @@ function fixture(requiredRemainder?: 1 | 2) {
     get buildings() { return ctx.buildings; },
     get buildingRecords() { return ctx.buildingRecords; },
     get structures() { return ctx.structures; },
+    get serviceStation() { return ctx.serviceStation; },
     get enemies() { return ctx.enemies; },
     get runtimeFrame() { return ctx.runtimeFrame; },
+    wildlifeCollision: { moveBody: request => ({ pose: request.to,
+      travelledM: Math.hypot(request.to.position.x - request.body.pose.position.x, request.to.position.z - request.body.pose.position.z),
+      status: 'clear' }) },
+    reportCollisionUnavailable: reason => { throw new Error(reason); },
     worldDistance: (a, b) => ctx.worldDistance(a, b),
     updateResources: () => ctx.updateResources(),
     updateObjective: () => ctx.updateObjective(),

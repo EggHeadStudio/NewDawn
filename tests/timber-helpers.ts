@@ -48,7 +48,7 @@ export async function timberAction(page: Page, touch = false) {
   else await page.keyboard.press('Space');
 }
 
-export async function walkTo(page: Page, point: { x: number; z: number }, touch = false) {
+export async function walkTo(page: Page, point: { x: number; z: number }, touch = false, arrivalDistance = 1.05) {
   const cdp: CDPSession | undefined = touch ? await page.context().newCDPSession(page) : undefined;
   let previous: { x: number; z: number } | undefined;
   let stationary = 0;
@@ -60,7 +60,7 @@ export async function walkTo(page: Page, point: { x: number; z: number }, touch 
       let dx = point.x - current.player.x;
       let dz = point.z - current.player.z;
       const distance = Math.hypot(dx, dz);
-      if (distance < 1.05) return;
+      if (distance < arrivalDistance) return;
       if (previous && Math.hypot(current.player.x - previous.x, current.player.z - previous.z) < 0.05) stationary++;
       else stationary = 0;
       previous = current.player;

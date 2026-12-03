@@ -4,7 +4,8 @@ import type { NpcState } from './systems/npc/taru';
 import { safeSpawn } from './world';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
-import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isEdgePiece, isFloorPiece, isLadder, isStructuralPiece, type RoofStyle, type StructuralPiece } from './construction';
+import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isDoor, isEdgePiece, isFloorPiece, isLadder, isStructuralPiece, isWindow, type RoofStyle, type StructuralPiece } from './construction';
+import { isFurniture } from './systems/construction/furniture';
 import { isMineralInventory, type MineralInventory } from './economy';
 import { isIngots, isSmeltingJob, type SavedIngots, type SmeltingJob } from './smelting';
 import type { RoofAxis, RoofRequest } from './roof';
@@ -146,20 +147,23 @@ export function isSaveData(value: unknown): value is SaveData {
     const windows: string[] = [];
     for (const piece of value.structures as StructuralPiece[]) {
       if (value.version < 13 && (piece.level < 0 || piece.level > 3)) return false;
-      if (value.version < 9 && (piece.kind === 'windowframe' || piece.kind === 'window')) return false;
+      if (value.version < 9 && (piece.kind === 'windowframe' || isWindow(piece.kind))) return false;
       if (value.version < 9 && piece.roofShape !== undefined) return false;
       if (ids.has(piece.id)) return false;
       ids.add(piece.id);
       const location = `${piece.x},${piece.z},${piece.y.toFixed(4)},${piece.rotation}`;
-      const category = isEdgePiece(piece.kind) && piece.kind !== 'door' && piece.kind !== 'window' ? 'edge'
-        : isFloorPiece(piece.kind) ? 'floor' : isLadder(piece.kind) || piece.kind === 'stairs' ? 'ascent' : piece.kind;
+      const category = isDoor(piece.kind) ? 'door' : isWindow(piece.kind) ? 'window' : isEdgePiece(piece.kind) ? 'edge'
+        : isFloorPiece(piece.kind) ? 'floor' : isLadder(piece.kind) || piece.kind === 'stairs' ? 'ascent'
+          : isFurniture(piece.kind) ? 'furniture' : piece.kind;
       const slot = `${piece.x},${piece.z},${piece.y.toFixed(4)},${category},${category === 'edge' || category === 'door' || category === 'window' ? piece.rotation : 0}`;
       if (slots.has(slot)) return false;
+      if ((category === 'furniture' || category === 'ascent')
+        && slots.has(`${piece.x},${piece.z},${piece.y.toFixed(4)},${category === 'furniture' ? 'ascent' : 'furniture'},0`)) return false;
       slots.add(slot);
       if (piece.kind === 'doorframe') frames.add(location);
       if (piece.kind === 'windowframe') windowFrames.add(location);
-      if (piece.kind === 'door') doors.push(location);
-      if (piece.kind === 'window') windows.push(location);
+      if (isDoor(piece.kind)) doors.push(location);
+      if (isWindow(piece.kind)) windows.push(location);
       if (isFloorPiece(piece.kind) || piece.kind === 'roof') {
         const height = piece.kind === 'roof' ? piece.y + FLOOR_HEIGHT : piece.y;
         const surface = `${piece.x},${piece.z},${height.toFixed(4)}`;

@@ -1,22 +1,70 @@
 import { describe, expect, it } from 'vitest';
 import { rayIsObstructed, resolveActorMove, resolvePlanetActorMove, structuralPieceBlocks } from './physics';
 import type { StructuralPiece } from './construction';
-import { geographicToPlanetPosition, movePlanetPosition } from './planet';
+import { geographicToPlanetPosition, movePlanetPosition, PlanetTangentFrame } from './planet';
 
 const wall: StructuralPiece = { id: 'wall', kind: 'wall', x: 0, z: 2, y: 1, level: 0, rotation: 0, open: false };
 const door: StructuralPiece = { id: 'door', kind: 'door', x: 0, z: 2, y: 1, level: 0, rotation: 0, open: false };
 
 describe('unified collision', () => {
+  it.each(['woodGate', 'metalGate'] as const)('blocks living bodies and sight at the actual %s leaf position', kind => {
+    const gate = { ...wall, kind };
+    expect(structuralPieceBlocks(gate, 0, 1, 2)).toBe(true);
+    expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [gate], [])).toBe(true);
+    gate.open = true;
+    expect(structuralPieceBlocks(gate, 0, 1, 2)).toBe(false);
+    expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [gate], [])).toBe(false);
+    expect(structuralPieceBlocks(gate, -0.98, 1, 1)).toBe(true);
+    expect(rayIsObstructed(-2, 1.5, 1, 0, 1.5, 1, [gate], [])).toBe(true);
+  });
+
+  it('detects an open gate leaf at high latitude across the broad phase', () => {
+    const position = geographicToPlanetPosition(80, 179.99999);
+    const frame = new PlanetTangentFrame(position);
+    const gate: StructuralPiece = { ...wall, ...position, kind: 'woodGate', open: true };
+    const from = frame.toPlanet({ x: -2.2, z: -1 });
+    const to = frame.toPlanet({ x: -1.05, z: -1 });
+    expect(resolvePlanetActorMove(from.x, from.z, to.x, to.z, gate.y, [gate], []).blocked).toBe(true);
+  });
+
   it('blocks solid walls and actors but allows open doors', () => {
     expect(structuralPieceBlocks(wall, 0, 2, 2, 0.35)).toBe(true);
     expect(resolveActorMove(0, 0, 0, 1.8, 1, [wall], []).blocked).toBe(true);
     expect(structuralPieceBlocks({ ...door, open: true }, 0, 2, 2, 0.35)).toBe(false);
   });
 
+  it.each(['door', 'metalDoor'] as const)('blocks the swung %s leaf while leaving its doorway clear', kind => {
+    const opened: StructuralPiece = { ...door, kind, open: true };
+    expect(structuralPieceBlocks(opened, 0, 1, 2)).toBe(false);
+    expect(structuralPieceBlocks(opened, -0.725, 1, 1.3)).toBe(true);
+    expect(rayIsObstructed(-2, 1.5, 1.3, 0, 1.5, 1.3, [opened], [])).toBe(true);
+    const position = geographicToPlanetPosition(80, 179.99999);
+    const frame = new PlanetTangentFrame(position);
+    const high = { ...opened, ...position };
+    const from = frame.toPlanet({ x: -2, z: -0.7 });
+    const to = frame.toPlanet({ x: -0.8, z: -0.7 });
+    expect(resolvePlanetActorMove(from.x, from.z, to.x, to.z, high.y, [high], []).blocked).toBe(true);
+  });
+
   it('uses line of sight and building obstructions consistently', () => {
     expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [wall], [])).toBe(true);
     expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [{ ...door, open: true }], [])).toBe(false);
     expect(rayIsObstructed(0, 1.5, 0, 0, 1.5, 4, [], [{ kind: 'storage', x: 0, z: 2, y: 0 }])).toBe(true);
+  });
+
+  it('blocks posts and elevated beams at their actual height', () => {
+    const post: StructuralPiece = { ...wall, kind: 'woodPost', x: 1, z: 1 };
+    const beam: StructuralPiece = { ...wall, kind: 'woodBeam', x: 0, z: 1 };
+    expect(resolveActorMove(0, 0, 1, 1, 1, [post], []).blocked).toBe(true);
+    expect(resolveActorMove(0, 0, 0, 1, 1, [beam], []).blocked).toBe(false);
+    expect(resolveActorMove(0, 0, 0, 1, 2, [beam], []).blocked).toBe(true);
+    expect(rayIsObstructed(0, 2, 1, 2, 2, 1, [post], [])).toBe(true);
+    expect(rayIsObstructed(0, 2, 0, 0, 2, 2, [beam], [])).toBe(false);
+    expect(rayIsObstructed(0, 3.3, 0, 0, 3.3, 2, [beam], [])).toBe(true);
+    expect(rayIsObstructed(0, 0, 1, 2, 4, 1, [post], [])).toBe(true);
+    expect(rayIsObstructed(0, 0, 1, 2, 1, 1, [post], [])).toBe(false);
+    expect(resolveActorMove(0, 0, 1, 1, 1, [{ ...post, kind: 'metalPost' }], []).blocked).toBe(true);
+    expect(rayIsObstructed(0, 3.3, 0, 0, 3.3, 2, [{ ...beam, kind: 'metalBeam' }], [])).toBe(true);
   });
 
   it('blocks sight and projectiles through a closed hatch, not through its open hole', () => {

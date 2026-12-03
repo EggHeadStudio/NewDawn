@@ -195,6 +195,24 @@ test('a lit player beyond 18 metres is pursued when visible', { tag: ['@combat']
     .toBeLessThan(distance - 0.5);
 });
 
+for (const kind of ['alien', 'raider'] as const) {
+  test(`an overlapping ${kind} separates from a stationary player`, { tag: ['@combat'] }, async ({ page }) => {
+    await page.goto('./');
+    await page.locator('#newGame').click();
+    await prepareLevelGround(page, 'ranged');
+    const { player } = await state(page);
+    await page.evaluate(({ kind, x, z }) => {
+      (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
+        .__newDawnSpawnEnemy(kind, x, z);
+    }, { kind, x: player.x, z: player.z });
+    await expect.poll(async () => {
+      const current = await state(page);
+      const enemy = current.enemies.find(item => item.kind === kind);
+      return enemy ? planetDistanceMeters(current.player, enemy) : 0;
+    }, { timeout: 15000 }).toBeGreaterThanOrEqual(0.7);
+  });
+}
+
 test('a nearby ranged enemy can still detect and hit a prone player', { tag: ['@input'] }, async ({ page }) => {
   await page.goto('./');
   await page.locator('#newGame').click();

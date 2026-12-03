@@ -21,6 +21,7 @@ import { createHandTorch } from '../systems/fire/renderer';
 import { GameSystemRegistry, type GameSystem } from './system';
 import { createWorldRuntimeState } from './world-state';
 import { createActorState } from './actor-state';
+import { createConstructionState } from './construction-state';
 
 function fixture() {
   const world = new World(1847);
@@ -46,6 +47,7 @@ function fixture() {
     characterProfile: createCharacterProfile(1847),
     actorState,
     worldState,
+    constructionState: createConstructionState(),
     get world() { return worldState.world; },
     save: { save: async () => true, load: async () => true },
     ui: { root: { querySelector: () => null }, toast() {} },

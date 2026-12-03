@@ -1,5 +1,5 @@
 import type { Object3D } from 'three';
-import { hatchBlocksBody, pieceBlocks, type StructuralPiece } from '../../construction';
+import { hatchBlocksBody, isGate, pieceBlocks, type StructuralPiece } from '../../construction';
 import type { WorkerState } from '../npc/workers';
 
 type Actor = Pick<Object3D, 'position'>;
@@ -9,6 +9,8 @@ interface DoorDependencies {
   readonly npc: Actor;
   structureCollisionDirty: boolean;
   workerEntries(): ReadonlyArray<{ actor: Actor; state: Pick<WorkerState, 'health'> }>;
+  gateClearance(piece: StructuralPiece): 'blocked' | 'unavailable' | null;
+  doorClearance(piece: StructuralPiece): 'blocked' | 'unavailable' | null;
   refreshConstruction(): void;
   saveGame(notify: boolean): Promise<boolean>;
   toast(message: string): void;
@@ -30,6 +32,18 @@ export function createDoorInteraction(deps: DoorDependencies) {
       void deps.saveGame(false);
       return;
     }
+    if (isGate(piece.kind)) {
+      const clearance = deps.gateClearance(piece);
+      if (clearance) {
+        deps.toast(clearance === 'unavailable' ? 'Cannot verify gate clearance' : 'Keep the gate swing clear');
+        return;
+      }
+      piece.open = !piece.open;
+      deps.structureCollisionDirty = true;
+      deps.toast(piece.open ? 'Gate opened' : 'Gate closed');
+      void deps.saveGame(false);
+      return;
+    }
     if (piece.open && pieceBlocks({ ...piece, open: false }, deps.player.position.x, deps.player.position.y, deps.player.position.z)) {
       deps.toast('Step out of the doorway first');
       return;
@@ -37,6 +51,11 @@ export function createDoorInteraction(deps: DoorDependencies) {
     if (piece.open && [deps.npc, ...deps.workerEntries().filter(entry => (entry.state.health ?? 100) > 0).map(entry => entry.actor)]
       .some(actor => pieceBlocks({ ...piece, open: false }, actor.position.x, actor.position.y, actor.position.z))) {
       deps.toast('Someone is in the doorway');
+      return;
+    }
+    const clearance = deps.doorClearance(piece);
+    if (clearance) {
+      deps.toast(clearance === 'unavailable' ? 'Cannot verify door clearance' : 'Keep the door swing clear');
       return;
     }
     piece.open = !piece.open;

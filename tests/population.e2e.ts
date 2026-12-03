@@ -17,6 +17,11 @@ async function readSave(page: Page): Promise<SaveData> {
 }
 
 async function writeSave(page: Page, save: SaveData) {
+  if (!await page.locator('#resumeGame').isVisible()) {
+    await page.locator('#pauseButton').click();
+    await page.locator('#saveGame').click();
+    await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  }
   await page.evaluate(data => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
     request.onerror = () => reject(request.error);

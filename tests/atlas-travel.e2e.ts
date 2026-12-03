@@ -200,6 +200,7 @@ for (const layout of [
       await expect.poll(async () => geographicDistanceMeters((await readSave(page)).planetPositions!.player, land),
         { timeout: 30000 }).toBeLessThan(9);
       const afterLand = await readSave(page);
+      expect(geographicDistanceMeters(afterLand.planetPositions!.vehicle, afterLand.planetPositions!.player)).toBeLessThan(14);
       expect(afterLand.resources).toEqual(before.resources);
       expect(afterLand.seed).toBe(before.seed);
       expect(afterLand.buildings).toEqual(before.buildings);
@@ -224,10 +225,13 @@ for (const layout of [
       await press('#minimap');
       await page.locator('#atlasLevel').selectOption('world');
       const ocean = await chooseWorldPoint(page, targets.ocean!, layout.touch);
+      const roverBeforeOcean = (await readSave(page)).planetPositions!.vehicle;
       await confirmTeleport(page, '#atlasTeleport', layout.touch);
       await expect(page.locator('#atlasPanel')).toBeHidden();
       await expect.poll(async () => geographicDistanceMeters((await readSave(page)).planetPositions!.player, ocean),
         { timeout: 30000 }).toBeLessThan(9);
+      expect((await readSave(page)).planetPositions!.vehicle).toEqual(roverBeforeOcean);
+      await expect(page.locator('#toast')).toContainText('rover remains');
       await expect.poll(() => page.evaluate(() => (window as unknown as {
         __newDawnState(): { swimming: boolean };
       }).__newDawnState().swimming)).toBe(true);
@@ -365,6 +369,8 @@ test('a failed travel save preserves the previous position and return point', { 
   const persisted = await readSave(page);
   expect(persisted.player).toEqual(before.player);
   expect(persisted.planetPositions!.player).toEqual(before.planetPositions!.player);
+  expect(persisted.vehicle).toEqual(before.vehicle);
+  expect(persisted.planetPositions!.vehicle).toEqual(before.planetPositions!.vehicle);
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
@@ -373,6 +379,162 @@ test('a failed travel save preserves the previous position and return point', { 
   }).__newDawnState().player);
   expect(reloaded.x).toBeCloseTo(positionBefore.x, 3);
   expect(reloaded.z).toBeCloseTo(positionBefore.z, 3);
+});
+
+test('Atlas relocates the existing rover with its driver and persists a safe reload', { tag: ['@atlas'] }, async ({ page }, testInfo) => {
+  test.setTimeout(150000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const fixture = await prepareOccupiedDestination(page);
+  const save = await readSave(page);
+  const adjusted = await page.evaluate(async data => {
+    const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+    data.vehicle = { ...data.vehicle, x: data.player.x + 1, z: data.player.z };
+    data.planetPositions!.vehicle = planetPositionToGeographic(data.vehicle.x, data.vehicle.z);
+    return data;
+  }, save);
+  await writeSave(page, adjusted);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#pauseButton')).toBeVisible();
+  await page.keyboard.press('e');
+  await expect(page.locator('#vehicleIndicator')).toBeVisible();
+  await page.locator('#minimap').click();
+  const target = await selectAtlasCenter(page, false);
+  const started = Date.now();
+  await confirmTeleport(page, '#atlasTeleport', false);
+  await expect(page.locator('#atlasPanel')).toBeHidden();
+  console.log(`Atlas rover travel desktop: ${Date.now() - started} ms (UI through save and panel close)`);
+  const travelled = await readSave(page);
+  expect(geographicDistanceMeters(travelled.planetPositions!.vehicle, target)).toBeLessThan(25);
+  expect(geographicDistanceMeters(travelled.planetPositions!.vehicle, travelled.planetPositions!.player)).toBeGreaterThan(3);
+  expect(travelled.vehicle.yaw).toBe(adjusted.vehicle.yaw);
+  expect(travelled.resources).toEqual(adjusted.resources);
+  await expect(page.locator('#vehicleIndicator')).toBeVisible();
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('atlas-rover-driving.png') });
+  await page.keyboard.down('w');
+  await expect.poll(() => page.evaluate(() => (window as unknown as {
+    __newDawnState(): { vehicle: { speed: number } };
+  }).__newDawnState().vehicle.speed)).toBeGreaterThan(0.1);
+  await page.keyboard.up('w');
+  await page.locator('#minimap').click();
+  await page.locator('#atlasLevel').selectOption('world');
+  const ocean = await page.evaluate(async seed => {
+    const { geographicToPlanetPosition } = await import('/NewDawn/src/planet.ts');
+    const { terrainHeight } = await import('/NewDawn/src/world.ts');
+    const rect = document.querySelector<HTMLCanvasElement>('#atlasCanvas')!.getBoundingClientRect();
+    for (const latitude of [-50, -30, -10, 10, 30, 50]) for (const longitude of [-150, -90, -45, 45, 90, 150]) {
+      const x = Math.round(rect.left + (longitude + 180) / 360 * rect.width);
+      const y = Math.round(rect.top + (90 - latitude) / 180 * rect.height);
+      const point = geographicToPlanetPosition(90 - (y - rect.top) / rect.height * 180,
+        (x - rect.left) / rect.width * 360 - 180);
+      if (terrainHeight(point.x, point.z, seed) < -1.5) return { latitude, longitude };
+    }
+    throw new Error('No ocean target found');
+  }, travelled.seed);
+  const mapBox = (await page.locator('#atlasCanvas').boundingBox())!;
+  await page.mouse.click(Math.round(mapBox.x + (ocean.longitude + 180) / 360 * mapBox.width),
+    Math.round(mapBox.y + (90 - ocean.latitude) / 180 * mapBox.height));
+  await expect(page.locator('#atlasTeleport')).toBeEnabled();
+  const beforeRefusal = await readSave(page);
+  await confirmTeleport(page, '#atlasTeleport', false);
+  await expect(page.locator('#atlasPanel')).toBeVisible();
+  await expect(page.locator('#panelNotification')).toContainText('No safe landing found for the rover');
+  expect((await readSave(page)).planetPositions!.vehicle).toEqual(beforeRefusal.planetPositions!.vehicle);
+  expect((await readSave(page)).planetPositions!.player).toEqual(beforeRefusal.planetPositions!.player);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  const reloaded = await readSave(page);
+  expect(reloaded.planetPositions!.vehicle).toEqual(beforeRefusal.planetPositions!.vehicle);
+  await page.locator('#minimap').click();
+  await confirmTeleport(page, '#atlasReturn', false);
+  await expect(page.locator('#atlasPanel')).toBeHidden();
+  expect(geographicDistanceMeters((await readSave(page)).planetPositions!.player,
+    adjusted.planetPositions!.player)).toBeLessThan(9);
+  expect(geographicDistanceMeters(target, fixture.geographic)).toBeLessThan(0.1);
+});
+
+test('touch Atlas moves the driven rover and returns it', { tag: ['@atlas'] }, async ({ browser }, testInfo) => {
+  test.setTimeout(150000);
+  const context = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    await page.goto('./');
+    await page.locator('#newGame').tap();
+    await page.locator('#pauseButton').tap();
+    await page.locator('#saveGame').tap();
+    await expect(page.locator('#panelNotification')).toHaveText('World saved');
+    await prepareOccupiedDestination(page);
+    const save = await readSave(page);
+    const adjusted = await page.evaluate(async data => {
+      const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
+      data.vehicle = { ...data.vehicle, x: data.player.x + 1, z: data.player.z };
+      data.planetPositions!.vehicle = planetPositionToGeographic(data.vehicle.x, data.vehicle.z);
+      return data;
+    }, save);
+    await writeSave(page, adjusted);
+    await page.reload();
+    await page.locator('#continueGame').tap();
+    await expect(page.locator('#pauseButton')).toBeVisible();
+    await page.locator('#actionB').tap();
+    await expect(page.locator('#vehicleIndicator')).toBeVisible();
+    await page.locator('#minimap').tap();
+    const target = await selectAtlasCenter(page, true);
+    const started = Date.now();
+    await confirmTeleport(page, '#atlasTeleport', true);
+    await expect(page.locator('#atlasPanel')).toBeHidden();
+    console.log(`Atlas rover travel landscape: ${Date.now() - started} ms (UI through save and panel close)`);
+    expect(geographicDistanceMeters((await readSave(page)).planetPositions!.vehicle, target)).toBeLessThan(25);
+    await expect(page.locator('#vehicleIndicator')).toBeVisible();
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('atlas-rover-landscape.png') });
+    await page.locator('#exitVehicle').tap();
+    await expect(page.locator('#vehicleIndicator')).toBeHidden();
+    expect(await page.evaluate(() => (window as unknown as {
+      __newDawnState(): { player: { y: number } };
+    }).__newDawnState().player.y)).toBeGreaterThan(0);
+    await page.locator('#actionB').tap();
+    await expect(page.locator('#vehicleIndicator')).toBeVisible();
+    await page.locator('#minimap').tap();
+    await confirmTeleport(page, '#atlasReturn', true);
+    await expect(page.locator('#atlasPanel')).toBeHidden();
+    expect(geographicDistanceMeters((await readSave(page)).planetPositions!.vehicle,
+      adjusted.planetPositions!.vehicle)).toBeLessThan(25);
+    await expect(page.locator('#vehicleIndicator')).toBeVisible();
+  } finally { await context.close(); }
+});
+
+test('Atlas rover aid preserves a version 11 rover through travel and reload', { tag: ['@atlas'] }, async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  await prepareOccupiedDestination(page);
+  const legacy = await readSave(page);
+  legacy.version = 11;
+  delete legacy.planetPositions;
+  await writeSave(page, legacy);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect(page.locator('#pauseButton')).toBeVisible();
+  await page.locator('#minimap').click();
+  const target = await selectAtlasCenter(page, false);
+  await confirmTeleport(page, '#atlasTeleport', false);
+  await expect(page.locator('#atlasPanel')).toBeHidden();
+  const saved = await readSave(page);
+  expect(saved.version).toBeGreaterThan(11);
+  expect(geographicDistanceMeters(saved.planetPositions!.vehicle, target)).toBeLessThan(25);
+  expect(saved.vehicle.yaw).toBe(legacy.vehicle.yaw);
+  expect(saved.resources).toEqual(legacy.resources);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  expect((await readSave(page)).planetPositions!.vehicle).toEqual(saved.planetPositions!.vehicle);
 });
 
 test('Atlas travel refuses an active construction tool without cancelling it', { tag: ['@atlas'] }, async ({ page }) => {
@@ -494,11 +656,11 @@ for (const latitude of [89, -89]) {
     const before = await readSave(page);
     const target = await chooseWorldPoint(page, { latitude, longitude: 70 }, false);
     await confirmTeleport(page, '#atlasTeleport', false);
-    await expect.poll(async () => {
-      if (await page.locator('#atlasPanel').isHidden()) return 'travelled';
-      const notice = await page.locator('#panelNotification').textContent();
+    await expect.poll(() => page.evaluate(() => {
+      if (document.querySelector('#atlasPanel')!.classList.contains('hidden')) return 'travelled';
+      const notice = document.querySelector('#panelNotification')?.textContent;
       return notice?.includes('safe') || notice?.includes('unavailable') ? 'refused' : 'pending';
-    }, { timeout: 30000 }).not.toBe('pending');
+    }), { timeout: 30000 }).not.toBe('pending');
     if (await page.locator('#atlasPanel').isHidden()) {
       await expect.poll(async () => geographicDistanceMeters((await readSave(page)).planetPositions!.player, target),
         { timeout: 30000 }).toBeLessThan(9);

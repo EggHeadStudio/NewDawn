@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { isEdgePiece, pieceBlocks, type StructuralPiece } from './construction';
+import { doorOpenLeaf, gateOpenLeaf, isDoor, isEdgePiece, isGate, pieceBlocks, type StructuralPiece } from './construction';
 import type { BuildingPosition } from './gameplay';
 
 /**
@@ -147,7 +147,9 @@ export function roverHitsExistingObjects(start: { x: number; z: number }, end: {
       ((building.x - start.x) * dx + (building.z - start.z) * dz) / lengthSquared, 0, 1) : 0;
     if (Math.hypot(start.x + dx * fraction - building.x, start.z + dz * fraction - building.z) < radius) return true;
   }
-  for (const piece of structures) {
+  for (const original of structures) {
+    const piece = original.open && isGate(original.kind) ? gateOpenLeaf(original)
+      : original.open && isDoor(original.kind) ? doorOpenLeaf(original) : original;
     if (!isEdgePiece(piece.kind)) continue;
     if (pieceBlocks(piece, start.x, y, start.z, 1)) {
       if (pieceBlocks(piece, end.x, y, end.z, 1)) return true;

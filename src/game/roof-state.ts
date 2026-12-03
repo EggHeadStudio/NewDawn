@@ -12,7 +12,7 @@ export interface RoofState {
 
 export function createRoofState(): RoofState {
   return {
-    autoRoof: true,
+    autoRoof: false,
     roofStyle: NEW_GAME_ROOF_STYLE,
     roofAxis: 'auto',
     pendingRoofs: new Map(),
@@ -20,7 +20,7 @@ export function createRoofState(): RoofState {
 }
 
 export function resetRoofSettings(state: RoofState) {
-  state.autoRoof = true;
+  state.autoRoof = false;
   state.roofStyle = NEW_GAME_ROOF_STYLE;
   state.roofAxis = 'auto';
 }

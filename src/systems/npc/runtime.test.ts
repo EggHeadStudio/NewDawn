@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { disposeCharacter } from '../../characters';
-import { floorSurface, type StructuralPiece } from '../../construction';
+import { floorSurface, pieceBlocks, type StructuralPiece } from '../../construction';
 import { Effects } from '../../effects';
 import { enemySightBlocked } from '../../enemy-awareness';
 import { movePlanetPosition, planetDistanceMeters } from '../../planet';
@@ -9,7 +9,9 @@ import { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import { createServiceStation, type ServiceStation } from '../../service-station';
 import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY, transferStock, type ResourceStock } from '../../storage';
 import { combineCollisionQueries, createStructureCollisionQuery, createWildlifeCollision } from '../../wildlife-collision';
+import type { AnimalState } from '../../wildlife';
 import { seededNoise, World } from '../../world';
+import { createWorkerDamage } from './damage';
 import { createAutonomousNpcRuntime, newWorkerRuntime, type AutonomousNpcRuntimeDependencies, type WorkerRuntime } from './runtime';
 import { newAutonomousNpc, newSecondSurvivor, type WorkerState } from './workers';
 
@@ -88,13 +90,17 @@ function fixture() {
   const buildings: Storage[] = [];
   const structures: StructuralPiece[] = [];
   const enemies: THREE.Group[] = [];
+  const wildlife: AnimalState[] = [];
   const entries: Entry[] = [];
   const createdActors: THREE.Group[] = [];
   const saves: SaveRequest[] = [];
   const samples: Point[] = [];
   const warnings: string[] = [];
   const collision = createWildlifeCollision({
-    animals: () => [],
+    animals: () => wildlife,
+    actors: () => entries.filter(({ state }) => (state.health ?? 100) > 0).map(({ state, actor }) => ({
+      id: `worker:${state.id}`, pose: { position: actor.position, bottomY: actor.position.y }, radius: 0.35, height: 1.8,
+    })),
     player: () => ({
       body: { id: 'player', pose: { position: live.player.position, bottomY: live.player.position.y }, radius: 0.35, height: 1.8 },
       driving: live.driving,
@@ -115,6 +121,7 @@ function fixture() {
     buildingRecords: buildings,
     structures,
     enemies,
+    wildlife,
     scene,
     effects,
     runtimeFrame,
@@ -161,7 +168,7 @@ function fixture() {
     updateAutonomousNpc(dt, 1, entry.actor, entry.state, entry.runtime);
   }
   return {
-    live, scene, buildings, structures, entries, saves, samples, warnings, addWorker, addStorage, update,
+    live, scene, buildings, structures, enemies, wildlife, entries, saves, samples, warnings, addWorker, addStorage, update,
     replaceWorld(seed: number) {
       const world = new World(seed, 1);
       worlds.push(world);
@@ -191,6 +198,286 @@ afterEach(() => {
 });
 
 describe('autonomous worker runtime transactions', () => {
+  it.each(['alien', 'raider'] as const)('lets an injured worker flee a detected %s, remembers it briefly, and resumes the order', kind => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      const obstacles = vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      Object.assign(worker.state, { health: 20, order: 'stay' });
+      worker.runtime.blockedTime = 6;
+      const alien = new THREE.Group();
+      alien.position.set(0, 2, 3);
+      alien.userData.enemyKind = kind;
+      alien.userData.health = 3;
+      f.enemies.push(alien);
+      f.update(worker, 0.2);
+      expect(worker.state.activity).toBe('fleeing');
+      expect(worker.state.z).toBeLessThan(0);
+      const firstZ = worker.state.z;
+      f.update(worker, 0.3);
+      expect(worker.state.activity).toBe('fleeing');
+      expect(worker.state.z).toBeLessThan(firstZ);
+      const stoppedZ = worker.state.z;
+      obstacles.mockReturnValue({ complete: false, reason: 'unavailable' });
+      f.update(worker, 0.3);
+      expect(worker.state.z).toBe(stoppedZ);
+      expect(f.warnings).toContain('unavailable');
+      f.enemies.splice(0, 1);
+      obstacles.mockReturnValue({ complete: true, obstacles: [] });
+      f.update(worker, 0.3);
+      expect(worker.state.activity).toBe('resting');
+      expect(worker.state.order).toBe('stay');
+    } finally { f.dispose(); }
+  });
+
+  it('abandons a blocked navigation timeout immediately when fleeing', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      Object.assign(worker.state, { health: 20, order: 'stay' });
+      worker.runtime.navigationActivity = 'following';
+      worker.runtime.blockedTime = 3;
+      const enemy = new THREE.Group();
+      enemy.position.set(0, 2, 3);
+      Object.assign(enemy.userData, { enemyKind: 'alien', health: 3 });
+      f.enemies.push(enemy);
+      f.update(worker, 0.2);
+      expect(worker.state.activity).toBe('fleeing');
+      expect(worker.state.z).toBeLessThan(0);
+    } finally { f.dispose(); }
+  });
+
+  it('lets an injured worker flee around a short wall without crossing it', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, 10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      Object.assign(worker.state, { health: 20, order: 'stay' });
+      const enemy = new THREE.Group();
+      enemy.position.set(0, 2, 3);
+      Object.assign(enemy.userData, { enemyKind: 'alien', health: 3 });
+      f.enemies.push(enemy);
+      f.structures.push({ id: 'wall', kind: 'wall', x: 0, y: 2, z: -2, level: 0, rotation: 0, open: false });
+      const positions: Point[] = [];
+      for (let i = 0; i < 80; i++) {
+        f.update(worker, 0.1);
+        positions.push({ x: worker.state.x, z: worker.state.z });
+      }
+      expect(positions.some(point => point.z < -2.5)).toBe(true);
+      expect(positions.every(point => !pieceBlocks(f.structures[0], point.x, 2, point.z, 0.35))).toBe(true);
+      expect(worker.state.order).toBe('stay');
+    } finally { f.dispose(); }
+  });
+
+  it('lets a scouting worker detour around a short wall', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      vi.spyOn(f.live.world, 'findNearest').mockReturnValue(undefined);
+      f.live.player.position.set(0, 2, 10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.runtime.scoutTarget = new THREE.Vector3(0, 2, -5);
+      f.structures.push({ id: 'wall', kind: 'wall', x: 0, y: 2, z: -2, level: 0, rotation: 0, open: false });
+      const positions: Point[] = [];
+      for (let i = 0; i < 100; i++) {
+        f.update(worker, 0.1);
+        positions.push({ x: worker.state.x, z: worker.state.z });
+      }
+      expect(positions.some(point => point.z < -2.5)).toBe(true);
+      expect(positions.every(point => !pieceBlocks(f.structures[0], point.x, 2, point.z, 0.35))).toBe(true);
+    } finally { f.dispose(); }
+  });
+
+  it('lets a healthy survivor defend against a visible raider at close range', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.state.order = 'stay';
+      const enemy = new THREE.Group();
+      enemy.position.set(0, 2, 1.2);
+      enemy.userData.enemyKind = 'raider';
+      enemy.userData.health = 3;
+      f.enemies.push(enemy);
+      f.update(worker, 0.1);
+      expect(enemy.userData.health).toBe(2);
+      expect(worker.state.order).toBe('stay');
+    } finally { f.dispose(); }
+  });
+
+  it('lets a worker defend against a charging predator and resumes after its death', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.state.order = 'stay';
+      const wolf: AnimalState = { id: 'wolf-0', species: 'wolf', x: 0, z: 1.2, homeX: 0, homeZ: 1.2,
+        heading: 0, health: 1, behavior: 'chase', decisionTimer: 1, attackTimer: 0, decisions: 0 };
+      f.wildlife.push(wolf);
+      f.update(worker, 0.1);
+      expect(wolf).toMatchObject({ health: 0, carcassAge: 0 });
+      expect(worker.state.order).toBe('stay');
+      f.update(worker, 0.1);
+      expect(worker.state.activity).toBe('resting');
+      expect(f.saves).toHaveLength(1);
+    } finally { f.dispose(); }
+  });
+
+  it('lets an injured worker flee a remembered predator behind them', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, 10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      Object.assign(worker.state, { health: 30, order: 'stay' });
+      const wolf: AnimalState = { id: 'wolf-0', species: 'wolf', x: 0, z: -3, homeX: 0, homeZ: -3,
+        heading: 0, health: 3, behavior: 'chase', decisionTimer: 1, attackTimer: 0, decisions: 0 };
+      f.wildlife.push(wolf);
+      const damage = createWorkerDamage({
+        structures: f.structures, refreshConstruction: () => {}, toast: () => {}, saveGame: async () => true,
+      });
+      damage.hurtWorkerByPredator(worker, 8, wolf);
+      f.update(worker, 0.1);
+      expect(worker.state.activity).toBe('fleeing');
+      expect(worker.state.z).toBeGreaterThan(0);
+      expect(worker.state.order).toBe('stay');
+    } finally { f.dispose(); }
+  });
+
+  it('does not attack a resting predator or hit one through a collision obstacle', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      const obstacles = vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.state.order = 'stay';
+      const wolf: AnimalState = { id: 'wolf-0', species: 'wolf', x: 0, z: 1.2, homeX: 0, homeZ: 1.2,
+        heading: 0, health: 3, behavior: 'rest', decisionTimer: 1, attackTimer: 0, decisions: 0 };
+      f.wildlife.push(wolf);
+      f.update(worker, 0.1);
+      expect(wolf.health).toBe(3);
+      wolf.behavior = 'chase';
+      obstacles.mockReturnValue({ complete: true, obstacles: [
+        { type: 'segment', id: 'wall', a: { x: -2, z: 0.6 }, b: { x: 2, z: 0.6 }, radius: 0.1, bottomY: 2, topY: 4 },
+      ] });
+      f.update(worker, 0.2);
+      expect(wolf.health).toBe(3);
+    } finally { f.dispose(); }
+  });
+
+
+  it('chooses the nearest visible threat regardless of enemy order', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.state.health = 20;
+      const far = new THREE.Group();
+      far.position.set(0, 2, 6);
+      const near = new THREE.Group();
+      near.position.set(0, 2, 3);
+      f.enemies.push(far, near);
+      f.update(worker, 0.1);
+      expect(worker.runtime.threat?.actor).toBe(near);
+    } finally { f.dispose(); }
+  });
+
+  it('reacts to a remembered attacker behind the survivor', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, 10);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.state.health = 30;
+      worker.state.order = 'stay';
+      const attacker = new THREE.Group();
+      attacker.position.set(0, 2, -3);
+      f.enemies.push(attacker);
+      const damage = createWorkerDamage({
+        structures: f.structures, refreshConstruction: () => {}, toast: () => {}, saveGame: async () => true,
+      });
+      damage.hurtWorkerByAlien(worker, 10, attacker);
+      f.update(worker, 0.1);
+      expect(worker.state.activity).toBe('fleeing');
+      expect(worker.state.z).toBeGreaterThan(0);
+      expect(worker.state.order).toBe('stay');
+    } finally { f.dispose(); }
+  });
+
+  it('separates stationary overlapping workers without changing their orders', () => {
+    const g = game();
+    const site = storageSite(g.live.world, false);
+    g.live.player.position.set(site.first.x + 10, g.live.world.heightAt(site.first.x + 10, site.first.z), site.first.z);
+    const aino = g.addWorker('aino', site.first);
+    const leena = g.addWorker('leena', site.first);
+    aino.state.order = 'stay';
+    leena.state.order = 'stay';
+    for (let i = 0; i < 30; i++) { g.update(aino, 0.1); g.update(leena, 0.1); }
+    expect(planetDistanceMeters(aino.actor.position, leena.actor.position)).toBeGreaterThanOrEqual(0.7);
+    expect(aino.state.order).toBe('stay');
+    expect(leena.state.order).toBe('stay');
+    expect(aino.state.x).toBe(aino.actor.position.x);
+    expect(leena.state.x).toBe(leena.actor.position.x);
+    expect(g.warnings).toEqual([]);
+  });
+
+  it('follows around a short wall without crossing it or losing the order', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -3);
+      const worker = f.addWorker('aino', { x: 0, z: 3 });
+      worker.state.order = 'follow';
+      f.structures.push({ id: 'wall', kind: 'wall', x: 0, z: 0, y: 2, level: 0, rotation: 0, open: false });
+      for (let i = 0; i < 220; i++) {
+        f.update(worker, 0.1);
+        expect(Math.abs(worker.actor.position.x) < 1.35 && Math.abs(worker.actor.position.z) < 0.4).toBe(false);
+        if (planetDistanceMeters(worker.actor.position, f.live.player.position) < 2.3) break;
+      }
+      expect(planetDistanceMeters(worker.actor.position, f.live.player.position)).toBeLessThan(2.3);
+      expect(worker.state.order).toBe('follow');
+      expect(f.warnings).toEqual([]);
+    } finally { f.dispose(); }
+  });
+
+  it('backs off after an unavailable detour instead of probing every frame', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -3);
+      const worker = f.addWorker('aino', { x: 0, z: 3 });
+      worker.state.order = 'follow';
+      for (let i = -5; i <= 5; i++) {
+        f.structures.push({ id: `wall-${i}`, kind: 'wall', x: i * 2, z: 0, y: 2, level: 0, rotation: 0, open: false });
+      }
+      for (let i = 0; i < 80 && worker.runtime.navigationRetry === 0; i++) f.update(worker, 0.1);
+      expect(worker.runtime.navigationRetry).toBeGreaterThan(2.9);
+      for (let i = 0; i < 10; i++) f.update(worker, 0.1);
+      expect(worker.runtime.navigationRetry).toBeGreaterThan(1.9);
+      expect(worker.runtime.navigationRetry).toBeLessThan(2.1);
+      expect(worker.state.order).toBe('follow');
+    } finally { f.dispose(); }
+  });
+
   it('updates workers sequentially against one finite unit of storage water', () => {
     const g = game();
     const site = storageSite(g.live.world, false);

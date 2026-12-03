@@ -91,8 +91,11 @@ function hasAdjacentRoof(group: Array<{ x: number; z: number }>, pieces: readonl
 export function reshapeRoof(pieces: StructuralPiece[], request: RoofRequest, x: number, z: number) {
   const cells = enclosedCells(pieces, request.y);
   if (!cells) return { status: 'too-large' as const };
-  const group = roomGroups(cells, pieces, request.y).find(room => room.some(cell => cell.x === x && cell.z === z));
-  if (!group) return { status: 'no-room' as const };
+  const room = roomGroups(cells, pieces, request.y).find(group => group.some(cell => cell.x === x && cell.z === z));
+  if (!room) return { status: 'no-room' as const };
+  const group = room.filter(cell => pieces.some(piece => piece.x === cell.x && piece.z === cell.z
+    && Math.abs(piece.y - request.y) < 0.05 && (isFloorPiece(piece.kind) || (piece.kind === 'roof' && piece.automatic))));
+  if (!group.some(cell => cell.x === x && cell.z === z)) return { status: 'incomplete' as const };
   const roofs = group.map(cell => pieces.find(piece => piece.kind === 'roof' && piece.automatic
     && piece.x === cell.x && piece.z === cell.z && Math.abs(piece.y - request.y) < 0.05));
   if (roofs.some(roof => !roof)) return { status: 'incomplete' as const };
@@ -116,6 +119,8 @@ export function reconcileRoof(
   if (!cells) return { status: 'too-large', required: 0, spent: 0, removed: 0 };
   const enclosed = new Set(cells.map(cell => `${cell.x},${cell.z}`));
   const excluded = new Set((request.excludedCells ?? []).map(cell => `${cell.x},${cell.z}`));
+  const floored = new Set(pieces.filter(piece => isFloorPiece(piece.kind) && Math.abs(piece.y - request.y) < 0.05)
+    .map(piece => `${piece.x},${piece.z}`));
   let removed = 0;
   for (const roof of [...pieces]) {
     if (roof.kind === 'roof' && roof.automatic && Math.abs(roof.y - request.y) < 0.05 && !enclosed.has(`${roof.x},${roof.z}`)) {
@@ -128,7 +133,8 @@ export function reconcileRoof(
   let blockedByLimit = false;
   let fallback = false;
   let flatFallback = false;
-  for (const group of roomGroups(cells, pieces, request.y)) {
+  for (const enclosedGroup of roomGroups(cells, pieces, request.y)) {
+    const group = enclosedGroup.filter(cell => floored.has(`${cell.x},${cell.z}`));
     const missing = group.filter(cell => !excluded.has(`${cell.x},${cell.z}`) && !pieces.some(piece =>
       piece.x === cell.x && piece.z === cell.z
       && ((piece.kind === 'roof' && Math.abs(piece.y - request.y) < 0.05)

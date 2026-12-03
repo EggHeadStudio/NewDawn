@@ -13,7 +13,7 @@ vi.mock('../../authored-animal', () => ({
   disposeAuthoredAnimal: vi.fn(),
 }));
 
-function animal(species: 'snake' | 'bird', index: number, behavior: AnimalState['behavior'] = 'rest'): AnimalState {
+function animal(species: 'snake' | 'bird' | 'sheep', index: number, behavior: AnimalState['behavior'] = 'rest'): AnimalState {
   return { id: `${species}-${index}`, species, x: 0, z: 0, homeX: 0, homeZ: 0,
     heading: 0, health: 1, behavior, decisionTimer: 1, attackTimer: 0, decisions: 0 };
 }
@@ -73,6 +73,21 @@ describe('wildlife presentation', () => {
     expect(scene.children).not.toContain(model);
   });
 
+  it('creates newborn visuals dynamically and scales them relative to the species model', () => {
+    const { live, presentation } = fixture();
+    presentation.resetWildlife([]);
+    live.wildlife.push({ ...animal('sheep', 0), health: 3, juvenileAge: 0 });
+    presentation.updateAnimalModels(0, 0.1);
+    const model = presentation.animalModels.get('sheep-0')!;
+    expect(model.scale.x).toBeCloseTo(0.75 * 0.6);
+    live.wildlife[0].juvenileAge = 300;
+    presentation.updateAnimalModels(1, 0.1);
+    expect(model.scale.x).toBeCloseTo(0.75 * 0.8);
+    delete live.wildlife[0].juvenileAge;
+    presentation.updateAnimalModels(2, 0.1);
+    expect(model.scale.x).toBeCloseTo(0.75);
+  });
+
   it('keeps bird flight, speed and animation distance tied to the current state and player', () => {
     const { live, presentation } = fixture();
     presentation.resetWildlife([animal('bird', 0, 'fly')]);
@@ -90,5 +105,25 @@ describe('wildlife presentation', () => {
     expect(vi.mocked(updateAuthoredAnimal)).toHaveBeenLastCalledWith(model, 1, 0, 'fly', false);
     presentation.updateAnimalModels(0, 5);
     expect(vi.mocked(updateAuthoredAnimal)).toHaveBeenLastCalledWith(model, 5, 0, 'rest', false);
+  });
+
+  it('collapses a restored carcass, shows nearby flies, decays and removes its visual', () => {
+    const { scene, live, presentation } = fixture();
+    presentation.resetWildlife([{ ...animal('bird', 0), health: 0, carcassAge: 60 }]);
+    const model = presentation.animalModels.get('bird-0')!;
+    expect(model.rotation.z).toBeCloseTo(-Math.PI / 2);
+    expect(scene.getObjectByName('carcass-flies')?.visible).toBe(true);
+    expect(updateAuthoredAnimal).not.toHaveBeenCalled();
+    const initialScale = model.scale.x;
+    live.wildlife[0].carcassAge = 800;
+    presentation.updateAnimalModels(1000, 0.1);
+    expect(model.scale.x).toBeLessThan(initialScale);
+    live.playerGeographic = planetPositionToGeographic(200, 0);
+    presentation.updateAnimalModels(2000, 0.1);
+    expect(scene.getObjectByName('carcass-flies')?.visible).toBe(false);
+    live.wildlife = [];
+    presentation.updateAnimalModels(3000, 0.1);
+    expect(presentation.animalModels.size).toBe(0);
+    expect(scene.getObjectByName('carcass-flies')).toBeUndefined();
   });
 });

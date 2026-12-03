@@ -17,6 +17,7 @@ import type { SurvivalState } from '../systems/survival/state';
 import type { CharacterProfile } from '../systems/character/profile';
 import type { WorldRuntimeState } from './world-state';
 import type { ActorState } from './actor-state';
+import type { ConstructionState } from './construction-state';
 
 export interface GameContext {
   readonly scene: Scene;
@@ -37,6 +38,7 @@ export interface GameContext {
   readonly characterProfile: CharacterProfile;
   readonly actorState: ActorState;
   readonly worldState: WorldRuntimeState;
+  readonly constructionState: ConstructionState;
   readonly world: World;
   readonly save: {
     save(notify: boolean, amendSnapshot?: (snapshot: SaveData) => void): Promise<boolean>;

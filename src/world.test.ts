@@ -384,7 +384,11 @@ describe('procedural world', () => {
     expect(world.group.children.filter(object => object.userData.resource || object.userData.depositId)).toHaveLength(resourceCount);
     const terrainChanges = world.editTerrain(x, z, 4, 'flatten', floor.y + 1);
     mesh.getMatrixAt(0, matrix);
-    expect(matrix.elements[0]).toBeCloseTo(original.elements[0]);
+    if (mesh.userData.groundCover === 'grass') {
+      expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
+    } else {
+      expect(matrix.elements[0]).toBeCloseTo(original.elements[0]);
+    }
     world.undoTerrain(terrainChanges);
     mesh.getMatrixAt(0, matrix);
     expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
@@ -402,6 +406,54 @@ describe('procedural world', () => {
     world.setFloorCover([]);
     reloaded.getMatrixAt(0, matrix);
     expect(matrix.elements).toEqual(original.elements);
+    world.dispose();
+  });
+
+  it('hides grass on edited triangles, retains other grass and survives streaming, save and undo', () => {
+    const world = new World(1847, 1);
+    const grass = () => world.group.children.filter((object): object is THREE.InstancedMesh =>
+      object instanceof THREE.InstancedMesh && object.userData.groundCover === 'grass' && object.count > 0);
+    const mesh = grass()[0];
+    const matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(0, matrix);
+    const original = matrix.clone();
+    const x = mesh.position.x + matrix.elements[12], z = mesh.position.z + matrix.elements[14];
+    const distant = grass().find(other => Math.hypot(other.position.x - x, other.position.z - z) > 24)!;
+    distant.getMatrixAt(0, matrix);
+    const distantOriginal = matrix.clone();
+    const changes = world.editTerrain(x, z, 2, 'raise');
+    const saved = world.snapshot();
+    mesh.getMatrixAt(0, matrix);
+    expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
+    const surface = { x: Math.round(x / 2) * 2, z: Math.round(z / 2) * 2 };
+    const floor = { id: 'floor', kind: 'floor' as const, ...surface,
+      y: world.heightAt(x, z), level: 0, rotation: 0 as const, open: false };
+    const road = { id: 'road', kind: 'dirt' as const, ...surface, height: floor.y, rotation: 0, width: 2 };
+    world.setFloorCover([floor], [road]);
+    world.setFloorCover([]);
+    mesh.getMatrixAt(0, matrix);
+    expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
+    distant.getMatrixAt(0, matrix);
+    expect(matrix.elements).toEqual(distantOriginal.elements);
+    const position = mesh.position.clone();
+    world.updateChunks(x + 150, z + 150, true);
+    world.updateChunks(x, z, true);
+    const streamed = grass().find(other => other.position.equals(position))!;
+    streamed.getMatrixAt(0, matrix);
+    expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
+    world.setFloorCover([floor], [road]);
+    world.undoTerrain(changes);
+    streamed.getMatrixAt(0, matrix);
+    expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
+    world.setFloorCover([]);
+    streamed.getMatrixAt(0, matrix);
+    expect(matrix.elements[0]).toBeCloseTo(original.elements[0]);
+    world.restore(saved);
+    streamed.getMatrixAt(0, matrix);
+    expect(new THREE.Vector3().setFromMatrixColumn(matrix, 0).length()).toBeLessThan(0.00002);
+    world.restore({});
+    streamed.getMatrixAt(0, matrix);
+    expect(matrix.elements[0]).toBeCloseTo(original.elements[0]);
     world.dispose();
   });
 

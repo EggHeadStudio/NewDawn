@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BuildingPosition, Position } from '../../gameplay';
 import { World } from '../../world';
+import { PLANET_HEIGHT, PLANET_WIDTH, planetCoordinates } from '../../planet';
 import { createTerrainRuntime, type TerrainOperation, type TerrainRuntimeDependencies } from './runtime';
 
 type TerrainChange = ReturnType<World['editTerrain']>[number];
@@ -66,7 +67,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const protectionCases = [
   {
-    name: 'structural pieces', inside: 2.199, boundary: 2.2,
+    name: 'structural pieces and the full brush', inside: 3 + Math.SQRT2 - 0.001, boundary: 3 + Math.SQRT2,
     setDistance: (live: LiveState, distance: number) => { live.structures.splice(0, 1, { x: distance, z: 0 }); },
   },
   {
@@ -149,6 +150,42 @@ describe('terrain tool runtime', () => {
     f.live.now = 1179;
     f.runtime.applyTerrainAtClient(1, 2);
     expect(f.original.world.editTerrain).toHaveBeenCalledOnce();
+  });
+
+  it('keeps terrain history intact if a later structure depends on an edited vertex', () => {
+    const f = fixture();
+    f.runtime.applyTerrainAtClient(1, 2);
+    f.live.structures.push({ x: 12, z: -7 });
+    f.runtime.undoTerrain();
+    expect(f.deps.toast).toHaveBeenLastCalledWith('Cannot undo terrain under construction');
+    expect(f.original.world.undoTerrain).not.toHaveBeenCalled();
+    expect(f.deps.saveGame).toHaveBeenCalledTimes(1);
+    f.live.structures.length = 0;
+    f.runtime.undoTerrain();
+    expect(f.original.world.undoTerrain).toHaveBeenCalledExactlyOnceWith(f.original.control.changes);
+    expect(f.deps.saveGame).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { name: 'longitude seam', point: { x: PLANET_WIDTH / 2 - 1, z: 0 }, structure: { x: -PLANET_WIDTH / 2 + 1, z: 0 } },
+    { name: 'reflected north pole', point: { x: 0, z: PLANET_HEIGHT / 2 + 1 }, structure: { x: -PLANET_WIDTH / 2, z: PLANET_HEIGHT / 2 - 1 } },
+    { name: 'reflected south pole', point: { x: 0, z: -PLANET_HEIGHT / 2 - 1 }, structure: { x: -PLANET_WIDTH / 2, z: -PLANET_HEIGHT / 2 + 1 } },
+  ])('protects edits and undo across the $name', ({ point, structure }) => {
+    const f = fixture();
+    f.live.point = point;
+    f.live.structures.push(structure);
+    f.runtime.applyTerrainAtClient(1, 2);
+    expect(f.status.textContent).toBe('Protected construction or road');
+    expect(f.original.world.editTerrain).not.toHaveBeenCalled();
+
+    f.live.structures.length = 0;
+    const vertex = planetCoordinates(Math.floor(structure.x), Math.floor(structure.z));
+    f.original.control.changes = [{ key: `${vertex.x},${vertex.z}`, previous: 0, next: 1 }];
+    f.runtime.applyTerrainAtClient(1, 2);
+    f.live.structures.push(structure);
+    f.runtime.undoTerrain();
+    expect(f.deps.toast).toHaveBeenLastCalledWith('Cannot undo terrain under construction');
+    expect(f.original.world.undoTerrain).not.toHaveBeenCalled();
   });
 
   it('retains the newest 20 edits and uses the replacement world for undo', () => {

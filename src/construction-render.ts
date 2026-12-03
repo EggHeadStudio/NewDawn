@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FLOOR_HEIGHT, isEdgePiece, isFloorPiece, type PieceKind, type StructuralPiece } from './construction';
+import { DOOR_HALF_WIDTH, FLOOR_HEIGHT, GATE_HALF_WIDTH, isEdgePiece, isFloorPiece, isGate, isSwingingEdge, type PieceKind, type StructuralPiece } from './construction';
 import { ShelterIndex } from './shelter';
 import { occludingPieces, type OcclusionBatch } from './construction-occlusion';
 import { surfaceColor, type SurfacePaint } from './paint';
@@ -59,6 +59,8 @@ const parts: Record<PieceKind, Part[]> = {
   woodFence: woodFenceParts(2.3),
   metalFenceLow: metalFenceParts(1.15),
   metalFence: metalFenceParts(2.3),
+  woodGate: woodFenceParts(1.15),
+  metalGate: metalFenceParts(1.15),
   stoneBarrierLow: stoneBarrierParts(2),
   stoneBarrier: stoneBarrierParts(4),
   doorframe: [
@@ -67,6 +69,14 @@ const parts: Record<PieceKind, Part[]> = {
     { offset: [0, 2.18, 0], size: [1.6, 0.24, 0.2], color: '#725039' },
   ],
   door: [{ offset: [0, 1.02, 0], size: [1.45, 2.04, 0.13], color: '#64412a' }],
+  metalDoor: [
+    { offset: [0, 1.02, 0], size: [1.45, 2.04, 0.12], color: '#7b8681' },
+    ...[0.35, 1.68].map(y => ({
+      offset: [0, y, 0.075] as [number, number, number],
+      size: [1.3, 0.07, 0.04] as [number, number, number], color: '#4f5c59',
+    })),
+    { offset: [0.55, 1.0, 0.1], size: [0.09, 0.18, 0.07], color: '#c4b686' },
+  ],
   windowframe: [
     { offset: [-0.82, 1.15, 0], size: [0.32, 2.3, 0.18], color: '#a6784d' },
     { offset: [0.82, 1.15, 0], size: [0.32, 2.3, 0.18], color: '#a6784d' },
@@ -75,10 +85,36 @@ const parts: Record<PieceKind, Part[]> = {
     { offset: [0, 0.87, 0], size: [1.34, 0.10, 0.24], color: '#725039' },
   ],
   window: [{ offset: [0, 1.43, 0], size: [1.24, 1.02, 0.06], color: '#99d6dc', opacity: 0.38 }],
+  reinforcedWindow: [
+    { offset: [0, 1.43, 0], size: [1.24, 1.02, 0.06], color: '#99d6dc', opacity: 0.38 },
+    ...[-0.4, 0, 0.4].map(x => ({
+      offset: [x, 1.43, 0.055] as [number, number, number],
+      size: [0.06, 1.02, 0.07] as [number, number, number], color: '#697571',
+    })),
+    { offset: [0, 1.43, 0.055], size: [1.24, 0.06, 0.07], color: '#697571' },
+  ],
   roof: [{ offset: [0, FLOOR_HEIGHT, 0], size: [1.96, 0.16, 1.96], color: '#704c38' }],
   hatch: [{ offset: [0, 0.09, 0], size: [1.96, 0.18, 1.96], color: '#77553a' }],
   woodLadder: ladderParts(false),
   metalLadder: ladderParts(true),
+  woodPost: [{ offset: [0, 1.2, 0], size: [0.24, 2.4, 0.24], color: '#795538' }],
+  woodBeam: [{ offset: [0, 2.28, 0], size: [2, 0.24, 0.24], color: '#795538' }],
+  metalPost: [{ offset: [0, 1.2, 0], size: [0.24, 2.4, 0.24], color: '#78817e' }],
+  metalBeam: [{ offset: [0, 2.28, 0], size: [2, 0.24, 0.24], color: '#78817e' }],
+  woodTable: [
+    { offset: [0, 0.91, 0], size: [1.5, 0.12, 0.9], color: '#91663e' },
+    ...[-0.62, 0.62].flatMap(x => [-0.32, 0.32].map(z => ({
+      offset: [x, 0.55, z] as [number, number, number],
+      size: [0.12, 0.72, 0.12] as [number, number, number], color: '#725039',
+    }))),
+  ],
+  woodBench: [
+    { offset: [0, 0.66, 0], size: [1.4, 0.12, 0.45], color: '#91663e' },
+    ...[-0.56, 0.56].map(x => ({
+      offset: [x, 0.4, 0] as [number, number, number],
+      size: [0.14, 0.44, 0.35] as [number, number, number], color: '#725039',
+    })),
+  ],
   stairs: Array.from({ length: 8 }, (_, index) => {
     const height = (index + 1) * FLOOR_HEIGHT / 8;
     return { offset: [0, height / 2, -0.875 + index * 0.25], size: [1.8, height, 0.25], color: '#91663e' } as Part;
@@ -109,11 +145,14 @@ export function createRemovedPieceVisual(piece: StructuralPiece, paintColor?: st
         material.depthWrite = false;
       }
     }
-    if (piece.kind === 'door' && piece.open) {
-      const door = visual.children[0];
-      door.position.x = -0.725;
-      door.position.z = -0.725;
-      door.rotation.y = Math.PI / 2;
+    if (isSwingingEdge(piece.kind) && piece.open) {
+      const hinge = isGate(piece.kind) ? GATE_HALF_WIDTH : DOOR_HALF_WIDTH;
+      for (const child of visual.children) {
+        child.position.x += hinge;
+        child.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+        child.position.x -= hinge;
+        child.rotation.y = Math.PI / 2;
+      }
     }
     if (piece.kind === 'hatch' && piece.open) {
       const hatch = visual.children[0];
@@ -267,7 +306,7 @@ export class ConstructionRenderer {
   private readonly fadedClayRoofMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, transparent: true, depthWrite: false });
   private readonly materials = new Map<string, THREE.MeshStandardMaterial>();
   private meshes: THREE.InstancedMesh[] = [];
-  private doors: Array<{ piece: StructuralPiece; mesh: THREE.InstancedMesh; index: number }> = [];
+  private doors: Array<{ piece: StructuralPiece; mesh: THREE.InstancedMesh; index: number; part: Part }> = [];
   private angles = new Map<string, number>();
   private roofOpacity = new Map<string, number>();
   private readonly matrix = new THREE.Matrix4();
@@ -299,13 +338,14 @@ export class ConstructionRenderer {
     this.hiddenPieces = new Set(ids);
   }
 
-  raycast(ray: THREE.Raycaster) {
+  raycast(ray: THREE.Raycaster): Array<{ piece: StructuralPiece; distance: number; point: THREE.Vector3; cameraFaded?: boolean }> {
     this.group.updateWorldMatrix(true, true);
     const meshes = this.meshes.filter(mesh => mesh.visible && this.rayPieces.has(mesh));
     return ray.intersectObjects(meshes, false).flatMap(hit => {
       if (!(hit.object instanceof THREE.InstancedMesh) || hit.instanceId === undefined) return [];
       const piece = this.rayPieces.get(hit.object)?.[hit.instanceId];
-      return piece ? [{ piece, distance: hit.distance, point: hit.point }] : [];
+      const opacity = piece && (piece.kind === 'roof' ? this.roofOpacity.get(piece.id) : this.occlusionOpacity.get(piece.id));
+      return piece ? [{ piece, distance: hit.distance, point: hit.point, cameraFaded: opacity !== undefined && opacity < 0.35 }] : [];
     });
   }
 
@@ -343,7 +383,7 @@ export class ConstructionRenderer {
     const visiblePieces = pieces.filter(piece => !this.hiddenPieces.has(piece.id) && (!this.tangentFrame
       || geographicDistanceMeters(this.tangentFrame.origin, planetPositionToGeographic(piece.x, piece.z)) < 1000));
     if (!this.woodTextures && typeof document !== 'undefined'
-        && visiblePieces.some(piece => ['floor', 'hatch', 'wall', 'halfWall', 'porchRailing', 'woodFenceLow', 'woodFence', 'door', 'roof'].includes(piece.kind))) {
+        && visiblePieces.some(piece => ['floor', 'hatch', 'wall', 'halfWall', 'porchRailing', 'woodFenceLow', 'woodFence', 'woodGate', 'door', 'roof', 'woodPost', 'woodBeam'].includes(piece.kind))) {
       this.woodTextures = {
         color: constructionTexture('color', '#ffffff', true),
         normal: constructionTexture('normal', '#8080ff'),
@@ -381,7 +421,7 @@ export class ConstructionRenderer {
     this.meshes = [];
     this.doors = [];
     this.rayPieces.clear();
-    const activeDoors = new Set(pieces.filter(piece => piece.kind === 'door').map(piece => piece.id));
+    const activeDoors = new Set(pieces.filter(piece => isSwingingEdge(piece.kind)).map(piece => piece.id));
     for (const id of this.angles.keys()) if (!activeDoors.has(id)) this.angles.delete(id);
     const activeRoofs = new Set(pieces.filter(piece => piece.kind === 'roof').map(piece => piece.id));
     for (const id of this.roofOpacity.keys()) if (!activeRoofs.has(id)) this.roofOpacity.delete(id);
@@ -405,8 +445,9 @@ export class ConstructionRenderer {
         }
         for (const group of paintedGroups.values()) {
         const stone = ['stoneFloor', 'stoneWall', 'stoneBarrierLow', 'stoneBarrier'].includes(kind);
-        const metal = kind === 'metalFenceLow' || kind === 'metalFence' || kind === 'metalLadder';
-        const textured = isFloorPiece(kind) || stone || ['wall', 'halfWall', 'porchRailing', 'woodFenceLow', 'woodFence', 'door'].includes(kind);
+        const metal = kind === 'metalFenceLow' || kind === 'metalFence' || kind === 'metalGate' || kind === 'metalDoor' || kind === 'reinforcedWindow' || kind === 'metalLadder'
+          || kind === 'metalPost' || kind === 'metalBeam';
+        const textured = isFloorPiece(kind) || stone || ['wall', 'halfWall', 'porchRailing', 'woodFenceLow', 'woodFence', 'woodGate', 'door', 'woodPost', 'woodBeam'].includes(kind);
         const framed = kind === 'wall' || kind === 'halfWall';
         const texture = stone ? this.stoneTextures : this.woodTextures;
         const materialKey = `${group.color}:${part.opacity ?? 1}:${occluder}:${isFloorPiece(kind)}:${textured}:${framed}:${stone}:${metal}`;
@@ -440,9 +481,9 @@ export class ConstructionRenderer {
         mesh.castShadow = kind !== 'roof';
         mesh.receiveShadow = true;
         group.pieces.forEach((piece, index) => {
-          if (kind === 'door') {
+          if (isSwingingEdge(kind)) {
             if (!this.angles.has(piece.id)) this.angles.set(piece.id, piece.open ? Math.PI / 2 : 0);
-            this.doors.push({ piece, mesh, index });
+            this.doors.push({ piece, mesh, index, part });
           }
           this.setMatrix(mesh, index, piece, part, this.angles.get(piece.id) ?? 0);
           if (kind === 'roof') mesh.setColorAt(index, new THREE.Color(group.color));
@@ -554,13 +595,17 @@ export class ConstructionRenderer {
 
   update(dt: number, player: THREE.Vector3, camera?: THREE.Vector3, renderOrigin?: THREE.Vector3) {
     const changedDoors = new Set<THREE.InstancedMesh>();
-    for (const { piece, mesh, index } of this.doors) {
-      const current = this.angles.get(piece.id) ?? 0;
-      const target = piece.open ? Math.PI / 2 : 0;
-      const next = THREE.MathUtils.damp(current, target, 8, dt);
-      if (Math.abs(current - target) < 0.001) continue;
-      this.angles.set(piece.id, next);
-      this.setMatrix(mesh, index, piece, parts.door[0], next);
+    const nextAngles = new Map<string, number>();
+    for (const { piece, mesh, index, part } of this.doors) {
+      if (!nextAngles.has(piece.id)) {
+        const current = this.angles.get(piece.id) ?? 0;
+        const target = piece.open ? Math.PI / 2 : 0;
+        if (Math.abs(current - target) < 0.001) continue;
+        const next = target;
+        this.angles.set(piece.id, next);
+        nextAngles.set(piece.id, next);
+      }
+      this.setMatrix(mesh, index, piece, part, nextAngles.get(piece.id)!);
       mesh.instanceMatrix.needsUpdate = true;
       changedDoors.add(mesh);
     }
@@ -624,10 +669,11 @@ export class ConstructionRenderer {
     const rotation = this.rotationInFrame(piece);
     const offset = new THREE.Vector3(...part.offset);
     if (piece.kind === 'hatch' && piece.open) offset.set(0, 0.98, -0.98);
-    if (piece.kind === 'door') {
-      offset.x += 0.725;
+    if (isSwingingEdge(piece.kind)) {
+      const hinge = isGate(piece.kind) ? GATE_HALF_WIDTH : DOOR_HALF_WIDTH;
+      offset.x += hinge;
       offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), doorAngle);
-      offset.x -= 0.725;
+      offset.x -= hinge;
     }
     offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), rotation);
     const point = this.positionInFrame(piece.x, piece.z);

@@ -38,4 +38,25 @@ describe('removal outline placement', () => {
     expect(outline.scale.x).toBe(1.55);
     expect(outline.scale.z).toBe(0.26);
   });
+
+  it('outlines posts and rotated beams at their actual positions', () => {
+    const outline = new THREE.Group();
+    const base = { id: 'wood', x: 2, y: 1, z: 3, level: 0, rotation: 0 as const, open: false };
+    positionRemovalOutline(outline, { category: 'piece', piece: { ...base, kind: 'woodPost' } }, new THREE.Vector3());
+    expect(outline.scale.toArray()).toEqual([0.32, 2.48, 0.32]);
+    expect(outline.position.y).toBeCloseTo(2.2);
+    positionRemovalOutline(outline, { category: 'piece', piece: { ...base, kind: 'woodBeam', rotation: 1 } }, new THREE.Vector3());
+    expect(outline.scale.toArray()).toEqual([2.02, 0.32, 0.32]);
+    expect(outline.position.y).toBeCloseTo(3.28);
+    expect(outline.rotation.y).toBe(Math.PI / 2);
+  });
+
+  it('outlines furniture at its actual height and rotation', () => {
+    const outline = new THREE.Group();
+    const table = { id: 'table', kind: 'woodTable' as const, x: 2, y: 1, z: 3, level: 0, rotation: 1 as const, open: false };
+    positionRemovalOutline(outline, { category: 'piece', piece: table }, new THREE.Vector3());
+    expect(outline.position.toArray()).toEqual([2, 1.58, 3]);
+    expect(outline.scale.toArray()).toEqual([1.58, 0.84, 0.98]);
+    expect(outline.rotation.y).toBe(Math.PI / 2);
+  });
 });

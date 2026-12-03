@@ -32,6 +32,8 @@ describe('roads and paint', () => {
     expect(pavingBoundary(-2, 0, [wall, floor])).toBeNull();
     expect(pavingBounds(0, 0, 2, [wall])).toEqual({ minX: -0.92, maxX: 1, minZ: -1, maxZ: 1 });
     expect(pavingBounds(0, 0, 4.4, [wall])).toEqual({ minX: -1, maxX: 1, minZ: -1, maxZ: 1 });
+    expect(pavingBounds(0, 0, 2, [{ ...wall, kind: 'woodGate' }]).minX).toBe(-0.85);
+    expect(pavingBounds(0, 0, 2, [{ ...wall, kind: 'metalGate' }]).minX).toBe(-0.9);
   });
 
   it('preserves legacy strokes while validating whole-object color and restoration', () => {

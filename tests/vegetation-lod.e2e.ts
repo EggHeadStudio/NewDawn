@@ -103,20 +103,104 @@ test('ground-cover quality scales instances without losing edited hidden placeme
     const matrix = grass.matrix.clone();
     grass.getMatrixAt(hiddenIndex, matrix);
     const x = matrix.elements[12], z = matrix.elements[14], before = matrix.elements[13];
-    world.editTerrain(x, z, 3, 'raise');
+    const originalScale = Math.hypot(matrix.elements[0], matrix.elements[1], matrix.elements[2]);
+    const changes = world.editTerrain(x, z, 3, 'raise');
     grass.getMatrixAt(hiddenIndex, matrix);
     const edited = matrix.elements[13];
+    const editedScale = Math.hypot(matrix.elements[0], matrix.elements[1], matrix.elements[2]);
     const expected = world.heightAt(x, z) + 0.13;
+    const saved = world.snapshot();
     world.setVegetationQuality('high');
     world.updateChunks(0, 0, true);
     const restoredCount = grass.count;
+    world.updateChunks(180, 180, true);
+    world.updateChunks(0, 0, true);
+    const revisited = world.group.children.find(object => isGrass(object) && object.position.x === 0 && object.position.z === 0);
+    if (!revisited || !isGrass(revisited)) throw new Error('Missing revisited grass');
+    revisited.getMatrixAt(hiddenIndex, matrix);
+    const revisitedScale = Math.hypot(matrix.elements[0], matrix.elements[1], matrix.elements[2]);
+    world.undoTerrain(changes);
+    revisited.getMatrixAt(hiddenIndex, matrix);
+    const undoScale = Math.hypot(matrix.elements[0], matrix.elements[1], matrix.elements[2]);
+    world.restore(saved);
+    revisited.getMatrixAt(hiddenIndex, matrix);
+    const reloadScale = Math.hypot(matrix.elements[0], matrix.elements[1], matrix.elements[2]);
     world.dispose();
-    return { fullCount, reducedCount, restoredCount, before, edited, expected };
+    return { fullCount, reducedCount, restoredCount, before, edited, expected,
+      originalScale, editedScale, revisitedScale, undoScale, reloadScale };
   });
   expect(result.reducedCount).toBeLessThan(result.fullCount * 0.5);
   expect(result.restoredCount).toBe(result.fullCount);
   expect(result.edited).toBeGreaterThan(result.before);
   expect(result.edited).toBeCloseTo(result.expected, 5);
+  expect(result.editedScale).toBeLessThan(0.00002);
+  expect(result.revisitedScale).toBeLessThan(0.00002);
+  expect(result.reloadScale).toBeLessThan(0.00002);
+  expect(result.undoScale).toBeCloseTo(result.originalScale, 5);
+});
+
+test('mobile terrain edits remain playable and persist', { tag: ['@vegetation', '@world'] }, async ({ browser }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    await page.goto('./');
+    await page.locator('#newGame').tap();
+    await setNoonSave(page);
+    const waitForArt = () => expect.poll(() => page.evaluate(() => (window as Window & { __newDawnState: () => {
+      terrainReady: boolean; groundArt: { grass: number }; trees: Array<{ authored: boolean }>
+    } }).__newDawnState()).then(state => state.terrainReady && state.groundArt.grass > 0 && state.trees.some(tree => tree.authored)),
+    { timeout: 30000 }).toBe(true);
+    await waitForArt();
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('mobile-before.png') });
+    await page.locator('#toolHubButton').tap();
+    await page.locator('[data-hub="terrain"]').tap();
+    await page.locator('[data-terrain="raise"]').tap();
+    await page.locator('#terrainBrush').fill('4');
+    for (const point of [{ x: 25, y: 380 }, { x: 25, y: 480 }, { x: 25, y: 570 }]) {
+      await page.touchscreen.tap(point.x, point.y);
+      if ((await page.locator('#terrainStatus').innerText()).startsWith('RAISE')) break;
+    }
+    await expect(page.locator('#terrainStatus')).toContainText('RAISE');
+    await page.locator('#terrainExit').tap();
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('mobile-after.png') });
+    await page.locator('#pauseButton').tap();
+    await page.locator('#saveGame').tap();
+    await expect(page.locator('#toast')).toHaveText('World saved');
+    const terrain = () => page.evaluate(() => new Promise<Record<string, number>>((resolve, reject) => {
+      const request = indexedDB.open('new-dawn', 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const get = db.transaction('saves').objectStore('saves').get('primary');
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => { resolve(get.result.terrain); db.close(); };
+      };
+    }));
+    const saved = await terrain();
+    expect(Object.values(saved).some(value => value > 0)).toBe(true);
+    await page.reload();
+    await page.locator('#continueGame').tap();
+    await waitForArt();
+    expect(await terrain()).toEqual(saved);
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('mobile-reloaded.png') });
+    const performance = await page.evaluate(() => new Promise<{ fps: number; p95: number; slow: number }>(resolve => {
+      const frames: number[] = [];
+      let start = 0, last = 0;
+      const sample = (now: number) => {
+        if (!start) start = now;
+        if (last) frames.push(now - last);
+        last = now;
+        if (now - start < 5000) return requestAnimationFrame(sample);
+        const sorted = [...frames].sort((a, b) => a - b);
+        resolve({ fps: frames.length * 1000 / (now - start),
+          p95: sorted[Math.floor(sorted.length * 0.95)], slow: frames.filter(frame => frame > 50).length });
+      };
+      requestAnimationFrame(sample);
+    }));
+    console.log(`Edited terrain mobile-emulation sample: ${JSON.stringify(performance)}`);
+  } finally {
+    await context.close();
+  }
 });
 
 test('alpha-masked foliage uses coverage only when enabled', { tag: ['@vegetation'] }, async ({ page }) => {

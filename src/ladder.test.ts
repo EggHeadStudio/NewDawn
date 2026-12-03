@@ -83,7 +83,7 @@ describe('bounded ladder passage', () => {
     expect(pieceBlocks(ladder, 0, 1, 0.35)).toBe(false);
     expect(pieceProblem({ ...ladder, id: 'metal', kind: 'metalLadder' }, pieces, stock, iron))
       .toBe('Remove the stairs or ladder first');
-    expect(planPieceRemoval(ladder.id, pieces, 1)).toMatchObject({ ok: false });
+    expect(planPieceRemoval(ladder.id, pieces, 1, () => 0)).toMatchObject({ ok: false });
     expect(removePiece(ladder.id, pieces, stock, iron)).toBe(true);
     expect(stock.wood).toBe(6);
     expect(addPiece({ ...ladder, id: 'metal', kind: 'metalLadder' }, pieces, stock, iron)).toBe(true);

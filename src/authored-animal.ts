@@ -60,6 +60,7 @@ export function attachAuthoredAnimal(root: THREE.Group, species: Species, varian
       : species === 'squirrel' ? 'sniff' : 'graze' : 'idle' };
   root.userData.authoredAnimal = animal;
   const fallback = [...root.children];
+  const baseScale = root.scale.x;
   void loadAnimal(species).then(model => {
     if (animal.disposed) return;
     const clips = sources[species].clips.map(name => {
@@ -69,7 +70,7 @@ export function attachAuthoredAnimal(root: THREE.Group, species: Species, varian
     });
     const visual = clone(model.scene);
     visual.name = 'authored-animal';
-    visual.scale.multiplyScalar(1 / root.scale.x);
+    visual.scale.multiplyScalar(1 / baseScale);
     visual.traverse(object => {
       object.userData.animalShared = true;
       if (object instanceof THREE.SkinnedMesh) {

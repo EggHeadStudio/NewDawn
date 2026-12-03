@@ -34,6 +34,200 @@ async function writeSave(page: Page, save: SaveData) {
   }), save);
 }
 
+test('idle Taru separates from the player and stays separate after reload', { tag: ['@npc'] }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const saved = await readSave(page);
+  const site = await page.evaluate(async data => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(data.seed);
+    try {
+      world.updateChunks(data.player.x, data.player.z, true);
+      for (let dx = -8; dx <= 8; dx += 2) for (let dz = -8; dz <= 8; dz += 2) {
+        const x = data.player.x + dx, z = data.player.z + dz, y = world.heightAt(x, z);
+        const result = world.collisionObstacles({ from: { x, z }, to: { x, z }, radius: 2, limit: 64 });
+        if (y > 0.5 && result.complete && result.obstacles.length === 0
+          && (!data.serviceStation || Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) > 10)) return { x, y, z };
+      }
+      throw new Error('No clear site for Taru');
+    } finally { world.dispose(); }
+  }, saved);
+  saved.version = 11;
+  delete saved.planetPositions;
+  saved.player = site;
+  saved.npc = { x: site.x, z: site.z };
+  saved.npcState = { recruited: true, job: 'idle', carrying: null };
+  saved.vehicle = { ...saved.vehicle, x: site.x + 60, z: site.z + 60 };
+  saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x + 50, z: site.z + 50, order: 'stay' };
+  saved.secondSurvivor = { ...saved.secondSurvivor!, x: site.x + 55, z: site.z + 55, order: 'stay' };
+  saved.additionalWorkers = [];
+  saved.pendingAdditionalWorkers = [];
+  saved.expandedPopulation = true;
+  saved.wildlife = [];
+  saved.buildings = [];
+  saved.structures = [];
+  await writeSave(page, saved);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  const separation = () => page.evaluate(() => {
+    const state = (window as unknown as { __newDawnState(): { player: { x: number; z: number }; npcVisual: { x: number; z: number } } }).__newDawnState();
+    return Math.hypot(state.player.x - state.npcVisual.x, state.player.z - state.npcVisual.z);
+  });
+  await expect.poll(() => page.evaluate(({ x, z }) => {
+    const state = (window as unknown as { __newDawnState(): { player: { x: number; z: number }; npcVisual: { x: number; z: number } } }).__newDawnState();
+    return Math.max(Math.hypot(state.player.x - x, state.player.z - z), Math.hypot(state.npcVisual.x - x, state.npcVisual.z - z));
+  }, site), { timeout: 15000 }).toBeLessThan(2);
+  await expect.poll(separation, { timeout: 15000 }).toBeGreaterThanOrEqual(0.7);
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const persisted = await readSave(page);
+  expect(Math.hypot(persisted.player.x - persisted.npc.x, persisted.player.z - persisted.npc.z)).toBeGreaterThanOrEqual(0.7);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(separation).toBeGreaterThanOrEqual(0.7);
+});
+
+test('overlapping saved workers separate and remain separated after reload', { tag: ['@npc'] }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const saved = await readSave(page);
+  const site = await page.evaluate(async data => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(data.seed);
+    try {
+      world.updateChunks(data.player.x, data.player.z, true);
+      for (let dx = -8; dx <= 8; dx += 2) for (let dz = -8; dz <= 8; dz += 2) {
+        const x = data.player.x + dx, z = data.player.z + dz, y = world.heightAt(x, z);
+        const result = world.collisionObstacles({ from: { x, z }, to: { x, z }, radius: 1, limit: 64 });
+        if (Math.hypot(dx, dz) >= 5 && y > 0.5 && result.complete && result.obstacles.length === 0
+          && (!data.serviceStation || Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) > 10)) return { x, y, z };
+      }
+      throw new Error('No clear site for overlapping workers');
+    } finally { world.dispose(); }
+  }, saved);
+  saved.version = 11;
+  delete saved.planetPositions;
+  saved.npc = { x: site.x + 50, z: site.z + 50 };
+  saved.vehicle = { ...saved.vehicle, x: site.x + 60, z: site.z + 60 };
+  saved.autonomousNpc = { ...saved.autonomousNpc!, ...site, order: 'stay', hunger: 100, thirst: 100 };
+  saved.secondSurvivor = { ...saved.secondSurvivor!, ...site, order: 'stay', hunger: 100, thirst: 100 };
+  saved.additionalWorkers = [];
+  saved.pendingAdditionalWorkers = [];
+  saved.expandedPopulation = true;
+  saved.wildlife = [];
+  saved.buildings = [];
+  saved.structures = [];
+  await writeSave(page, saved);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  const separation = () => page.evaluate(() => {
+    const people = (window as unknown as { __newDawnState(): { population: Array<{ id: string; x: number; z: number }> } })
+      .__newDawnState().population;
+    const a = people.find(person => person.id === 'aino'), b = people.find(person => person.id === 'leena');
+    return a && b ? Math.hypot(a.x - b.x, a.z - b.z) : -1;
+  });
+  await expect.poll(separation, { timeout: 15000 }).toBeGreaterThanOrEqual(0.7);
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const persisted = await readSave(page);
+  expect(Math.hypot(persisted.autonomousNpc!.x - persisted.secondSurvivor!.x,
+    persisted.autonomousNpc!.z - persisted.secondSurvivor!.z)).toBeGreaterThanOrEqual(0.7);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(separation).toBeGreaterThanOrEqual(0.7);
+});
+
+for (const { enemyKind, shortWall } of [
+  { enemyKind: 'alien', shortWall: false }, { enemyKind: 'raider', shortWall: false },
+  { enemyKind: 'alien', shortWall: true },
+] as const) {
+test(`an injured survivor retreats from a visible ${enemyKind}${shortWall ? ' around a short wall' : ''}`, { tag: ['@npc', '@aliens'] }, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const saved = await readSave(page);
+  const site = await page.evaluate(async data => {
+    const { World } = await import('/NewDawn/src/world.ts');
+    const world = new World(data.seed);
+    for (let x = -60; x <= 60; x += 2) for (let z = -60; z <= 60; z += 2) {
+      const y = world.heightAt(x, z);
+      if (y < 1 || [-2, 0, 3, 9].some(dz => [-1, 0, 1].some(dx =>
+        Math.abs(world.heightAt(x + dx, z + dz) - y) > 0.3))
+        || (data.serviceStation && Math.hypot(x - data.serviceStation.x, z - data.serviceStation.z) < 15)) continue;
+      world.updateChunks(x, z, true);
+      const depleted = world.group.children.filter(object => object.userData.resourceId)
+        .map(object => object.userData.resourceId as string);
+      world.dispose();
+      return { x, y, z, depleted };
+    }
+    world.dispose();
+    throw new Error('No safe retreat test site');
+  }, saved);
+  saved.version = 11;
+  delete saved.planetPositions;
+  saved.player = { x: site.x, y: site.y, z: site.z + 9 };
+  saved.npc = { x: site.x + 30, z: site.z + 30 };
+  saved.vehicle = { ...saved.vehicle, x: site.x + 35, z: site.z + 35 };
+  saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x, z: site.z, health: 20,
+    carrying: 2, activity: 'waiting', order: 'stay' };
+  saved.secondSurvivor = { ...saved.secondSurvivor!, x: site.x + 30, z: site.z + 30, order: 'stay' };
+  saved.calendar.minute = 720;
+  saved.wildlife = [];
+  saved.buildings = [];
+  saved.structures = shortWall ? [{ id: 'retreat-wall', kind: 'wall', x: site.x, z: site.z - 1,
+    y: site.y, level: 0, rotation: 0, open: false }] : [];
+  saved.depleted = site.depleted;
+  await writeSave(page, saved);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  const state = () => page.evaluate(() => (window as unknown as {
+    __newDawnState(): { autonomousNpc: { x: number; z: number; health: number; activity: string; order: string; carrying: number } };
+  }).__newDawnState());
+  await expect.poll(async () => (await state()).autonomousNpc?.z).toBeCloseTo(site.z, 1);
+  await page.evaluate(({ x, z, enemyKind }) => {
+    (window as unknown as { __newDawnSpawnEnemy(kind: string, x: number, z: number): void })
+      .__newDawnSpawnEnemy(enemyKind, x, z + 3);
+  }, { ...site, enemyKind });
+  await expect.poll(async () => (await state()).autonomousNpc?.activity, { timeout: 5000 }).toBe('fleeing');
+  await expect.poll(async () => (await state()).autonomousNpc?.z, { timeout: 5000 }).toBeLessThan(site.z - 0.3);
+  if (shortWall) {
+    let escaped = false;
+    for (let i = 0; i < 80; i++) {
+      await page.waitForTimeout(100);
+      const npc = (await state()).autonomousNpc;
+      expect(Math.abs(npc.x - site.x) < 1.3 && Math.abs(npc.z - (site.z - 1)) < 0.3).toBe(false);
+      if (npc.z < site.z - 1.4) { escaped = true; break; }
+    }
+    expect(escaped).toBe(true);
+  }
+  expect((await state()).autonomousNpc).toMatchObject({ order: 'stay', carrying: 2 });
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('injured-survivor-retreat.png') });
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const duringRetreat = await readSave(page);
+  expect(duringRetreat.autonomousNpc).toMatchObject({ activity: 'fleeing', order: 'stay', carrying: 2 });
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(async () => (await state()).autonomousNpc?.activity).toBe('resting');
+  expect((await state()).autonomousNpc?.order).toBe('stay');
+  expect((await state()).autonomousNpc).toMatchObject({ health: duringRetreat.autonomousNpc!.health, carrying: 2 });
+});
+}
+
 for (const layout of [
   { name: 'desktop', width: 1440, height: 900, touch: false, worker: 'aino' },
   { name: 'portrait', width: 390, height: 844, touch: true, worker: 'leena' },
@@ -408,7 +602,7 @@ test('Aino conserves gathered stone through a reload and delivers it to storage'
   expect((await readSave(page)).buildings[0].contents?.stone).toBe(2);
 });
 
-test('Aino follows without crossing a constructed wall', { tag: ['@npc'] }, async ({ page }) => {
+test('Aino follows without crossing a long wall and walks around a short wall', { tag: ['@npc'] }, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
@@ -462,6 +656,37 @@ test('Aino follows without crossing a constructed wall', { tag: ['@npc'] }, asyn
     await page.waitForTimeout(500);
     expect((await snapshot())?.z).toBeGreaterThan(site.z + 0.1);
   }
+
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const shortWall = await readSave(page);
+  Object.assign(shortWall.autonomousNpc!, { x: site.x, z: site.z + 3, order: 'follow', activity: 'waiting' });
+  shortWall.structures = [{ id: 'short-wall', kind: 'wall', x: site.x, z: site.z,
+    y: site.y, level: 0, rotation: 0, open: false }];
+  await writeSave(page, shortWall);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  let arrived = false;
+  for (let i = 0; i < 80; i++) {
+    await page.waitForTimeout(250);
+    const npc = await snapshot();
+    expect(npc).not.toBeNull();
+    expect(Math.abs(npc!.x - site.x) < 1.3 && Math.abs(npc!.z - site.z) < 0.3).toBe(false);
+    if (npc!.z < site.z - 0.4 && Math.hypot(npc!.x - site.x, npc!.z - (site.z - 3)) < 2.4) {
+      arrived = true;
+      break;
+    }
+  }
+  expect(arrived).toBe(true);
+  await page.locator('#pauseButton').click();
+  await page.locator('#saveGame').click();
+  await expect(page.locator('#panelNotification')).toHaveText('World saved');
+  const completed = await readSave(page);
+  expect(completed.autonomousNpc!.order).toBe('follow');
+  await page.reload();
+  await page.locator('#continueGame').click();
+  expect((await readSave(page)).autonomousNpc!.order).toBe('follow');
 });
 
 test('a wall blocks a stone and prevents an angry Aino from attacking through it', { tag: ['@npc'] }, async ({ page }) => {

@@ -1,5 +1,5 @@
 import {
-  edgeHeight, FLOOR_HEIGHT, isEdgePiece, isFloorPiece, isRoomWall, isStructuralPiece,
+  edgeHeight, FLOOR_HEIGHT, isDoor, isEdgePiece, isFloorPiece, isRoomWall, isStructuralPiece, isWindow,
   snapPiece, type StructuralPiece,
 } from '../../construction';
 
@@ -42,7 +42,7 @@ export type ResidentialInspection =
 const cellKey = (x: number, z: number) => `${x},${z}`;
 const edgeKey = (x: number, z: number, rotation: number) => `${x},${z},${rotation}`;
 const sameHeight = (a: number, b: number) => Math.abs(a - b) < HEIGHT_TOLERANCE;
-const isInsert = (piece: StructuralPiece) => piece.kind === 'door' || piece.kind === 'window';
+const isInsert = (piece: StructuralPiece) => isDoor(piece.kind) || isWindow(piece.kind);
 const sorted = (ids: Set<string>) => [...ids].sort();
 const notResidence = (reason: Extract<ResidentialInspection, { status: 'not-residence' }>['reason']): ResidentialInspection =>
   ({ status: 'not-residence', reason });
@@ -189,8 +189,8 @@ export function inspectIndexedResidentialShelter(
       }
       if (!aligned(wall.y)) return unavailable('ambiguous-geometry');
       boundaryIds.add(wall.id);
-      const doors = overlaps.filter(piece => piece.kind === 'door');
-      const windows = overlaps.filter(piece => piece.kind === 'window');
+      const doors = overlaps.filter(piece => isDoor(piece.kind));
+      const windows = overlaps.filter(piece => isWindow(piece.kind));
       if (wall.kind === 'doorframe') {
         if (doors.length > 1 || windows.length) return unavailable('ambiguous-geometry');
         if (!doors.length) return notResidence('missing-door');

@@ -10,6 +10,87 @@ function animal(species: AnimalState['species'], x: number, z: number): AnimalSt
 }
 
 describe('wildlife', () => {
+  it('hunts living people without attacking through walls or targeting dead people', () => {
+    const wolf = animal('wolf', 0, 0);
+    const animals = [wolf];
+    const person: CollisionBody = { id: 'worker:aino', pose: { position: { x: 0, z: 1.2 }, bottomY: 1 }, radius: 0.35, height: 1.8 };
+    const player: CollisionBody = { id: 'player', pose: { position: { x: 20, z: 20 }, bottomY: 1 }, radius: 0.35, height: 1.8 };
+    let wall = true, health = 100;
+    const collision = createWildlifeCollision({
+      animals: () => animals, actors: () => health > 0 ? [person] : [],
+      player: () => ({ body: player, driving: false }), rover: () => null, groundY: () => 1,
+      obstacles: () => ({ complete: true, obstacles: wall
+        ? [{ type: 'segment', id: 'wall', a: { x: -2, z: 0.6 }, b: { x: 2, z: 0.6 }, radius: 0.1, bottomY: 1, topY: 3 }]
+        : [] }),
+    });
+    const people = [{ body: person, alive: () => health > 0, hit: (damage: number) => { health -= damage; } }];
+    const step = () => updateWildlife(animals, 0, 1847, player.pose.position, () => 1, () => {},
+      movePlanetPosition, collision, undefined, undefined, undefined, people);
+    step();
+    expect(wolf.behavior).toBe('chase');
+    expect(health).toBe(100);
+    wall = false;
+    step();
+    expect(health).toBe(92);
+    expect(wolf.attackTimer).toBe(2);
+    step();
+    expect(health).toBe(92);
+    health = 0;
+    wolf.attackTimer = 0;
+    wolf.behavior = 'rest';
+    step();
+    expect(wolf.behavior).toBe('rest');
+  });
+
+  it('prioritizes live prey and a nearby player over scavenging', () => {
+    const wolf = animal('wolf', 0, 0);
+    wolf.health = 1;
+    const carcass = { ...animal('sheep', 0, 0.7), health: 0, carcassAge: 100 };
+    const prey = animal('deer', 0, 2);
+    const animals = [wolf, carcass, prey];
+    updateWildlife(animals, 0.1, 1847, { x: 30, z: 30 }, () => 1, () => {});
+    expect(wolf.behavior).toBe('chase');
+    expect(wolf.health).toBe(1);
+    expect(carcass.carcassAge).toBeCloseTo(100.1);
+    prey.x = 30;
+    prey.z = 30;
+    updateWildlife(animals, 0.1, 1847, { x: 0, z: 2 }, () => 1, () => {});
+    expect(wolf.behavior).toBe('chase');
+    expect(wolf.health).toBe(1);
+    expect(carcass.carcassAge).toBeCloseTo(100.2);
+  });
+
+  it('heals an injured predator from a nearby carcass only with clear physical access and preserves the result', () => {
+    const wolf = animal('wolf', 0, 0);
+    wolf.health = 1;
+    const deer = animal('deer', 0, 1.3);
+    deer.health = 0;
+    deer.carcassAge = 100;
+    const animals = [wolf, deer];
+    let wall = true;
+    const player: CollisionBody = { id: 'player', pose: { position: { x: 30, z: 30 }, bottomY: 1 }, radius: 0.35, height: 1.75 };
+    const collision = createWildlifeCollision({
+      animals: () => animals, player: () => ({ body: player, driving: false }), rover: () => null, groundY: () => 1,
+      obstacles: () => ({ complete: true, obstacles: wall
+        ? [{ type: 'segment', id: 'wall', a: { x: -2, z: 0.65 }, b: { x: 2, z: 0.65 }, radius: 0.1, bottomY: 1, topY: 3 }]
+        : [] }),
+    });
+    updateWildlife(animals, 0.5, 1847, player.pose.position, () => 1, () => {}, undefined, collision);
+    expect(wolf.health).toBe(1);
+    expect(deer.carcassAge).toBeCloseTo(100.5);
+    wall = false;
+    for (let i = 0; i < 15; i++) {
+      updateWildlife(animals, 0.1, 1847, player.pose.position, () => 1, () => {}, undefined, collision);
+    }
+    expect(wolf.health).toBeGreaterThan(1);
+    expect(deer.carcassAge).toBeGreaterThan(101);
+    expect(isWildlifeState(animals)).toBe(true);
+    const saved = JSON.parse(JSON.stringify(animals)) as AnimalState[];
+    expect(isWildlifeState(saved)).toBe(true);
+    expect(saved[0].health).toBe(wolf.health);
+    expect(saved[1].carcassAge).toBe(deer.carcassAge);
+  });
+
   it('spawns deterministically in suitable habitats away from the player', () => {
     const spawn = safeSpawn(1847)!;
     const animals = createWildlife(1847, spawn);
@@ -24,6 +105,39 @@ describe('wildlife', () => {
       expect(Math.hypot(item.x - spawn.x, item.z - spawn.z)).toBeGreaterThanOrEqual(item.species === 'wolf' ? 14 : 6);
     }
   });
+
+  it('starts grazing species in small separated groups while retaining deterministic save records', () => {
+    const animals = createWildlife(1847, safeSpawn(1847)!);
+    for (const species of ['cow', 'sheep', 'deer', 'reindeer'] as const) {
+      const group = animals.filter(item => item.species === species);
+      expect(group.length).toBeGreaterThanOrEqual(2);
+      const first = group[0].geographic!;
+      for (const member of group.slice(1)) {
+        const distance = geographicDistanceMeters(first, member.geographic!);
+        expect(distance).toBeGreaterThanOrEqual(1.5);
+        expect(distance).toBeLessThan(12);
+      }
+    }
+    expect(isWildlifeState(animals)).toBe(true);
+  });
+
+  it('draws separated grazers toward a living herd leader and gives danger priority', () => {
+    const leader = { ...animal('sheep', 0, 0), behavior: 'rest' as const };
+    const follower = { ...animal('sheep', 0, 8), id: 'sheep-1', behavior: 'rest' as const };
+    const animals: AnimalState[] = [follower, leader];
+    updateWildlife(animals, 1, 1847, { x: 100, z: 100 }, () => 1, () => {},
+      movePlanetPosition, undefined, undefined, 720);
+    expect(follower.behavior).toBe('wander');
+    expect(follower.z).toBeLessThan(8);
+    const wolf = animal('wolf', 0, follower.z - 2);
+    animals.push(wolf);
+    const before = follower.z;
+    updateWildlife(animals, 0.1, 1847, { x: 100, z: 100 }, () => 1, () => {},
+      movePlanetPosition, undefined, undefined, 720);
+    expect(follower.behavior).toBe('flee');
+    expect(follower.z).toBeGreaterThan(before);
+  });
+
   it('flees threats and lets predators attack prey and the player', () => {
     const deer = animal('deer', 0, 0);
     const wolf = animal('wolf', 0, 0.6);
@@ -35,6 +149,57 @@ describe('wildlife', () => {
     wolf.attackTimer = 0;
     updateWildlife(animals, 0.1, 1847, { x: wolf.x, z: wolf.z }, () => 1, value => { damage += value; });
     expect(damage).toBe(8);
+  });
+
+  it('startles prey from farther away when the player runs, but not when still or walking', () => {
+    for (const motion of [
+      { movement: 0, running: true },
+      { movement: 1, running: false },
+      { movement: 1, running: true },
+    ]) {
+      const deer = animal('deer', 0, 0);
+      deer.behavior = 'rest';
+      updateWildlife([deer], 0.1, 1847, { x: 0, z: 6 }, () => 1, () => {},
+        movePlanetPosition, undefined, motion);
+      expect(deer.behavior).toBe(motion.running && motion.movement > 0 ? 'flee' : 'rest');
+      if (motion.running && motion.movement > 0) expect(deer.z).toBeLessThan(0);
+    }
+    const distant = animal('deer', 0, 0);
+    distant.behavior = 'rest';
+    updateWildlife([distant], 0.1, 1847, { x: 0, z: 9 }, () => 1, () => {},
+      movePlanetPosition, undefined, { movement: 1, running: true });
+    expect(distant.behavior).toBe('rest');
+    const bird = animal('bird', 0, 0);
+    bird.behavior = 'rest';
+    updateWildlife([bird], 0.1, 1847, { x: 0, z: 6 }, () => 1, () => {},
+      movePlanetPosition, undefined, { movement: 1, running: true });
+    expect(bird.behavior).toBe('fly');
+  });
+
+  it('lets diurnal prey rest at night and nocturnal foxes rest at midday, but wakes them for threats', () => {
+    const sheep = animal('sheep', 0, 0);
+    const fox = animal('fox', 30, 0);
+    fox.health = 2;
+    const farPlayer = { x: 100, z: 100 };
+    const update = (subject: AnimalState, minute: number, player = farPlayer, running = false) =>
+      updateWildlife([subject], 0.1, 1847, player, () => 1, () => {}, movePlanetPosition, undefined,
+        { movement: running ? 1 : 0, running }, minute);
+    update(sheep, 0);
+    update(fox, 720);
+    expect(sheep.behavior).toBe('rest');
+    expect(fox.behavior).toBe('rest');
+    const before = sheep.z;
+    update(sheep, 0, { x: 0, z: 6 }, true);
+    expect(sheep.behavior).toBe('flee');
+    expect(sheep.z).toBeLessThan(before);
+    sheep.behavior = 'rest';
+    sheep.decisionTimer = 0;
+    update(sheep, 720);
+    expect(sheep.decisions).toBe(1);
+    fox.attackTimer = 0;
+    update(fox, 720, { x: 30, z: 1 });
+    expect(fox.behavior).toBe('chase');
+    expect(isWildlifeState([sheep, fox])).toBe(true);
   });
 
   it.each(['fox', 'bear'] as const)('makes prey flee a nearby %s without player involvement', species => {
@@ -128,14 +293,27 @@ describe('wildlife', () => {
     expect(deer.z - bear.z).toBeGreaterThanOrEqual(1.299);
   });
 
-  it('removes prey killed by a predator and rejects malformed save state', () => {
+  it('retains predator kills as bounded carcasses and rejects malformed save state', () => {
     const wolf = animal('wolf', 0, 0);
     const rabbit = animal('rabbit', 0, 0.1);
     const animals = [wolf, rabbit];
-    updateWildlife(animals, 0.1, 1847, { x: 30, z: 30 }, () => 1, () => {});
-    expect(animals.map(item => item.species)).toEqual(['wolf']);
+    const hits: AnimalState[] = [];
+    updateWildlife(animals, 0.1, 1847, { x: 30, z: 30 }, () => 1, () => {},
+      undefined, undefined, undefined, undefined, prey => hits.push(prey));
+    expect(animals.map(item => item.species)).toEqual(['wolf', 'rabbit']);
+    expect(hits).toEqual([rabbit]);
+    expect(rabbit).toMatchObject({ health: 0, carcassAge: 0.1, behavior: 'rest' });
+    expect(isWildlifeState(animals)).toBe(true);
+    expect(isWildlifeState([{ ...rabbit, carcassAge: undefined }])).toBe(false);
+    expect(isWildlifeState([{ ...rabbit, carcassAge: -1 }])).toBe(false);
+    expect(isWildlifeState([{ ...rabbit, carcassAge: 900 }])).toBe(false);
+    expect(isWildlifeState([{ ...wolf, carcassAge: 1 }])).toBe(false);
     expect(isWildlifeState([{ ...wolf, health: -1 }])).toBe(false);
     expect(isWildlifeState([wolf, wolf])).toBe(false);
+    const saved = JSON.parse(JSON.stringify(animals)) as AnimalState[];
+    expect(isWildlifeState(saved)).toBe(true);
+    updateWildlife(saved, 899.9, 1847, { x: 30, z: 30 }, () => 1, () => {});
+    expect(saved.map(item => item.species)).toEqual(['wolf']);
   });
 
   it('moves wildlife by real meters at high latitudes and preserves canonical positions', () => {

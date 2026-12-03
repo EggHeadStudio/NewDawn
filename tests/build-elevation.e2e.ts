@@ -137,6 +137,51 @@ for (const layout of [
       if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('placed.png') });
       for (let i = 0; i < 10; i++) await page.locator('#floorUp').click();
       await expect(page.locator('#floorLevel')).toHaveText('LEVEL 8');
+      await aimAtTarget('Build supports before placing this floor');
+      if (layout.touch) await page.locator('#actionA').tap();
+      else await page.locator('#confirmBuild').click();
+      if (layout.touch) await page.locator('#actionB').tap();
+      else await page.locator('#cancelBuild').click();
+      await page.locator('#pauseButton').click();
+      await page.locator('#saveGame').click();
+      await expect(page.locator('#panelNotification')).toHaveText('World saved');
+      await page.evaluate(async ({ x, z }) => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open('new-dawn', 1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const data = await new Promise<SaveData>((resolve, reject) => {
+          const request = db.transaction('saves').objectStore('saves').get('primary');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const floor = data.structures.find(piece => piece.kind === 'floor' && piece.x === x + 2 && piece.z === z && piece.level === -1);
+        if (!floor) throw new Error('Grounded lower floor was not saved');
+        if (data.structures.some(piece => piece.kind === 'floor' && piece.x === x + 2 && piece.z === z && piece.level === 8)) {
+          throw new Error('Unsupported upper floor was built');
+        }
+        for (let level = -1; level < 8; level++) {
+          const y = floor.y + (level + 1) * 2.4;
+          for (const dz of [-1, 1]) data.structures.push({ id: `support-${level}-${dz}`, kind: 'wall',
+            x: x + 2, z: z + dz, y, level, rotation: 0, open: false });
+          if (level < 7) data.structures.push({ id: `support-floor-${level + 1}`, kind: 'floor',
+            x: x + 2, z, y: y + 2.4, level: level + 1, rotation: 0, open: false });
+        }
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('saves', 'readwrite');
+          tx.objectStore('saves').put(data, 'primary');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error);
+        });
+        db.close();
+      }, site);
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await enterBuild();
+      for (let i = 0; i < 9; i++) await page.locator('#floorUp').click();
+      await expect(page.locator('#floorLevel')).toHaveText('LEVEL 8');
       await aimAtTarget('Ready to place');
       if (layout.touch) await page.locator('#actionA').tap();
       else await page.locator('#confirmBuild').click();

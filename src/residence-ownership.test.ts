@@ -23,6 +23,15 @@ function room(prefix = '', x = 0): StructuralPiece[] {
 }
 
 describe('residential ownership', () => {
+  it('recognizes a metal door as a secure residence entrance', () => {
+    const pieces = room();
+    const door = pieces.find(piece => piece.kind === 'door')!;
+    door.kind = 'metalDoor';
+    expect(inspectResidenceOwnership(pieces, inside)).toMatchObject({ status: 'complete', residence: { secure: true } });
+    door.open = true;
+    expect(inspectResidenceOwnership(pieces, inside)).toMatchObject({ status: 'complete', residence: { secure: false } });
+  });
+
   it('recognizes a complete legacy house, claims it and checks door security afresh', () => {
     const pieces = room();
     const index = indexResidentialShelter(pieces);
@@ -133,6 +142,8 @@ describe('residential ownership', () => {
     west.kind = 'windowframe';
     expect(inspectResidentialShelter(pieces, inside)).toMatchObject({ status: 'not-residence', reason: 'missing-glazing' });
     pieces.push({ ...west, id: 'window', kind: 'window' });
+    expect(inspectResidenceOwnership(pieces, inside)).toMatchObject({ status: 'complete', residence: { secure: true } });
+    pieces.find(piece => piece.id === 'window')!.kind = 'reinforcedWindow';
     expect(inspectResidenceOwnership(pieces, inside)).toMatchObject({ status: 'complete', residence: { secure: true } });
     const roof = pieces.find(piece => piece.id === 'roof')!;
     pieces.splice(pieces.indexOf(roof), 1, {

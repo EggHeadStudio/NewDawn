@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   boundaryGroundIsSupported, excavatedPlacementClear, FLOOR_HEIGHT, floorBlocksBody, hatchBlocksBody,
-  isBoundaryPiece, isEdgePiece, isFloorPiece, isLadder, pieceBlocks, replacementProblem, replacementTarget,
+  isBeam, isBoundaryPiece, isDoor, isEdgePiece, isFloorPiece, isLadder, isPost, isWindow, pieceBlocks, replacementProblem, replacementTarget,
   snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type StructuralPiece,
 } from '../../construction';
 import type { ConstructionInputState } from '../../game/construction-input';
@@ -12,12 +12,15 @@ import type { RoadSegment } from '../../roads';
 import { STATION_RADIUS } from '../../service-station';
 import type { World } from '../../world';
 import { isPieceKind } from '../ui/panels/build';
+import { createPlacementSupportChecker, isSupportedEdge } from './support';
+import { furnitureFloor, isFurniture } from './furniture';
 
 interface BuildPlacementDependencies {
   readonly constructionInput: ConstructionInputState;
   readonly buildAim: THREE.Vector2;
   readonly buildTarget: THREE.Vector3;
   readonly structures: StructuralPiece[];
+  readonly constructionRevision: number;
   readonly roads: RoadSegment[];
   readonly buildingRecords: BuildingPosition[];
   readonly world: Pick<World, 'heightAt' | 'findNearest' | 'findNearestDeposit'>;
@@ -31,6 +34,7 @@ interface BuildPlacementDependencies {
 }
 
 export function createBuildPlacement(deps: BuildPlacementDependencies) {
+  const checkPlacementSupport = createPlacementSupportChecker();
   function updateBuildTarget(x: number, z: number) {
     deps.buildAim.set(x, z);
     if (!isPieceKind(deps.constructionInput.buildKind)) {
@@ -40,10 +44,10 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
       return;
     }
     if (isEdgePiece(deps.constructionInput.buildKind) && !deps.constructionInput.manualBuildOrientation) {
-      const targetKinds: PieceKind[] = deps.constructionInput.buildKind === 'door' ? ['doorframe'] : deps.constructionInput.buildKind === 'window' ? ['windowframe']
+      const targetKinds: PieceKind[] = isDoor(deps.constructionInput.buildKind) ? ['doorframe'] : isWindow(deps.constructionInput.buildKind) ? ['windowframe']
         : (['wall', 'doorframe', 'windowframe'] as PieceKind[]).filter(kind => kind !== deps.constructionInput.buildKind);
       // Include the furthest terrain point that can snap to the frame's two-unit grid slot.
-      const targetRadius = deps.constructionInput.buildKind === 'door' || deps.constructionInput.buildKind === 'window' ? Math.SQRT2 + 0.01 : 0.75;
+      const targetRadius = isDoor(deps.constructionInput.buildKind) || isWindow(deps.constructionInput.buildKind) ? Math.SQRT2 + 0.01 : 0.75;
       const existing = deps.structures
         .filter(piece => targetKinds.includes(piece.kind) && piece.level === deps.constructionInput.buildLevel && Math.hypot(piece.x - x, piece.z - z) <= targetRadius)
         .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)
@@ -68,8 +72,9 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
     if (!isPieceKind(deps.constructionInput.buildKind)) throw new Error('No structural piece selected');
     return {
       id: 'preview', kind: deps.constructionInput.buildKind, x: deps.buildTarget.x, z: deps.buildTarget.z, y: deps.buildTarget.y,
-      level: deps.constructionInput.buildLevel, rotation: (isEdgePiece(deps.constructionInput.buildKind) ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 2
-        : deps.constructionInput.buildKind === 'stairs' || deps.constructionInput.buildKind === 'hatch' || isLadder(deps.constructionInput.buildKind) ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
+      level: deps.constructionInput.buildLevel, rotation: (isEdgePiece(deps.constructionInput.buildKind) || isBeam(deps.constructionInput.buildKind) ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 2
+        : deps.constructionInput.buildKind === 'stairs' || deps.constructionInput.buildKind === 'hatch' || isLadder(deps.constructionInput.buildKind)
+          || isFurniture(deps.constructionInput.buildKind) ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
       open: false,
     };
   }
@@ -87,10 +92,23 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
       const ground = deps.world.heightAt(piece.x, piece.z);
       if (ground <= 0.15) return 'Choose dry ground';
       if (!excavatedPlacementClear(piece, (x, z) => deps.world.heightAt(x, z))) return 'Clear the ground at this level first';
-      if (isLadder(piece.kind)) {
-        const lower = deps.structures.some(other => isFloorPiece(other.kind) && other.x === piece.x && other.z === piece.z
+      if (isFurniture(piece.kind)) {
+        const floor = furnitureFloor(piece, deps.structures);
+        if (!floor) return 'Build a floor under the furniture';
+        const problem = checkPlacementSupport(floor, deps.structures, deps.constructionRevision, (x, z) => deps.world.heightAt(x, z));
+        if (problem) return problem;
+      }
+      if (isLadder(piece.kind) || piece.kind === 'stairs') {
+        if (!Number.isFinite(ground)) return 'Cannot verify structural support';
+        const lower = deps.structures.find(other => isFloorPiece(other.kind) && other.x === piece.x && other.z === piece.z
           && Math.abs(other.y - piece.y) < 0.05 && !(other.kind === 'hatch' && other.open));
-        if (!lower && Math.abs(ground - piece.y) > 0.25) return 'Build a floor under the ladder';
+        if (Math.abs(ground - piece.y) > 0.25) {
+          if (!lower) return isLadder(piece.kind) ? 'Build a floor under the ladder' : 'Build a floor under the stairs';
+          const supportProblem = checkPlacementSupport(lower, deps.structures, deps.constructionRevision, (x, z) => deps.world.heightAt(x, z));
+          if (supportProblem) return supportProblem;
+        }
+      }
+      if (isLadder(piece.kind)) {
         const problem = ladderPassageProblem(piece, deps.structures, false);
         if (problem) return problem;
       }
@@ -112,7 +130,12 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
       if (deps.world.findNearest(piece.x, piece.z, 1) || deps.world.findNearestDeposit(piece.x, piece.z, 1)) return 'Clear nearby resources';
       const structuralProblem = replacementProblem(piece, deps.structures, deps.resources, deps.ingots);
       if (structuralProblem) return structuralProblem;
-      return piece.kind === 'window' && deps.ingots.glass < 1 ? 'Need 1 glass' : null;
+      if (isFloorPiece(piece.kind) || isPost(piece.kind) || isBeam(piece.kind)
+        || (isSupportedEdge(piece.kind) && !replacementTarget(piece, deps.structures))) {
+        const supportProblem = checkPlacementSupport(piece, deps.structures, deps.constructionRevision, (x, z) => deps.world.heightAt(x, z));
+        if (supportProblem) return supportProblem;
+      }
+      return isWindow(piece.kind) && deps.ingots.glass < 1 ? 'Need 1 glass' : null;
     }
     const problem = placementProblem(deps.buildTarget, deps.constructionInput.buildKind, deps.buildTarget.y, deps.buildingRecords, deps.player.position);
     if (problem) return problem;

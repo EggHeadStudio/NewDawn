@@ -52,7 +52,7 @@ export interface EnemyRuntimeDependencies {
   playerDetectionPoint(): { x: number; y: number; z: number };
   workerEntries(): WorkerEntry[];
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
-  hurtWorkerByAlien(entry: WorkerEntry, damage: number): void;
+  hurtWorkerByAlien(entry: WorkerEntry, damage: number, attacker: THREE.Group): void;
   damagePlayer(damage: number, message: string): void;
   spawnEnemyProjectile(enemy: THREE.Group, damage: number): void;
   reportCollisionUnavailable(reason: string): void;
@@ -120,7 +120,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
         && enemy.userData.attackAnimation <= ALIEN_ATTACK_DURATION - ALIEN_ATTACK_IMPACT_DELAY) {
         const attacked = workers.find(entry => entry.state.id === enemy.userData.attackTarget);
         if (attacked && deps.worldDistance(enemy.position, attacked.actor.position) <= profile.reach
-          && hasEnemySight(enemy, pointFor(attacked))) deps.hurtWorkerByAlien(attacked, profile.damage);
+          && hasEnemySight(enemy, pointFor(attacked))) deps.hurtWorkerByAlien(attacked, profile.damage, enemy);
         else if (enemy.userData.attackTarget === 'player' && enemyDistance <= profile.reach && hasEnemySight(enemy)) {
           deps.damagePlayer(profile.damage, `${kind} hit you!`);
         }
@@ -167,6 +167,31 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
         : visible ? (distance >= 18 ? { movement: 1, attack: false } : enemyIntent(kind, distance, enemy.userData.attackTimer === 0))
         : { movement: awareness.mode === 'investigating' || awareness.mode === 'searching' ? (distance > 0.75 ? 1 : 0) : 0, attack: false };
       let walking = 0;
+      if (intent.movement === 0 && dt > 0) {
+        const ground = deps.world.heightAt(enemy.position.x, enemy.position.z);
+        if (!Number.isFinite(ground)) deps.reportCollisionUnavailable('unavailable');
+        else {
+          const result = deps.wildlifeCollision.moveBody({
+            body: { id: `enemy:${enemy.id}`, pose: { position: enemy.position, bottomY: enemy.position.y },
+              radius: 0.35, height: kind === 'alien' ? 1 : 1.8 },
+            to: { position: enemy.position, bottomY: enemy.position.y }, dt, recoveryDistance: dt * profile.speed,
+            canOccupy: point => {
+              const nextGround = deps.world.heightAt(point.x, point.z);
+              const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, point.x, point.z);
+              return Number.isFinite(nextGround) && Math.abs(nextGround - ground) < 0.2
+                && (ground <= -0.5 ? nextGround >= ground - 1e-5 : nextGround > -0.5)
+                && !(station && serviceStationWall(point.x, point.z, station, 0.35));
+            },
+          });
+          if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
+          if (result.travelledM > 0.001) {
+            enemy.position.x = result.pose.position.x;
+            enemy.position.z = result.pose.position.z;
+            enemy.position.y = deps.world.heightAt(enemy.position.x, enemy.position.z);
+            walking = 1;
+          }
+        }
+      }
       if (destination) {
         const travelBearing = bearing + (intent.movement < 0 ? 180 : 0);
         const next = deps.runtimeFrame.move(enemy.position, planetPositionToGeographic(enemy.position.x, enemy.position.z, enemy.position.y),
@@ -189,13 +214,28 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
             enemy.position.z = result.pose.position.z;
             walking = Math.abs(intent.movement);
           }
-        } else if (kind !== 'alien') {
+        } else if (kind !== 'alien' && intent.movement !== 0) {
           const resolved = resolvePlanetActorMove(enemy.position.x, enemy.position.z, next.x, next.z,
             enemy.position.y, deps.structures, deps.buildingRecords, 0.35);
           if (!resolved.blocked && nextGround > -0.5 && !(station && serviceStationWall(next.x, next.z, station, 0.35))) {
-            enemy.position.x = resolved.x;
-            enemy.position.z = resolved.z;
-            walking = Math.abs(intent.movement);
+            const result = deps.wildlifeCollision.moveBody({
+              body: { id: `enemy:${enemy.id}`, pose: { position: enemy.position, bottomY: enemy.position.y }, radius: 0.35, height: 1.8 },
+              to: { position: { x: resolved.x, z: resolved.z }, bottomY: nextGround }, dt,
+              includeStatic: false, recoveryDistance: dt * profile.speed,
+              canOccupy: point => {
+                const stationAtPoint = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, point.x, point.z);
+                return deps.world.heightAt(point.x, point.z) > -0.5
+                  && !resolvePlanetActorMove(enemy.position.x, enemy.position.z, point.x, point.z,
+                    enemy.position.y, deps.structures, deps.buildingRecords, 0.35).blocked
+                  && !(stationAtPoint && serviceStationWall(point.x, point.z, stationAtPoint, 0.35));
+              },
+            });
+            if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
+            if (result.travelledM > 0.001) {
+              enemy.position.x = result.pose.position.x;
+              enemy.position.z = result.pose.position.z;
+              walking = Math.abs(intent.movement);
+            }
           }
         }
         enemy.position.y = deps.world.heightAt(enemy.position.x, enemy.position.z);

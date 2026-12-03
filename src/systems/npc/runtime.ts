@@ -14,16 +14,25 @@ import { serviceStationWall } from '../../service-station-render';
 import { emptyStock, stockRoom, STORAGE_CAPACITY, type ResourceStock } from '../../storage';
 import { createShorelineCache, distillWater } from '../../survival';
 import type { WildlifeCollision } from '../../wildlife-collision';
+import { isPredator, type AnimalState } from '../../wildlife';
 import { seededNoise, type World } from '../../world';
-import { advanceAutonomousNeeds, chooseAutonomousActivity, workerDisplayName, workerIdentity, type WorkerState } from './workers';
+import { makeCarcass } from '../wildlife/carcass';
+import { advanceAutonomousNeeds, chooseAutonomousActivity, workerDisplayName, workerIdentity, type AutonomousActivity, type WorkerState } from './workers';
+import { findLocalDetour } from './navigation';
 
 export type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
   corpseSupportTimer: number;
-  senseTimer: number; threat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null;
+  senseTimer: number; threatMemory: number; threat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null;
+  predatorThreat: { animal: AnimalState; lastSeen: THREE.Vector3 } | null; predatorMemory: number;
+  detour: { point: THREE.Vector3; goal: THREE.Vector3 } | null;
+  navigationGoal: THREE.Vector3 | null; navigationActivity: AutonomousActivity | null;
+  navigationDistance: number; navigationTimer: number; navigationRetry: number;
   scoutTarget: THREE.Vector3 | null; scoutSequence: number };
 
 export function newWorkerRuntime(): WorkerRuntime {
-  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, corpseSupportTimer: 0, senseTimer: 0, threat: null,
+  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, corpseSupportTimer: 0, senseTimer: 0, threatMemory: 0, threat: null,
+    predatorThreat: null, predatorMemory: 0, detour: null, navigationGoal: null, navigationActivity: null,
+    navigationDistance: 0, navigationTimer: 0, navigationRetry: 0,
     scoutTarget: null, scoutSequence: 0 };
 }
 
@@ -40,10 +49,11 @@ export interface AutonomousNpcRuntimeDependencies {
   readonly buildingRecords: readonly WorkerBuilding[];
   readonly structures: readonly StructuralPiece[];
   readonly enemies: THREE.Group[];
+  readonly wildlife: readonly AnimalState[];
   readonly scene: THREE.Scene;
   readonly effects: Pick<Effects, 'burst'>;
   readonly runtimeFrame: Pick<PlanetaryRuntimeFrame, 'move'>;
-  readonly wildlifeCollision: Pick<WildlifeCollision, 'moveBody'>;
+  readonly wildlifeCollision: Pick<WildlifeCollision, 'moveBody' | 'animalBody' | 'canAttack'>;
   nearWaterAt(position: { x: number; z: number }): boolean;
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
   workerSurface(x: number, z: number, fromY: number, ground?: number): number;
@@ -225,33 +235,92 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       return;
     }
     runtime.senseTimer -= dt;
+    runtime.threatMemory = Math.max(0, runtime.threatMemory - dt);
+    runtime.predatorMemory = Math.max(0, runtime.predatorMemory - dt);
     if (runtime.senseTimer <= 0) {
       runtime.senseTimer = 0.2;
-      const alien = deps.enemies.filter(enemy => enemy.userData.enemyKind === 'alien'
-        && deps.worldDistance(actor.position, enemy.position) < 8
-        && canDetectPlayer(deps.worldDistance(actor.position, enemy.position),
-          THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, enemy.position)) - actor.rotation.y,
-          daylight, false, false) && visible(enemy.position))
-        .sort((a, b) => deps.worldDistance(actor.position, a.position) - deps.worldDistance(actor.position, b.position))[0];
-      runtime.threat = alien ? { actor: alien, lastSeen: alien.position.clone() } : null;
+      let enemy: THREE.Group | undefined;
+      let nearest = 8;
+      for (const candidate of deps.enemies) {
+        const distance = deps.worldDistance(actor.position, candidate.position);
+        if (distance >= nearest || !canDetectPlayer(distance,
+          THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, candidate.position)) - actor.rotation.y,
+          daylight, false, false) || !visible(candidate.position)) continue;
+        enemy = candidate;
+        nearest = distance;
+      }
+      if (enemy) {
+        if (runtime.threat?.actor !== enemy) runtime.blockedTime = 0;
+        runtime.threat = { actor: enemy, lastSeen: enemy.position.clone() };
+        runtime.threatMemory = 3;
+      } else if ((state.health ?? 100) > 30 || runtime.threatMemory === 0) runtime.threat = null;
+      let predator: AnimalState | undefined;
+      let predatorDistance = 8;
+      for (const animal of deps.wildlife) {
+        if (animal.health <= 0 || !isPredator(animal.species) || animal.behavior !== 'chase') continue;
+        const distance = planetDistanceMeters(actor.position, animal);
+        const threatensPlayer = state.order === 'follow' && planetDistanceMeters(deps.player.position, animal) < 4;
+        if (distance >= predatorDistance || (distance >= 4 && !threatensPlayer)
+          || !canDetectPlayer(distance, THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, animal)) - actor.rotation.y,
+            daylight, false, false)) continue;
+        const position = new THREE.Vector3(animal.x, deps.world.heightAt(animal.x, animal.z), animal.z);
+        if (!visible(position)) continue;
+        predator = animal;
+        predatorDistance = distance;
+      }
+      if (predator) {
+        if (runtime.predatorThreat?.animal !== predator) runtime.blockedTime = 0;
+        runtime.predatorThreat = { animal: predator,
+          lastSeen: new THREE.Vector3(predator.x, deps.world.heightAt(predator.x, predator.z), predator.z) };
+        runtime.predatorMemory = 3;
+      } else if (runtime.predatorMemory === 0) runtime.predatorThreat = null;
     }
     if (runtime.threat && !deps.enemies.includes(runtime.threat.actor)) runtime.threat = null;
+    if (runtime.predatorThreat && (!deps.wildlife.includes(runtime.predatorThreat.animal)
+      || runtime.predatorThreat.animal.health <= 0)) runtime.predatorThreat = null;
     if (runtime.threat) {
       state.activity = 'waiting';
-      const { actor: alien, lastSeen } = runtime.threat;
+      const { actor: enemy, lastSeen } = runtime.threat;
       const distance = deps.worldDistance(actor.position, lastSeen);
-      if (distance > 1.4) destination = lastSeen;
-      else if (runtime.attackCooldown === 0 && deps.worldDistance(actor.position, alien.position) <= 1.4 && visible(alien.position)) {
-        actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, alien.position));
+      if ((state.health ?? 100) <= 30 && distance > 1.4) {
+        state.activity = 'fleeing';
+        const away = movePlanetPosition(actor.position, planetBearingDegrees(lastSeen, actor.position), 5);
+        destination = new THREE.Vector3(away.x, deps.world.heightAt(away.x, away.z), away.z);
+      } else if (distance > 1.4) destination = lastSeen;
+      else if (runtime.attackCooldown === 0 && deps.worldDistance(actor.position, enemy.position) <= 1.4 && visible(enemy.position)) {
+        actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, enemy.position));
         runtime.attackCooldown = 2;
-        alien.userData.health = (alien.userData.health as number) - 1;
-        alien.userData.hurtAnimation = 0.35;
-        deps.effects.burst(alien.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 'damage');
-        if (alien.userData.health <= 0) {
-          deps.scene.remove(alien);
-          disposeCharacter(alien);
-          deps.enemies.splice(deps.enemies.indexOf(alien), 1);
+        enemy.userData.health = (enemy.userData.health as number) - 1;
+        enemy.userData.hurtAnimation = 0.35;
+        deps.effects.burst(enemy.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 'damage');
+        if (enemy.userData.health <= 0) {
+          deps.scene.remove(enemy);
+          disposeCharacter(enemy);
+          deps.enemies.splice(deps.enemies.indexOf(enemy), 1);
           runtime.threat = null;
+        }
+      }
+    } else if (runtime.predatorThreat) {
+      state.activity = 'waiting';
+      const { animal, lastSeen } = runtime.predatorThreat;
+      const distance = deps.worldDistance(actor.position, lastSeen);
+      if ((state.health ?? 100) <= 30 && distance > 1.4) {
+        state.activity = 'fleeing';
+        const away = movePlanetPosition(actor.position, planetBearingDegrees(lastSeen, actor.position), 5);
+        destination = new THREE.Vector3(away.x, deps.world.heightAt(away.x, away.z), away.z);
+      } else if (distance > 1.4) destination = lastSeen;
+      else if (runtime.attackCooldown === 0 && visible(lastSeen)) {
+        const body = { id: `worker:${state.id}`, pose: { position: actor.position, bottomY: actor.position.y }, radius: 0.35, height: 1.8 };
+        if (deps.wildlifeCollision.canAttack(body, deps.wildlifeCollision.animalBody(animal), 1.4).allowed) {
+          actor.rotation.y = THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, animal));
+          runtime.attackCooldown = 2;
+          animal.health = Math.max(0, animal.health - 1);
+          deps.effects.burst(lastSeen.clone().add(new THREE.Vector3(0, 0.6, 0)), 'blood');
+          if (animal.health === 0) {
+            makeCarcass(animal);
+            runtime.predatorThreat = null;
+          }
+          void deps.saveGame(false);
         }
       }
     } else if (angry) {
@@ -327,22 +396,80 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       runtime.scoutTarget = null;
     }
     let movement = 0;
-    if (destination && runtime.blockedTime < 2) {
-      const bearing = planetBearingDegrees(actor.position, destination);
+    const movementSpeed = state.activity === 'fleeing' ? 2.2 : 1.4;
+    const canOccupy = (point: { x: number; z: number }) => {
+      const ground = deps.world.heightAt(point.x, point.z);
+      const surface = deps.workerSurface(point.x, point.z, actor.position.y, ground);
+      const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, point.x, point.z);
+      return ground > 0.1 && Math.abs(surface - actor.position.y) < 0.5
+        && planetDistanceMeters(point, deps.vehicle.position) > 2
+        && !workerFloorBlocksMove(deps.structures, actor.position, { x: point.x, y: surface, z: point.z })
+        && !(station && serviceStationWall(point.x, point.z, station, 0.35));
+    };
+    if (runtime.navigationActivity && runtime.navigationActivity !== state.activity) runtime.blockedTime = 0;
+    runtime.navigationRetry = Math.max(0, runtime.navigationRetry - dt);
+    if (!destination) {
+      runtime.detour = null;
+      runtime.navigationGoal = null;
+      runtime.navigationActivity = state.activity;
+      runtime.navigationTimer = 0;
+      runtime.navigationRetry = 0;
+    } else {
+      if (runtime.detour && (planetDistanceMeters(runtime.detour.goal, destination) > 2
+        || planetDistanceMeters(actor.position, runtime.detour.point) < 0.35)) runtime.detour = null;
+      if (runtime.detour && runtime.blockedTime >= 2) {
+        runtime.detour = null;
+        runtime.navigationGoal = null;
+        runtime.blockedTime = 0;
+      }
+      if (!runtime.navigationGoal || runtime.navigationActivity !== state.activity
+        || planetDistanceMeters(runtime.navigationGoal, destination) > 2) {
+        runtime.detour = null;
+        runtime.navigationGoal = destination.clone();
+        runtime.navigationActivity = state.activity;
+        runtime.navigationDistance = planetDistanceMeters(actor.position, destination);
+        runtime.navigationTimer = 0;
+        runtime.navigationRetry = 0;
+      } else if (!runtime.detour) {
+        runtime.navigationTimer += dt;
+        if (runtime.navigationTimer >= (state.activity === 'fleeing' ? 0.6 : 1.5) && runtime.navigationRetry === 0) {
+          const currentDistance = planetDistanceMeters(actor.position, runtime.navigationGoal);
+          if (runtime.navigationDistance - currentDistance < 0.3 && currentDistance > 2.3) {
+            const clear = (from: { x: number; z: number }, to: { x: number; z: number }) => {
+              const danger = runtime.threat?.lastSeen ?? runtime.predatorThreat?.lastSeen;
+              if (state.activity === 'fleeing' && danger
+                && planetDistanceMeters(to, danger) + 0.05 < planetDistanceMeters(from, danger)) return false;
+              const fromY = deps.workerSurface(from.x, from.z, actor.position.y);
+              const toY = deps.workerSurface(to.x, to.z, fromY);
+              const result = deps.wildlifeCollision.moveBody({
+                body: { id: `worker:${state.id}`, pose: { position: from, bottomY: fromY }, radius: 0.35, height: 1.8 },
+                to: { position: to, bottomY: toY }, dt: 0, canOccupy,
+              });
+              if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
+              return result.status === 'clear';
+            };
+            const waypoint = findLocalDetour(actor.position, destination, clear);
+            if (waypoint) {
+              runtime.detour = { point: new THREE.Vector3(waypoint.x, deps.world.heightAt(waypoint.x, waypoint.z), waypoint.z),
+                goal: destination.clone() };
+              runtime.blockedTime = 0;
+            } else runtime.navigationRetry = state.activity === 'fleeing' ? 1 : 3;
+          }
+          runtime.navigationDistance = currentDistance;
+          runtime.navigationTimer = 0;
+        }
+      }
+      if (runtime.detour) destination = runtime.detour.point;
+    }
+    if ((destination && runtime.blockedTime < 2) || (active && !destination)) {
+      const bearing = destination ? planetBearingDegrees(actor.position, destination) : THREE.MathUtils.radToDeg(actor.rotation.y);
       const geographic = planetPositionToGeographic(actor.position.x, actor.position.z, actor.position.y);
-      const next = deps.runtimeFrame.move(actor.position, geographic, bearing, Math.min(1.4 * dt, planetDistanceMeters(actor.position, destination)));
-      const body = { id: state.id, pose: { position: { x: actor.position.x, z: actor.position.z, geographic }, bottomY: actor.position.y },
+      const next = destination ? deps.runtimeFrame.move(actor.position, geographic, bearing, Math.min(movementSpeed * dt, planetDistanceMeters(actor.position, destination)))
+        : { x: actor.position.x, z: actor.position.z, geographic };
+      const body = { id: `worker:${state.id}`, pose: { position: { x: actor.position.x, z: actor.position.z, geographic }, bottomY: actor.position.y },
         radius: 0.35, height: 1.8 };
       const result = deps.wildlifeCollision.moveBody({ body, to: { position: next, bottomY: deps.workerSurface(next.x, next.z, actor.position.y) },
-        dt, detour: true, canOccupy: point => {
-          const ground = deps.world.heightAt(point.x, point.z);
-          const surface = deps.workerSurface(point.x, point.z, actor.position.y, ground);
-          const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, point.x, point.z);
-          return ground > 0.1 && Math.abs(surface - actor.position.y) < 0.5
-            && planetDistanceMeters(point, deps.vehicle.position) > 2
-            && !workerFloorBlocksMove(deps.structures, actor.position, { x: point.x, y: surface, z: point.z })
-            && !(station && serviceStationWall(point.x, point.z, station, 0.35));
-        } });
+        dt, recoveryDistance: movementSpeed * dt, detour: Boolean(destination), canOccupy });
       if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
       if (result.travelledM > 0.001) {
         actor.position.x = result.pose.position.x;
@@ -354,7 +481,8 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         actor.rotation.y = dampAngle(actor.rotation.y, THREE.MathUtils.degToRad(bearing), 8, dt);
         runtime.blockedTime = 0;
         movement = 1;
-      } else runtime.blockedTime += dt;
+      } else if (destination) runtime.blockedTime += dt;
+      else runtime.blockedTime = 0;
     } else if (destination) {
       state.activity = 'waiting';
       runtime.blockedTime += dt;
@@ -363,7 +491,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         runtime.scoutTarget = null;
       }
     } else runtime.blockedTime = 0;
-    deps.animateCharacter(actor, dt, movement, false, runtime.attackCooldown > 1.55 ? 'attack' : undefined,
+    deps.animateCharacter(actor, dt, movement, state.activity === 'fleeing', runtime.attackCooldown > 1.55 ? 'attack' : undefined,
       Boolean(state.carrying), runtime.attackCooldown - 1.55);
   }
 
