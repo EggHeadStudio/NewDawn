@@ -1,5 +1,5 @@
 import {
-  floorBlocksBody, floorSurface, hatchBlocksBody, isFloorPiece, pieceBlocks, type StructuralPiece,
+  DOOR_HALF_WIDTH, floorBlocksBody, floorSurface, hatchBlocksBody, isDoor, isFloorPiece, pieceBlocks, pieceOffset, type StructuralPiece,
 } from '../../construction';
 import { enemySightBlocked } from '../../enemy-awareness';
 import { nearestPlanetPosition, PlanetTangentFrame, planetDistanceMeters } from '../../planet';
@@ -15,6 +15,8 @@ import type { StorageStockRecord } from '../storage/stock-use';
 import { gateClearance } from '../construction/gate-clearance';
 import { createPlacementSupportChecker } from '../construction/support';
 import { SHELTER_STAY_SECONDS } from '../ownership/guest-state';
+import { inspectResidenceOwnership } from '../ownership/residence-ownership';
+import type { NpcPassageOperations } from './passages';
 import { createNpcBuilderResources, type NpcBuilderSupply } from './builder-resources';
 import { transferNpcBuilderSupply, type NpcBuilderPlayerStock, type NpcSupplyTransferResult } from './builder-transfer';
 import {
@@ -85,7 +87,26 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
   const isWorker = (actor: NpcHomeSessionActor, worker: WorkerState) => actor.workerId === worker.id || actor.id === `worker:${worker.id}`;
   const position = (worker: WorkerState) => actors().find(actor => isWorker(actor, worker))?.position ?? null;
   function changed(_worker?: WorkerState, kind: 'plan' | 'resources' | 'construction' = 'construction') {
-    if (kind === 'construction') deps.refreshConstruction();
+    if (kind === 'construction') {
+      // A live door/build refresh is not Continue. The shared lifecycle places
+      // all workers on surfaces, whose load path consumes navigationAnchor.
+      // Preserve every active transit, including other workers on ladders.
+      const transits = deps.workers().flatMap(worker => {
+        const anchor = worker.navigationAnchor, at = position(worker);
+        if (!anchor || !at) return [];
+        return [{ worker, anchor, at, pose: { x: at.x, y: at.y, z: at.z },
+          saved: { x: worker.x, y: worker.y, z: worker.z } }];
+      });
+      for (const { worker } of transits) delete worker.navigationAnchor;
+      try { deps.refreshConstruction(); }
+      finally {
+        for (const { worker, anchor, at, pose, saved } of transits) {
+          Object.assign(at, pose);
+          Object.assign(worker, saved);
+          worker.navigationAnchor = anchor;
+        }
+      }
+    }
     if (kind === 'resources' || kind === 'construction') deps.refreshInventory?.();
     void deps.saveGame(false);
   }
@@ -161,11 +182,37 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
     }));
     const vehicle = deps.vehicle();
     if (vehicle) bodies.push({ position: vehicle.position, radius: vehicle.radius ?? 2, height: vehicle.height ?? 1.6 });
-    return gateClearance(door, bodies, deps.animals(), deps.collision()) === null;
+    if (door.kind === 'hatch') {
+      if (bodies.some(body => door.open
+        ? hatchBlocksBody({ ...door, open: false }, body.position.x, body.position.y, body.position.z, body.height)
+        : pieceBlocks({ ...door, open: true }, body.position.x, body.position.y, body.position.z, body.radius))) return false;
+      return !deps.animals().some(animal => {
+        if (animal.health <= 0) return false;
+        const body = deps.collision().animalBody(animal);
+        const p = body.pose.position;
+        return hatchBlocksBody({ ...door, open: false }, p.x, body.pose.bottomY, p.z, body.height)
+          || pieceBlocks({ ...door, open: true }, p.x, body.pose.bottomY, p.z, body.radius);
+      });
+    }
+    if (gateClearance(door, bodies, deps.animals(), deps.collision()) !== null) return false;
+    // Sample the swept leaf, not just actors: a table/wall/tree in the arc
+    // must not be silently clipped by an autonomous operator.
+    for (let angle = 0; angle <= 8; angle++) for (let radial = 1; radial <= 9; radial++) {
+      const theta = angle * Math.PI / 16, radius = DOOR_HALF_WIDTH * 2 * radial / 10;
+      const offset = pieceOffset(door.rotation, -DOOR_HALF_WIDTH + Math.cos(theta) * radius, -Math.sin(theta) * radius);
+      const point = { x: door.x + offset.x, y: door.y + 0.9, z: door.z + offset.z };
+      if (!worldClear(point, 0.06) || deps.structures().some(piece => piece !== door
+        && !(piece.kind === 'doorframe' && piece.x === door.x && piece.z === door.z
+          && piece.y === door.y && piece.rotation === door.rotation)
+        && pieceBlocks(piece, point.x, point.y, point.z, 0.06))) return false;
+    }
+    return true;
   }
   function canOperate(worker: WorkerState, door: StructuralPiece) {
     const from = position(worker);
-    if (!from || planetDistanceMeters(from, door) > 2.5 || Math.abs(from.y - door.y) > 0.5) return false;
+    if (!from || planetDistanceMeters(from, door) > 2.5) return false;
+    if (door.kind === 'hatch') return Math.abs(from.y - door.y) <= 2.5 && worldClear(from, 0.35);
+    if (Math.abs(from.y - door.y) > 0.5) return false;
     // Interact with its near face rather than ray-colliding with the leaf endpoint itself.
     const dx = from.x - door.x, dz = from.z - door.z, length = Math.hypot(dx, dz) || 1;
     return canInteract(worker, from, { x: door.x + dx / length * 0.3, y: door.y, z: door.z + dz / length * 0.3 });
@@ -183,6 +230,34 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
     });
     return result.status === 'clear';
   }
+  const passages: NpcPassageOperations = {
+    allowed(worker, piece) {
+      if (!deps.structures().includes(piece) || (worker.health ?? 100) <= 0 || (worker.grudgeSeconds ?? 0) > 0) return false;
+      const permitted = (floor: StructuralPiece) => {
+        const property = inspectResidenceOwnership(deps.structures(), { ...floor, y: floor.y + 0.18 });
+        const owner = property.status === 'complete' ? property.owner : floor.owner;
+        return owner === undefined || owner === 'vacant' || owner === worker.id
+          || (owner === 'player' && (floor.shelterGuest?.workerId === worker.id
+            || (property.status === 'complete' && property.residence.floorIds.some(id =>
+              deps.structures().find(f => f.id === id)?.shelterGuest?.workerId === worker.id))));
+      };
+      if (!permitted(piece)) return false;
+      const neighbors = deps.structures().filter(floor => isFloorPiece(floor.kind)
+        && Math.abs(floor.y - piece.y) < 0.05 && planetDistanceMeters(floor, piece) < (isDoor(piece.kind) ? 1.1 : 0.1));
+      return neighbors.every(permitted);
+    },
+    operate(worker, piece, open) {
+      if (!passages.allowed(worker, piece) || !canOperate(worker, piece)) return false;
+      if (piece.open === open) return true;
+      if (!swingClear(worker, piece)) return false;
+      piece.open = open;
+      if (open) worker.navigationPassage = { id: piece.id };
+      else if (worker.navigationPassage?.id === piece.id) delete worker.navigationPassage;
+      changed(worker, 'construction');
+      return true;
+    },
+    stance: (worker, piece, point) => canOccupy(worker, point) && swingClear(worker, piece, point),
+  };
   const routes = createNpcShelterRoutes({ structures: deps.structures, position, canOccupy, canOperate, swingClear, changed: () => changed() });
   const routeTarget = (worker: WorkerState, invited = false) => {
     let proposed = (invited ? deps.invitationTarget?.(worker.id) : deps.safeShelterTarget?.(worker.id)) ?? null;
@@ -240,6 +315,7 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
         const destination = routeTarget(worker);
         if (destination) return { activity: 'sheltering', destination };
       }
+      if (day && worker.production && !worker.production.paused) return null;
       return builder.update(worker, dt, context);
     },
   };
@@ -255,7 +331,7 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
     return result;
   }
   return {
-    homeBuilder, shelterDestination, goalWaypoint: routes.goalWaypoint, transferSupply, siteClear, placementProblem, canInteract,
+    homeBuilder, shelterDestination, goalWaypoint: routes.goalWaypoint, passages, transferSupply, siteClear, placementProblem, canInteract,
     reset() { routes.reset(); support = createPlacementSupportChecker(); builder = makeBuilder(); },
   };
 }

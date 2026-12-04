@@ -1,5 +1,38 @@
 # Asset catalog
 
+## Creature articulation / index LOD continuation — not final alien art
+
+Runtime now selects `*-lod.glb` packs for 13 wildlife species, three combat aliens and two passive wanderers. Original public assets and their notices remain. Existing wildlife retains its CC0 or CC BY 4.0 provenance; the derivative index-LOD notices do not relicense it. The original project snake has a continuous 16-joint skinned body, original idle/slither loops and embedded 512-square color/roughness/normal maps. Alien hands gain six genuinely weighted two-joint digits per model; wanderers gain a weighted two-joint tail. These are articulation improvements to existing **unapproved alien prototypes**, not reference-art approval.
+
+| Runtime stem | Bytes | Triangles LOD0 / LOD1 / LOD2 | Material draws | Joints |
+|---|---:|---|---:|---:|
+| sheep-lod | 562488 | 6000 / 2676 / 1992 | 1 | 29 |
+| mountain-hare-lod | 433916 | 7000 / 3150 / 1120 | 1 | 29 |
+| dairy-cow-lod | 548548 | 7000 / 3150 / 1470 | 1 | 29 |
+| hooded-crow-lod | 244812 | 3200 / 1440 / 868 | 1 | 21 |
+| red-squirrel-lod | 1066188 | 9942 / 5169 / 3252 | 6 | 32 |
+| gray-wolf-lod | 1509828 | 16515 / 7688 / 5284 | 7 | 31 |
+| red-fox-lod | 424380 | 4500 / 2024 / 1130 | 1 | 32 |
+| roe-deer-lod | 377956 | 4500 / 2024 / 954 | 1 | 29 |
+| moose-lod | 459032 | 7000 / 3146 / 1268 | 1 | 29 |
+| grizzly-bear-lod | 899796 | 11748 / 5690 / 2359 | 6 | 29 |
+| reindeer-lod | 498652 | 7000 / 3142 / 1616 | 1 | 29 |
+| bay-horse-lod | 1431508 | 14986 / 7251 / 3816 | 8 | 32 |
+| reclaimed-small-lod | 614472 | 11892 / 5420 / 1916 | 4 | 28 |
+| reclaimed-stalker-lod | 558120 | 8614 / 3942 / 1394 | 4 | 28 |
+| reclaimed-giant-lod | 508140 | 8702 / 3912 / 1396 | 4 | 28 |
+| wanderer-tall-tusked-lod | 564644 | 13691 / 6158 / 2186 | 3 | 21 |
+| wanderer-broad-backed-lod | 571612 | 13880 / 6244 / 2218 | 3 | 21 |
+| reed-snake-lod | 700244 | 896 / 424 / 176 | 2 | 16 |
+
+Mandatory creature payload changes from 10,377,288 to **11,974,336 bytes**, plus 1,677 bytes of new notices. The snake replaces a much cheaper unrigged procedural form; this is not a universal asset-size improvement. Its optimized authored body is 856 triangles plus 40 eye triangles at LOD0, retaining the existing sub-1,000-triangle body budget rather than raising the assertion. Geometry reduction preserves every vertex attribute/weight/UV/material/texture and changes only indices. Draws, skinning, source vertex allocation and texture memory do not fall with LOD. Existing wolf/horse/bear/squirrel materials remain comparatively expensive. Snake maps cost approximately 4 MiB including mipmaps as RGBA8; no physical-device GPU acceptance is implied.
+
+High-quality physical-distance transitions: wildlife 22/55 m, small alien 12/28 m, stalker 22/52 m, combat giant 45/110 m, tall wanderer 340/800 m, broad wanderer 280/680 m. Medium scales by 0.9, Low by 0.75; 12% hysteresis suppresses chattering. LOD2 suppresses actor shadows and restores their prior policy on return.
+
+Editable sources in `art-source/creature-release/` contain six `.blend`, six source GLB and three snake maps (7,607,938 bytes combined before metadata). Rebuild articulation with Blender `--background --factory-startup --python-exit-code 1 --python tools/blender/prepare_creature_articulations.py`, then similarly `tools/blender/author_reed_snake.py`. Review source hashes in `lod-sources.json`, run `node scripts/prepare-creature-lods.mjs`, then `node scripts/verify-creature-lods.mjs /absolute/artifact/directory`. Do not blindly repin changed sources. Articulation rebuilds reproduced bytes; snake rebuilds reproduced attributes, oriented triangles, maps, joints and clips, but equivalent eye-triangle ordering can change binary bytes.
+
+One further front/side/three-quarter hulking study materially changed the elephant silhouette, but retained soft, regular folds, bake blemishes and a nonmanifold edge. It remains in session artifacts (`reference-creature-release/hulking-study`), **uninstalled and unapproved**. No rejected candidate is a runtime dependency. Final reference-directed horror anatomy, irregular surface detail, deformation and behavior-weight acceptance remain unfinished.
+
 ## Alien visual references — 2026-12-04
 
 Six user-supplied conversation images clarify the original-creature target: distinct organic stalking, multi-limbed, heavy bipedal and gaunt silhouettes rather than one rescaled humanoid. The final broad-shouldered, hunched, weight-bearing design is the primary reference direction for the almost mountain-sized nocturnal wanderer. See `VISUAL_ART_BIBLE.md` for the six silhouette directions and acceptance requirements. These images are guidance only; they are not bundled runtime assets and no redistribution/license claim is made. Existing breach and wanderer GLBs remain explicitly unapproved prototypes.
@@ -62,7 +95,7 @@ The original procedural station geometry, construction/removal stages and rover 
 
 ## Prompt #5 — original procedural snake
 
-`src/animal-assets.ts` generates an original continuous tapered snake body (**33 rings × 10 vertices, 640 body triangles**) with vertex-colored dorsal bands/underside, a head and eyes. Existing animation drives a travelling wave and samples terrain along each ring. There is no downloaded model, texture, paid service or additional offline-shell asset; repository licensing applies to this original code. The rejected vinish garter-snake study below remains excluded. Ordinary-camera visibility and reload are checked on desktop and emulated mobile; dense vegetation can still obscure small animals.
+`src/animal-assets.ts` retains the original continuous procedural snake as a load-failure fallback (**33 rings × 10 vertices, 640 body triangles**). The normal runtime now uses the original authored skinned/PBR snake cataloged above. The fallback has vertex-colored dorsal bands/underside, a head and eyes; animation drives a travelling wave and samples terrain along each ring. There is no downloaded model or paid service; repository licensing applies to this original code. The rejected vinish garter-snake study below remains excluded. Ordinary-camera visibility and reload are checked on desktop and emulated mobile; dense vegetation can still obscure small animals.
 
 ## Weekend gameplay — regional fan palm
 
@@ -298,7 +331,7 @@ Batch 005D-A3 retains one in four leaf/needle clusters and enlarges retained clu
 - Undead, necromancers, armored fighters, night creatures and champions retain original procedural models. There is no character LOD, specialized authored modern outfit or complete mapping for all appearance options. The premium visual acceptance gate remains open.
 
 ## Wildlife
-- Twelve species: deer, rabbit, wolf, bird, brown bear, snake, squirrel, reindeer, moose, cow, sheep and fox. Eight use the animated CC0 models above; squirrel, wolf and bear use the credited CC BY models. Snake and all load-failure fallbacks remain procedural. Population streaming, expanded animation and ecology remain incomplete.
+- Thirteen species: deer, rabbit, wolf, bird, brown bear, snake, squirrel, reindeer, moose, cow, sheep, fox and horse. Licensed wildlife and the original authored snake use the three-stage runtime packs above; explicit load-failure fallbacks remain procedural. Bounded regional population is implemented; comprehensive streaming, animation/visual acceptance and ecology remain incomplete.
 
 ## Buildings
 - Modular wooden roofs: original procedural flat tiles and sloped gable/single-slope surfaces with end caps. Irregular gable requests use a single-slope fallback. Roofing currently has one plain dark wood material, without authored shingles or additional material variants.

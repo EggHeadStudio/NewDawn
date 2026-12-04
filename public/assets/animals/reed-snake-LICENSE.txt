@@ -1,0 +1,12 @@
+Reed snake — original NewDawn geometry, textures, rig and animation, 2026-12-04.
+Repository/project terms apply; no new public-domain dedication is asserted.
+
+No third-party art or reference image was downloaded, sampled or incorporated.
+Original analytically authored continuous skin, keeled-scale UV color/normal/
+roughness maps, sixteen connected weighted snake_00 through snake_15 bones,
+idle and in-place slither loops.
+
+Rebuild: tools/blender/author_reed_snake.py, then
+scripts/prepare-creature-lods.mjs. Editable source and texture maps are retained
+in art-source/creature-release/. All runtime maps are embedded, offline-only.
+Game visibility, terrain conformity and final visual acceptance remain pending.

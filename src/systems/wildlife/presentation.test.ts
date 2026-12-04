@@ -13,6 +13,7 @@ vi.mock('../../authored-animal', () => ({
   updateAuthoredAnimal: vi.fn(() => false),
   disposeAuthoredAnimal: vi.fn(),
   updateAuthoredAnimalPose: vi.fn(),
+  updateAuthoredSnakeTerrain: vi.fn(),
 }));
 
 function animal(species: 'snake' | 'bird' | 'sheep', index: number, behavior: AnimalState['behavior'] = 'rest'): AnimalState {
@@ -95,7 +96,7 @@ describe('wildlife presentation', () => {
     for (let frame = 0; frame < 10; frame++) presentation.updateAnimalModels(15000 + frame * 33, 1 / 30);
     expect(restored.position.y).toBe(saved[0].corpsePhysics!.y);
     expect(restored.rotation.z).toBe(0);
-    expect(restored.userData.corpsePhysics).toBe('awaiting-authored-quadruped');
+    expect(restored.userData.corpsePhysics).toBe('awaiting-authored-animal');
     expect(animalCorpseReady(live.wildlife[0])).toBe(false);
     attach(restored); // Delayed real loader handover.
     presentation.updateAnimalModels(16000, 0);

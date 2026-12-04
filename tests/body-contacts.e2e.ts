@@ -44,8 +44,7 @@ async function fixture(page: Page, kind: BodyState['kind'], surface: Surface) {
       level: 1, rotation: 2, open: false };
     save.structures.push(stairs);
     // The restored actor faces diagonally: its actual shoulder lies to +X.
-    // Face the low end toward the release, rather than dropping beside the
-    // flight or starting the carried anatomy inside its tall end.
+    // Face the low end toward the release, rather than starting inside stairs.
     player.x -= 0.55; player.z -= 0.9;
     for (let i = 0; i < 8; i++) boxes.push({ name: 'stairs',
       min: { x: x - 0.9, y: stairs.y, z: stairs.z + 0.75 - i * 0.25 },
@@ -224,9 +223,9 @@ for (const kind of ['human', 'alien'] as const) {
       const evidence = await dropAndObserve(page, f.id, f.boxes, info, f.clearance);
       expect(evidence.samples).toBeGreaterThan(0);
       expect(evidence.settled.ragdoll!.sleeping).toBe(true);
-      // Stairs can support the entire corpse above the platform. Verify actual
-      // upward support at rest, rather than incorrectly requiring it to fall off.
-      expect(evidence.settledSupport?.[surface === 'stairs' ? 'stairs' : 'floor'],
+      // A flexible body can remain on the flight or slide onto its platform.
+      // Require actual upward support and stair participation, not one outcome.
+      expect(evidence.settledSupport?.floor || (surface === 'stairs' && evidence.settledSupport?.stairs),
         'The sleeping corpse must have an independently observed upward support').toBe(true);
       expect(evidence.touched[surface], `The ${surface} must actually participate in contact`).toBe(true);
       expect(evidence.maxPenetration, 'No resolved joint sphere may tunnel into the rendered contact boxes').toBeLessThan(0.08);

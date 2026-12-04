@@ -45,6 +45,12 @@ describe('authored animal action selection', () => {
     expect(authoredAnimalAction('bird', 0, 'rest', 'peck')).toBe('peck');
     expect(authoredAnimalAction('bird', 0.4, 'rest', 'peck')).toBe('idle');
     expect(authoredAnimalAction('bird', 0, 'fly', 'peck')).toBe('fly');
+    expect(authoredAnimalAction('wolf', 5, 'chase', 'idle')).toBe('run');
+    expect(authoredAnimalAction('bear', 4.5, 'flee', 'idle')).toBe('run');
+    expect(authoredAnimalPlayback('wolf', 'run', 5)).toBe(1);
+    expect(authoredAnimalPlayback('bear', 'run', 4.5)).toBe(1);
+    expect(authoredAnimalAction('snake', 1.2, 'wander', 'idle')).toBe('slither');
+    expect(authoredAnimalPlayback('snake', 'slither', 1.2)).toBe(1);
   });
 });
 

@@ -7,6 +7,8 @@ import { resolve } from 'node:path';
 import type { SaveData } from '../src/save';
 import { walkTo } from './timber-helpers';
 import { createWildlifePursuit } from './wildlife-pursuit';
+import { nearbyLifeRegions } from '../src/systems/settlements/world-sites';
+import { livingDatabase } from './living-world-fixture';
 
 type Animal = { id: string; species: string; x: number; z: number; health: number; heading: number; visualHeading: number | null;
   carcassAge: number | null; carcassRoll: number | null;
@@ -771,7 +773,7 @@ for (const animal of [
   { species: 'horse', file: 'bay-horse.glb' },
 ] as const) test(`keeps the existing ${animal.species} visible when its authored model fails to load`, { tag: ['@wildlife'] }, async ({ page }, testInfo) => {
   let requests = 0;
-  await page.route(`**/assets/animals/${animal.file}`, route => {
+  await page.route(`**/assets/animals/${animal.file.replace('.glb', '-lod.glb')}`, route => {
     requests++;
     return route.abort();
   });
@@ -1090,7 +1092,7 @@ for (const animal of [
   { species: 'reindeer', file: 'reindeer.glb' },
 ] as const) test(`falls back after a ${animal.species} asset failure and retries for a later instance`, { tag: ['@wildlife'] }, async ({ page }) => {
   let requests = 0;
-  await page.route(`**/assets/animals/${animal.file}`, async route => {
+  await page.route(`**/assets/animals/${animal.file.replace('.glb', '-lod.glb')}`, async route => {
     requests++;
     if (requests === 1) await route.abort();
     else await route.continue();
@@ -1582,7 +1584,8 @@ for (const animal of [
     await page.locator('#cameraFollow').uncheck();
     await page.locator('#saveGame').click();
     await expect(page.locator('#toast')).toHaveText('World saved');
-    const id = await page.evaluate(({ species, side }) => new Promise<string>((resolve, reject) => {
+    const encounterIds = nearbyLifeRegions((await livingDatabase(page)).player, 192).map(region => `wildlife:${region.key}`);
+    const id = await page.evaluate(({ species, side, encounterIds }) => new Promise<string>((resolve, reject) => {
       const request = indexedDB.open('new-dawn', 1);
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
@@ -1606,6 +1609,11 @@ for (const animal of [
           selected.decisionTimer = 60;
           delete selected.geographic;
           save.wildlife = [selected];
+          const life = save.worldLife ?? { encounters: [], settlements: [] };
+          save.worldLife = { ...life, encounters: [
+            ...life.encounters.filter((encounter: { id: string }) => !encounterIds.includes(encounter.id)),
+            ...encounterIds.map(id => ({ id, animals: [] })),
+          ] };
           for (const [index, worker] of [save.autonomousNpc, save.secondSurvivor, ...(save.additionalWorkers ?? [])].entries()) {
             if (!worker) continue;
             worker.x = save.player.x + 123 + index * 3;
@@ -1620,10 +1628,10 @@ for (const animal of [
         tx.onerror = () => { db.close(); reject(tx.error); };
         tx.onabort = () => { db.close(); reject(tx.error ?? new Error('No animal in production save')); };
       };
-    }), { species: animal.species, side: animal.side });
+    }), { species: animal.species, side: animal.side, encounterIds });
     await context.setOffline(true);
     await page.reload();
-    const assetResponse = page.waitForResponse(response => response.url().endsWith(`/assets/animals/${animal.file}`));
+    const assetResponse = page.waitForResponse(response => response.url().endsWith(`/assets/animals/${animal.file.replace('.glb', '-lod.glb')}`));
     await page.locator('#continueGame').click();
     const response = await assetResponse;
     expect(response.status()).toBe(200);
@@ -1631,7 +1639,7 @@ for (const animal of [
     expect((await response.body()).subarray(0, 4).toString()).toBe('glTF');
     if (animal.species === 'horse') {
       expect(createHash('sha256').update(await response.body()).digest('hex'))
-        .toBe('48a4031c3719d69ccd00c07c905cfd395113e9b06c29b2f207f53720ddfbca0b');
+        .toBe('cc87b827b6f1b300125563a3b2857a520b7aee9e89ed5f8aae67ba8f5849c677');
       await expect(page.locator('#pauseButton')).toBeVisible();
     }
     if (animal.species === 'squirrel' || animal.species === 'wolf' || animal.species === 'bear' || animal.species === 'horse') {

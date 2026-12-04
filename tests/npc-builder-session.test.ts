@@ -14,6 +14,10 @@ import { createNpcHomeSession, type NpcHomeSessionDependencies } from '../src/sy
 import { npcHomePlan } from '../src/systems/npc/home-plan';
 import { createAutonomousNpcRuntime, newWorkerRuntime } from '../src/systems/npc/runtime';
 import { newAutonomousNpc } from '../src/systems/npc/workers';
+import { newNpcProduction } from '../src/systems/npc/production';
+import { stockTotal } from '../src/storage';
+import { npcHomeStorage } from '../src/systems/npc/home-storage';
+import { inspectResidenceOwnership } from '../src/systems/ownership/residence-ownership';
 
 const actors: Group[] = [];
 afterEach(() => {
@@ -84,11 +88,13 @@ function fixture(home = false) {
   deps.safeShelterTarget = id => guests.safeDestinationFor(id) ?? null;
   const session = createNpcHomeSession(deps);
   const clock = { minute: home ? 30 : 720 };
+  let nearWater = (_point: { x: number; z: number }) => false;
   const runtime = createAutonomousNpcRuntime({
     get world() { return liveWorld; }, player, vehicle: parkedVehicle, seed: 19, get gameMinutes() { return clock.minute; }, driving: false,
     serviceStation: null, buildingRecords: buildings, structures, enemies: [], wildlife: [], scene,
     effects: { burst: vi.fn() }, runtimeFrame: new PlanetaryRuntimeFrame({ x: 0, z: 0 }), wildlifeCollision: collision,
-    homeBuilder: session.homeBuilder, shelterDestination: session.shelterDestination, nearWaterAt: () => false,
+    homeBuilder: session.homeBuilder, shelterDestination: session.shelterDestination, nearWaterAt: point => nearWater(point),
+    passages: session.passages,
     goalWaypoint: session.goalWaypoint, get navigationRevision() { return revision; },
     worldDistance: (a, b) => planetDistanceMeters(a, b),
     workerSurface: (x, z, y) => floorSurface(structures, x, z, y, 3, 0.35),
@@ -104,11 +110,116 @@ function fixture(home = false) {
   return {
     actor, player, state, structures, buildings, roads, world, playerStock, session, deps, guests, save, doorStates, otherBodies, tick, path, clock,
     replaceWorld(next: World) { liveWorld = next; },
+    nearWater(sample: typeof nearWater) { nearWater = sample; },
+    continueGame() {
+      const saved = structuredClone({ worker: state, structures, buildings });
+      for (const key of Object.keys(state)) delete (state as unknown as Record<string, unknown>)[key];
+      Object.assign(state, saved.worker);
+      actor.position.set(state.x, state.y ?? 3, state.z);
+      structures.splice(0, structures.length, ...saved.structures);
+      buildings.splice(0, buildings.length, ...saved.buildings);
+      session.reset();
+      deps.refreshConstruction();
+      delete workerRuntime.route; delete workerRuntime.transit;
+      Object.assign(workerRuntime, newWorkerRuntime());
+      return saved;
+    },
     vehicle(value: typeof vehicle) { vehicle = value; }, station(value: typeof station) { station = value; },
   };
 }
 
 describe('NPC home live session adapter', () => {
+  it('produces into home Storage, returns remaining counted supplies before shelter and drinks its real home stock', () => {
+    const f = fixture();
+    f.state.order = 'work';
+    f.state.production = newNpcProduction();
+    f.nearWater(point => point.z > 8);
+    f.structures.push(...npcHomePlan('aino', { x: 12, y: 3, z: 0 }));
+    f.structures.find(piece => piece.kind === 'door')!.open = false;
+    const store: (typeof f.buildings)[number] = { kind: 'storage', x: 0, y: 3, z: 0, rotation: 0, owner: 'aino',
+      contents: { ...emptyStock(), wood: 3 } };
+    const home: (typeof f.buildings)[number] = { kind: 'storage', x: 16, y: 3, z: 0, rotation: 0, owner: 'aino',
+      contents: emptyStock() };
+    f.buildings.push(store, home);
+    const total = () => f.buildings.reduce((n, s) => n + stockTotal(s.contents!), 0) + stockTotal(f.state.production!.cargo);
+    let shoreReached = false;
+    for (let i = 0; i < 2000 && home.contents!.water < 1; i++) {
+      f.tick(); shoreReached ||= f.actor.position.z > 8;
+      expect(total()).toBe(3);
+    }
+    expect(shoreReached).toBe(true);
+    expect(home.contents!.water, JSON.stringify({ state: f.state, position: f.actor.position })).toBe(1);
+    expect(store.contents!.water).toBe(0);
+    expect(f.state.production.cargo.wood).toBe(2);
+    expect(planetDistanceMeters(f.actor.position, home)).toBeLessThan(1.35);
+    f.continueGame();
+    f.clock.minute = 30;
+    // Being beside the home is not delivery: wait for actual enclosed shelter.
+    for (let i = 0; i < 2000 && (Math.abs(f.actor.position.x - 12) > 0.75
+      || Math.abs(f.actor.position.z) > 0.75 || f.structures.find(p => p.kind === 'door')!.open); i++) f.tick();
+    expect(f.actor.position.x).toBeGreaterThan(11.5);
+    expect(f.structures.find(piece => piece.kind === 'door')!.open).toBe(false);
+    expect(f.state.activity).toBe('sheltering');
+    expect(f.buildings[1].contents).toMatchObject({ wood: 2, water: 1 });
+    expect(stockTotal(f.state.production!.cargo)).toBe(0);
+    expect(total()).toBe(3);
+    f.state.thirst = 55;
+    for (let i = 0; i < 2000 && f.buildings[1].contents!.water > 0; i++) f.tick();
+    expect(f.buildings[1].contents!.water, JSON.stringify({ state: f.state, position: f.actor.position })).toBe(0);
+    expect(f.state.thirst).toBeGreaterThan(80);
+    expect(f.buildings[1].contents!.wood).toBe(2);
+    expect(total()).toBe(2); // One real unit was consumed for hydration.
+  });
+
+  it('retains home-bound cargo across a private/occupied passage and Continue, then physically stocks the authorized home', () => {
+    const f = fixture();
+    f.state.order = 'work';
+    f.state.production = newNpcProduction();
+    Object.assign(f.state.production.cargo, { water: 1, wood: 2 });
+    f.actor.position.set(4, 3, 0);
+    Object.assign(f.state, { x: 4, y: 3, z: 0 });
+    f.clock.minute = 30;
+    f.structures.push(...npcHomePlan('aino', { x: 8, y: 3, z: 0 }));
+    f.structures.find(p => p.kind === 'door')!.open = false;
+    const barrier: StructuralPiece = { id: 'supply-door', kind: 'door', x: 5, y: 3, z: 0, rotation: 1, level: 0, open: false };
+    f.structures.push(barrier, { ...barrier, id: 'supply-frame', kind: 'doorframe' });
+    f.structures.push({ ...barrier, id: 'supply-before', kind: 'floor', x: 4, rotation: 0, owner: 'aino' },
+      { ...barrier, id: 'supply-after', kind: 'floor', x: 6, rotation: 0, owner: 'leena' });
+    for (let z = -20; z <= 20; z += 2) if (z) f.structures.push({ ...barrier, id: `supply-wall:${z}`, kind: 'wall', z });
+    f.buildings.push({ kind: 'storage', x: 12, y: 3, z: 0, rotation: 0, owner: 'aino', contents: emptyStock() });
+    expect(npcHomeStorage(f.state, f.structures, f.buildings),
+      JSON.stringify(inspectResidenceOwnership(f.structures, { x: 8, y: 3.18, z: 0 }))).toBe(f.buildings[0]);
+    const total = () => stockTotal(f.buildings[0].contents!) + stockTotal(f.state.production!.cargo);
+    for (let i = 0; i < 200; i++) { f.tick(); expect(total()).toBe(3); }
+    expect(f.buildings[0].contents!.water).toBe(0);
+    expect(barrier.open).toBe(false);
+    expect(f.actor.position.x).toBeLessThan(5);
+    const saved = f.continueGame();
+    expect(saved.worker.production?.cargo).toMatchObject({ wood: 2, water: 1 });
+    const door = f.structures.find(p => p.id === 'supply-door')!;
+    f.structures.find(p => p.id === 'supply-after')!.owner = 'aino';
+    f.player.position.set(4.2, 3.18, 0.65);
+    for (let i = 0; i < 200; i++) { f.tick(); expect(total()).toBe(3); }
+    expect(door.open).toBe(false);
+    expect(stockTotal(f.buildings[0].contents!)).toBe(0);
+    f.player.position.set(-20, 3, 0);
+    // Revoking the destination also prevents a deferred transfer after reload.
+    f.buildings[0].owner = 'player';
+    f.continueGame();
+    for (let i = 0; i < 100; i++) f.tick();
+    expect(stockTotal(f.buildings[0].contents!)).toBe(0);
+    expect(total()).toBe(3);
+    f.buildings[0].owner = 'aino';
+    for (let i = 0; i < 2200 && stockTotal(f.buildings[0].contents!) < 3; i++) {
+      f.tick(); expect(total()).toBe(3);
+    }
+    expect(f.buildings[0].contents, JSON.stringify({ state: f.state, position: f.actor.position })).toMatchObject({ wood: 2, water: 1 });
+    expect(planetDistanceMeters(f.actor.position, f.buildings[0])).toBeLessThan(1.35);
+    expect(stockTotal(f.state.production!.cargo)).toBe(0);
+    expect(f.path.every(point => f.structures.filter(piece => piece.kind === 'wall').every(piece =>
+      !pieceBlocks(piece, point.x, point.y, point.z, 0.349)))).toBe(true);
+    expect(f.structures.find(p => p.id === 'supply-door')!.open).toBe(false);
+  });
   it('withdraws actual owned Storage building stock only through physical access and stops when ownership changes', () => {
     const f = fixture();
     f.state.homeBuild = { version: 2, site: { x: 0, y: 3, z: 0 }, stage: 0, workSeconds: 0 };

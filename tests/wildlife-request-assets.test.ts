@@ -31,10 +31,10 @@ async function loadGeometry(file: string) {
 
 describe('offline authored animal candidates (structural checks, not visual acceptance)', () => {
   it('uses the real horse rig in ordinary presentation, walks it at human scale, and restores it without refilling old saves', async () => {
-    const horse = await loadGeometry('bay-horse.glb');
-    const cow = await loadGeometry('dairy-cow.glb');
+    const horse = await loadGeometry('bay-horse-lod.glb');
+    const cow = await loadGeometry('dairy-cow-lod.glb');
     const loading = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async url =>
-      url.endsWith('bay-horse.glb') ? horse.model : cow.model);
+      url.endsWith('bay-horse-lod.glb') ? horse.model : cow.model);
     const seed = 1847;
     const states = createWildlife(seed, safeSpawn(seed)!).filter(animal => animal.species === 'horse' || animal.species === 'cow');
     const scene = new THREE.Scene();

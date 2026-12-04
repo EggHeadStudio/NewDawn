@@ -15,7 +15,8 @@ import { harvestableCarcassFood } from './nutrition';
 import type { WildlifeEnvironment } from './environment';
 import type { WildlifeCollision } from '../../wildlife-collision';
 import { advanceBodyDrop, placeShoulderedBody, poseLimpBody, releaseLimpBody, type BodyDrop } from './body-motion';
-import { createRagdoll, isRagdollSave, MAX_ACTIVE_RAGDOLLS, MAX_VISIBLE_BODIES, type Ragdoll, type RagdollSave } from './body-ragdoll';
+import { cloneRagdollSave, createRagdoll, isRagdollSave, MAX_ACTIVE_RAGDOLLS, MAX_VISIBLE_BODIES,
+  upgradeHumanoidPose, ragdollContactSignature, type Ragdoll, type RagdollSave } from './body-ragdoll';
 import { bindBodyRig, type BodyRig } from './body-rig';
 import { bodyWorldContact } from './body-contact';
 import { attachAuthoredCharacter } from '../../authored-character';
@@ -111,7 +112,7 @@ export function createBodyRuntime(deps: BodyDependencies) {
   const transitioning = new Set<string>();
   const drops = new Map<string, BodyDrop>();
   const articulated = new Map<string, { rig: BodyRig; physics: Ragdoll; check: number; contacts?: number[];
-    matrix?: number[] }>();
+    matrix?: number[]; verified: boolean }>();
   let lift = 1;
   const visuals = createCarcassVisuals(deps.scene);
   let serial = 0;
@@ -180,7 +181,7 @@ export function createBodyRuntime(deps: BodyDependencies) {
       ...bodies.filter(body => !transitioning.has(body.id) && !drops.has(body.id)
         && bodyReady(body)
         && !body.carried && body.age < CARCASS_LIFETIME_SECONDS).map(body => ({ body, animal: undefined as AnimalState | undefined,
-        point: { x: body.x, y: body.y, z: body.z } })),
+        point: closestBodyPoint(body) })),
       ...deps.animals.filter(animal => harvestableCarcassFood(animal) > 0 && animalCorpseReady(animal)
         && (!animal.corpsePhysics || animal.corpsePhysics.pose.sleeping))
         .map(animal => ({ body: undefined, animal, point: { x: animal.x, y: animal.corpsePhysics?.y ?? deps.heightAt(animal.x, animal.z), z: animal.z } })),
@@ -190,9 +191,18 @@ export function createBodyRuntime(deps: BodyDependencies) {
       .filter(candidate => candidate.distance < (candidate.worker ? 3 : 2.5) && accessible(candidate.point))
       .sort((a, b) => a.distance - b.distance)[0];
   }
+  function closestBodyPoint(body: BodyState) {
+    const physics = articulated.get(body.id)?.physics;
+    if (!physics) return { x: body.x, y: body.y, z: body.z };
+    const player = deps.player.position;
+    const point = physics.points.reduce((closest, candidate) =>
+      Math.hypot(candidate.x + body.x - player.x, candidate.z + body.z - player.z)
+        < Math.hypot(closest.x + body.x - player.x, closest.z + body.z - player.z) ? candidate : closest);
+    return { x: body.x + point.x, y: body.y + point.y, z: body.z + point.z };
+  }
   function bodyReady(body: BodyState) {
     const active = articulated.get(body.id);
-    if (active) return active.physics.sleeping;
+    if (active) return active.verified && active.physics.sleeping;
     if (body.ragdoll) return false; // Saved sleep has not been revalidated yet.
     const model = models.get(body.id);
     if (!model) return false;
@@ -221,7 +231,8 @@ export function createBodyRuntime(deps: BodyDependencies) {
   function carryWorker(id: WorkerState['id']) {
     const body = bodies.find(entry => entry.workerId === id && !entry.carried && !drops.has(entry.id)
       && bodyReady(entry) && entry.age < CARCASS_LIFETIME_SECONDS);
-    if (!body || bodies.some(entry => entry.carried) || planetDistanceMeters(body, deps.player.position) >= 3 || !accessible(body)) {
+    const point = body && closestBodyPoint(body);
+    if (!body || !point || bodies.some(entry => entry.carried) || planetDistanceMeters(point, deps.player.position) >= 3 || !accessible(point)) {
       deps.toast('Move closer to the survivor');
       return false;
     }
@@ -283,12 +294,10 @@ export function createBodyRuntime(deps: BodyDependencies) {
     const rig = bindBodyRig(model);
     if (!rig) return;
     const origin = model.position.clone();
-    const physics = createRagdoll(rig.seed, body.ragdoll);
-    // Revalidate a restored sleeping pose against the currently loaded world.
-    // Its coordinates are unchanged at restore; no stale airborne sleep forever.
-    if (body.ragdoll) physics.wake();
+    const specification = rig.specification();
+    const physics = createRagdoll(rig.seed, body.ragdoll ? upgradeHumanoidPose(body.ragdoll, specification.profile === 'alien-v2') : undefined, specification);
     releaseLimpBody(model);
-    articulated.set(body.id, { rig, physics, check: 0 });
+    articulated.set(body.id, { rig, physics, check: 0, verified: !body.ragdoll?.sleeping });
     if (!body.ragdoll) {
       body.x = origin.x; body.y = origin.y; body.z = origin.z;
     }
@@ -372,22 +381,17 @@ export function createBodyRuntime(deps: BodyDependencies) {
         visuals.update(body.id, model, body.age, model.position.y, true, performance.now(), deps.environment, true);
         const origin = model.position;
         let poseChanged = false;
+        let anchorY: number | undefined;
         ragdoll.check -= Math.max(0, dt);
-        if (activeIds.has(body.id) || ragdoll.physics.sleeping && checks < MAX_ACTIVE_RAGDOLLS && ragdoll.check <= 0
-          && (!deps.corpseBudget || deps.corpseBudget.check(budgetKey(body.id)))) {
+        if ((ragdoll.verified || dt > 0) && (activeIds.has(body.id) || ragdoll.physics.sleeping && checks < MAX_ACTIVE_RAGDOLLS && ragdoll.check <= 0
+          && (!deps.corpseBudget || deps.corpseBudget.check(budgetKey(body.id))))) {
           const contact = bodyWorldContact(origin, deps.structures, deps.buildings, deps.heightAt, deps.siteClear, [
             { ...deps.player.position, radius: 0.35, height: 1.8 },
             ...deps.workerEntries().filter(entry => (entry.state.health ?? 100) > 0)
               .map(entry => ({ ...entry.actor.position, radius: 0.35, height: 1.8 })),
           ]);
-          const contactSignature = () => {
-            const test = new THREE.Vector3();
-            return ragdoll.physics.points.flatMap((p, i) => {
-              test.copy(p); test.y -= 0.04;
-              contact(p, test, ragdoll.physics.radii[i]);
-              return test.sub(p).toArray();
-            });
-          };
+          if (!ragdoll.verified) { ragdoll.physics.revalidate(contact); ragdoll.verified = true; }
+          const contactSignature = () => ragdollContactSignature(ragdoll.physics, contact);
           if (ragdoll.physics.sleeping) {
             checks++;
             const signature = contactSignature();
@@ -398,6 +402,7 @@ export function createBodyRuntime(deps: BodyDependencies) {
           ragdoll.check = 0.5;
           if (!ragdoll.physics.sleeping && activeIds.has(body.id)) {
             poseChanged = ragdoll.physics.step(dt, contact);
+            if (poseChanged) anchorY = ragdoll.physics.anchorHeight(contact);
             if (ragdoll.physics.sleeping) ragdoll.contacts = contactSignature();
           }
         }
@@ -405,7 +410,7 @@ export function createBodyRuntime(deps: BodyDependencies) {
           // Keep the saved/interactive anchor with the physical body, not at the
           // abandoned shoulder height. Rebase points AND Verlet history equally.
           const shift = new THREE.Vector3(ragdoll.physics.points[0].x,
-            Math.min(...ragdoll.physics.points.map((p, i) => p.y - ragdoll.physics.radii[i])),
+            anchorY ?? Math.min(...ragdoll.physics.points.map((p, i) => p.y - ragdoll.physics.radii[i])),
             ragdoll.physics.points[0].z);
           ragdoll.physics.shiftOrigin(shift);
           body.x += shift.x; body.y += shift.y; body.z += shift.z;
@@ -435,21 +440,20 @@ export function createBodyRuntime(deps: BodyDependencies) {
   }
   function restore(saved: BodyState[] = []) {
     reset();
-    bodies.push(...saved.map(body => ({ ...body, ...(body.ragdoll ? { ragdoll: {
-      ...body.ragdoll, points: body.ragdoll.points.slice(), lengths: body.ragdoll.lengths.slice(),
-    } } : {}) })));
+    bodies.push(...saved.map(body => ({ ...body, ...(body.ragdoll ? { ragdoll: cloneRagdollSave(body.ragdoll) } : {}) })));
     serial = Math.max(0, ...bodies.map(body => Number(body.id.replace('body:', '')) || 0));
     sync(0);
   }
   return { acceptEnemy, carryWorker, interact, hint, sync, reset, restore,
+    forEachModel: (visitor: (model: THREE.Group) => void) => models.forEach(visitor),
     snapshot: () => { registerWorkers(); return bodies.map(body => {
       const ragdoll = articulated.get(body.id)?.physics.snapshot() ?? body.ragdoll;
-      return { ...body, ...(ragdoll ? { ragdoll: { ...ragdoll, points: ragdoll.points.slice(), lengths: ragdoll.lengths.slice() } } : {}) };
+      return { ...body, ...(ragdoll ? { ragdoll: cloneRagdollSave(ragdoll) } : {}) };
     }); },
     inspect: (): BodyDebugState[] => bodies.map(body => {
       const model = models.get(body.id);
       return { ...body, ragdoll: articulated.get(body.id)?.physics.snapshot() ?? (body.ragdoll
-        ? { ...body.ragdoll, points: body.ragdoll.points.slice(), lengths: body.ragdoll.lengths.slice() } : undefined),
+        ? cloneRagdollSave(body.ragdoll) : undefined),
         authored: !!(model?.getObjectByName('authored-character') ?? model?.getObjectByName('authored-alien')),
         articulated: articulated.has(body.id),
         transitioning: transitioning.has(body.id), falling: drops.has(body.id) || !!articulated.get(body.id) && !articulated.get(body.id)!.physics.sleeping,

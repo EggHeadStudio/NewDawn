@@ -12,7 +12,7 @@ import { MAX_WILDLIFE } from './systems/wildlife/breeding';
 import { animalBreedingSeconds, animalMaturitySeconds, supportsAnimalGrowth } from './systems/wildlife/life-cycle';
 import { validHorseTraining, type HorseTraining } from './systems/wildlife/riding';
 import { advanceWildlifeHunger, graze, mayGraze, validWildlifeNutrition, wildlifeNeedsFood, type WildlifeNutrition } from './systems/wildlife/nutrition';
-import { isAnimalCorpsePhysics, supportsQuadrupedCorpse, type AnimalCorpsePhysics } from './systems/wildlife/animal-corpse-state';
+import { isAnimalCorpsePhysics, supportsAnimalCorpse, type AnimalCorpsePhysics } from './systems/wildlife/animal-corpse-state';
 
 export type Species = 'deer' | 'rabbit' | 'wolf' | 'bird' | 'bear' | 'snake' | 'squirrel' | 'reindeer' | 'moose' | 'cow' | 'sheep' | 'fox' | 'horse';
 export type AnimalBehavior = 'wander' | 'rest' | 'flee' | 'chase' | 'fly';
@@ -140,8 +140,11 @@ export function isWildlifeState(value: unknown): value is AnimalState[] {
     if (!record(item)) return false;
     if (!validHorseTraining(item)) return false;
     if (!validWildlifeNutrition(item)) return false;
-    if (item.corpsePhysics !== undefined && (item.health !== 0 || !supportsQuadrupedCorpse(String(item.species))
-      || !isAnimalCorpsePhysics(item.corpsePhysics))) return false;
+    if (item.corpsePhysics !== undefined && (item.health !== 0 || !supportsAnimalCorpse(String(item.species))
+      || !isAnimalCorpsePhysics(item.corpsePhysics)
+      || (item.species === 'bird' || item.species === 'snake'
+        ? item.corpsePhysics.version !== 2 || item.corpsePhysics.topology !== item.species
+        : item.corpsePhysics.version !== 1))) return false;
     const { species, id, behavior, x, z, homeX, homeZ, heading, health, decisionTimer, attackTimer, decisions,
       juvenileAge, breedingProgress, carcassAge, activity, sex, birthSerial } = item;
     if (!isWildlifeSpecies(species) || typeof id !== 'string' || !new RegExp(`^${species}-[0-9]+(?:-site-[0-9]+:[0-9]+:[0-2])?$`).test(id)

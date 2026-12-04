@@ -8,6 +8,10 @@ export interface NpcNavigationLink {
   /** Revalidate current support, access, hatch and full swept passage. */
   usable(): boolean;
   valid?(): boolean;
+  /** Side-effect free planning may admit a closed, authorized passage. */
+  prepare?(): boolean;
+  finish?(): boolean;
+  clearStep?(from: Point & { y: number }, to: Point & { y: number }, recovering?: boolean): boolean;
 }
 export const navigationDistance = (a: Point, b: Point) => Math.hypot(planetDistanceMeters(a, b), (a.y ?? 0) - (b.y ?? 0));
 

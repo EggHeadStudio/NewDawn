@@ -23,6 +23,10 @@ import { advanceAutonomousNeeds, chooseAutonomousActivity, workerDisplayName, wo
 import { createNpcRouteSearch, navigationDistance, type NavigationPoint, type NpcNavigationLink, type NpcRouteSearch } from './navigation';
 import { createNpcVerticalLinks } from './vertical-links';
 import { advanceNpcTransit, type NpcTransit } from './travel-motion';
+import { npcDoorLinks, type NpcPassageOperations } from './passages';
+import { createNpcProduction } from './production';
+import { npcHomeStorage } from './home-storage';
+import { stockTotal } from '../../storage';
 import { npcBuilderCargo, type createNpcHomeBuilder, type NpcShelterDestination } from './home-builder';
 
 export type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
@@ -33,7 +37,7 @@ export type WorkerRuntime = { workTimer: number; blockedTime: number; attackCool
   navigationDistance: number; navigationTimer: number; navigationRetry: number;
   route?: { search: NpcRouteSearch; revision: number; path: NavigationPoint[]; distance: number; progress: number;
     vertical: ReturnType<typeof createNpcVerticalLinks>; links: NpcNavigationLink[] };
-  transit?: NpcTransit & { vertical: ReturnType<typeof createNpcVerticalLinks> };
+  transit?: NpcTransit & { vertical: ReturnType<typeof createNpcVerticalLinks>; closingSeconds?: number };
   scoutTarget: THREE.Vector3 | null; scoutSequence: number };
 
 function isGiantThreat(enemy: THREE.Group) {
@@ -69,6 +73,7 @@ export interface AutonomousNpcRuntimeDependencies {
   readonly shelterDestination?: NpcShelterDestination;
   /** Shared construction lifecycle, including door mutations; live after load. */
   readonly navigationRevision?: number;
+  readonly passages?: NpcPassageOperations;
   goalWaypoint?(worker: WorkerState, goal: { x: number; y: number; z: number }): { x: number; y: number; z: number } | null;
   nearWaterAt(position: { x: number; z: number }): boolean;
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
@@ -84,11 +89,28 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
   const storageNearWater = createShorelineCache<WorkerBuilding>(deps.nearWaterAt);
   let searchTick = NaN, searchBudget = 0;
   const searchActors = new Set<string>();
+  const production = createNpcProduction({
+    stores: () => deps.buildingRecords,
+    homeStore: worker => npcHomeStorage(worker, deps.structures, deps.buildingRecords),
+    nearWater: point => deps.nearWaterAt(point),
+    surface: (x, z, y) => deps.workerSurface(x, z, y),
+    reached: (_worker, from, target) => planetDistanceMeters(from, target) < 0.65 && Math.abs(from.y - target.y) < 0.4
+      && !enemySightBlocked({ ...from, y: from.y + 0.9 }, { ...target, y: target.y + 0.9 },
+        deps.structures, [], (x, z) => deps.world.heightAt(x, z)),
+    changed: () => { void deps.saveGame(false); },
+  });
   function updateTransit(dt: number, actor: THREE.Group, state: WorkerState, runtime: WorkerRuntime) {
     const transit = runtime.transit!;
-    const result = advanceNpcTransit(transit, actor.position, dt, (from, to, link) => transit.vertical.clearStep(link, from, to));
+    // A lid may have been closed after planning. Try the same live operator
+    // before retreating; neither cached collision nor permission is bypassed.
+    if (!transit.recovering && (transit.blockedSeconds ?? 0) >= 0.5
+      && (transit.link.valid?.() ?? true) && transit.link.prepare?.()) transit.blockedSeconds = 0;
+    const result = advanceNpcTransit(transit, actor.position, dt, (from, to, link) =>
+      link.clearStep ? link.clearStep(from, to, transit.recovering)
+        : transit.vertical.clearStep(link, from, to, transit.recovering));
     state.x = actor.position.x; state.y = actor.position.y; state.z = actor.position.z;
-    if (result.finished) {
+    if (result.finished) transit.closingSeconds = (transit.closingSeconds ?? 0) + dt;
+    if (result.finished && ((transit.link.finish?.() ?? true) || transit.recovering || (transit.closingSeconds ?? 0) >= 2)) {
       delete state.navigationAnchor; runtime.transit = undefined; runtime.route = undefined; runtime.navigationGoal = null;
       runtime.blockedTime = 0;
       void deps.saveGame(false);
@@ -165,13 +187,13 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
     }
     if (active) {
       const cargo = actor.getObjectByName('cargo');
-      if ((state.carrying || npcBuilderCargo(state)) && !cargo) {
+      if ((state.carrying || npcBuilderCargo(state) || (state.production && stockTotal(state.production.cargo))) && !cargo) {
         const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.28, 0.3),
           new THREE.MeshStandardMaterial({ color: (state.inventory?.wood ?? 0) > 0 ? '#826046' : '#777d77' }));
         parcel.position.set(0, 1.05, 0.45);
         parcel.name = 'cargo';
         actor.add(parcel);
-      } else if (!state.carrying && !npcBuilderCargo(state) && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
+      } else if (!state.carrying && !npcBuilderCargo(state) && !(state.production && stockTotal(state.production.cargo)) && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
     }
     if ((state.health ?? 100) <= 0) {
       if (!active) return;
@@ -318,10 +340,16 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
     if (runtime.threat && !deps.enemies.includes(runtime.threat.actor)) runtime.threat = null;
     if (runtime.predatorThreat && (!deps.wildlife.includes(runtime.predatorThreat.animal)
       || runtime.predatorThreat.animal.health <= 0)) runtime.predatorThreat = null;
-    const homeIntent = deps.homeBuilder?.update(state, dt, {
+    const day = deps.gameMinutes >= 360 && deps.gameMinutes < 1320;
+    const workSafe = active && state.order === 'work' && !runtime.threat && !runtime.predatorThreat && !angry
+      && state.hunger >= 60 && (state.thirst ?? 100) >= 60;
+    const homeSupplyIntent = !day && workSafe ? production.deliverHome(state, actor.position) : null;
+    const homeIntent = homeSupplyIntent ? null : deps.homeBuilder?.update(state, dt, {
       position: actor.position, active, gameMinutes: deps.gameMinutes,
       danger: Boolean(runtime.threat || runtime.predatorThreat || angry),
     });
+    const productionIntent = workSafe && state.production && !homeIntent && day
+      ? production.update(state, actor.position, dt) : null;
     let refugeRetreat = false;
     const retreat = (lastSeen: THREE.Vector3) => {
       const refuge = deps.shelterDestination?.(state, 'danger');
@@ -388,9 +416,17 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
           void deps.saveGame(false);
         }
       }
+    } else if (homeSupplyIntent) {
+      state.activity = homeSupplyIntent.activity;
+      destination = homeSupplyIntent.destination
+        ? new THREE.Vector3(homeSupplyIntent.destination.x, homeSupplyIntent.destination.y, homeSupplyIntent.destination.z) : undefined;
     } else if (homeIntent) {
       state.activity = homeIntent.activity;
       if (homeIntent.destination) destination = new THREE.Vector3(homeIntent.destination.x, homeIntent.destination.y, homeIntent.destination.z);
+    } else if (productionIntent) {
+      state.activity = productionIntent.activity;
+      destination = productionIntent.destination
+        ? new THREE.Vector3(productionIntent.destination.x, productionIntent.destination.y, productionIntent.destination.z) : undefined;
     } else if (state.activity === 'drinking' && (state.inventory?.water ?? 0) > 0) {
       useWorkerOwnWater(state, runtime);
     } else if (state.activity === 'drinking' && useStationWater && stationWater) {
@@ -458,7 +494,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       if (waypoint) { destination = new THREE.Vector3(waypoint.x, waypoint.y, waypoint.z); routingDoor = true; }
     }
     const preciseTask = state.activity === 'building' || state.activity === 'sheltering' || refugeRetreat
-      || routingDoor || Boolean(storage);
+      || routingDoor || Boolean(storage) || Boolean(homeSupplyIntent || productionIntent?.destination);
     if (preciseTask && destination && planetDistanceMeters(actor.position, destination) < 0.1
       && Math.abs(actor.position.y - destination.y) < 0.5) destination = undefined;
     const movementSpeed = state.activity === 'fleeing' ? 2.2 : 1.4;
@@ -515,6 +551,11 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         if (point?.linkId) {
           const link = runtime.route.links.find(link => link.id === point.linkId);
           if (link && (link.valid?.() ?? true)) {
+            if (!(link.prepare?.() ?? true)) {
+              runtime.route = undefined; runtime.navigationRetry = 0.5;
+              deps.animateCharacter(actor, dt, 0, false, undefined, Boolean(state.carrying || npcBuilderCargo(state)), 0);
+              return;
+            }
             const points = [];
             while (runtime.route.path[0]?.linkId === link.id) {
               const next = runtime.route.path.shift()!;
@@ -570,6 +611,11 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
             const vertical = createNpcVerticalLinks({
               structures: () => deps.structures, revision: () => deps.navigationRevision ?? 0,
               ground: (x, z) => deps.world.heightAt(x, z),
+              passage: deps.passages && {
+                allowed: piece => deps.passages!.allowed(state, piece),
+                operate: (piece, open) => deps.passages!.operate(state, piece, open),
+                opened: piece => state.navigationPassage?.id === piece.id,
+              },
               clear: (from, to) => {
                 const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, to.x, to.z);
                 if (station && serviceStationWall(to.x, to.z, station, 0.35)) return false;
@@ -581,7 +627,10 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
                 return result.status === 'clear';
               },
             });
-            const links = vertical.links(state.id, actor.position, !state.carrying && !npcBuilderCargo(state));
+            const links = [...vertical.links(state.id, actor.position, !state.carrying && !npcBuilderCargo(state)
+              && !(state.production && stockTotal(state.production.cargo))),
+              ...(deps.passages ? npcDoorLinks(state, actor.position, deps.structures, deps.passages,
+                (from, to) => clear(from, to), (x, z, y) => deps.workerSurface(x, z, y)) : [])];
             runtime.route = { search: createNpcRouteSearch(actor.position, goal, clear,
               { arrivalDistance: preciseTask ? 0.1 : state.activity === 'scouting' ? 0.5 : 1.2,
                 // Short retreats need sub-step nodes around sloping wall ends.

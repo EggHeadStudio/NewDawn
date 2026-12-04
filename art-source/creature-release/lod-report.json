@@ -1,0 +1,399 @@
+[
+  {
+    "input": "public/assets/animals/sheep.glb",
+    "output": "public/assets/animals/sheep-lod.glb",
+    "sourceBytes": 533520,
+    "bytes": 562488,
+    "triangles": [
+      6000,
+      2676,
+      1992
+    ],
+    "draws": 1,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "graze",
+      "trot",
+      "walk"
+    ],
+    "sha256": "6a19e840a290ce2dee1b5f3c7f91411b2b7562fc6c3e3775e7f7794bfbf9e054"
+  },
+  {
+    "input": "public/assets/animals/mountain-hare.glb",
+    "output": "public/assets/animals/mountain-hare-lod.glb",
+    "sourceBytes": 407300,
+    "bytes": 433916,
+    "triangles": [
+      7000,
+      3150,
+      1120
+    ],
+    "draws": 1,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "hop"
+    ],
+    "sha256": "b69677254d05c6725c29b80d816f7c591801b6d8c4b462b60450e3b12173d859"
+  },
+  {
+    "input": "public/assets/animals/dairy-cow.glb",
+    "output": "public/assets/animals/dairy-cow-lod.glb",
+    "sourceBytes": 519852,
+    "bytes": 548548,
+    "triangles": [
+      7000,
+      3150,
+      1470
+    ],
+    "draws": 1,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "graze",
+      "trot",
+      "walk"
+    ],
+    "sha256": "638c2c1c9f7ad0e79732eecb066c8726e2eb499357cf0bb7fc965e3123bc5aed"
+  },
+  {
+    "input": "public/assets/animals/hooded-crow.glb",
+    "output": "public/assets/animals/hooded-crow-lod.glb",
+    "sourceBytes": 229980,
+    "bytes": 244812,
+    "triangles": [
+      3200,
+      1440,
+      868
+    ],
+    "draws": 1,
+    "joints": [
+      21
+    ],
+    "clips": [
+      "idle",
+      "fly",
+      "peck"
+    ],
+    "sha256": "850708ccfa018b62c468fceca885a36562f5c4c7edfa97f28145ab605cdec351"
+  },
+  {
+    "input": "public/assets/animals/red-squirrel.glb",
+    "output": "public/assets/animals/red-squirrel-lod.glb",
+    "sourceBytes": 1012116,
+    "bytes": 1066188,
+    "triangles": [
+      9942,
+      5169,
+      3252
+    ],
+    "draws": 6,
+    "joints": [
+      32
+    ],
+    "clips": [
+      "idle",
+      "walk",
+      "trot",
+      "run",
+      "sit",
+      "sniff"
+    ],
+    "sha256": "2d92e619077201926c35706d3cf53ceb94f99dfa003508b1ff5e68c28f969ca3"
+  },
+  {
+    "input": "public/assets/animals/gray-wolf.glb",
+    "output": "public/assets/animals/gray-wolf-lod.glb",
+    "sourceBytes": 1427860,
+    "bytes": 1509828,
+    "triangles": [
+      16515,
+      7688,
+      5284
+    ],
+    "draws": 7,
+    "joints": [
+      31
+    ],
+    "clips": [
+      "idle",
+      "walk",
+      "trot",
+      "run",
+      "sit",
+      "bark"
+    ],
+    "sha256": "a246a7653d111c574e0b0b8dcf70caf4708b559ee5e472d6eef03120ce4442d7"
+  },
+  {
+    "input": "public/assets/animals/red-fox.glb",
+    "output": "public/assets/animals/red-fox-lod.glb",
+    "sourceBytes": 404492,
+    "bytes": 424380,
+    "triangles": [
+      4500,
+      2024,
+      1130
+    ],
+    "draws": 1,
+    "joints": [
+      32
+    ],
+    "clips": [
+      "idle",
+      "graze",
+      "trot",
+      "walk"
+    ],
+    "sha256": "a9905d51afe31f80175b5d7c86dde9ef0255f000828f24b58ed429b203bebc34"
+  },
+  {
+    "input": "public/assets/animals/roe-deer.glb",
+    "output": "public/assets/animals/roe-deer-lod.glb",
+    "sourceBytes": 359112,
+    "bytes": 377956,
+    "triangles": [
+      4500,
+      2024,
+      954
+    ],
+    "draws": 1,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "graze",
+      "trot",
+      "walk"
+    ],
+    "sha256": "9216cd30b356d013c7dbf2312987c6f6c5952b08674bd808d6d5a564785bc327"
+  },
+  {
+    "input": "public/assets/animals/moose.glb",
+    "output": "public/assets/animals/moose-lod.glb",
+    "sourceBytes": 431580,
+    "bytes": 459032,
+    "triangles": [
+      7000,
+      3146,
+      1268
+    ],
+    "draws": 1,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "graze",
+      "trot",
+      "walk"
+    ],
+    "sha256": "30ed693c4930e64c411a2b8518c8fcf17705545c596769cc892b0b5d1b108698"
+  },
+  {
+    "input": "public/assets/animals/grizzly-bear.glb",
+    "output": "public/assets/animals/grizzly-bear-lod.glb",
+    "sourceBytes": 847884,
+    "bytes": 899796,
+    "triangles": [
+      11748,
+      5690,
+      2359
+    ],
+    "draws": 6,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "walk",
+      "trot",
+      "run",
+      "sit",
+      "roar"
+    ],
+    "sha256": "7d44ceba28759fc8f3088469ddb21ddf2f8c52d21d86d3a2c36d775bb5227865"
+  },
+  {
+    "input": "public/assets/animals/reindeer.glb",
+    "output": "public/assets/animals/reindeer-lod.glb",
+    "sourceBytes": 469136,
+    "bytes": 498652,
+    "triangles": [
+      7000,
+      3142,
+      1616
+    ],
+    "draws": 1,
+    "joints": [
+      29
+    ],
+    "clips": [
+      "idle",
+      "graze",
+      "trot",
+      "walk"
+    ],
+    "sha256": "641e4e0014cda432c19ea1e3cf5761f52f9b7f355ba5f9a9a7c24348ebedf813"
+  },
+  {
+    "input": "public/assets/animals/bay-horse.glb",
+    "output": "public/assets/animals/bay-horse-lod.glb",
+    "sourceBytes": 1360436,
+    "bytes": 1431508,
+    "triangles": [
+      14986,
+      7251,
+      3816
+    ],
+    "draws": 8,
+    "joints": [
+      32
+    ],
+    "clips": [
+      "idle",
+      "walk",
+      "trot",
+      "gallop",
+      "graze",
+      "rear"
+    ],
+    "sha256": "cc87b827b6f1b300125563a3b2857a520b7aee9e89ed5f8aae67ba8f5849c677"
+  },
+  {
+    "input": "art-source/creature-release/reclaimed-small.glb",
+    "output": "public/assets/aliens/reclaimed-small-lod.glb",
+    "sourceBytes": 579744,
+    "bytes": 614472,
+    "triangles": [
+      11892,
+      5420,
+      1916
+    ],
+    "draws": 4,
+    "joints": [
+      28
+    ],
+    "clips": [
+      "idle",
+      "walk",
+      "run",
+      "attack"
+    ],
+    "sha256": "714c2125c2b2023d29ce18642c6e5e885b1b526b2b28087a689a1021ab56c88c"
+  },
+  {
+    "input": "art-source/creature-release/reclaimed-stalker.glb",
+    "output": "public/assets/aliens/reclaimed-stalker-lod.glb",
+    "sourceBytes": 543728,
+    "bytes": 558120,
+    "triangles": [
+      8614,
+      3942,
+      1394
+    ],
+    "draws": 4,
+    "joints": [
+      28
+    ],
+    "clips": [
+      "idle",
+      "run",
+      "attack",
+      "stalk",
+      "concealed",
+      "hurt",
+      "death"
+    ],
+    "sha256": "de18f5359eeee11ee79ca58f86cfe533763ddff5013a8aed00f4e16c1186e72b"
+  },
+  {
+    "input": "art-source/creature-release/reclaimed-giant.glb",
+    "output": "public/assets/aliens/reclaimed-giant-lod.glb",
+    "sourceBytes": 488588,
+    "bytes": 508140,
+    "triangles": [
+      8702,
+      3912,
+      1396
+    ],
+    "draws": 4,
+    "joints": [
+      28
+    ],
+    "clips": [
+      "idle",
+      "run",
+      "attack",
+      "hurt",
+      "death"
+    ],
+    "sha256": "db448f70708120df7a351bb7298ed25944704888a82386629bffd8d02851b061"
+  },
+  {
+    "input": "art-source/creature-release/wanderer-tall-tusked.glb",
+    "output": "public/assets/aliens/wanderer-tall-tusked-lod.glb",
+    "sourceBytes": 515920,
+    "bytes": 564644,
+    "triangles": [
+      13691,
+      6158,
+      2186
+    ],
+    "draws": 3,
+    "joints": [
+      21
+    ],
+    "clips": [
+      "wander"
+    ],
+    "sha256": "4eb918679fab7bf3dcf97a6566d226af82b356cd0bf0df5ade55225ff3f82052"
+  },
+  {
+    "input": "art-source/creature-release/wanderer-broad-backed.glb",
+    "output": "public/assets/aliens/wanderer-broad-backed-lod.glb",
+    "sourceBytes": 521868,
+    "bytes": 571612,
+    "triangles": [
+      13880,
+      6244,
+      2218
+    ],
+    "draws": 3,
+    "joints": [
+      21
+    ],
+    "clips": [
+      "wander"
+    ],
+    "sha256": "663d988fbce5432287d70f7753bdfa5b60b938de69981f3a0a42f2a14c1217bc"
+  },
+  {
+    "input": "art-source/creature-release/reed-snake.glb",
+    "output": "public/assets/animals/reed-snake-lod.glb",
+    "sourceBytes": 698600,
+    "bytes": 700244,
+    "triangles": [
+      896,
+      424,
+      176
+    ],
+    "draws": 2,
+    "joints": [
+      16
+    ],
+    "clips": [
+      "idle",
+      "slither"
+    ],
+    "sha256": "a468f02b36e142ece303eef0e4ff6b41a5ff7784e35b414b5d150f27c337520a"
+  }
+]

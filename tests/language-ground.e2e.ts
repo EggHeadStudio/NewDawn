@@ -34,11 +34,11 @@ async function writeSave(page: Page, data: SaveData) {
   }), data);
 }
 
-async function saveGame(page: Page, language = 'en') {
+async function saveGame(page: Page, language = 'en', resume = true) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#toast')).toHaveText(language === 'fi' ? 'Maailma tallennettu' : 'World saved');
-  await page.locator('#resumeGame').click();
+  if (resume) await page.locator('#resumeGame').click();
 }
 
 async function reloadGame(page: Page) {
@@ -172,20 +172,22 @@ for (const layout of [
       await reloadGame(page);
       const snake = () => page.evaluate(() => {
         const state = (window as Window & { __newDawnState: () => { snakes: Array<{
-          rendered: boolean; minimumClearance: number; bodyTriangles: number; wave: number; x: number; z: number;
+          rendered: boolean; authored: boolean; minimumClearance: number; bodyTriangles: number; wave: number; x: number; z: number;
         }> } }).__newDawnState();
         return state.snakes[0];
       });
-      await expect.poll(async () => (await snake())?.rendered).toBe(true);
+      await expect.poll(async () => (await snake())?.authored).toBe(true);
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
       const before = await snake();
       expect(before.minimumClearance).toBeGreaterThan(0);
       expect(before.bodyTriangles).toBeLessThan(1000);
       await expect.poll(async () => Math.abs((await snake()).wave - before.wave)).toBeGreaterThan(0.01);
       if (captureScreenshots) await page.screenshot({ path: info.outputPath('snake-gameplay.png') });
-      await saveGame(page);
+      await saveGame(page, 'en', false);
       const persisted = await readSave(page);
       await reloadGame(page);
-      await expect.poll(async () => (await snake())?.rendered).toBe(true);
+      await expect.poll(async () => (await snake())?.authored).toBe(true);
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
       expect((await snake()).minimumClearance).toBeGreaterThan(0);
       expect((await readSave(page)).wildlife).toEqual(persisted.wildlife);
     });

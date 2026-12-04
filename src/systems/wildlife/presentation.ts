@@ -16,6 +16,8 @@ import { cloneAnimalCorpse } from './animal-corpse-state';
 import { bodyWorldContact } from './body-contact';
 import type { BodyContact } from './body-ragdoll';
 import type { CorpseBudget } from './corpse-budget';
+import { updateCreatureLOD } from '../../creature-lod';
+import { updateAuthoredSnakeTerrain } from '../../authored-animal';
 
 export interface WildlifePresentationDependencies {
   readonly scene: THREE.Scene;
@@ -28,6 +30,8 @@ export interface WildlifePresentationDependencies {
   riding?(): { id: string; rear: boolean } | undefined;
   corpseBudget?: CorpseBudget;
   corpseContacts?(origin: THREE.Vector3): BodyContact;
+  /** Camera distance when available; defaults to physical player distance. */
+  artView?(animal: AnimalState): { distance: number; quality: 'low' | 'medium' | 'high' };
 }
 
 export function createWildlifePresentation(deps: WildlifePresentationDependencies) {
@@ -80,6 +84,11 @@ export function createWildlifePresentation(deps: WildlifePresentationDependencie
         model.scale.copy(model.userData.wildlifeBaseScale as THREE.Vector3).multiplyScalar(livestockScale(animal));
         if (animal.health <= 0) model.userData.carcassScaleSet = true;
       }
+      const currentGeo = animal.geographic ?? planetPositionToGeographic(animal.x, animal.z);
+      const playerDistance = geographicDistanceMeters(deps.playerGeographic, currentGeo);
+      const view = deps.artView?.(animal);
+      const visual = model.getObjectByName('authored-animal');
+      if (visual) updateCreatureLOD(visual, view?.distance ?? playerDistance, view?.quality);
       if (animal.health <= 0 && animal.carcassAge !== undefined) {
         const articulated = corpses.update(animal, model, dt);
         if (!articulated) model.position.set(animal.x, animal.corpsePhysics?.y ?? deps.world.heightAt(animal.x, animal.z), animal.z);
@@ -116,9 +125,12 @@ export function createWildlifePresentation(deps: WildlifePresentationDependencie
         const speed = previous && dt > 0 ? geographicDistanceMeters(previous, current) / dt : 0;
         previousAnimalPositions.set(animal.id, current);
         authored = updateAuthoredAnimal(model, dt, speed, flightMotion && animal.activity !== 'sleep' ? 'fly' : animal.behavior,
-          geographicDistanceMeters(deps.playerGeographic, current) < 50, ridden, ridden ? undefined : animal.activity);
+          playerDistance < 50 || !!ridden, ridden, ridden ? undefined : animal.activity);
         if (authored && geographicDistanceMeters(deps.playerGeographic, current) < 50) {
           updateAuthoredAnimalPose(model, ridden ? undefined : animal.activity, dt, time);
+          if (animal.species === 'snake' && playerDistance < 25) {
+            updateAuthoredSnakeTerrain(model, (x, z) => deps.world.heightAt(x, z));
+          }
         }
       }
       if (!authored) animateAnimal(model, animal.species, animal.species === 'bird' ? flightMotion && animal.activity !== 'sleep' : animal.behavior !== 'rest', time,

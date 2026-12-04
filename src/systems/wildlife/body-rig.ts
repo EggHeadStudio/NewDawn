@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { Ragdoll } from './body-ragdoll';
+import { humanoidRagdollSpec, type Ragdoll } from './body-ragdoll';
+import { bindCorpseAppendages } from './corpse-appendages';
+import { applyCorpseTerminalRotation } from './corpse-bone-driver';
 
 const human = ['pelvis', 'spine_03', 'neck_01', 'Head', 'upperarm_l', 'lowerarm_l', 'hand_l',
   'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r'];
@@ -41,12 +43,21 @@ export function bindBodyRig(model: THREE.Group) {
   const seed = rigs[0].map(scenePoint);
   const origin = model.position.clone();
   seed.forEach(p => p.sub(origin));
+  const sceneRotation = model.parent?.getWorldQuaternion(new THREE.Quaternion()).invert() ?? new THREE.Quaternion();
+  const frames = rigs[0].map(joint => joint.getWorldQuaternion(new THREE.Quaternion()).premultiply(sceneRotation).normalize());
+  for (const [a, b] of pairs) {
+    const from = new THREE.Vector3(0, 1, 0).applyQuaternion(frames[a]);
+    const to = new THREE.Vector3().subVectors(seed[b], seed[a]).normalize();
+    frames[a].premultiply(new THREE.Quaternion().setFromUnitVectors(from, to));
+  }
+  const appliedTwists = rigs.map(() => Array<number>(16).fill(0));
+  const appendages = bindCorpseAppendages(model, rigs[0], frames, rigs);
   const position = new THREE.Vector3(), current = new THREE.Vector3(), target = new THREE.Vector3();
   const rotation = new THREE.Quaternion(), parent = new THREE.Quaternion(), turn = new THREE.Quaternion();
   const axis = new THREE.Vector3(), desiredAxis = new THREE.Vector3();
   function apply(physics: Ragdoll, origin: THREE.Vector3) {
     // Skin deformation moves the corpse; its scene root is NOT independently spun.
-    for (const rig of rigs) {
+    for (const [layer, rig] of rigs.entries()) {
       for (const [a, b] of pairs) {
         const joint = rig[a], child = rig[b];
         position.copy(physics.points[a]).add(origin);
@@ -80,6 +91,10 @@ export function bindBodyRig(model: THREE.Group) {
             joint.updateWorldMatrix(false, true);
           }
         }
+        const twist = physics.twist(a);
+        joint.quaternion.multiply(turn.setFromAxisAngle(axis.set(0, 1, 0), twist - appliedTwists[layer][a]));
+        appliedTwists[layer][a] = twist;
+        joint.updateWorldMatrix(false, true);
         // Height customization uses a non-uniform root scale. Quaternion-only
         // retargeting would otherwise shorten a horizontal shin/forearm and leave
         // its foot/hand off the physical contact point.
@@ -91,9 +106,17 @@ export function bindBodyRig(model: THREE.Group) {
           rig[i].updateWorldMatrix(false, true);
         }
       }
+      for (const index of [3, 6, 9, 12, 15]) {
+        applyCorpseTerminalRotation(model, rig[index], physics.rotations[index], rotation, parent);
+        rig[index].updateWorldMatrix(false, true);
+      }
     }
+    appendages.apply(physics, origin);
   }
-  return { visual, seed, apply, restore() {
+  return { visual, seed, specification: () => ({ ...humanoidRagdollSpec(seed, frames, visual.name === 'authored-alien'),
+    attachments: appendages.specifications }), apply, restore() {
+    appendages.restore();
+    appliedTwists.forEach(twists => twists.fill(0));
     for (const [bone, rest] of all) { bone.position.copy(rest.position); bone.quaternion.copy(rest.rotation); }
     for (const [mesh, culled] of culling) mesh.frustumCulled = culled;
   } };

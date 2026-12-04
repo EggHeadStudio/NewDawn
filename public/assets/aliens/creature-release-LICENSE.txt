@@ -1,0 +1,17 @@
+NewDawn creature rig and LOD preparation (2026-12-04).
+
+Original NewDawn prototype geometry and animations; repository/project terms
+apply. No third-party model/texture was downloaded, sampled or incorporated.
+No new license or unilateral public-domain dedication is asserted.
+
+Sources: art-source/creature-release/*.blend and the retained original
+art-source/prompt10-alien-refined-v3.blend, breach-{stalker,giant}.blend,
+night-wanderer-{tall-tusked,broad-backed}.blend.
+Preparation: tools/blender/prepare_creature_articulations.py and
+scripts/prepare-creature-lods.mjs.
+
+Changes: twelve genuinely weighted finger joints on each alien; two weighted
+tail joints per enormous wanderer; index-only distance LOD geometry. Existing
+primary bone rest transforms and attack timing are preserved. These assets
+remain unapproved visual prototypes, NOT final reference-quality creature art.
+User reference images are guidance only and are not redistributed or sampled.

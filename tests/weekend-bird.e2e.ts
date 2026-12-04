@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
+import { nearbyLifeRegions } from '../src/systems/settlements/world-sites';
+import { livingDatabase } from './living-world-fixture';
 
 type Bird = { id: string; species: string; x: number; z: number; health: number;
   behavior: string; authored: boolean; animation: string | null; flightHeight: number };
@@ -18,7 +20,8 @@ async function activate(page: Page, selector: string, touch: boolean) {
 }
 
 async function placeBirdInSavedScene(page: Page, angle: number, version12 = false) {
-  return page.evaluate(({ angle, version12 }) => new Promise<string>((resolve, reject) => {
+  const encounterIds = nearbyLifeRegions((await livingDatabase(page)).player, 192).map(region => `wildlife:${region.key}`);
+  return page.evaluate(({ angle, version12, encounterIds }) => new Promise<string>((resolve, reject) => {
     const opening = indexedDB.open('new-dawn', 1);
     opening.onerror = () => reject(opening.error);
     opening.onsuccess = () => {
@@ -41,6 +44,11 @@ async function placeBirdInSavedScene(page: Page, angle: number, version12 = fals
         bird.decisionTimer = 60;
         delete bird.geographic;
         save.wildlife = [bird];
+        const life = save.worldLife ?? { encounters: [], settlements: [] };
+        save.worldLife = { ...life, encounters: [
+          ...life.encounters.filter((encounter: { id: string }) => !encounterIds.includes(encounter.id)),
+          ...encounterIds.map(id => ({ id, animals: [] })),
+        ] };
         save.calendar.minute = 720;
         save.calendar.speed = 0.5;
         if (version12) {
@@ -54,7 +62,7 @@ async function placeBirdInSavedScene(page: Page, angle: number, version12 = fals
       tx.onerror = () => { db.close(); reject(tx.error); };
       tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Bird fixture aborted')); };
     };
-  }), { angle, version12 });
+  }), { angle, version12, encounterIds });
 }
 
 async function prepareBird(page: Page, touch: boolean, version12 = false) {
@@ -302,7 +310,7 @@ test('shares crow art while keeping wing animation and disposal independent', { 
 test('retains the procedural bird on load failure and retries', { tag: ['@wildlife'] }, async ({ page }) => {
   await page.goto('./');
   let requests = 0;
-  await page.route('**/assets/animals/hooded-crow.glb', async route => {
+  await page.route('**/assets/animals/hooded-crow-lod.glb', async route => {
     requests++;
     if (requests === 1) await route.abort();
     else await route.continue();
@@ -399,7 +407,7 @@ test('continues offline with the bundled bird and saved identity', { tag: ['@wil
     const id = await placeBirdInSavedScene(page, 0.78);
     await context.setOffline(true);
     await page.reload();
-    const assetResponse = page.waitForResponse(response => response.url().endsWith('/assets/animals/hooded-crow.glb'));
+    const assetResponse = page.waitForResponse(response => response.url().endsWith('/assets/animals/hooded-crow-lod.glb'));
     await page.locator('#continueGame').click();
     const response = await assetResponse;
     expect(response.status()).toBe(200);

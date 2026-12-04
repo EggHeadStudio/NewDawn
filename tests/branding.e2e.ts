@@ -47,8 +47,13 @@ test('the offline production shell serves larger alien and wanderer rigs on firs
     });
     await context.setOffline(true);
     await page.reload();
-    for (const model of ['breach-stalker', 'breach-giant', 'wanderer-tall-tusked', 'wanderer-broad-backed']) {
-      const path = `./assets/aliens/${model}.glb`;
+    const creatures = {
+      aliens: ['reclaimed-small', 'reclaimed-stalker', 'reclaimed-giant', 'wanderer-tall-tusked', 'wanderer-broad-backed'],
+      animals: ['sheep', 'mountain-hare', 'dairy-cow', 'hooded-crow', 'red-squirrel', 'gray-wolf', 'red-fox',
+        'roe-deer', 'moose', 'grizzly-bear', 'reindeer', 'bay-horse', 'reed-snake'],
+    };
+    for (const [directory, models] of Object.entries(creatures)) for (const model of models) {
+      const path = `./assets/${directory}/${model}-lod.glb`;
       const [response, magic] = await Promise.all([
         page.waitForResponse(response => response.url().endsWith(path.slice(1))),
         page.evaluate(async path => {

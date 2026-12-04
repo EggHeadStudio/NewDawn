@@ -31,6 +31,7 @@ import { createCorpseBudget } from './systems/wildlife/corpse-budget';
 import { registerEnemyCorpseHandler } from './systems/aliens/defeat';
 import { enemyBodySize } from './systems/aliens/variants';
 import { createNightWanderers, createWandererView, WANDERER_SPEC } from './systems/aliens/wanderers';
+import { updateAuthoredAlienLOD } from './authored-alien';
 import { createWandererContacts } from './systems/aliens/wanderer-contacts';
 import { createFollowCamera } from './systems/camera/follow';
 import { createCharacterAnimator } from './systems/character/animation';
@@ -375,6 +376,17 @@ const wildlifeSession = createWildlifeSession({
   reportCollisionUnavailable,
 });
 const corpseBudget = createCorpseBudget();
+const creatureViewPosition = new THREE.Vector3();
+function creatureArtView(point: { x: number; y: number; z: number }) {
+  creatureViewPosition.set(point.x, point.y, point.z);
+  return { distance: worldDistance(creatureViewPosition, runtimeFrame.renderToProjected(camera.position)),
+    quality: renderSettings.graphicsQuality };
+}
+function updateAlienArtView(model: THREE.Group) {
+  if (!model.visible || !model.userData.authoredAlien) return;
+  const view = creatureArtView(model.position);
+  updateAuthoredAlienLOD(model, view.distance, view.quality);
+}
 const { animalModels, resetWildlife, updateAnimalModels } = createWildlifePresentation({
   scene,
   corpseBudget,
@@ -392,6 +404,8 @@ const { animalModels, resetWildlife, updateAnimalModels } = createWildlifePresen
   set wildlife(value) { worldState.wildlife = value; },
   get environment() { return wildlifeSession.environment; },
   homeSite: wildlifeSession.homeSite,
+  artView: animal => creatureArtView({ x: animal.x, z: animal.z,
+    y: animalModels.get(animal.id)?.position.y ?? animal.corpsePhysics?.y ?? worldState.world.heightAt(animal.x, animal.z) }),
   riding: () => horseRiding.animal ? { id: horseRiding.animal.id, rear: horseRiding.rear } : undefined,
 });
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
@@ -1755,7 +1769,8 @@ const wandererView = createWandererView(scene, {
     return new THREE.Vector3(projected.x, altitude, projected.z);
   },
   yaw: (_point, heading) => heading,
-}, { onLoadError: (kind, error) => {
+}, { artView: pose => creatureArtView({ x: pose.state.x, y: pose.y, z: pose.state.z }),
+  onLoadError: (kind, error) => {
   console.error(`Could not load night wanderer ${kind}`, error);
   toast('Night wanderer model unavailable');
 } });
@@ -1922,6 +1937,7 @@ function nearWaterAt({ x, z }: { x: number; z: number }) {
 }
 const { updateAutonomousNpc } = createAutonomousNpcRuntime({
   homeBuilder: npcHomeSession.homeBuilder,
+  passages: npcHomeSession.passages,
   shelterDestination: npcHomeSession.shelterDestination,
   goalWaypoint: npcHomeSession.goalWaypoint,
   get navigationRevision() { return constructionLifecycle.revision; },
@@ -2087,7 +2103,11 @@ const frameLoop = createFrameLoop({
   interruptPerformance: () => performancePanel.interrupt(),
   updateAir: elapsedSeconds => survivalRuntime.updateAir(elapsedSeconds),
   recordPerformance: now => performancePanel.record(now),
-  updateGame, renderScene: () => renderer.render(scene, camera),
+  updateGame, renderScene: () => {
+    enemies.forEach(updateAlienArtView);
+    bodyRuntime.forEachModel(updateAlienArtView);
+    renderer.render(scene, camera);
+  },
   renderPerformance: now => performancePanel.render(now),
 });
 const performancePanel = installPerformancePanel({

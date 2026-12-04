@@ -3,6 +3,8 @@
 **Date:** 2026-11-26
 **Status:** Mandatory target and visual acceptance specification. NOT an implementation-complete report.
 
+**Creature continuation:** weighted digits/tails, real geometry LOD and the original skinned snake improve runtime presentation but do not approve existing alien/wanderer prototypes as final. A new hulking study replaced elephant anatomy but still failed naturalistic irregular-fold/surface acceptance; it was not installed. Keep all reference-directed silhouettes, coherent weight-bearing anatomy, skin detail and normal-gameplay animation/deformation requirements open. Technical skin/LOD verification is not visual sign-off.
+
 > **Art-direction decision — supersedes the earlier stylized-low-poly interpretation.**
 > NewDawn is to look like a **beautiful, naturalistic, modern 3D survival game** set on an Earth reclaimed by nature after an alien invasion. The visual target is **grounded, semi-realistic / realistic PBR game art**, NOT a low-poly-looking game, voxel game, Playmobil aesthetic, cartoon diorama, or an assemblage of primitive Three.js shapes. Realistic *appearance* is mandatory; sensible geometry/LOD optimization is encouraged and must not be visible as a crude art style.
 >

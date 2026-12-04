@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ALIEN_ATTACK_DURATION } from './alien';
 import type { AlienVariant } from './systems/aliens/variants';
+import { CREATURE_LOD, installCreatureLOD, releaseCreatureLOD, updateCreatureLOD } from './creature-lod';
 
 type AlienVisual = {
   disposed: boolean;
@@ -16,9 +17,9 @@ type AlienVisual = {
 const loader = new GLTFLoader();
 const prototypes = new Map<AlienVariant, Promise<GLTF>>();
 const assets = {
-  small: 'prompt10-alien-refined-v3.glb',
-  stalker: 'breach-stalker.glb',
-  giant: 'breach-giant.glb',
+  small: 'reclaimed-small-lod.glb',
+  stalker: 'reclaimed-stalker-lod.glb',
+  giant: 'reclaimed-giant-lod.glb',
 };
 
 function loadAlien(variant: AlienVariant) {
@@ -55,9 +56,19 @@ export function attachAuthoredAlien(root: THREE.Group, variant: AlienVariant = '
     });
     const visual = clone(gltf.scene);
     visual.name = 'authored-alien';
+    installCreatureLOD(visual, CREATURE_LOD[variant]);
     visual.traverse(object => {
       object.userData.authoredShared = true;
-      if (object instanceof THREE.SkinnedMesh) state.skeletons.add(object.skeleton);
+      if (object instanceof THREE.SkinnedMesh) {
+        const shared = [...state.skeletons].find(skeleton =>
+          skeleton.bones.length === object.skeleton.bones.length
+          && skeleton.bones.every((bone, i) => bone === object.skeleton.bones[i]
+            && skeleton.boneInverses[i].equals(object.skeleton.boneInverses[i])));
+        if (shared) {
+          if (object.skeleton !== shared) object.skeleton.dispose();
+          object.skeleton = shared;
+        } else state.skeletons.add(object.skeleton);
+      }
       if (object instanceof THREE.Mesh) {
         object.castShadow = true;
         object.receiveShadow = true;
@@ -128,4 +139,12 @@ export function disposeAuthoredAlien(root: THREE.Object3D) {
     state.mixer.uncacheRoot(state.visual);
   }
   state.skeletons.forEach(skeleton => skeleton.dispose());
+  if (state.visual) releaseCreatureLOD(state.visual);
+}
+
+/** Parent supplies physical camera distance after projection, before rendering.
+ * No rest-pose, behavior, save or attack-window change. */
+export function updateAuthoredAlienLOD(root: THREE.Object3D, distance: number, quality: 'low' | 'medium' | 'high' = 'high') {
+  const state = root.userData.authoredAlien as AlienVisual | undefined;
+  if (state?.visual && !state.disposed) updateCreatureLOD(state.visual, distance, quality);
 }

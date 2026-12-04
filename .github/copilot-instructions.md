@@ -22,6 +22,14 @@ Before implementation, read `ARCHITECTURE.md`, `MASTER_ROADMAP.md`, `IMPLEMENTAT
 - Verify persistence by reloading. Inspect visual work in the running game at normal gameplay distance. Treat browser emulation as distinct from physical-device testing.
 - Record browser validation in `TEST_REPORT.md` only after it has actually run; state the tested browser/viewports and any remaining device limitations.
 
+## Deliberate, efficient execution
+
+- Inspect the current implementation and its failure modes, then define concrete acceptance checks before editing. Prefer a considered, coherent solution over speculative changes and repeated repair cycles.
+- Reuse working modules, rigs, assets and verification pipelines. Validate one representative model or interaction early before applying the same change across the full roster.
+- Review creature silhouettes, anatomy and deformation before expensive exports or broad integration; technical rig checks alone do not establish visual acceptance.
+- Delegate only substantial, independent work with explicit file ownership when it saves effort. Keep integration and browser verification serial and avoid duplicating another agent's investigation.
+- Keep tool output and reports concise, run only relevant checks while iterating, and retain failed evidence. Speed and token savings must not come from weakened assertions, unverified claims or silently reduced requirements.
+
 ## Quality and project boundaries
 
 - Preserve TypeScript strictness, the procedural Three.js asset registry, and the offline-first Three.js/Vite architecture unless a justified and tested architectural change is needed.

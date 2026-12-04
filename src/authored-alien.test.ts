@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createSmallAlien } from './alien';
-import { attachAuthoredAlien, updateAuthoredAlien } from './authored-alien';
+import { attachAuthoredAlien, updateAuthoredAlien, updateAuthoredAlienLOD } from './authored-alien';
 import { disposeCharacter } from './characters';
 
 describe('authored alien visual', () => {
@@ -39,6 +39,9 @@ describe('authored alien visual', () => {
     expect(visual.userData.animation).toBe('attack');
     expect(updateAuthoredAlien(first, 0.1, false, false)).toBe(true);
     expect(visual.userData.animation).toBe('idle');
+    updateAuthoredAlienLOD(first, 200, 'low'); // Legacy/no-LOD fixtures are a safe no-op.
+    expect(mesh.skeleton.bones).toEqual([visual.getObjectByName('Bone')]);
+    expect(load.mock.calls[0][0]).toContain('/assets/aliens/reclaimed-small-lod.glb');
 
     const late = createSmallAlien();
     attachAuthoredAlien(late);

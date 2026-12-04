@@ -142,10 +142,13 @@ for (const ascent of ['stairs', 'woodLadder'] as const) {
       }).__newDawnState().autonomousNpc);
       await loadLivingFixture(page, save);
       if (ascent === 'woodLadder') {
-        await page.waitForTimeout(1800);
-        expect((await read()).y).toBeLessThan(site.y + 0.4);
-        save.structures.find(p => p.kind === 'hatch')!.open = true;
-        await loadLivingFixture(page, save);
+        // The authorized general operator must now open the real closed lid;
+        // fixture mutation would hide a missing gameplay implementation.
+        await expect.poll(async () => {
+          const current = await livingDatabase(page);
+          return current.structures?.find(p => p.kind === 'hatch')?.open === true
+            && current.autonomousNpc?.navigationPassage?.id === 'route-hatch';
+        }, { timeout: 45000, intervals: [80] }).toBe(true);
       }
       await expect.poll(async () => !!(await read()).navigationAnchor, { timeout: 45000, intervals: [80] }).toBe(true);
       if (captureScreenshots) await page.screenshot({ path: info.outputPath('physical-ascent.png') });
@@ -166,5 +169,9 @@ for (const ascent of ['stairs', 'woodLadder'] as const) {
       const arrived = await saveLivingGame(page);
       expect(arrived.autonomousNpc?.order).toBe('follow');
       expect(arrived.autonomousNpc?.y).toBeCloseTo(top + 0.18, 1);
+      if (ascent === 'woodLadder') {
+        expect(arrived.structures?.find(p => p.kind === 'hatch')?.open).toBe(false);
+        expect(arrived.autonomousNpc?.navigationPassage).toBeUndefined();
+      }
     });
 }

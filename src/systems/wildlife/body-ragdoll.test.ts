@@ -3,7 +3,9 @@ import { NodeIO, type Node } from '@gltf-transform/core';
 import { describe, expect, it, vi } from 'vitest';
 import { bindBodyRig } from './body-rig';
 import { bodyWorldContact } from './body-contact';
-import { createRagdoll, isRagdollSave, MAX_ACTIVE_RAGDOLLS, MAX_VISIBLE_BODIES, ragdollLinks } from './body-ragdoll';
+import { cloneRagdollSave, createRagdoll, isRagdollSave, MAX_ACTIVE_RAGDOLLS, MAX_VISIBLE_BODIES, ragdollLinks,
+  upgradeHumanoidPose } from './body-ragdoll';
+import { createRagdollRotations } from './ragdoll-rotation';
 import { createBodyRuntime, isBodyStateList, type BodyState } from './bodies';
 import type { StructuralPiece } from '../../construction';
 import { newAutonomousNpc, type WorkerState } from '../npc/workers';
@@ -50,6 +52,81 @@ function fixture() {
 }
 
 describe('articulated corpse physics', () => {
+  it('limits independent axial spin and rejects sideways hinge flexion, rather than only limiting endpoint distance', () => {
+    const points = [0, 1, 2, 3].map(y => new THREE.Vector3(0, y, 0));
+    const rotations = createRagdollRotations(points, [0, 0, 1, 1], [[0, 1], [1, 2], [2, 3]],
+      [{ parent: 0, bone: 1, end: 2, hinge: [-5, 80], twist: [-10, 10] }],
+      points.map(() => new THREE.Quaternion()));
+    rotations.velocities[1].set(0, 12, 0);
+    for (let frame = 0; frame < 60; frame++) {
+      rotations.integrate(1 / 120); rotations.solve(); rotations.finish(1 / 120);
+      expect(Math.abs(rotations.twist(1))).toBeLessThanOrEqual(THREE.MathUtils.degToRad(10) + 1e-6);
+    }
+    expect(Math.abs(rotations.twist(1))).toBeGreaterThan(0.01);
+    points[2].set(1, 1, 0);
+    rotations.solve();
+    expect(points[2].x).toBeCloseTo(0, 6);
+    expect(points[2].distanceTo(points[1])).toBeCloseTo(1, 6);
+    expect(points[2].y).toBeGreaterThan(1.9);
+  });
+
+  it.each([false, true])('physically articulates both real five-finger hands and migrates legacy torso constraints (shoulder drop: %s)', async dropped => {
+    const model = await assetRig(undefined, 2);
+    if (dropped) { model.position.y = 2; model.rotation.set(1.82, 0.18, 0.09); model.scale.set(0.9, 1.13, 0.85); }
+    const rig = bindBodyRig(model)!;
+    const legacy = createRagdoll(rig.seed).snapshot();
+    const upgraded = upgradeHumanoidPose(legacy);
+    const physics = createRagdoll(rig.seed, upgraded, rig.specification());
+    expect(physics.points).toHaveLength(16);
+    expect(physics.attachments).toHaveLength(2);
+    for (const attachment of physics.attachments) {
+      expect(attachment.physics.points).toHaveLength(21);
+      expect(attachment.id).toMatch(/thumb_04_leaf/);
+    }
+    const initial = physics.attachments[0].physics.points.map(p => p.clone());
+    for (let frame = 0; frame < 280; frame++) physics.step(1 / 30, contact(model.position));
+    expect(physics.sleeping).toBe(true);
+    expect(physics.attachments[0].physics.points.some((p, i) => p.distanceTo(initial[i]) > 0.01)).toBe(true);
+    for (const attachment of physics.attachments) attachment.physics.points.forEach((point, i) =>
+      expect(point.y + model.position.y - attachment.physics.radii[i]).toBeGreaterThan(-0.025));
+    rig.apply(physics, model.position);
+    const pose = physics.snapshot(), copy = cloneRagdollSave(pose);
+    expect(isRagdollSave(pose)).toBe(true);
+    copy.attachments![0].pose.rotations![0] = 50;
+    expect(isRagdollSave(copy)).toBe(false);
+    expect(isRagdollSave(pose)).toBe(true);
+    expect(isRagdollSave({ ...pose, rotations: pose.rotations!.map(() => 0) })).toBe(false);
+    const referenceCopy = cloneRagdollSave(pose);
+    referenceCopy.restRotations!.fill(0);
+    referenceCopy.restSpans!.fill(0);
+    expect(isRagdollSave(referenceCopy)).toBe(false);
+    expect(isRagdollSave(pose)).toBe(true);
+    expect(pose.points).toHaveLength(legacy.points.length);
+  });
+
+  it.each(['small', 'stalker', 'giant'])('physically bends every weighted terminal digit on the %s release rig', async variant => {
+    const model = await assetRig(`aliens/reclaimed-${variant}-lod.glb`);
+    model.position.y = 2; model.rotation.z = 0.7;
+    const rig = bindBodyRig(model)!, physics = createRagdoll(rig.seed, undefined, rig.specification());
+    expect(physics.attachments).toHaveLength(2);
+    for (const attachment of physics.attachments) expect(attachment.physics.points).toHaveLength(10);
+    settle(physics, contact(model.position));
+    expect(physics.sleeping).toBe(true);
+    expect(isRagdollSave(physics.snapshot())).toBe(true);
+    rig.apply(physics, model.position);
+    for (const attachment of physics.attachments) {
+      const { points, radii } = attachment.physics;
+      points.forEach((point, i) => expect(point.y + 2 - radii[i]).toBeGreaterThan(-0.025));
+      const names = attachment.id.split('|');
+      names.forEach((name, i) => {
+        if (!name.endsWith('_tip')) return;
+        const base = names.indexOf(name.slice(0, -4)), bone = model.getObjectByName(names[base])!;
+        const direction = bone.localToWorld(new THREE.Vector3(0, 1, 0)).sub(bone.getWorldPosition(new THREE.Vector3())).normalize();
+        expect(direction.dot(points[i].clone().sub(points[base]).normalize())).toBeGreaterThan(0.999);
+      });
+    }
+  });
+
   it.each(['prompt10-alien-refined-v3.glb', 'breach-stalker.glb', 'breach-giant.glb'])(
     'binds and physically settles the existing %s anatomy with bounded joint lengths', async file => {
       const model = await assetRig(`aliens/${file}`);
@@ -117,7 +194,7 @@ describe('articulated corpse physics', () => {
       model.userData.alienVariant = file.includes('stalker') ? 'stalker' : file.includes('giant') ? 'giant' : 'small';
       f.scene.add(model); f.runtime.acceptEnemy(model);
       for (let frame = 0; frame < 280; frame++) f.runtime.sync(0, 1 / 30);
-      expect(f.runtime.interact()).toBe(true);
+      expect(f.runtime.interact(), JSON.stringify(f.runtime.inspect())).toBe(true);
       expect(f.runtime.carrying).toBe(true);
       f.runtime.sync(0, 0.32);
       const before = bindBodyRig(model)!.seed.map(p => p.add(model.position));
@@ -386,7 +463,7 @@ describe('articulated corpse physics', () => {
     for (let i = 0; i < 270; i++) f.runtime.sync(0, 1 / 30);
     const resting = f.runtime.snapshot()[0];
     expect(resting.ragdoll!.sleeping).toBe(true);
-    expect(resting.y).toBeGreaterThan(2);
+    expect(resting.y, JSON.stringify(resting)).toBeGreaterThan(2);
     for (let i = 0; i < 30; i++) f.runtime.sync(0, 1 / 30);
     expect(f.runtime.snapshot()[0]).toEqual(resting);
     expect(f.structures[0]).toEqual(floor);

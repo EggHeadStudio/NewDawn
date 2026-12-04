@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import type { Ragdoll, RagdollSpec } from './body-ragdoll';
+import { cloneRagdollSave, type Ragdoll, type RagdollSave, type RagdollSpec } from './body-ragdoll';
+import { bindCorpseAppendages, corpseSceneFrame } from './corpse-appendages';
+import { createCorpseBoneDriver } from './corpse-bone-driver';
+import type { RagdollJoint } from './ragdoll-rotation';
 
 /** Preserve authored shoulders, neck, cannon/pastern and hoof/paw chains.
  * Sampling is read-only. apply/restore are owned by the bounded corpse runtime. */
@@ -61,46 +64,22 @@ export function bindQuadrupedCorpseRig(model: THREE.Group) {
     if (object instanceof THREE.Bone) rest.set(object, { position: object.position.clone(), rotation: object.quaternion.clone() });
     if (object instanceof THREE.SkinnedMesh) culling.set(object, object.frustumCulled);
   });
-  const position = new THREE.Vector3(), current = new THREE.Vector3(), target = new THREE.Vector3();
-  const axis = new THREE.Vector3(), desiredAxis = new THREE.Vector3();
-  const parent = new THREE.Quaternion(), rotation = new THREE.Quaternion(), turn = new THREE.Quaternion();
+  const segments = links.map(({ a, b }) => [a, b] as const);
+  const frames = bones.map(bone => corpseSceneFrame(model, bone));
+  for (const [a, b] of segments.filter(([a], i) => segments.findIndex(([from]) => from === a) === i)) {
+    frames[a].premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0).applyQuaternion(frames[a]),
+      new THREE.Vector3().subVectors(seed[b], seed[a]).normalize()));
+  }
+  const references = [[0, chains.hindLeft[1], chains.hindRight[1]],
+    [chains.torso.at(-1)!, chains.frontLeft[1], chains.frontRight[1]]] as const;
+  const driver = createCorpseBoneDriver(model, bones, segments, references);
+  const appendages = bindCorpseAppendages(model, bones, frames, [bones]);
   function apply(physics: Ragdoll, origin: THREE.Vector3) {
     for (const mesh of culling.keys()) mesh.frustumCulled = false;
-    for (let a = 0; a < bones.length; a++) {
-      const joint = bones[a];
-      position.copy(physics.points[a]).add(origin);
-      if (model.parent) model.parent.localToWorld(position);
-      if (joint.parent) joint.parent.worldToLocal(position);
-      joint.position.copy(position); joint.updateWorldMatrix(true, true);
-      const link = links.find(link => link.a === a);
-      if (!link) continue;
-      joint.getWorldPosition(position);
-      current.copy(bones[link.b].getWorldPosition(current)).sub(position);
-      target.copy(physics.points[link.b]).add(origin);
-      if (model.parent) model.parent.localToWorld(target);
-      target.sub(position);
-      if (current.lengthSq() < 1e-10 || target.lengthSq() < 1e-10) continue;
-      turn.setFromUnitVectors(current.normalize(), target.normalize());
-      joint.getWorldQuaternion(rotation);
-      if (joint.parent) joint.parent.getWorldQuaternion(parent); else parent.identity();
-      joint.quaternion.copy(parent.invert().multiply(turn).multiply(rotation).normalize());
-      joint.updateWorldMatrix(false, true);
-      if (a === 0) {
-        bones[chains.frontRight[1]].getWorldPosition(axis).sub(bones[chains.frontLeft[1]].getWorldPosition(current));
-        desiredAxis.subVectors(physics.points[chains.frontRight[1]], physics.points[chains.frontLeft[1]]);
-        if (model.parent) desiredAxis.transformDirection(model.parent.matrixWorld);
-        axis.addScaledVector(target, -axis.dot(target)); desiredAxis.addScaledVector(target, -desiredAxis.dot(target));
-        if (axis.lengthSq() > 1e-8 && desiredAxis.lengthSq() > 1e-8) {
-          turn.setFromUnitVectors(axis.normalize(), desiredAxis.normalize());
-          joint.getWorldQuaternion(rotation);
-          if (joint.parent) joint.parent.getWorldQuaternion(parent); else parent.identity();
-          joint.quaternion.copy(parent.invert().multiply(turn).multiply(rotation).normalize());
-          joint.updateWorldMatrix(false, true);
-        }
-      }
-    }
+    driver.apply(physics, origin);
+    appendages.apply(physics, origin);
   }
-  function specification(): RagdollSpec {
+  function legacyConstraints() {
     const rigid = [...new Set([...chains.torso, ...[chains.frontLeft, chains.frontRight, chains.hindLeft, chains.hindRight].map(c => c[1])])];
     const constraints: [number, number][] = links.map(({ a, b }) => [a, b]);
     for (let i = 0; i < rigid.length; i++) for (const b of rigid.slice(i + 1)) {
@@ -108,6 +87,17 @@ export function bindQuadrupedCorpseRig(model: THREE.Group) {
       if (!constraints.some(([x, y]) => x === a && y === b || x === b && y === a)
         && seed[a].distanceTo(seed[b]) > 0.001) constraints.push([a, b]);
     }
+    return constraints;
+  }
+  const constraints: Array<readonly [number, number]> = [...segments,
+    [chains.frontLeft[1], chains.frontRight[1]], [chains.hindLeft[1], chains.hindRight[1]]];
+  function upgradePose(saved: RagdollSave): RagdollSave {
+    if (saved.profile === 'quadruped-v2') return saved;
+    const old = legacyConstraints();
+    return { ...cloneRagdollSave(saved), profile: 'quadruped-v2',
+      lengths: constraints.map(([a, b]) => saved.lengths[old.findIndex(([i, j]) => i === a && j === b || i === b && j === a)]) };
+  }
+  function specification(): RagdollSpec {
     const width = seed[chains.frontLeft[1]].distanceTo(seed[chains.frontRight[1]]);
     const radius = THREE.MathUtils.clamp(width * 0.55, 0.025, 0.5);
     const radii = bones.map(() => Math.max(0.012, radius * 0.3));
@@ -119,13 +109,22 @@ export function bindQuadrupedCorpseRig(model: THREE.Group) {
     for (const chain of [chains.neck, chains.frontLeft, chains.frontRight, chains.hindLeft, chains.hindRight]) {
       for (let i = 1; i < chain.length - 1; i++) bends.push([chain[i - 1], chain[i], chain[i + 1], chain === chains.neck ? 110 : 160]);
     }
-    return { count: bones.length, links: constraints, segments: links.map(({ a, b }) => [a, b]), bends, radii, weights };
+    const joints: RagdollJoint[] = segments.flatMap(([a, b]) => {
+      const parent = indices.get(bones[a].parent as THREE.Bone);
+      if (parent === undefined) return [];
+      const limb = /lower|cannon|pastern/i.test(bones[a].name);
+      return [{ parent, bone: a, end: b, ...(limb ? { hinge: [-15, 150] as const } : { swing: /spine|chest/i.test(bones[a].name) ? 35 : 85 }),
+        twist: limb ? [-15, 15] as const : [-35, 35] as const }];
+    });
+    return { count: bones.length, profile: 'quadruped-v2', links: constraints, segments, bends, radii, weights,
+      joints, frames, frameReferences: references, attachments: appendages.specifications };
   }
   return {
     bones: bones as readonly THREE.Bone[], links,
-    chains, sample, specification, apply,
+    chains, sample, specification, apply, upgradePose,
     signature: bones.map(bone => bone.name.toLowerCase()).join('|'),
     restore() {
+      driver.restore(); appendages.restore();
       for (const [bone, pose] of rest) { bone.position.copy(pose.position); bone.quaternion.copy(pose.rotation); }
       for (const [mesh, culled] of culling) mesh.frustumCulled = culled;
     },

@@ -94,6 +94,7 @@ test('articulated cow contacts an owned raised floor, survives Continue and yiel
       restored!.x + resumed.pose.points[i * 3] - settled!.x - physical.pose.points[i * 3],
       resumed.y + resumed.pose.points[i * 3 + 1] - physical.y - physical.pose.points[i * 3 + 1],
       restored!.z + resumed.pose.points[i * 3 + 2] - settled!.z - physical.pose.points[i * 3 + 2]));
+    await info.attach('restored-cow-contact-state', { body: JSON.stringify({ settled, restored, drift }), contentType: 'application/json' });
     expect(Math.max(...drift)).toBeLessThan(0.18);
     if (captureScreenshots) await page.screenshot({ path: info.outputPath('cow-ragdoll-continued.png') });
     await expect(page.locator('#actionB span')).toHaveText('Harvest carcass');

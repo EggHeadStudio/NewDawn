@@ -3,6 +3,7 @@ import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorke
 import { isBuilderInventory, isNpcHomeBuildState, type NpcHomeBuildState } from './home-state';
 import { isNavigationAnchor } from './travel-motion';
 import type { NpcTravelPoint } from './vertical-links';
+import { isNpcProductionState, type NpcProductionState } from './production';
 
 export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting' | 'fleeing' | 'building' | 'sheltering';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';
@@ -50,6 +51,9 @@ export interface AutonomousNpcState {
   equipment?: { saw?: boolean };
   /** Interrupted climbs reload at the last verified landing, never mid-air. */
   navigationAnchor?: NpcTravelPoint;
+  /** Identifies a passage opened by this worker so Continue can secure it. */
+  navigationPassage?: { id: string };
+  production?: NpcProductionState;
 }
 
 // This fixed second identity is deliberately not a general population registry.
@@ -227,7 +231,11 @@ function isWorker(value: unknown, id: string, name: string): boolean {
           && (npc.inventory as WorkerInventory).water! >= 0 && (npc.inventory as WorkerInventory).water! <= 2))
       && isBuilderInventory(npc.inventory as WorkerInventory)))
     && (npc.homeBuild === undefined || isNpcHomeBuildState(npc.homeBuild))
+    && (npc.production === undefined || isNpcProductionState(npc.production))
     && (npc.navigationAnchor === undefined || isNavigationAnchor(npc.navigationAnchor))
+    && (npc.navigationPassage === undefined || (!!npc.navigationPassage && typeof npc.navigationPassage === 'object'
+      && !Array.isArray(npc.navigationPassage) && typeof (npc.navigationPassage as { id?: unknown }).id === 'string'
+      && (npc.navigationPassage as { id: string }).id.length > 0 && (npc.navigationPassage as { id: string }).id.length <= 256))
     && (npc.equipment === undefined || (typeof npc.equipment === 'object' && npc.equipment !== null
       && !Array.isArray(npc.equipment) && ((npc.equipment as { saw?: unknown }).saw === undefined
         || typeof (npc.equipment as { saw?: unknown }).saw === 'boolean')))

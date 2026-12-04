@@ -5,6 +5,8 @@ import { recruitAutonomousNpc, workerDisplayName, workerIdentity, type Autonomou
 import type { BuilderMaterial } from '../../npc/home-state';
 import { npcHomeStages } from '../../npc/home-state';
 import type { NpcSupplyTransferResult } from '../../npc/builder-transfer';
+import { newNpcProduction, NPC_JOB_CAPACITY } from '../../npc/production';
+import { stockTotal } from '../../../storage';
 
 export function renderWorkerPanel() {
   return `  <div id="ainoPanel" class="panel pack-panel hidden" role="dialog" aria-labelledby="ainoTitle">
@@ -14,6 +16,12 @@ export function renderWorkerPanel() {
     <p id="workerTrust"></p>
     <button data-aino-order="follow" class="secondary">FOLLOW ME</button><button data-aino-order="stay" class="secondary">STAY HERE</button>
     <button data-aino-order="work" class="secondary">WORK INDEPENDENTLY</button>
+    <div id="workerProfession">
+      <button data-worker-job="stone" class="secondary">GATHER / BUILD</button>
+      <button data-worker-job="water" class="secondary">WATER CARRIER · 1 WOOD → 1 WATER</button>
+      <p id="workerJobStock" data-no-translate></p>
+      <button id="workerRecoverJobStock" class="secondary">RETURN WORK SUPPLIES</button>
+    </div>
     <div id="workerSupplies" class="hidden">
       <p id="workerBuilding" data-no-translate></p>
       <button data-worker-supply="wood" class="secondary">GIVE 1 WOOD</button>
@@ -77,6 +85,17 @@ export function installWorkerPanel(deps: WorkerPanelDependencies) {
       button.disabled = dead || angry || state.order === undefined;
       button.setAttribute('aria-pressed', String(button.dataset.ainoOrder === state.order));
     });
+    document.querySelectorAll<HTMLButtonElement>('[data-worker-job]').forEach(button => {
+      button.disabled = dead || angry || state.order === undefined;
+      button.setAttribute('aria-pressed', String(button.dataset.workerJob === (state.production && !state.production.paused ? 'water' : 'stone')));
+    });
+    const cargo = state.production?.cargo;
+    document.querySelector('#workerJobStock')!.textContent = cargo
+      ? `Work pack ${stockTotal(cargo)}/${NPC_JOB_CAPACITY} · wood ${cargo.wood} · water ${cargo.water} · ${state.production?.paused ? 'paused' : 'owned Storage → dry shore → home Storage; return work supplies before night shelter'}`
+      : 'Gather stone / build with counted supplies';
+    const recover = document.querySelector<HTMLButtonElement>('#workerRecoverJobStock')!;
+    recover.classList.toggle('hidden', !cargo || !stockTotal(cargo));
+    recover.disabled = angry || !cargo || !deps.packCanCollect(cargo.wood + cargo.water);
     document.querySelector('#ainoLoot')!.classList.toggle('hidden', !dead || state.carrying === 0);
     document.querySelector('#ainoLootFood')!.classList.toggle('hidden', !dead || !state.inventory?.food);
     document.querySelector('#ainoLootWater')!.classList.toggle('hidden', !dead || !state.inventory?.water);
@@ -96,6 +115,26 @@ export function installWorkerPanel(deps: WorkerPanelDependencies) {
     });
   }
 
+  document.querySelectorAll<HTMLButtonElement>('[data-worker-job]').forEach(button => button.addEventListener('click', async () => {
+    const entry = deps.selectedWorkerEntry();
+    if (!entry || entry.state.order === undefined || (entry.state.health ?? 100) <= 0 || (entry.state.grudgeSeconds ?? 0) > 0) return;
+    if (button.dataset.workerJob === 'water') {
+      entry.state.production ??= newNpcProduction();
+      entry.state.production.paused = false;
+    } else if (entry.state.production) entry.state.production.paused = true;
+    entry.runtime.blockedTime = 0;
+    refresh();
+    await deps.saveGame(false);
+  }));
+  document.querySelector('#workerRecoverJobStock')!.addEventListener('click', async () => {
+    const state = deps.selectedWorkerEntry()?.state, cargo = state?.production?.cargo;
+    if (!state || !cargo || (state.grudgeSeconds ?? 0) > 0 || !deps.packCanCollect(cargo.wood + cargo.water)) return;
+    deps.resources.wood += cargo.wood; deps.resources.water += cargo.water;
+    cargo.wood = 0; cargo.water = 0;
+    state.production!.workSeconds = 0;
+    deps.updateResources(); refresh();
+    await deps.saveGame(false);
+  });
   document.querySelectorAll<HTMLButtonElement>('[data-worker-supply]').forEach(button => button.addEventListener('click', async () => {
     const state = deps.selectedWorkerEntry()?.state;
     if (!state || !deps.transferSupply) return;

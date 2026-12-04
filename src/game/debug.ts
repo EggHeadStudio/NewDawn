@@ -20,6 +20,15 @@ import { TreeClearance } from '../tree-occlusion';
 import type { WaterEffects } from '../water-effects';
 import type { GameContext } from './context';
 
+function authoredTriangles(root?: THREE.Object3D) {
+  let triangles = 0;
+  root?.traverse(object => {
+    if (object instanceof THREE.Mesh && visibleInScene(object))
+      triangles += (object.geometry.index?.count ?? object.geometry.getAttribute('position')?.count ?? 0) / 3;
+  });
+  return triangles;
+}
+
 export interface DebugDependencies {
   readonly context: GameContext;
   wandererSnapshot?(): unknown;
@@ -132,17 +141,31 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         terrainReady: world.terrainReady,
         snakes: wildlife.filter(animal => animal.species === 'snake').map(animal => {
           const model = animalModels.get(animal.id);
-          const body = model?.getObjectByName('snake-body');
+          let body = model?.getObjectByName('snake-body');
+          const authored = model?.getObjectByName('authored-animal');
+          if (authored) {
+            body = undefined;
+            authored.traverse(object => {
+              if (object instanceof THREE.SkinnedMesh && visibleInScene(object)
+                && (!(body instanceof THREE.Mesh) || object.geometry.getAttribute('position').count > body.geometry.getAttribute('position').count))
+                body = object;
+            });
+          }
           if (!model || !(body instanceof THREE.Mesh)) return { id: animal.id, rendered: false };
           const positions = body.geometry.getAttribute('position');
           const point = new THREE.Vector3();
-          let minimumClearance = Infinity;
+          let minimumClearance = Infinity, wave = 0;
+          model.updateWorldMatrix(true, true);
           for (let i = 0; i < positions.count; i++) {
-            point.fromBufferAttribute(positions, i).applyQuaternion(model.quaternion).add(model.position);
+            point.fromBufferAttribute(positions, i);
+            if (body instanceof THREE.SkinnedMesh) body.applyBoneTransform(i, point);
+            if (i === 100) wave = point.x;
+            body.localToWorld(point);
+            if (model.parent) model.parent.worldToLocal(point);
             minimumClearance = Math.min(minimumClearance, point.y - world.heightAt(point.x, point.z));
           }
-          return { id: animal.id, rendered: true, minimumClearance, bodyTriangles: (body.geometry.index?.count ?? positions.count) / 3,
-            wave: positions.getX(100), x: animal.x, z: animal.z };
+          return { id: animal.id, rendered: true, authored: !!authored, minimumClearance, bodyTriangles: (body.geometry.index?.count ?? positions.count) / 3,
+            wave, x: animal.x, z: animal.z };
         }),
         trees: world.group.children.filter(object => object.userData.resource === 'wood').map(object => {
           const point = world.resourceLocation(object);
@@ -196,6 +219,8 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
           carcassStage: animalModels.get(animal.id)?.userData.carcassStage ?? null,
           carcassRoll: animalModels.get(animal.id)?.rotation.z ?? null,
           authored: Boolean(animalModels.get(animal.id)?.getObjectByName('authored-animal')),
+          lod: animalModels.get(animal.id)?.getObjectByName('authored-animal')?.userData.creatureLOD ?? null,
+          authoredTriangles: authoredTriangles(animalModels.get(animal.id)?.getObjectByName('authored-animal')),
           animation: animalModels.get(animal.id)?.getObjectByName('authored-animal')?.userData.animation ?? null,
           flightHeight: animal.species === 'bird' ? animalModels.get(animal.id)?.userData.flightHeight ?? 0 : null })),
         roads: roads.map(road => ({ id: road.id, x: road.x, z: road.z,

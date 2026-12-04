@@ -2,12 +2,25 @@ import { navigationDistance, type NpcNavigationLink } from './navigation';
 import type { NpcTravelPoint } from './vertical-links';
 import { PLANET_WIDTH } from '../../planet';
 
-export interface NpcTransit { link: NpcNavigationLink; points: NpcTravelPoint[] }
+export interface NpcTransit {
+  link: NpcNavigationLink; points: NpcTravelPoint[];
+  history?: NpcTravelPoint[];
+  recovering?: boolean;
+  blockedSeconds?: number;
+}
 
 /** Rate-limited motion along the actual ramp/shaft; blocked steps never commit. */
 export function advanceNpcTransit(transit: NpcTransit, position: NpcTravelPoint, dt: number,
   move: (from: NpcTravelPoint, to: NpcTravelPoint, link: NpcNavigationLink) => boolean) {
-  let distance = Math.min(0.1, Math.max(0, dt)) * 1.15;
+  if (!Number.isFinite(dt) || dt < 0) throw new RangeError('Invalid transit elapsed time');
+  if (!transit.points.length) return { moved: false, finished: true };
+  transit.history ??= [{ ...position }];
+  const invalid = !transit.recovering && transit.link.valid && !transit.link.valid();
+  if (invalid || (!transit.recovering && (transit.blockedSeconds ?? 0) >= 1)) {
+    transit.recovering = true;
+    transit.points = [...transit.history].reverse();
+  }
+  let distance = Math.min(0.1, dt) * 1.15;
   let moved = false;
   while (transit.points.length && distance > 1e-6) {
     const goal = transit.points[0], remaining = navigationDistance(position, goal);
@@ -19,6 +32,10 @@ export function advanceNpcTransit(transit: NpcTransit, position: NpcTravelPoint,
     Object.assign(position, next); moved = true; distance -= step;
     if (step >= remaining - 1e-6) transit.points.shift();
   }
+  if (moved) {
+    if (!transit.recovering) transit.history.push({ ...position });
+    transit.blockedSeconds = 0;
+  } else transit.blockedSeconds = (transit.blockedSeconds ?? 0) + Math.min(dt, 0.1);
   return { moved, finished: transit.points.length === 0 };
 }
 

@@ -86,6 +86,28 @@ it('does not attach a late load after disposal', async () => {
   expect(root.getObjectByName('authored-animal')).toBeUndefined();
 });
 
+it('uses the original connected snake skin and movement-linked slither, never quadruped sinking', async () => {
+  const scene = new THREE.Group();
+  const head = new THREE.Bone(); head.name = 'snake_00'; scene.add(head);
+  let parent = head;
+  for (let i = 1; i < 16; i++) {
+    const bone = new THREE.Bone(); bone.name = `snake_${String(i).padStart(2, '0')}`;
+    bone.position.z = -.12; parent.add(bone); parent = bone;
+  }
+  loader.load.mockResolvedValueOnce({ scene, animations: ['idle', 'slither'].map(name => new THREE.AnimationClip(name, 2, [])) });
+  const root = new THREE.Group();
+  attachAuthoredAnimal(root, 'snake', 1);
+  await vi.waitFor(() => expect(root.getObjectByName('authored-animal')).toBeDefined());
+  const visual = root.getObjectByName('authored-animal')!;
+  updateAuthoredAnimal(root, .1, 0, 'rest', true);
+  expect(visual.userData.animation).toBe('idle');
+  updateAuthoredAnimal(root, .1, 1.2, 'wander', true);
+  expect(visual.userData.animation).toBe('slither');
+  updateAuthoredAnimalPose(root, 'sleep', 10, 0);
+  expect(visual.position.y).toBe(0);
+  disposeAuthoredAnimal(root);
+});
+
 it('preserves ambient bird peck and squirrel sniff variants without a nutrition activity', async () => {
   for (const [species, ambient, clips] of [
     ['bird', 'peck', ['idle', 'peck', 'fly']],

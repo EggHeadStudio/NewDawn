@@ -13,6 +13,8 @@ import { isAutonomousNpc, newAutonomousNpc } from './workers';
 import { createTaruRuntime, type TaruRuntimeDependencies } from './taru-runtime';
 import type { BuildingRecord } from '../construction/build-runtime';
 import { emptyStock } from '../../storage';
+import { createNpcHomeSession } from './home-session';
+import type { NpcPassageOperations } from './passages';
 
 function fixture(kind: 'stairs' | 'ladder') {
   const y = 3, top = y + FLOOR_HEIGHT;
@@ -45,15 +47,38 @@ function fixture(kind: 'stairs' | 'ladder') {
   const world = { heightAt: () => y, findNearest: () => undefined, collisionObstacles: () => ({ complete: true, obstacles: [] }) } as unknown as World;
   const support = createWorkerSurface({ world, structures: pieces });
   const save = vi.fn(async () => true);
+  let passages: NpcPassageOperations | undefined;
   const runtime = createAutonomousNpcRuntime({
     world, player, vehicle, seed: 19, gameMinutes: 720, driving: false, serviceStation: null, buildingRecords: [], structures: pieces,
     enemies: [], wildlife: [], scene: new Scene(), effects: { burst: vi.fn() }, runtimeFrame: new PlanetaryRuntimeFrame({ x: 0, z: 0 }),
     wildlifeCollision: collision, get navigationRevision() { return revision; }, nearWaterAt: () => false,
+    get passages() { return passages; },
     worldDistance: (a, b) => planetDistanceMeters(a, b), workerSurface: support.workerSurface,
     reportCollisionUnavailable: vi.fn(), damagePlayer: vi.fn(), saveGame: save, animateCharacter: vi.fn(),
   });
   const workerRuntime = newWorkerRuntime();
   return { y, top, pieces, actor, player, state, vertical, clear, support, save, workerRuntime,
+    continueFromAnchor() {
+      const saved = structuredClone(state);
+      expect(isAutonomousNpc(saved)).toBe(true);
+      support.placeWorkerOnSurface(actor, saved);
+      Object.assign(state, saved);
+      delete state.navigationAnchor;
+      delete workerRuntime.route; delete workerRuntime.transit;
+      Object.assign(workerRuntime, newWorkerRuntime());
+    },
+    enablePassages() {
+      const session = createNpcHomeSession({
+        world: () => world, structures: () => pieces, buildingRecords: () => buildingRecords, roads: () => [],
+        workers: () => [state], actors: () => [{ id: 'worker:aino', workerId: 'aino', position: actor.position, radius: 0.35, height: 1.8 }],
+        player: () => ({ id: 'player', position: player.position, radius: 0.35, height: 1.8 }),
+        vehicle: () => null, station: () => null, animals: () => [], collision: () => collision,
+        constructionRevision: () => revision, playerStock: () => ({ resources: { wood: 0, stone: 0, food: 0, water: 0 }, ingots: { iron: 0, glass: 0 } }),
+        refreshConstruction: () => { revision++; support.placeWorkerOnSurface(actor, state); }, saveGame: save,
+      });
+      passages = session.passages;
+      return passages;
+    },
     tick: () => runtime.updateAutonomousNpc(0.1, 1, actor, state, workerRuntime),
     taru() {
       actorId = 'worker:taru'; player.position.set(20, y, 20);
@@ -79,6 +104,114 @@ function fixture(kind: 'stairs' | 'ladder') {
 }
 
 describe('explicit supported NPC vertical links', () => {
+  it.each(['stairs', 'ladder'] as const)('combines an operated closed door with %s and a closed hatch in one bounded route', kind => {
+    const f = fixture(kind);
+    f.actor.position.z = -5;
+    f.state.z = -5;
+    const door: StructuralPiece = { id: 'mixed-door', kind: 'door', x: 0, y: f.y, z: -3, rotation: 0, level: 0, open: false };
+    f.pieces.push(door, { ...door, id: 'mixed-frame', kind: 'doorframe' });
+    for (const x of [-10, -8, -6, -4, -2, 2, 4, 6, 8, 10]) f.pieces.push({ ...door, id: `wall:${x}`, kind: 'wall', x });
+    const hatch = f.pieces.find(p => p.kind === 'hatch');
+    if (hatch) hatch.open = false;
+    f.enablePassages();
+    let sawDoor = false, sawAscent = false, continued = false, maxStep = 0, maxTransitStep = 0;
+    for (let i = 0; i < 2400 && (f.actor.position.y < f.top + 0.17 || f.workerRuntime.transit); i++) {
+      const before = f.actor.position.clone();
+      f.tick();
+      maxStep = Math.max(maxStep, navigationDistance(before, f.actor.position));
+      if (f.workerRuntime.transit) maxTransitStep = Math.max(maxTransitStep, navigationDistance(before, f.actor.position));
+      sawDoor ||= f.workerRuntime.transit?.link.id.startsWith('door:') ?? false;
+      if (f.workerRuntime.transit?.link.id === 'ascent:up') {
+        sawAscent = true;
+        const saved = structuredClone(f.state);
+        expect(isAutonomousNpc(saved)).toBe(true);
+        const restored = new Group();
+        f.support.placeWorkerOnSurface(restored, saved);
+        expect(navigationDistance(restored.position, f.state.navigationAnchor!)).toBeLessThan(0.2);
+        if (!continued && f.actor.position.y > f.y + 0.6) {
+          f.continueFromAnchor();
+          continued = true;
+        }
+      }
+    }
+    expect({ sawDoor, sawAscent }, JSON.stringify({ position: f.actor.position, route: f.workerRuntime.route?.search.status,
+      point: f.workerRuntime.route?.path[0], transit: f.workerRuntime.transit?.link.id })).toEqual({ sawDoor: true, sawAscent: true });
+    expect(maxStep, 'ordinary movement may step onto the existing 18 cm floor slab').toBeLessThan(0.25);
+    expect(maxTransitStep, 'passage motion is rate-limited to 1.15 m/s').toBeLessThan(0.15);
+    expect(continued).toBe(true);
+    expect(f.actor.position.y).toBeCloseTo(f.top + 0.18);
+    expect(door.open).toBe(false);
+    if (hatch) expect(hatch.open).toBe(false);
+    expect(f.state.navigationAnchor).toBeUndefined();
+  });
+
+  it('keeps a private door and a body-blocked swing closed, then uses the released authorized passage', () => {
+    const f = fixture('stairs');
+    f.actor.position.z = -5;
+    const door: StructuralPiece = { id: 'permission-door', kind: 'door', x: 0, y: f.y, z: -3, rotation: 0, level: 0, open: false };
+    f.pieces.push(door, { ...door, id: 'permission-frame', kind: 'doorframe' });
+    const privateFloor: StructuralPiece = { ...door, id: 'permission-floor', kind: 'floor', z: -4, owner: 'leena' };
+    f.pieces.push(privateFloor);
+    const operations = f.enablePassages();
+    expect(operations.allowed(f.state, door)).toBe(false);
+    expect(operations.operate(f.state, door, true)).toBe(false);
+    privateFloor.owner = 'aino';
+    f.actor.position.set(0, f.y, -4.9);
+    f.player.position.set(-0.65, f.y, -4);
+    expect(operations.allowed(f.state, door)).toBe(true);
+    expect(operations.operate(f.state, door, true)).toBe(false);
+    expect(door.open).toBe(false);
+    f.player.position.set(20, f.y, 20);
+    expect(operations.operate(f.state, door, true)).toBe(true);
+    expect(door.open).toBe(true);
+  });
+
+  it('physically retreats along the traversed shaft when landing permission is revoked', () => {
+    const f = fixture('ladder');
+    f.enablePassages();
+    for (let i = 0; i < 1200 && f.actor.position.y < 3.8; i++) f.tick();
+    expect(f.workerRuntime.transit).toBeDefined();
+    f.pieces.find(piece => piece.id === 'landing')!.owner = 'leena';
+    f.changed();
+    let maxStep = 0;
+    for (let i = 0; i < 200 && f.workerRuntime.transit; i++) {
+      const before = f.actor.position.clone(); f.tick();
+      maxStep = Math.max(maxStep, navigationDistance(before, f.actor.position));
+    }
+    expect(maxStep).toBeLessThan(0.15);
+    expect(f.workerRuntime.transit).toBeUndefined();
+    expect(f.state.navigationAnchor).toBeUndefined();
+    expect(f.actor.position.y).toBeLessThan(3.3);
+  });
+
+  it('reoperates a newly closed lid through live clearance instead of hanging in the shaft', () => {
+    const f = fixture('ladder');
+    f.enablePassages();
+    for (let i = 0; i < 1200 && f.actor.position.y < 3.8; i++) f.tick();
+    expect(f.workerRuntime.transit).toBeDefined();
+    const hatch = f.pieces.find(piece => piece.kind === 'hatch')!;
+    hatch.open = false; f.changed();
+    for (let i = 0; i < 300 && (f.actor.position.y < f.top + 0.17 || f.workerRuntime.transit); i++) f.tick();
+    expect(f.actor.position.y).toBeCloseTo(f.top + 0.18);
+    expect(f.workerRuntime.transit).toBeUndefined();
+    expect(f.state.navigationAnchor).toBeUndefined();
+    expect(hatch.open).toBe(false);
+  });
+
+  it('recloses a newly operated hatch when a live body blocks the landing', () => {
+    const f = fixture('ladder'), operations = f.enablePassages();
+    const hatch = f.pieces.find(piece => piece.kind === 'hatch')!;
+    hatch.open = false;
+    f.actor.position.set(0, f.y + 0.18, 0.35);
+    f.player.position.set(0, f.top + 0.18, 1.1);
+    const vertical = createNpcVerticalLinks({ structures: () => f.pieces, revision: () => 0, ground: () => f.y, clear: f.clear,
+      passage: { allowed: piece => operations.allowed(f.state, piece), operate: (piece, open) => operations.operate(f.state, piece, open) } });
+    const link = vertical.links('aino', f.actor.position)[0];
+    expect(link.usable()).toBe(true);
+    expect(link.prepare!()).toBe(false);
+    expect(hatch.open).toBe(false);
+    expect(f.state.navigationPassage).toBeUndefined();
+  });
   it('lets Taru deliver conserved cargo up actual stairs to an open, collision-aware Storage aisle', () => {
     const f = fixture('stairs'), taru = f.taru();
     for (let i = 0; i < 10; i++) taru.tick();

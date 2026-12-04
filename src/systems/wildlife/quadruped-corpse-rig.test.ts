@@ -3,6 +3,7 @@ import { NodeIO, type Node } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { describe, expect, it, vi } from 'vitest';
 import { bindQuadrupedCorpseRig } from './quadruped-corpse-rig';
+import { bindAnimalCorpseRig } from './animal-corpse-rig';
 import { createRagdoll, isRagdollSave } from './body-ragdoll';
 import { bodyWorldContact } from './body-contact';
 import { createAnimalCorpseRuntime } from './animal-corpse-runtime';
@@ -31,6 +32,73 @@ async function modelFrom(file: string) {
 }
 
 describe('active quadruped corpse anatomy and articulation', () => {
+  it('preserves a supported saved cow with a fresh upright source, but wakes if its support is absent', async () => {
+    const model = await modelFrom('dairy-cow-lod'); model.position.y = 3; model.rotation.z = 0.3;
+    const rig = bindQuadrupedCorpseRig(model)!, physics = createRagdoll(rig.sample(), undefined, rig.specification());
+    const contact = bodyWorldContact(model.position, [], [], () => 0, () => true);
+    for (let frame = 0; frame < 300; frame++) physics.step(1 / 30, contact);
+    expect(physics.sleeping).toBe(true);
+    const saved = physics.snapshot(), fresh = await modelFrom('dairy-cow-lod'); fresh.position.y = 3;
+    const rebound = bindQuadrupedCorpseRig(fresh)!;
+    const restored = createRagdoll(rebound.sample(), saved, rebound.specification());
+    restored.revalidate(contact);
+    expect(restored.sleeping).toBe(true);
+    for (let frame = 0; frame < 300; frame++) restored.step(1 / 30, contact);
+    expect(restored.sleeping).toBe(true);
+    expect(Math.max(...restored.points.map((point, i) => point.distanceTo(physics.points[i])))).toBeLessThan(0.18);
+    restored.revalidate(() => {});
+    expect(restored.sleeping).toBe(false);
+  });
+
+  it.each([['bird', 'hooded-crow-lod'], ['snake', 'reed-snake-lod']] as const)(
+    'physically settles and restores the actual %s chain without forcing a quadruped topology', async (species, file) => {
+      const model = await modelFrom(file); model.position.y = 2; model.rotation.z = 0.35;
+      const rig = bindAnimalCorpseRig(model, species)!;
+      expect(rig).toBeDefined();
+      expect(rig.version).toBe(2);
+      const original = rig.sample(), spec = rig.specification(), physics = createRagdoll(original, undefined, spec);
+      const collide = bodyWorldContact(model.position, [], [], () => 0, () => true);
+      for (let frame = 0; frame < 300; frame++) physics.step(1 / 30, collide);
+      expect(physics.sleeping).toBe(true);
+      physics.points.forEach((point, i) => expect(point.y + 2 - physics.radii[i]).toBeGreaterThan(-0.035));
+      const saved = { version: 2 as const, topology: species, y: 2, rig: rig.signature, pose: physics.snapshot() };
+      expect(isAnimalCorpsePhysics(saved)).toBe(true);
+      expect(isRagdollSave(saved.pose)).toBe(false);
+      expect(isAnimalCorpsePhysics({ ...saved, topology: species === 'bird' ? 'snake' : 'bird' })).toBe(false);
+      rig.apply(physics, model.position);
+      rig.sample().forEach((point, i) => expect(point.distanceTo(physics.points[i])).toBeLessThan(1e-5));
+      const restored = createRagdoll(rig.sample(), saved.pose, spec);
+      expect(restored.snapshot()).toEqual(saved.pose);
+      const animal: AnimalState = { id: `${species}-0`, species, x: 0, z: 0, homeX: 0, homeZ: 0, heading: 0,
+        health: 0, carcassAge: 0, behavior: 'rest', decisionTimer: 1, attackTimer: 0, decisions: 0, corpsePhysics: saved };
+      expect(isWildlifeState([animal])).toBe(true);
+      rig.restore();
+      rig.sample().forEach((point, i) => expect(point.distanceTo(original[i])).toBeLessThan(1e-5));
+    });
+
+  it('migrates the exact old rigid-torso quadruped constraints without moving an existing corpse or losing its food', async () => {
+    const model = await modelFrom('bay-horse'); model.position.y = 2;
+    const rig = bindQuadrupedCorpseRig(model)!, points = rig.sample();
+    const rigid = [...new Set([...rig.chains.torso,
+      ...[rig.chains.frontLeft, rig.chains.frontRight, rig.chains.hindLeft, rig.chains.hindRight].map(chain => chain[1])])];
+    const links: Array<readonly [number, number]> = rig.links.map(({ a, b }) => [a, b]);
+    rigid.forEach((a, i) => rigid.slice(i + 1).forEach(b => {
+      if (!links.some(([x, y]) => x === a && y === b || x === b && y === a)) links.push([a, b]);
+    }));
+    const old = { version: 1 as const, y: 2, rig: rig.signature,
+      pose: { points: points.flatMap(point => point.toArray()), lengths: links.map(([a, b]) => points[a].distanceTo(points[b])), sleeping: true } };
+    expect(isAnimalCorpsePhysics(old)).toBe(true);
+    const animal: AnimalState = { id: 'horse-0', species: 'horse', x: 0, z: 0, homeX: 0, homeZ: 0, heading: 0,
+      health: 0, carcassAge: 0, behavior: 'rest', decisionTimer: 1, attackTimer: 0, decisions: 0, corpsePhysics: old, carcassFood: 0.5 };
+    const runtime = createAnimalCorpseRuntime({ contacts: origin => bodyWorldContact(origin, [], [], () => 0, () => true) });
+    runtime.prepare([animal], planetPositionToGeographic(0, 0)); runtime.update(animal, model, 0);
+    expect(animal.corpsePhysics!.pose.profile).toBe('quadruped-v2');
+    expect(animal.corpsePhysics!.pose.points).toEqual(old.pose.points);
+    expect(animal.carcassFood).toBe(0.5);
+    expect(isWildlifeState([animal])).toBe(true);
+    runtime.dispose();
+  });
+
   it.each(['dairy-cow', 'bay-horse', 'gray-wolf', 'red-fox', 'roe-deer', 'grizzly-bear', 'sheep', 'moose', 'reindeer', 'red-squirrel'])(
     'preserves the actual %s neck and all four multi-segment limbs without mutating its pose', async file => {
       const model = await modelFrom(file);
@@ -100,6 +168,8 @@ describe('active quadruped corpse anatomy and articulation', () => {
       expect(isAnimalCorpsePhysics(saved)).toBe(true);
       expect(isRagdollSave(saved.pose)).toBe(false); // Never accepted as human topology.
       for (const [i, p] of physics.points.entries()) expect(p.y + 3 - physics.radii[i]).toBeGreaterThan(-0.035);
+      for (const attachment of physics.attachments) attachment.physics.points.forEach((point, i) =>
+        expect(point.y + 3 - attachment.physics.radii[i]).toBeGreaterThan(-0.035));
       for (const [i, [a, b]] of spec.links.entries()) {
         expect(Math.abs(physics.points[a].distanceTo(physics.points[b]) - saved.pose.lengths[i])).toBeLessThan(0.12);
       }

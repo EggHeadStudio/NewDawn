@@ -43,11 +43,17 @@ function fixture() {
     button.dataset.workerSupply = material;
     return button;
   });
+  const jobs = ['stone', 'water'].map(job => {
+    const button = new PanelElement();
+    button.dataset.workerJob = job;
+    return button;
+  });
   vi.stubGlobal('document', {
     documentElement: { lang: 'en' },
     querySelector: element,
     querySelectorAll(selector: string) {
       if (selector === '[data-worker-supply]') return supplies;
+      if (selector === '[data-worker-job]') return jobs;
       if (selector !== '[data-aino-order]') throw new Error(`Unexpected selector ${selector}`);
       return orders;
     },
@@ -79,7 +85,7 @@ function fixture() {
     toast,
   });
   return {
-    aino, leena, resources, ingots, saveGame, panel, element, orders, supplies, toast,
+    aino, leena, resources, ingots, saveGame, panel, element, orders, supplies, jobs, toast,
     select: (entry: typeof aino) => { selected = entry; },
     setCanCollect: (value: boolean) => { canCollect = value; },
     setCanFollow: (value: boolean) => { canFollow = value; },
@@ -89,6 +95,24 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('worker panel', () => {
+  it('assigns real water work, pauses without deleting cargo and capacity-checks its return', async () => {
+    const f = fixture();
+    f.aino.state.order = 'work';
+    await f.jobs[1].click();
+    expect(f.aino.state.production?.role).toBe('water-carrier');
+    f.aino.state.production!.cargo.wood = 3;
+    f.aino.state.production!.cargo.water = 2;
+    await f.jobs[0].click();
+    expect(f.aino.state.production?.paused).toBe(true);
+    f.setCanCollect(false);
+    await f.element('#workerRecoverJobStock').click();
+    expect(f.aino.state.production!.cargo.wood).toBe(3);
+    f.setCanCollect(true);
+    await f.element('#workerRecoverJobStock').click();
+    expect(f.resources).toMatchObject({ wood: 3, water: 4 });
+    expect(f.aino.state.production!.cargo.wood + f.aino.state.production!.cargo.water).toBe(0);
+    expect(f.saveGame).toHaveBeenCalledTimes(3);
+  });
   it('hands finite materials and a paid saw to the current worker without exceeding their pack', async () => {
     const f = fixture();
     f.resources.wood = 2;

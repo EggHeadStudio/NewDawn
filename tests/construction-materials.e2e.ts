@@ -183,12 +183,12 @@ test('loads locally bundled house materials after an offline production reload',
     expect(stationAssets.every(asset => asset.status === 200 && asset.fromWorker)).toBe(true);
     const alienResponses: Array<{ status: number; fromWorker: boolean }> = [];
     production.on('response', response => {
-      if (new URL(response.url()).pathname.endsWith('/prompt10-alien-refined-v3.glb')) {
+      if (new URL(response.url()).pathname.endsWith('/reclaimed-small-lod.glb')) {
         alienResponses.push({ status: response.status(), fromWorker: response.fromServiceWorker() });
       }
     });
     const alienSize = await production.evaluate(async () => {
-      const response = await fetch('assets/aliens/prompt10-alien-refined-v3.glb');
+      const response = await fetch('assets/aliens/reclaimed-small-lod.glb');
       if (!response.ok) throw new Error(`Offline alien asset failed: ${response.status}`);
       return (await response.arrayBuffer()).byteLength;
     });

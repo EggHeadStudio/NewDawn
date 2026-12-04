@@ -125,6 +125,10 @@ test('fresh animal food is harvested once, while rotten carcasses give no food',
   base.wildlife = [{ id: 'rabbit-99', species: 'rabbit', x: x + 1.2, z, homeX: x + 1.2, homeZ: z,
     heading: 0, health: 0, behavior: 'rest', decisionTimer: 4, attackTimer: 0, decisions: 0, carcassAge: 0 }];
   await loadLivingFixture(page, base);
+  await expect.poll(async () => (await page.evaluate(() => (window as unknown as {
+    __newDawnState(): { wildlife: Array<{ id: string; corpseStatus: string | null; corpsePhysics: { pose: { sleeping: boolean } } | null }> };
+  }).__newDawnState().wildlife.find(animal => animal.id === 'rabbit-99')))?.corpsePhysics?.pose.sleeping,
+  { timeout: 12000 }).toBe(true);
   await expect(page.locator('#actionB span')).toHaveText('Harvest carcass');
   await interact(page);
   await expect(page.locator('#toast')).toHaveText('Harvested 1 food');

@@ -4,8 +4,10 @@ import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { AnimalBehavior, Species } from './wildlife';
 import { createCowCoatMaterial } from './systems/wildlife/cow-coat';
 import { authoredAnimalInstances as instances, type AnimalArt, type RestAction } from './systems/wildlife/authored-state';
+import { CREATURE_LOD, installCreatureLOD, releaseCreatureLOD, updateCreatureLOD } from './creature-lod';
+import { poseCreatureChainTerrain, restoreCreatureChainTerrain } from './creature-chain-terrain';
 
-export type AuthoredSpecies = 'sheep' | 'rabbit' | 'cow' | 'bird' | 'squirrel' | 'wolf' | 'fox' | 'deer' | 'moose' | 'bear' | 'reindeer' | 'horse';
+export type AuthoredSpecies = 'sheep' | 'rabbit' | 'cow' | 'bird' | 'squirrel' | 'wolf' | 'fox' | 'deer' | 'moose' | 'bear' | 'reindeer' | 'horse' | 'snake';
 
 const sources = {
   sheep: { file: 'sheep.glb', clips: ['idle', 'graze', 'walk', 'trot'] },
@@ -13,13 +15,14 @@ const sources = {
   cow: { file: 'dairy-cow.glb', clips: ['idle', 'graze', 'walk', 'trot'] },
   bird: { file: 'hooded-crow.glb', clips: ['idle', 'peck', 'fly'] },
   squirrel: { file: 'red-squirrel.glb', clips: ['idle', 'sniff', 'walk', 'run'] },
-  wolf: { file: 'gray-wolf.glb', clips: ['idle', 'walk', 'trot'] },
+  wolf: { file: 'gray-wolf.glb', clips: ['idle', 'walk', 'trot', 'run'] },
   fox: { file: 'red-fox.glb', clips: ['idle', 'walk', 'trot'] },
   deer: { file: 'roe-deer.glb', clips: ['idle', 'graze', 'walk', 'trot'] },
   moose: { file: 'moose.glb', clips: ['idle', 'graze', 'walk', 'trot'] },
-  bear: { file: 'grizzly-bear.glb', clips: ['idle', 'walk', 'trot'] },
+  bear: { file: 'grizzly-bear.glb', clips: ['idle', 'walk', 'trot', 'run'] },
   reindeer: { file: 'reindeer.glb', clips: ['idle', 'graze', 'walk', 'trot'] },
   horse: { file: 'bay-horse.glb', clips: ['idle', 'graze', 'walk', 'trot', 'gallop', 'rear'] },
+  snake: { file: 'reed-snake.glb', clips: ['idle', 'slither'] },
 } as const;
 const loader = new GLTFLoader();
 const prototypes = new Map<AuthoredSpecies, Promise<GLTF>>();
@@ -33,7 +36,7 @@ function sameSkeleton(a: THREE.Skeleton, b: THREE.Skeleton) {
 function loadAnimal(species: AuthoredSpecies) {
   let pending = prototypes.get(species);
   if (!pending) {
-    pending = loader.loadAsync(`${import.meta.env.BASE_URL}assets/animals/${sources[species].file}`).then(model => {
+    pending = loader.loadAsync(`${import.meta.env.BASE_URL}assets/animals/${sources[species].file.replace('.glb', '-lod.glb')}`).then(model => {
       for (const name of sources[species].clips) {
         if (!model.animations.some(clip => clip.name === name)) throw new Error(`${species} animation missing: ${name}`);
       }
@@ -63,14 +66,14 @@ export function attachAuthoredAnimal(root: THREE.Group, species: Species, varian
   onError: (error: unknown) => void = error => console.error(`Could not load authored ${species}`, error)) {
   if (species !== 'sheep' && species !== 'rabbit' && species !== 'cow' && species !== 'bird'
     && species !== 'squirrel' && species !== 'wolf' && species !== 'fox' && species !== 'deer'
-    && species !== 'moose' && species !== 'bear' && species !== 'reindeer' && species !== 'horse') return;
+    && species !== 'moose' && species !== 'bear' && species !== 'reindeer' && species !== 'horse' && species !== 'snake') return;
   disposeAuthoredAnimal(root);
   if (!Number.isFinite(root.scale.x) || root.scale.x <= 0) {
     onError(new Error('Animal base scale must be positive'));
     return;
   }
   const animal: AnimalArt = { disposed: false, actions: new Map(), skeletons: new Set(), species, poseWeight: 0, poseBones: [], fallback: [],
-    rest: variant % 2 ? species === 'bird' ? 'peck' : species === 'rabbit' || species === 'wolf' || species === 'fox' || species === 'bear' ? 'idle'
+    rest: variant % 2 ? species === 'bird' ? 'peck' : species === 'rabbit' || species === 'wolf' || species === 'fox' || species === 'bear' || species === 'snake' ? 'idle'
       : species === 'squirrel' ? 'sniff' : 'graze' : 'idle' };
   root.userData.authoredAnimal = animal;
   instances.set(root, animal);
@@ -86,6 +89,7 @@ export function attachAuthoredAnimal(root: THREE.Group, species: Species, varian
     });
     const visual = clone(model.scene);
     visual.name = 'authored-animal';
+    installCreatureLOD(visual, CREATURE_LOD.wildlife);
     visual.scale.multiplyScalar(1 / baseScale);
     visual.traverse(object => {
       object.userData.animalShared = true;
@@ -118,8 +122,10 @@ export function authoredAnimalAction(species: AuthoredSpecies, speed: number, be
   if (species === 'bird') return behavior === 'fly' ? 'fly' : behavior === 'rest' && speed < 0.025 ? rest : 'idle';
   if (behavior === 'rest' && speed < 0.025) return rest;
   if (speed < 0.025) return 'idle';
+  if (species === 'snake') return 'slither';
   if (species === 'rabbit') return 'hop';
   if (species === 'squirrel') return speed < 2 ? 'walk' : 'run';
+  if ((species === 'wolf' || species === 'bear') && speed >= 3.8) return 'run';
   if (species === 'horse' && speed >= 5) return 'gallop';
   // The cow's authored walk is 1.1 m/s: selecting trot at 1 m/s made
   // even a normal walk play a very slow, weightless diagonal gait.
@@ -131,7 +137,8 @@ export function authoredAnimalPlayback(species: AuthoredSpecies, name: string, s
     : species === 'horse' ? 1.2 : species === 'squirrel' || species === 'deer' || species === 'reindeer' ? 1.2 : 1)
     : name === 'trot' ? (species === 'cow' ? 2.6 : species === 'horse' ? 3.12 : species === 'deer' ? 3
       : species === 'reindeer' ? 3.2 : species === 'moose' ? 4 : 2.5)
-      : name === 'hop' ? 4 : name === 'run' ? 3.4 : name === 'gallop' ? 9.1 : undefined;
+      : name === 'hop' ? 4 : name === 'slither' ? 1.2 : name === 'run' ? (species === 'wolf' ? 5 : species === 'bear' ? 4.5 : 3.4)
+        : name === 'gallop' ? 9.1 : undefined;
   // Horse calibration: median backwards speed of low stance hooves measured
   // across the real clips by scripts/audit-request-quadrupeds.mjs.
   // This reduces foot sliding; uneven-ground contact still needs visual review.
@@ -144,6 +151,7 @@ export function updateAuthoredAnimal(root: THREE.Group, dt: number, speed: numbe
   if (!animal || animal.disposed || !animal.mixer || !animal.visual) return false;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(speed) || speed < 0) return true;
   if (!nearby) return true;
+  restoreCreatureChainTerrain(root);
   // Restore the pre-overlay values before advancing animation. This also
   // handles partially keyed rigs without accumulating joint rotations.
   for (const entry of animal.poseBones) if (entry.previous) {
@@ -176,6 +184,21 @@ export function updateAuthoredAnimal(root: THREE.Group, dt: number, speed: numbe
   return true;
 }
 
+/** Call before rendering, including for sleeping/physics-posed animals.
+ * The mesh and live skeleton remain the same object at every distance. */
+export function updateAuthoredAnimalLOD(root: THREE.Object3D, distance: number, quality: 'low' | 'medium' | 'high' = 'high') {
+  const visual = instances.get(root)?.visual;
+  if (visual) updateCreatureLOD(visual, distance, quality);
+}
+
+export function updateAuthoredSnakeTerrain(root: THREE.Object3D, heightAt: (x: number, z: number) => number) {
+  const state = instances.get(root);
+  if (state?.disposed || state?.species !== 'snake' || !state.visual) return;
+  const chain = state.poseBones.map(e => e.bone).filter(b => /^snake_\d\d$/.test(b.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (chain.length === 16) poseCreatureChainTerrain(root, chain, heightAt);
+}
+
 const hinge = new THREE.Quaternion();
 const hingeAxis = new THREE.Vector3(1, 0, 0);
 
@@ -183,6 +206,7 @@ const hingeAxis = new THREE.Vector3(1, 0, 0);
 export function updateAuthoredAnimalPose(root: THREE.Group, activity: 'home' | 'sleep' | 'feed' | undefined, dt: number, time: number) {
   const animal = instances.get(root);
   if (!animal?.visual || animal.disposed || !Number.isFinite(dt) || dt < 0) return;
+  if (animal.species === 'snake') return; // Never apply quadruped sinking/fold overlays to a continuous chain.
   const sleeping = activity === 'sleep';
   animal.poseWeight = THREE.MathUtils.damp(animal.poseWeight, sleeping ? 1 : 0, 5, dt);
   const weight = animal.poseWeight;
@@ -239,6 +263,8 @@ export function disposeAuthoredAnimal(root: THREE.Object3D) {
     animal.mixer.uncacheRoot(animal.visual);
   }
   animal.skeletons.forEach(skeleton => skeleton.dispose());
+  restoreCreatureChainTerrain(root);
+  if (animal.visual) releaseCreatureLOD(animal.visual);
   animal.visual?.removeFromParent();
   for (const entry of animal.fallback) entry.object.visible = entry.visible;
   delete root.userData.authoredAnimal;

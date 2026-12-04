@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { isGeographicPosition, transportBearing, type GeographicPosition } from '../../geography';
 import { movePlanetPosition, planetDistanceMeters, planetPositionToGeographic, PLANET_WIDTH } from '../../planet';
+import { CREATURE_LOD, creatureLODGeometries, installCreatureLOD, releaseCreatureLOD, updateCreatureLOD } from '../../creature-lod';
 
 export type WandererKind = 'tall-tusked' | 'broad-backed';
 export type WandererPoint = { x: number; z: number };
@@ -381,7 +382,8 @@ export interface WandererProjection {
 /** Owns at most two models. Local URLs only; explicit invisible fallback on load
  * failure (no substitute primitive presented as final art). retry() is explicit. */
 export function createWandererView(parent: THREE.Object3D, projection: WandererProjection,
-  options: { baseUrl?: string; onLoadError?: (kind: WandererKind, error: unknown) => void } = {}) {
+  options: { baseUrl?: string; onLoadError?: (kind: WandererKind, error: unknown) => void;
+    artView?: (pose: WandererPose) => { distance: number; quality: 'low' | 'medium' | 'high' } } = {}) {
   const root = new THREE.Group();
   root.name = 'night-mountain-wanderers';
   parent.add(root);
@@ -394,6 +396,8 @@ export function createWandererView(parent: THREE.Object3D, projection: WandererP
   let latest: readonly WandererPose[] = [];
   function disposeAsset(gltf: GLTF) {
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), skeletons = new Set<THREE.Skeleton>();
+    creatureLODGeometries(gltf.scene).forEach(g => geometries.add(g));
+    releaseCreatureLOD(gltf.scene);
     gltf.scene.traverse(o => {
       if (o instanceof THREE.Mesh) { geometries.add(o.geometry); (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => materials.add(m)); }
       if (o instanceof THREE.SkinnedMesh) skeletons.add(o.skeleton);
@@ -405,13 +409,14 @@ export function createWandererView(parent: THREE.Object3D, projection: WandererP
     pending.add(kind);
     let asset: GLTF | undefined;
     try {
-      asset = await new GLTFLoader().loadAsync(`${options.baseUrl ?? import.meta.env.BASE_URL}assets/aliens/wanderer-${kind}.glb`);
+      asset = await new GLTFLoader().loadAsync(`${options.baseUrl ?? import.meta.env.BASE_URL}assets/aliens/wanderer-${kind}-lod.glb`);
       if (disposed) { disposeAsset(asset); return; }
       const clip = asset.animations.find(c => c.name === 'wander');
       if (!clip || feet.some(f => !asset!.scene.getObjectByName(`upper_${f.name}`) || !asset!.scene.getObjectByName(`lower_${f.name}`)
         || !asset!.scene.getObjectByName(`pad_${f.name}`))) throw new Error('Invalid wanderer rig/clip');
       // No prototype clones needed: one asset of each kind, independently owned.
       const visual = asset.scene;
+      installCreatureLOD(visual, CREATURE_LOD[kind]);
       visual.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
         o.castShadow = false; o.receiveShadow = true; o.frustumCulled = false;
@@ -461,6 +466,8 @@ export function createWandererView(parent: THREE.Object3D, projection: WandererP
       visual.visible = true;
       visual.position.copy(projection.project(pose.state, pose.y));
       visual.rotation.set(pose.pitch, projection.yaw(pose.state, pose.state.heading), pose.roll, 'YXZ');
+      const artView = options.artView?.(pose);
+      if (artView) updateCreatureLOD(visual, artView.distance, artView.quality);
       // Absolute phase prevents catch-up and keeps simulation/contact gait identical.
       mixer.setTime(pose.state.age % CYCLE);
       visual.updateWorldMatrix(true, true);
@@ -500,7 +507,8 @@ export function createWandererView(parent: THREE.Object3D, projection: WandererP
         const world = entry?.visual.getWorldPosition(new THREE.Vector3());
         return Object.freeze({
           kind, authoredModelLoaded: !!entry, loading: pending.has(kind), failed: failed.has(kind),
-          asset: `assets/aliens/wanderer-${kind}.glb`, visible: entry?.visual.visible ?? false,
+          asset: `assets/aliens/wanderer-${kind}-lod.glb`, visible: entry?.visual.visible ?? false,
+          lod: entry?.visual.userData.creatureLOD ?? 0,
           state: pose ? frozenState(pose.state) : undefined, moving: pose?.moving ?? false,
           heading: pose?.state.heading,
           worldPosition: world ? Object.freeze({ x: world.x, y: world.y, z: world.z }) : undefined,

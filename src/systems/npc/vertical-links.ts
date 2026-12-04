@@ -13,6 +13,8 @@ export interface NpcVerticalDependencies {
   ground(x: number, z: number): number;
   /** Full shared static/dynamic sweep, never includeStatic:false. */
   clear(from: NpcTravelPoint, to: NpcTravelPoint): boolean;
+  passage?: { allowed(piece: StructuralPiece): boolean; operate(piece: StructuralPiece, open: boolean): boolean;
+    opened?(piece: StructuralPiece): boolean };
 }
 
 /** Reuses player ramp/slab, ladder shaft, hatch and structural support rules. */
@@ -86,23 +88,42 @@ export function createNpcVerticalLinks(deps: NpcVerticalDependencies) {
         return live.includes(ascent) && live.includes(landing) && authorized(person, landing)
           && foundations.every(floor => live.includes(floor) && authorized(person, floor) && !(floor.kind === 'hatch' && floor.open))
           && supported(ascent) && supported(landing)
-          && (!hatch || (live.includes(hatch) && authorized(person, hatch) && supported(hatch)))
-          && (!isLadder(ascent.kind) || ladderPassageProblem(ascent, live) === null);
+          && (!hatch || (live.includes(hatch) && authorized(person, hatch) && supported(hatch)
+            && (!deps.passage || deps.passage.allowed(hatch))))
+          && (!isLadder(ascent.kind) || ladderPassageProblem(ascent, live, !deps.passage) === null);
       }
-      const usable = () => allowed() && points.every((point, i) => pointClear(ascent, i ? points[i - 1] : point, point));
+      const swept = () => points.every((point, i) => pointClear(ascent, i ? points[i - 1] : point, point));
+      const usable = () => allowed() && (hatch && !hatch.open && deps.passage ? true : swept());
+      const makeLink = (id: string, route: NpcTravelPoint[]): NpcNavigationLink => {
+        let opened = false;
+        return { id, points: route, usable, valid: allowed,
+          prepare: () => {
+            if (!allowed()) return false;
+            if (hatch?.open) opened = deps.passage?.opened?.(hatch) ?? false;
+            if (hatch && !hatch.open) {
+              if (!deps.passage?.operate(hatch, true)) return false;
+              opened = true;
+            }
+            const clear = swept();
+            if (!clear && opened && hatch) deps.passage?.operate(hatch, false);
+            return clear;
+          },
+          finish: () => !opened || !hatch?.open || !!deps.passage?.operate(hatch, false),
+        };
+      };
       return [
-        { id: `${ascent.id}:up`, points, usable, valid: allowed },
-        { id: `${ascent.id}:down`, points: [...points].reverse(), usable, valid: allowed },
+        makeLink(`${ascent.id}:up`, points),
+        makeLink(`${ascent.id}:down`, [...points].reverse()),
       ];
     });
   }
   return {
     links,
     /** Recheck a short actual step, including access changes mid-transit. */
-    clearStep(link: NpcNavigationLink, from: NpcTravelPoint, to: NpcTravelPoint) {
+    clearStep(link: NpcNavigationLink, from: NpcTravelPoint, to: NpcTravelPoint, recovering = false) {
       const id = link.id.slice(0, link.id.lastIndexOf(':'));
       const ascent = deps.structures().find(piece => piece.id === id);
-      return !!ascent && (link.valid?.() ?? true) && pointClear(ascent, from, to);
+      return !!ascent && (recovering ? supported(ascent) : (link.valid?.() ?? true)) && pointClear(ascent, from, to);
     },
   };
 }
