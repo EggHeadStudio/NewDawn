@@ -40,6 +40,10 @@ for (const touch of [false, true]) {
           else await page.locator('#workerCarryBody').click();
         }
         await expect(page.locator('#actionB span')).toHaveText('Drop body');
+        const bodyPose = () => page.evaluate(bodyId => (window as Window & { __newDawnState(): {
+          bodies: Array<{ id: string; falling: boolean; pose: { x: number; y: number; z: number; pitch: number } }>;
+        } }).__newDawnState().bodies.find(body => body.id === bodyId)!, id);
+        await expect.poll(async () => (await bodyPose()).pose.pitch).toBeGreaterThan(1.6);
         const carried = await saveLivingGame(page);
         expect(carried.bodies).toHaveLength(1);
         expect(carried.bodies![0]).toMatchObject({ id, kind, carried: true });
@@ -51,9 +55,18 @@ for (const touch of [false, true]) {
         await page.keyboard.down('w');
         await page.waitForTimeout(500);
         await page.keyboard.up('w');
+        const loadedPose = (await bodyPose()).pose;
+        expect(loadedPose.pitch).toBeGreaterThan(1.6);
+        const carryingPlayer = await page.evaluate(() => (window as Window & { __newDawnState(): {
+          player: { x: number; y: number; z: number };
+        } }).__newDawnState().player);
+        expect(loadedPose.y - carryingPlayer.y).toBeGreaterThan(1.4);
+        expect(Math.hypot(loadedPose.x - carryingPlayer.x, loadedPose.z - carryingPlayer.z)).toBeGreaterThan(0.35);
         if (captureScreenshots) await page.screenshot({ path: info.outputPath(`${kind}-carried.png`) });
         await interact();
+        await expect.poll(async () => (await bodyPose()).falling, { intervals: [20, 40] }).toBe(true);
         await expect(page.locator('#toast')).toHaveText('Body dropped');
+        await expect.poll(async () => (await bodyPose()).falling).toBe(false);
         const dropped = await saveLivingGame(page);
         expect(dropped.bodies).toHaveLength(1);
         expect(dropped.bodies![0].carried).toBeUndefined();

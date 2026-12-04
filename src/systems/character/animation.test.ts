@@ -44,16 +44,16 @@ describe('character animation', () => {
 
     animate(first, 0.1, 1, true, 'saw');
     expect(updateAuthoredCharacter).toHaveBeenLastCalledWith(first, 0.1, 1, true, 'saw', false, 'saw', target,
-      true, 0.6, true, true);
+      true, 0.6, true, true, false);
 
     live.player = actor();
     live.selectedWeapon = 'pickaxe';
     animate(first, 0.2, 0);
     expect(updateAuthoredCharacter).toHaveBeenLastCalledWith(first, 0.2, 0, false, undefined, false, null, target,
-      false, 0, false, false);
+      false, 0, false, false, false);
     animate(live.player, 0.2, 0);
     expect(updateAuthoredCharacter).toHaveBeenLastCalledWith(live.player, 0.2, 0, false, undefined, false, 'mine', undefined,
-      true, 0.6, true, true);
+      true, 0.6, true, true, false);
   });
 
   it('retains the procedural climbing and swimming poses only for the player', () => {

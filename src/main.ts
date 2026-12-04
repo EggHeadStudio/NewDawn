@@ -403,6 +403,7 @@ const animateCharacter = createCharacterAnimator({
   get proneBlend() { return playerMotion.proneBlend; },
   get swimming() { return playerMotion.swimming; },
   get climbing() { return Boolean(playerMotion.climbing); },
+  get carryingBody() { return bodyRuntime.carrying; },
   get animationActionTime() { return combat.animationActionTime; },
 });
 const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime({
@@ -1950,7 +1951,7 @@ gameSystems.register({
   id: 'bodies',
   init() {},
   update(_context, dt) {
-    bodyRuntime.sync(dt * gameSession.gameSpeed * 60);
+    bodyRuntime.sync(dt * gameSession.gameSpeed * 60, dt);
   },
   onLoad(_context, save) { bodyRuntime.restore(save.bodies); },
 });

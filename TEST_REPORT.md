@@ -1,5 +1,11 @@
 # Test report
 
+## Shoulder carry and storm water — 2026-12-04
+
+- **1393/1393 Vitest tests** and production build passed. Existing bundle-size warning remains. Focused iteration exposed mock-signature and release-yaw defects, corrected before this run.
+- **11/11 serial Chrome gameplay journeys** passed (`shoulder-sea-final`): desktop and portrait shoulder carry, Continue and drop; fresh harvest and decay; stalker/giant collapse; storm and clear shoreline swimming; and desktop, portrait and landscape diving/Continue. Shader checks reported no errors. Inspected human/alien carry and shore/storm images at gameplay distance. The human T-pose visible in the first carry run was absent after animating the separate authored rig layers.
+- **3/3 serial Chrome production offline checks** passed (`shoulder-sea-offline`): menu/icons, first access to the bundled alien/wanderer rigs and Continue with the bundled backpack and saw. Physical-device performance, fully simulated body collisions, boat behavior and a new full browser gate were not verified.
+
 ## Authorized release additions — 2026-12-04, full gate failed; focused repair checks passed
 
 - Frozen-source serial Chrome full gate: **723/746 passed, 23 failed** in **2h 42m 20s**; no skips or retries. Report: `p13-release-final.json`. Eighteen failures exposed body interaction masking nearby living workers, replacing inventory recovery, or lowering a deceased worker's saved floor height. The other failures were one non-atomic alien windup observation, one portrait construction aim, two reflected-pole fixtures changing the seed while retaining the old world's wanderer snapshot, and one obsolete legacy-enemy spawn expectation.

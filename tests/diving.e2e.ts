@@ -22,20 +22,24 @@ async function save(page: Page): Promise<SaveData> {
   }));
 }
 
-async function placeAtSea(page: Page, feminine: boolean) {
+async function placeAtSea(page: Page, feminine: boolean, storm = false) {
   await page.locator('#pauseButton').click();
   await page.locator('#saveGame').click();
   await expect(page.locator('#panelNotification')).toHaveText('World saved');
   const data = await save(page);
-  const point = await page.evaluate(async seed => {
+  const point = await page.evaluate(async ({ seed, storm }) => {
     const { terrainHeight } = await import('/NewDawn/src/world.ts');
+    let deepest: { x: number; z: number; y: number } | undefined;
     for (let z = -60; z <= 60; z += 2) for (let x = -60; x <= 60; x += 2) {
       const heights = [[x, z], [x + 2, z], [x - 2, z], [x, z + 2], [x, z - 2]]
         .map(([px, pz]) => terrainHeight(px, pz, seed));
-      if (heights.every(height => height < -2.2)) return { x, z, y: heights[0] };
+      if (!heights.every(height => height < -2.2)) continue;
+      if (!storm) return { x, z, y: heights[0] };
+      if (!deepest || heights[0] < deepest.y) deepest = { x, z, y: heights[0] };
     }
+    if (deepest) return deepest;
     throw new Error('No deep water found');
-  }, data.seed);
+  }, { seed: data.seed, storm });
   const geographic = await page.evaluate(async point => {
     const { planetPositionToGeographic } = await import('/NewDawn/src/planet.ts');
     return planetPositionToGeographic(point.x, point.z, point.y);
@@ -43,6 +47,15 @@ async function placeAtSea(page: Page, feminine: boolean) {
   data.player = point;
   data.planetPositions!.player = geographic;
   data.wildlife = [];
+  if (storm) {
+    data.calendar.day = await page.evaluate(async seed => {
+      const { weatherForDay } = await import('/NewDawn/src/calendar.ts');
+      const day = Array.from({ length: 250 }, (_, i) => i + 1).find(day => weatherForDay(day, seed) === 'Storm');
+      if (day === undefined) throw new Error('No storm day in fixture range');
+      return day;
+    }, data.seed);
+    data.calendar.minute = 720;
+  }
   data.appearance!.body = feminine ? 'feminine' : 'masculine';
   await page.evaluate(data => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
@@ -60,6 +73,24 @@ async function placeAtSea(page: Page, feminine: boolean) {
   await expect.poll(async () => (await state(page)).swimming).toBe(true);
   await expect.poll(async () => (await state(page)).player.y, { timeout: 10000 }).toBeGreaterThan(-0.4);
 }
+
+test('renders deep ocean swell in storm weather without changing surface swimming', { tag: ['@input'] }, async ({ page }, info) => {
+  const shaderErrors: string[] = [];
+  page.on('console', message => {
+    if (message.type() === 'error' && /shader error|VALIDATE_STATUS/i.test(message.text())) shaderErrors.push(message.text());
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('./');
+  await page.locator('#newGame').click();
+  await placeAtSea(page, false, true);
+  await expect(page.locator('#seasonText')).toContainText('STORM');
+  if (captureScreenshots) {
+    await page.waitForTimeout(1700);
+    await page.screenshot({ path: info.outputPath('offshore-storm.png') });
+  }
+  expect((await state(page)).swimming).toBe(true);
+  expect(shaderErrors).toEqual([]);
+});
 
 for (const layout of [
   { name: 'desktop', width: 1440, height: 900, touch: false, feminine: false },

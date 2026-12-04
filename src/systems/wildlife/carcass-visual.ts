@@ -7,6 +7,7 @@ type Pose = {
   scale: THREE.Vector3; stage?: CarcassStage;
   bones?: THREE.InstancedMesh; soil?: THREE.Mesh;
   visibility: Map<THREE.Object3D, boolean>;
+  suspended?: boolean;
 };
 export const MAX_CARCASS_SWARMS = 8;
 
@@ -64,7 +65,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     return proxy;
   }
 
-  function update(id: string, model: THREE.Group, age: number, ground: number, nearby: boolean, time: number, environment?: WildlifeEnvironment) {
+  function update(id: string, model: THREE.Group, age: number, ground: number, nearby: boolean, time: number, environment?: WildlifeEnvironment, suspended = false) {
     if (disposed || !Number.isFinite(age) || !Number.isFinite(ground)) return;
     const progress = Math.max(0, Math.min(1, age / 1.2));
     const stage = carcassStage(age);
@@ -76,7 +77,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
       poses.set(id, pose);
     }
     model.userData.carcassStage = stage;
-    model.rotation.z = model.userData.carcassGroundedPose ? 0 : -Math.PI / 2 * progress;
+    if (!suspended) model.rotation.z = model.userData.carcassGroundedPose ? 0 : -Math.PI / 2 * progress;
     model.scale.copy(pose.scale).multiplyScalar(decay);
     model.position.y = ground;
     const skeletal = stage === 'bones' || stage === 'soil' || stage === 'cleanup';
@@ -100,7 +101,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
       pose.soil.position.set(model.position.x, ground + 0.015, model.position.z);
       pose.soil.visible = stage === 'soil';
     }
-    if (pose.progress !== progress || pose.children !== model.children.length || pose.stage !== stage) {
+    if (!suspended && (pose.suspended || pose.progress !== progress || pose.children !== model.children.length || pose.stage !== stage)) {
       model.updateWorldMatrix(true, true);
       // Proxy and previously hidden fallback bounds must not affect collapse placement.
       bounds.makeEmpty();
@@ -111,7 +112,8 @@ export function createCarcassVisuals(scene: THREE.Scene) {
       pose.children = model.children.length;
       pose.stage = stage;
     }
-    model.position.y += pose.unscaledLift * decay;
+    pose.suspended = suspended;
+    if (!suspended) model.position.y += pose.unscaledLift * decay;
     const activity = scavengerFlyActivity(environment);
     const showFlies = nearby && stage === 'decaying' && activity > 0.05;
     let swarm = flies.get(id);
@@ -129,7 +131,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     }
     if (swarm) {
       swarm.visible = showFlies;
-      swarm.position.set(model.position.x, ground + (pose.unscaledTop + pose.unscaledLift) * decay + 0.1, model.position.z);
+      swarm.position.set(model.position.x, ground + (suspended ? 0.75 : (pose.unscaledTop + pose.unscaledLift) * decay) + 0.1, model.position.z);
       swarm.rotation.y = time * 0.0015;
       swarm.scale.setScalar(0.7 + 0.3 * activity);
     }

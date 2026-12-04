@@ -6,6 +6,7 @@ import { defeatEnemy, registerEnemyCorpseHandler } from '../aliens/defeat';
 import { bodyDropSiteClear, createBodyRuntime, isBodyStateList, MAX_BODIES, type BodyState } from './bodies';
 import { createWildlifeCollision, type CollisionBody } from '../../wildlife-collision';
 import { planetDistanceMeters } from '../../planet';
+import { advanceBodyDrop, placeShoulderedBody } from './body-motion';
 import { advanceCarcasses, CARCASS_FRESH_SECONDS, CARCASS_BONES_SECONDS, CARCASS_LIFETIME_SECONDS, carcassStage } from './carcass';
 
 function fixture() {
@@ -33,6 +34,34 @@ function carcass(): AnimalState {
 }
 
 describe('finite corpse gameplay', () => {
+  it('puts the torso on the animated shoulder in a rebased scene, not at the player origin', () => {
+    const scene = new THREE.Scene();
+    scene.position.set(-80, -5, 40);
+    const player = new THREE.Group(), corpse = new THREE.Group(), arm = new THREE.Group();
+    scene.add(player, corpse);
+    player.position.set(82, 8, -39);
+    player.rotation.y = Math.PI / 2;
+    player.add(arm);
+    arm.name = 'armR';
+    arm.position.set(0.3, 1.5, 0.1);
+    placeShoulderedBody(corpse, player, 1, 1);
+    const chest = corpse.localToWorld(new THREE.Vector3(0, 1.02, 0));
+    const shoulder = arm.getWorldPosition(new THREE.Vector3());
+    expect(chest.distanceTo(shoulder)).toBeCloseTo(0.1, 5);
+    arm.position.y += 0.15;
+    placeShoulderedBody(corpse, player, 1, 1);
+    expect(corpse.localToWorld(new THREE.Vector3(0, 1.02, 0)).y - chest.y).toBeCloseTo(0.15, 5);
+  });
+
+  it('accelerates a dropped body and stops it at contact without tunnelling', () => {
+    const body = { height: 1.5, velocity: -0.5, pitch: 1.82, roll: 0 };
+    expect(advanceBodyDrop(body, 0.1)).toBe(true);
+    expect(body.height).toBeCloseTo(1.40095);
+    expect(body.velocity).toBeCloseTo(-1.481);
+    for (let frame = 0; frame < 60 && advanceBodyDrop(body, 1 / 60); frame++) { /* wait for contact */ }
+    expect(body.height).toBe(0);
+    expect(body.velocity).toBe(0);
+  });
   it('uses exact half-day, day and two-day boundaries and game-speed-scaled seconds', () => {
     expect([0, CARCASS_FRESH_SECONDS - 1, CARCASS_FRESH_SECONDS, CARCASS_BONES_SECONDS - 1,
       CARCASS_BONES_SECONDS, CARCASS_LIFETIME_SECONDS - 1, CARCASS_LIFETIME_SECONDS].map(carcassStage))

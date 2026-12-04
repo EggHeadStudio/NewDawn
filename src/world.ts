@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Weather } from './calendar';
 import {
   CHUNK_SIZE, PLANET_HEIGHT, PLANET_WIDTH, geographicToPlanetPosition, nearestPlanetPosition, planetCoordinates,
   planetDistanceMeters, planetHeight, planetOffset, planetPositionToGeographic, PlanetTangentFrame,
@@ -15,7 +16,7 @@ import { aridShrub } from './systems/vegetation/arid-shrub';
 import { palmFanGeometry } from './systems/vegetation/palm';
 import { acaciaGeometry } from './systems/vegetation/acacia';
 import { editedTerrainAt } from './systems/vegetation/terrain-cover';
-import { COASTAL_REPEAT_METERS, createCoastalWaterMaterial } from './systems/terrain/coastal-water';
+import { COASTAL_REPEAT_METERS, createCoastalWaterMaterial, seaWeatherEnergy } from './systems/terrain/coastal-water';
 import type { VegetationFirePoint } from './systems/fire/brush';
 import { highlandCentres, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
@@ -238,6 +239,7 @@ export class World {
   private season: Season = 'Spring';
   private readonly waterTime = { value: 0 };
   private readonly waterWind = { value: 0 };
+  private readonly waterStorm = { value: 0 };
   private readonly cactusAssets = new CactusAssets();
   private readonly terrainTextures = typeof document === 'undefined' ? null : new TerrainTextures();
   private readonly natureAssets: NatureAssets | null;
@@ -505,7 +507,7 @@ export class World {
     terrain.userData.chunk = `${cx},${cz}`;
     terrain.receiveShadow = true;
     const waterMaterial = createCoastalWaterMaterial(new THREE.Vector2((x0 + CHUNK_SIZE / 2) % COASTAL_REPEAT_METERS,
-      (z0 + CHUNK_SIZE / 2) % COASTAL_REPEAT_METERS), this.waterTime, this.waterWind);
+      (z0 + CHUNK_SIZE / 2) % COASTAL_REPEAT_METERS), this.waterTime, this.waterWind, this.waterStorm);
     const waterGeometry = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE);
     waterGeometry.setIndex(geometry.getIndex()!.clone());
     const waterDepth = new Float32Array(pos.count);
@@ -1678,8 +1680,9 @@ export class World {
     return plant;
   }
 
-  animate(time: number, wind: number, dt: number) {
+  animate(time: number, wind: number, dt: number, weather: Weather = 'Clear') {
     this.waterWind.value = Math.max(0, Math.min(1.6, wind));
+    this.waterStorm.value = THREE.MathUtils.damp(this.waterStorm.value, seaWeatherEnergy(weather), 0.9, dt);
     this.waterTime.value = (this.waterTime.value + dt * (0.65 + this.waterWind.value * 0.82)) % (Math.PI * 40);
     if (this.natureAssets) {
       this.natureAssets.wind.time.value = time * 0.001;

@@ -392,7 +392,12 @@ export function setAuthoredBackpackVisible(root: THREE.Group, visible: boolean) 
   if (avatar.backpack) avatar.backpack.visible = visible;
 }
 
-export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0, swimming = false, climbing = false) {
+export function authoredRightShoulder(root: THREE.Group) {
+  const avatar = root.userData.authoredAvatar as Avatar | undefined;
+  return avatar?.disposed ? undefined : avatar?.sawRig?.upper;
+}
+
+export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0, swimming = false, climbing = false, shoulderCarry = false) {
   const avatar = root.userData.authoredAvatar as Avatar | undefined;
   if (!avatar || avatar.disposed || !avatar.mixers.length) return false;
   const crawling = prone && movement > 0.08 && !swimming;
@@ -420,6 +425,10 @@ export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement:
     avatar.current = name;
   }
   avatar.mixers.forEach(mixer => mixer.update(dt));
+  if (shoulderCarry && !climbing && !swimming && !prone && avatar.sawRig) {
+    const { upper, lower, hand } = avatar.sawRig;
+    poseClimbLimb(upper, lower, hand, root.localToWorld(new THREE.Vector3(0.31, 1.55, 0.33)));
+  }
   if (climbing) {
     const phase = root.position.y / 0.3 * Math.PI;
     root.updateWorldMatrix(true, true);

@@ -14,6 +14,12 @@
 
 Carried bodies get drop priority; loose bodies yield to ordinary interactions. Workers with recoverable supplies retain the existing loot panel, including capacity checks, which also exposes the Carry Body action. Worker floor clearance stays part of the persisted corpse height.
 
+`systems/wildlife/body-motion.ts` resolves the animated outfit shoulder in the rebased scene, poses suspended limbs, and integrates the short gravity-driven release. The support-checked landing location is persisted immediately; falling presentation is transient and cannot be interacted with. This is not a general ragdoll solver.
+
+### Coastal water
+
+`systems/terrain/coastal-water.ts` shades the streamed water mesh using seabed depth, wind and smoothed resolved weather energy. Deeper storm swells, surface normals and foam are visual; swimming and underwater transitions still use the existing sea level.
+
 ### Nocturnal mountain wanderers
 
 `systems/aliens/wanderers.ts` owns at most two noncombatant quadrupeds, validated optional `nightWanderers` save state, terrain-sampled feet and two-bone presentation IK. Movement/crushing pauses until the corresponding local GLB is loaded; daytime and distant simulation pause without catch-up. Once per night a bounded spawn search checks the whole silhouette and living actors. Nearby planted feet participate in living-body collision; creatures preserve silhouette separation from each other. `wanderer-contacts.ts` caches spherical construction buckets by lifecycle revision and bounds contact batches to 32. Damage uses existing material/collapse/building-stock protections, without refunds or inventory deletion.

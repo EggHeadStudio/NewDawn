@@ -1,5 +1,11 @@
 # Development status
 
+## Shoulder carry and storm water, 2026-12-04
+
+Humans and aliens now rest on the player's animated right shoulder instead of floating above the player root. Lifting, limp limbs and a short gravity-driven drop preserve the existing decay, support and save behavior. This is not a freely colliding rigid body or full ragdoll. Clear water is calmer; storm swell grows with seabed depth, with separate shoreline foam and offshore whitecaps. Wave motion is visual only and leaves the existing swimming surface intact.
+
+This delivery does not extend NPC behavior, multi-room routes, homes/Storage, final creature art, ecology, taming/riding, grass fire, mountains, rover distribution or boats.
+
 ## Authorized release additions, 2026-12-04 — targeted repairs verified
 
 Fresh animal carcasses provide finite, capacity-checked food through E/mobile Interact instead of awarding food on the killing hit. Human/alien bodies can be carried and safely dropped; carried state and ages resume on Continue without duplicating worker inventory. For a worker with recoverable supplies, Interact opens the loot panel with a Carry Body action. Decay is 0–12 game hours fresh, 12–24 rotting/flies, 24–48 skeleton, then removal. Climate-limited flies and coarse skeleton/carry poses remain.

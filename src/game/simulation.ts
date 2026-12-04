@@ -149,7 +149,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
       (0, deps.updateAnimalModels)(elapsed, dt);
 
       deps.utilities.rotateTurbines(dt);
-      context.world.animate(elapsed, wind, dt);
+      context.world.animate(elapsed, wind, dt, weather);
       deps.utilities.updatePower(wind, dt);
 
       (0, deps.updateEnemies)(dt, elapsed, lighting, actualMovement, playerMotion.playerRunning);

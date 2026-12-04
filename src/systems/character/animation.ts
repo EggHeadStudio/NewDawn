@@ -11,18 +11,22 @@ export interface CharacterAnimationDependencies {
   readonly proneBlend: number;
   readonly swimming: boolean;
   readonly climbing: boolean;
+  readonly carryingBody?: boolean;
   readonly animationActionTime: number;
 }
 
 export function createCharacterAnimator(deps: CharacterAnimationDependencies) {
   return function animateCharacter(character: THREE.Group, dt: number, movement: number, running = false,
     action?: CharacterAction, carrying = false, actionTime = deps.animationActionTime) {
+    const shoulderCarry = character === deps.player && Boolean(deps.carryingBody);
+    if (shoulderCarry && action !== 'hurt') action = undefined;
     const attackTool = character === deps.player ? deps.selectedWeapon === 'axe' ? 'chop' : deps.selectedWeapon === 'stick' ? 'stick'
       : deps.selectedWeapon === 'saw' ? 'saw' : deps.selectedWeapon === 'pickaxe' ? 'mine' : null : character.userData.enemy ? 'weapon' : null;
     const sawTarget: unknown = character.userData.sawTarget;
     if (updateAuthoredCharacter(character, dt, movement, running, action, carrying, attackTool,
       sawTarget instanceof THREE.Vector3 ? sawTarget : undefined, character === deps.player && deps.prone,
-      character === deps.player ? deps.proneBlend : 0, character === deps.player && deps.swimming, character === deps.player && Boolean(deps.climbing))) return;
+      character === deps.player ? deps.proneBlend : 0, character === deps.player && deps.swimming, character === deps.player && Boolean(deps.climbing),
+      shoulderCarry)) return;
     const time = performance.now() * (running ? 0.011 : 0.007);
     const legL = character.getObjectByName('legL');
     const legR = character.getObjectByName('legR');
@@ -72,11 +76,11 @@ export function createCharacterAnimator(deps: CharacterAnimationDependencies) {
         : action ? -1.5 * Math.sin((1 - actionTime / 0.6) * Math.PI) : swing * 0.65;
       const enemyPose = character.userData.enemyKind === 'undead' || character.userData.enemyKind === 'nightcreature' ? -0.55 : 0;
       armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, carrying ? -1.1 : enemyPose - swing * 0.65, blend);
-      armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, carrying ? -1.1 : actionSwing, blend);
+      armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, shoulderCarry ? -2.35 : carrying ? -1.1 : actionSwing, blend);
     }
     if (elbowL && elbowR) {
       elbowL.rotation.x = THREE.MathUtils.lerp(elbowL.rotation.x, carrying ? -0.5 : -0.15, blend);
-      elbowR.rotation.x = THREE.MathUtils.lerp(elbowR.rotation.x, carrying ? -0.5 : action ? -0.4 : -0.15, blend);
+      elbowR.rotation.x = THREE.MathUtils.lerp(elbowR.rotation.x, shoulderCarry ? -0.43 : carrying ? -0.5 : action ? -0.4 : -0.15, blend);
     }
     if (!character.userData.enemy) {
       for (const kind of ['chop', 'mine', 'weapon', 'stick', 'saw'] as const) {
