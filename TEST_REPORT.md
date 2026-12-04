@@ -1,5 +1,16 @@
 # Test report
 
+## Reserve rovers, grass fire and connected shelters — 2026-12-04
+
+- **1399/1399 Vitest tests** and production build passed on the completed source, including the three-room door sequence and bounded rover/fire save inputs. Vite still warns about the existing large bundle.
+- **Reserve rovers:** **77/77** targeted units passed after correcting a fixture that assumed a newly created world had no children. The initial serial Chrome run passed all five existing desktop and touch driving journeys; the new reserve-rover journey failed on exact equality after planetary reprojection (`43` vs `43.00000000745058`). It then passed with five-decimal coordinate tolerance and unchanged driving, save and Continue assertions (`reserve-rovers-recheck`). Inspected the in-game parked rover.
+- **Grass fire:** **55/55** targeted units and **6/6** initial Chrome fire journeys passed, including existing campfire, brush/tree, bucket and enclosed-light behavior. The final ash shader made the initially subtle scorch visibly dark at gameplay distance and preserved it on Continue. The bounded relay and existing save fields remain in use.
+- **Final focused Chrome selection: 3/3** (`npc-interior-and-scorch`). Grass ignition and scorch/Continue, authorized entry through an exterior and interior door and departure after Continue, and the original desktop one-room overnight guest/trust journey all passed. Inspected the actual scorch and shelter screenshots at 1280x720. The earlier NPC build caught a `ResidentialCell` elevation lookup error; after its correction, **17/17** guest-stay units passed. One browser launch was blocked by the prior stopped server before tests ran.
+- **5/5 final serial Chrome checks** (`reserve-grass-shelter-release`): the existing overnight guest/trust scenario passed at 390x844 portrait and 844x390 landscape touch emulation; the reserve rover drive and Continue passed again on desktop; the production offline shell served menu/icons and bundled alien/wanderer models on first use.
+- **6/6 affected Chrome smoke checks** (`reserve-grass-shelter-smoke`): saved structures and doors at all three layouts, a survivor's retained resources on reload, and legacy save/settlement migration.
+- Production Chrome spot sample by a parked rover after Continue (120 warmup frames, 180 measured): 1280x720 desktop **45.2 FPS / 33.4ms p95** and 390x844 touch emulation **58.1 FPS / 16.7ms p95**; one interval over 50ms per viewport. The first sampling attempt stopped before measurement because two save notices matched; the rerun selected the exact panel notice. These are isolated samples, not a baseline comparison or driving load benchmark.
+- No new full Chrome gate or physical-device performance run. The older failed full gate remains recorded below.
+
 ## Shoulder carry and storm water — 2026-12-04
 
 - **1393/1393 Vitest tests** and production build passed. Existing bundle-size warning remains. Focused iteration exposed mock-signature and release-yaw defects, corrected before this run.

@@ -1,5 +1,13 @@
 # Development status
 
+## Reserve rovers, grass fire and connected shelters, 2026-12-04
+
+Sparse reserve rovers can be encountered around the starting region. Each drives with the current controls; exchanging the active rover parks the previous one at its existing location, and Continue preserves the set. This is not planet-wide vehicle distribution or a new vehicle technology tree.
+
+Campfires and burning structures can now ignite small grass patches if their path is clear. A grass patch can relay once or be saved with a water bucket. Burned patches darken the terrain and remove grass across Continue without awarding material. The existing active-fire cap still applies; this is not a continuous landscape wildfire simulation.
+
+NPCs seeking owned or invited refuge can cross shared interior doors on the same level. They use reach and clearance checks before opening, cross before reclosing, and can find the exit from the inner room after Continue. This does not add a general route planner, stairs, multi-room construction plans or new Storage modules. Boats and wave physics, full ragdolls, creature art/ecology, taming/riding and further mountain work remain unfinished.
+
 ## Shoulder carry and storm water, 2026-12-04
 
 Humans and aliens now rest on the player's animated right shoulder instead of floating above the player root. Lifting, limp limbs and a short gravity-driven drop preserve the existing decay, support and save behavior. This is not a freely colliding rigid body or full ragdoll. Clear water is calmer; storm swell grows with seabed depth, with separate shoreline foam and offshore whitecaps. Wave motion is visual only and leaves the existing swimming surface intact.

@@ -75,3 +75,27 @@ it('allows one shrub-to-shrub ignition even after the source goes out, but never
   for (let tick = 0; tick < 4; tick++) runtime.update(3);
   expect([...depleted]).toEqual(['1,0', '2,0']);
 });
+
+it('allows a grass fire to spread once and quenches the active patch without consuming it', () => {
+  const fire = { kind: 'campfire', x: -1, y: 1, z: 0, lit: true };
+  const grass = [0, 2, 4].map(x => ({ id: `grass:${x / 2},0`, x, z: 0, y: 1.13, fuel: 'grass' as const }));
+  const consumed = new Set<string>();
+  const playerPosition = () => ({ x: 2, y: 1, z: 1 });
+  const runtime = createBrushFire({
+    structures: [], buildings: [fire], playerPosition, heightAt: () => 1,
+    findFuel: (point, ignored, range = 1.65, kind) => kind === 'grass' ? grass.find(target =>
+      Math.abs(target.x - point.x) < range && !ignored.has(target.id) && !consumed.has(target.id)) : undefined,
+    loadedBrush: id => grass.find(target => target.id === id), depleted: id => consumed.has(id),
+    consume: id => { consumed.add(id); }, save: vi.fn(),
+  });
+  runtime.update(3);
+  expect(runtime.flames()).toEqual([grass[0]]);
+  fire.lit = false;
+  runtime.update(3);
+  expect(runtime.flames()).toEqual(grass.slice(0, 2));
+  const bucket: BucketState = { load: 'water' };
+  expect(quenchNearbyFire(bucket, playerPosition(), [], [fire], () => 1, runtime)).toBe(true);
+  expect(runtime.flames()).toEqual([grass[0]]);
+  for (let tick = 0; tick < 4; tick++) runtime.update(3);
+  expect([...consumed]).toEqual([grass[0].id]);
+});

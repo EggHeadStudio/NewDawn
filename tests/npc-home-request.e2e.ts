@@ -160,6 +160,41 @@ function controlledHouse(prefix: string, x: number, y: number, z: number): Struc
     p('left', 'wall', -1, 0, 1), p('right', 'wall', 1, 0, 1), p('frame', 'doorframe', 0, 1), p('door', 'door', 0, 1)];
 }
 
+test('an invited NPC crosses a closed interior door and uses it again to leave after Continue', { tag: ['@npc', '@save'] }, async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const { save, site } = await prepare(page);
+  const outer = controlledHouse('entry', site.x, site.y, site.z).filter(piece => piece.id !== 'entry-back');
+  const inner = controlledHouse('guest', site.x, site.y, site.z - 2);
+  const invitation = inner.find(piece => piece.id === 'guest-floor')!;
+  invitation.shelterGuest = { workerId: 'aino', shelteredSeconds: 0 };
+  save.structures = [...outer, ...inner, ...controlledHouse('observer', site.x + 8, site.observerY, site.z)];
+  save.player = { x: site.x + 8, y: site.observerY + 0.18, z: site.z };
+  save.calendar.minute = 270;
+  delete save.autonomousNpc!.order;
+  await loadLivingFixture(page, save);
+  await ready(page);
+  const doors = ['entry-door', 'guest-door'];
+  const seen = new Set<string>();
+  const closed = async () => {
+    const data = await livingDatabase(page);
+    for (const piece of data.structures ?? []) if (piece.open && doors.includes(piece.id)) seen.add(piece.id);
+    return doors.every(id => data.structures?.find(piece => piece.id === id)?.open === false);
+  };
+  await expect.poll(async () => await closed() && distance((await live(page)).autonomousNpc, invitation) < 0.5,
+    { timeout: 55_000, intervals: [120] }).toBe(true);
+  expect([...seen].sort()).toEqual(doors);
+  if (captureScreenshots) await page.screenshot({ path: info.outputPath('guest-second-room.png') });
+
+  const dawn = await saveLivingGame(page);
+  dawn.calendar.minute = 500;
+  seen.clear();
+  await loadLivingFixture(page, dawn);
+  await ready(page);
+  await expect.poll(async () => await closed() && (await live(page)).autonomousNpc.z > site.z + 2.4,
+    { timeout: 55_000, intervals: [120] }).toBe(true);
+  expect([...seen].sort()).toEqual(doors);
+});
+
 for (const layout of layouts) {
   test(`NPC paid home construction, real supply debit and reload: ${layout.name}`,
     { tag: ['@npc', '@construction', '@save'] }, async ({ browser }, testInfo) => {

@@ -17,6 +17,7 @@ export interface InteractionHintDependencies {
   readonly buildingRecords: readonly InteractionBuilding[];
   readonly player: Actor;
   readonly vehicle: Actor;
+  readonly parkedRoverNear?: boolean;
   readonly npc: Actor;
   nearestPost(): { record: { kind?: string; lit: boolean }; distance: number } | undefined;
   stationDistance(position: { x: number; z: number }): number;
@@ -49,30 +50,33 @@ export function createInteractionHint(deps: InteractionHintDependencies) {
       const closestStorage = deps.buildingRecords.filter(record => record.kind === 'storage')
         .reduce((distance, record) => Math.min(distance, planetDistanceMeters(record, deps.player.position)), Infinity);
       const closestStation = (0, deps.stationDistance)(deps.player.position);
-      const otherDistance = Math.min(closestDoor, closestSmelter, closestStation, (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+      const roverRange = (0, deps.worldDistance)(deps.vehicle.position, deps.player.position);
+      const npcRange = (0, deps.worldDistance)(deps.npc.position, deps.player.position);
+      const otherDistance = Math.min(closestDoor, closestSmelter, closestStation, roverRange, npcRange);
       const nearby = post && post.distance < Math.min(otherDistance, closestStorage);
       const storageNearby = closestStorage < 3.2 && closestStorage < Math.min(otherDistance, post?.distance ?? Infinity);
       const stationNearby = closestStation < 2.5 && closestStation < Math.min(closestDoor, closestSmelter, closestStorage,
-        post?.distance ?? Infinity, (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+        post?.distance ?? Infinity, roverRange, npcRange);
       const hatchNearby = nearestDoor?.piece.kind === 'hatch' && closestDoor < 2.5
         && closestDoor < Math.min(closestSmelter, closestStorage, closestStation, post?.distance ?? Infinity,
-          (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+          roverRange, npcRange);
       const gateNearby = nearestDoor && isGate(nearestDoor.piece.kind) && closestDoor < 2.5
         && closestDoor < Math.min(closestSmelter, closestStorage, closestStation, post?.distance ?? Infinity,
-          (0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position));
+          roverRange, npcRange);
+      const roverNearby = deps.parkedRoverNear && roverRange < 3.2
+        && roverRange < Math.min(closestDoor, closestSmelter, closestStation, closestStorage, post?.distance ?? Infinity);
       const workerNearby = (0, deps.nearestWorker)();
-      const workerHint = workerNearby && (0, deps.worldDistance)(deps.npc.position, deps.player.position) >= 3 && (0, deps.worldDistance)(deps.vehicle.position, deps.player.position) >= 3.2
+      const workerHint = workerNearby && npcRange >= 3 && roverRange >= 3.2
         && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5 && !post;
       const bodyHint = !deps.playerMotion.climbing && !workerNearby && !post
         && closestDoor >= 2.5 && closestSmelter >= 3.2 && closestStorage >= 3.2 && closestStation >= 2.5
-        && (0, deps.worldDistance)(deps.npc.position, deps.player.position) >= 3
-        && (0, deps.worldDistance)(deps.vehicle.position, deps.player.position) >= 3.2 ? deps.bodyHint?.() : undefined;
+        && npcRange >= 3 && roverRange >= 3.2 ? deps.bodyHint?.() : undefined;
       const fireName = post?.record.kind === 'campfire' ? 'campfire' : 'torch';
       const hint = deps.playerMotion.climbing ? 'Climbing' : nearby ? `${post.record.lit ? 'Extinguish' : 'Light'} ${fireName}` : storageNearby ? 'Storage'
         : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch')
-          : gateNearby ? (nearestDoor.piece.open ? 'Close gate' : 'Open gate') : workerHint ? workerDisplayName(workerNearby.state) : bodyHint ?? 'Interact';
+          : gateNearby ? (nearestDoor.piece.open ? 'Close gate' : 'Open gate') : roverNearby ? 'Drive rover' : workerHint ? workerDisplayName(workerNearby.state) : bodyHint ?? 'Interact';
       document.querySelector('#actionB span')!.textContent = hint;
-      (0, deps.updateCameraHint)(deps.playerMotion.climbing || nearby || storageNearby || stationNearby || hatchNearby || gateNearby || workerHint || bodyHint ? hint : undefined);
+      (0, deps.updateCameraHint)(deps.playerMotion.climbing || nearby || storageNearby || stationNearby || hatchNearby || gateNearby || roverNearby || workerHint || bodyHint ? hint : undefined);
     }
   };
 }

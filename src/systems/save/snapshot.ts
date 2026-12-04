@@ -55,6 +55,7 @@ export interface SaveSnapshotDependencies {
   torch: NonNullable<SaveData['torch']>;
   bucket?: SaveData['bucket'];
   brushFires?: SaveData['brushFires'];
+  burntGrass?: SaveData['burntGrass'];
   gameMinutes: number;
   day: number;
   gameSpeed: number;
@@ -67,7 +68,7 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
     divingState, resources, buildingRecords, structures, autoRoof, roofStyle, roofAxis, pendingRoofs,
     roads, surfacePaint, atlasState, stones, handledStones, selectedWeapon, backpackEquipped, onboarding,
-    mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch, bucket, brushFires,
+    mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch, bucket, brushFires, burntGrass,
     gameMinutes, day, gameSpeed,
   } = deps;
   const savedPlayer = playerMotion.climbing?.anchor ?? player.position;
@@ -139,6 +140,7 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     ...(torch.crafted ? { torch: { ...torch } } : {}),
     ...(bucket ? { bucket } : {}),
     ...(brushFires?.length ? { brushFires } : {}),
+    ...(burntGrass?.length ? { burntGrass } : {}),
     calendar: { minute: gameMinutes, day, speed: gameSpeed },
     vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
   });

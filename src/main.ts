@@ -83,6 +83,7 @@ import { createSurvivalState } from './systems/survival/state';
 import { createPlayerDamage } from './systems/survival/player-damage';
 import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
+import { createRoverFleet, findParkedRovers } from './systems/vehicle/fleet';
 import { createRoverVisualRuntime, sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createLivestockBreedingSystem } from './systems/wildlife/breeding-system';
@@ -147,7 +148,7 @@ import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import { enterImmersiveMode } from './pwa';
-import { movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetDistanceMeters } from './planet';
+import { movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic } from './planet';
 import type { RoadSegment } from './roads';
 import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
@@ -547,6 +548,7 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
 });
 const buildPlacement = createBuildPlacement({
   constructionInput, buildAim, buildTarget, structures: constructionState.structures, roads: constructionState.roads, buildingRecords: constructionState.buildingRecords, vehicle, resources, ingots,
+  parkedRovers: () => roverFleet.nearby(),
   get constructionRevision() { return constructionLifecycle.revision; },
   get world() { return worldState.world; },
   get player() { return actorState.player; },
@@ -1131,6 +1133,7 @@ const resetWorldRuntime = createWorldReset({
   updateResources, updateObjective,
 });
 function resetWorld(highlands?: boolean) {
+  roverFleet.reset();
   bodyRuntime.reset();
   nightWanderers.reset();
   wandererView.update([]);
@@ -1492,6 +1495,7 @@ const interactWithDoor = createDoorInteraction({
         .map(entry => ({ position: entry.actor.position, radius: 0.35, height: 1.8 })),
       ...enemies.filter(enemy => (enemy.userData.health as number) > 0).map(hostileBody),
       { position: vehicle.position, radius: 1.5, height: 2.5 },
+      ...roverFleet.nearby().map(position => ({ position, radius: 1.5, height: 2.5 })),
     ], worldState.wildlife, wildlifeCollision);
   },
   doorClearance(piece) {
@@ -1502,12 +1506,31 @@ const interactWithDoor = createDoorInteraction({
         .map(entry => ({ position: entry.actor.position, radius: 0.35, height: 1.8 })),
       ...enemies.filter(enemy => (enemy.userData.health as number) > 0).map(hostileBody),
       { position: vehicle.position, radius: 1.5, height: 2.5 },
+      ...roverFleet.nearby().map(position => ({ position, radius: 1.5, height: 2.5 })),
     ], worldState.wildlife, wildlifeCollision);
   },
   workerEntries, refreshConstruction, saveGame, toast,
 });
 
-const roverInteraction = createRoverInteraction({
+const roverFleet = createRoverFleet({
+  scene, rover: vehicle,
+  get player() { return actorState.player; },
+  initialSpots() {
+    const spawn = safeSpawn(worldState.seed);
+    if (!spawn) throw new Error('Cannot place reserve rovers without a world spawn');
+    return findParkedRovers(worldState.seed, spawn, worldState.world);
+  },
+  surfaceAt: roverSurfaceAt,
+  activate({ x, y, z, yaw }) {
+    vehicle.position.set(x, y, z);
+    vehicle.rotation.y = yaw;
+    actorState.vehicleGeographic = planetPositionToGeographic(x, z, y);
+    vehicleMotion.roverSteeringYaw = 0;
+    updateRoverVisual(0, 0, 0, true);
+  },
+});
+
+const activeRoverInteraction = createRoverInteraction({
   scene, vehicle, actionA, actionB,
   get player() { return actorState.player; },
   get world() { return worldState.world; },
@@ -1528,6 +1551,13 @@ const roverInteraction = createRoverInteraction({
   set gatherHintTimer(value) { gameSession.interactionHint.timer = value; },
   clearMovement, projectGeographicPosition, toast,
 });
+const roverInteraction = {
+  exit: activeRoverInteraction.exit,
+  enter() {
+    if (roverFleet.equipNearest()) void saveGame(false);
+    activeRoverInteraction.enter();
+  },
+};
 
 const bodyRuntime = createBodyRuntime({
   scene,
@@ -1612,7 +1642,7 @@ function interact() {
     get buildingRecords() { return constructionState.buildingRecords; },
     get player() { return actorState.player; },
     get npc() { return actorState.npc; },
-    get vehicle() { return vehicle; },
+    get vehicle() { return roverFleet.nearest().rover; },
     get nearestPost() { return nearestPost; },
     get stationDistance() { return stationDistance; },
     get nearestWorker() { return nearestWorker; },
@@ -1921,6 +1951,7 @@ const gameContext: GameContext = {
   },
 };
 const gameSystems = new GameSystemRegistry(gameContext);
+gameSystems.register(roverFleet.system);
 gameSystems.register(createSimulationSystem({
   cameraGlobalPosition, renderOrigin, waterLevel: WATER_LEVEL, sun, moon, effects, waterEffects,
   survival: survivalRuntime, utilities: buildingUtilities, construction: constructionRenderer,
@@ -2139,6 +2170,8 @@ const updateMovement = createMovementRuntime({
   get roverSteeringYaw() { return vehicleMotion.roverSteeringYaw; },
   set roverSteeringYaw(value) { vehicleMotion.roverSteeringYaw = value; },
   gameplayBlocked, advanceLadder, proneSurface, enterProne, roverSurfaceAt,
+  parkedRoverBlocks: (x, y, z) => roverFleet.nearby().some(point =>
+    Math.abs(point.y - y) < 1.6 && planetDistanceMeters(point, { x, z }) < 2.5),
   transportCameraAngle: transportAngle, transportCharacterYaw: transportAngle,
   reportCollisionUnavailable, setJumpLabel, saveGame,
 });
@@ -2149,7 +2182,9 @@ const updateInteractionHint = createInteractionHint({
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
   get toolMode() { return constructionInput.toolMode; },
-  playerMotion, structures: constructionState.structures, buildingRecords: constructionState.buildingRecords, vehicle,
+  playerMotion, structures: constructionState.structures, buildingRecords: constructionState.buildingRecords,
+  get vehicle() { return roverFleet.nearest().rover; },
+  get parkedRoverNear() { return roverFleet.nearest().index !== undefined; },
   get player() { return actorState.player; },
   get npc() { return actorState.npc; },
   nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,
@@ -2203,6 +2238,7 @@ function captureCurrentSnapshot() {
     mineralInventory, ingots, ironPickaxe: inventoryState.ironPickaxe, npcState, health: combat.health, needs, rest, serviceStation: worldState.serviceStation, tools, torch,
     bucket: inventoryState.bucket.load === 'none' ? undefined : inventoryState.bucket.load,
     brushFires: brushFire.snapshot(),
+    burntGrass: worldState.world.burntGrassSnapshot(),
     bodies: bodyRuntime.snapshot(),
     gameMinutes: gameSession.gameMinutes, day: gameSession.day, gameSpeed: gameSession.gameSpeed,
   });
@@ -2238,7 +2274,10 @@ const restoreSavedWorld = createWorldRestore({
   scene, get world() { return worldState.world; }, get player() { return actorState.player; }, get npc() { return actorState.npc; }, vehicle,
   resources, mineralInventory, ingots, npcState, combat, needs, rest, tools, torch, handledStones,
   restoreBucket: load => { inventoryState.bucket.load = load ?? 'none'; refreshBucketPanel(); },
-  restoreBrushFires: fires => brushFire.restore(fires ?? []),
+  restoreBrushFires: (fires, burntGrass) => {
+    worldState.world.restoreBurntGrass(burntGrass ?? []);
+    brushFire.restore(fires ?? []);
+  },
   gameSession, buildings: constructionState.buildings, buildingRecords: constructionState.buildingRecords, structures: constructionState.structures, roads: constructionState.roads, surfacePaint: constructionState.surfacePaint, atlasState, roofState, divingState,
   playerMotion, vehicleMotion, waterLevel: WATER_LEVEL, surfaceSwimY: SURFACE_SWIM_Y,
   resetWorld, setBackpackVisible: visible => setAuthoredBackpackVisible(actorState.player, visible), resetWildlife,

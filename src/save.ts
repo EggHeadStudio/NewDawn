@@ -12,6 +12,7 @@ import type { RoofAxis, RoofRequest } from './roof';
 import { isTorchState, type TorchState } from './systems/fire/torch';
 import type { BucketState } from './systems/fire/bucket';
 import { BRUSH_BURN_TICKS, BRUSH_FIRE_LIMIT, type SavedBrushFire } from './systems/fire/brush';
+import { grassCell, isBurntGrass } from './systems/fire/grass';
 import { isSurfacePaint, type SurfacePaint } from './paint';
 import type { RoadSegment } from './roads';
 import { geographicDistanceMeters, isAtlasState, isGeographicPosition, type AtlasState, type GeographicPosition } from './geography';
@@ -28,6 +29,7 @@ import { isCommunityState, type CommunityState } from './systems/settlements/com
 import { isStorageOwnership } from './systems/storage/ownership';
 import { isBodyStateList, type BodyState } from './systems/wildlife/bodies';
 import { isWandererSnapshot, type ReadonlyWandererSnapshot } from './systems/aliens/wanderers';
+import { isParkedRoverList, type ParkedRover } from './systems/vehicle/fleet';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -64,6 +66,7 @@ export interface SaveData {
   onboarding?: OnboardingState;
   depleted?: string[];
   brushFires?: SavedBrushFire[];
+  burntGrass?: string[];
   treeHarvest?: TreeHarvestRecord;
   minerals?: MineralInventory;
   mining?: Record<string, number>;
@@ -84,6 +87,7 @@ export interface SaveData {
   tools?: Tool[];
   calendar: { minute: number; day: number; speed?: number };
   vehicle: { x: number; z: number; yaw?: number };
+  parkedRovers?: ParkedRover[];
   planetPositions?: { player: GeographicPosition; vehicle: GeographicPosition; npc?: GeographicPosition };
 }
 
@@ -123,6 +127,7 @@ export function isSaveData(value: unknown): value is SaveData {
     || !isObject(value.resources) || !isObject(value.terrain) || !isObject(value.calendar)
     || !Array.isArray(value.buildings)) return false;
   if (value.vehicle.yaw !== undefined && !isNumber(value.vehicle.yaw)) return false;
+  if (value.parkedRovers !== undefined && !isParkedRoverList(value.parkedRovers)) return false;
   if (value.planetPositions !== undefined) {
     const positions = value.planetPositions;
     if (!isObject(positions) || !isGeographicPosition(positions.player) || !isGeographicPosition(positions.vehicle)
@@ -246,12 +251,14 @@ export function isSaveData(value: unknown): value is SaveData {
     || !Object.entries(value.mining).every(([key, n]) => /^-?\d+,-?\d+$/.test(key)
       && typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 3))) return false;
   if (value.depleted !== undefined && (!Array.isArray(value.depleted) || !value.depleted.every(id => typeof id === 'string' && /^-?\d+,-?\d+$/.test(id)))) return false;
+  if (value.burntGrass !== undefined && !isBurntGrass(value.burntGrass)) return false;
   if (value.brushFires !== undefined) {
     if (!Array.isArray(value.brushFires) || value.brushFires.length > BRUSH_FIRE_LIMIT) return false;
     const ids = new Set<string>();
     for (const fire of value.brushFires) {
-      if (!isObject(fire) || typeof fire.id !== 'string' || !/^-?\d+,-?\d+$/.test(fire.id) || ids.has(fire.id)
+      if (!isObject(fire) || typeof fire.id !== 'string' || (!/^-?\d+,-?\d+$/.test(fire.id) && !grassCell(fire.id)) || ids.has(fire.id)
         || (Array.isArray(value.depleted) && value.depleted.includes(fire.id))
+        || (Array.isArray(value.burntGrass) && value.burntGrass.includes(fire.id))
         || typeof fire.ticks !== 'number' || !Number.isInteger(fire.ticks) || fire.ticks < 1 || fire.ticks > BRUSH_BURN_TICKS
         || (fire.spreadSpent !== undefined && fire.spreadSpent !== true)) return false;
       ids.add(fire.id);

@@ -27,6 +27,7 @@ interface BuildPlacementDependencies {
   readonly player: THREE.Group;
   readonly npc: THREE.Group;
   readonly vehicle: THREE.Group;
+  parkedRovers?(): readonly THREE.Vector3[];
   readonly resources: Inventory;
   readonly ingots: { iron: number; glass: number };
   stationDistance(position: { x: number; z: number }): number;
@@ -140,7 +141,8 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
         pieceBlocks(piece, actor.position.x, actor.position.y, actor.position.z)
         || hatchBlocksBody(piece, actor.position.x, actor.position.y, actor.position.z)
         || (actor.position.y < piece.y - 0.05 && floorBlocksBody(piece, actor.position)))) return 'Move away from the character';
-      if (Math.hypot(piece.x - deps.vehicle.position.x, piece.z - deps.vehicle.position.z) < 1.5 && Math.abs(piece.y - deps.vehicle.position.y) < 2) return 'Move away from the rover';
+      if ([deps.vehicle.position, ...(deps.parkedRovers?.() ?? [])].some(point =>
+        Math.hypot(piece.x - point.x, piece.z - point.z) < 1.5 && Math.abs(piece.y - point.y) < 2)) return 'Move away from the rover';
       if (deps.world.findNearest(piece.x, piece.z, 1) || deps.world.findNearestDeposit(piece.x, piece.z, 1)) return 'Clear nearby resources';
       const structuralProblem = replacementProblem(piece, deps.structures, deps.resources, deps.ingots);
       if (structuralProblem) return structuralProblem;
@@ -158,7 +160,9 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
     if (deps.structures.some(piece => Math.hypot(piece.x - deps.buildTarget.x, piece.z - deps.buildTarget.z) < footprint + 1)) return 'Too close to another building';
     if (Math.hypot(deps.buildTarget.x - deps.npc.position.x, deps.buildTarget.z - deps.npc.position.z) < footprint + 0.6) return 'Move away from Taru';
     if ((0, deps.workerEntries)().some(({ actor }) => planetDistanceMeters(deps.buildTarget, actor.position) < footprint + 0.6)) return 'Move away from the character';
-    if (Math.hypot(deps.buildTarget.x - deps.vehicle.position.x, deps.buildTarget.z - deps.vehicle.position.z) < footprint + 1.2) return 'Move away from the rover';
+    if ([deps.vehicle.position, ...(deps.parkedRovers?.() ?? [])].some(point =>
+      Math.hypot(deps.buildTarget.x - point.x, deps.buildTarget.z - point.z) < footprint + 1.2
+      && (point === deps.vehicle.position || Math.abs(deps.buildTarget.y - point.y) < 2))) return 'Move away from the rover';
     if (deps.world.findNearest(deps.buildTarget.x, deps.buildTarget.z, footprint + 0.45) || deps.world.findNearestDeposit(deps.buildTarget.x, deps.buildTarget.z, footprint + 0.45)) return 'Clear nearby resources';
     const radius = footprint * 0.7;
     const heights = [[radius, 0], [-radius, 0], [0, radius], [0, -radius]]

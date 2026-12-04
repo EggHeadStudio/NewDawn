@@ -5,7 +5,7 @@ import { planetDistanceMeters } from '../../planet';
 import { structureFirePoint } from './spread';
 
 type Point = { x: number; y: number; z: number };
-export type VegetationFirePoint = Point & { id: string; fuel?: 'tree' };
+export type VegetationFirePoint = Point & { id: string; fuel?: 'tree' | 'grass' };
 type Brush = VegetationFirePoint;
 type Fixture = SolidBuilding & { lit?: boolean };
 export const BRUSH_FIRE_LIMIT = 2;
@@ -19,7 +19,7 @@ export function createBrushFire(deps: {
   buildings: readonly Fixture[];
   playerPosition(): Point;
   heightAt(x: number, z: number): number;
-  findFuel(source: Point, ignored: ReadonlySet<string>, range?: number, kind?: 'food' | 'wood'): Brush | undefined;
+  findFuel(source: Point, ignored: ReadonlySet<string>, range?: number, kind?: 'food' | 'wood' | 'grass'): Brush | undefined;
   loadedBrush(id: string): Brush | undefined;
   depleted(id: string): boolean;
   consume(id: string): void;
@@ -68,7 +68,7 @@ export function createBrushFire(deps: {
         .map(fixture => ({ point: { x: fixture.x, y: fixture.y + 0.5, z: fixture.z }, piece: undefined, fixture }))];
       if (active.size < BRUSH_FIRE_LIMIT) {
         const ignored = new Set(active.keys());
-        const reachableFuel = (point: Point, piece?: StructuralPiece, fixture?: Fixture, range?: number, kind?: 'wood') => {
+        const reachableFuel = (point: Point, piece?: StructuralPiece, fixture?: Fixture, range?: number, kind?: 'wood' | 'grass') => {
           const brush = deps.findFuel(point, ignored, range, kind);
           if (brush && local(brush) && !enemySightBlocked(point, brush, deps.structures.filter(other => other !== piece),
             deps.buildings.filter(other => other !== fixture), deps.heightAt)) return brush;
@@ -83,7 +83,8 @@ export function createBrushFire(deps: {
         }
         if (!ignited) for (const fire of active.values()) {
           if (fire.spreadSpent || !fire.brush) continue;
-          const brush = reachableFuel(fire.brush, undefined, undefined, BRUSH_RELAY_RANGE);
+          const brush = reachableFuel(fire.brush, undefined, undefined, BRUSH_RELAY_RANGE,
+            fire.brush.fuel === 'grass' ? 'grass' : undefined);
           if (!brush) continue;
           fire.spreadSpent = true;
           active.set(brush.id, { brush, ticks: BRUSH_BURN_TICKS, spreadSpent: true });
@@ -95,6 +96,13 @@ export function createBrushFire(deps: {
           const tree = reachableFuel(point, piece, fixture, undefined, 'wood');
           if (!tree) continue;
           active.set(tree.id, { brush: tree, ticks: BRUSH_BURN_TICKS, spreadSpent: true });
+          ignited = changed = true;
+          break;
+        }
+        if (!ignited) for (const { point, piece, fixture } of sources) {
+          const grass = reachableFuel(point, piece, fixture, undefined, 'grass');
+          if (!grass) continue;
+          active.set(grass.id, { brush: grass, ticks: BRUSH_BURN_TICKS });
           changed = true;
           break;
         }

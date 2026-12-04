@@ -77,6 +77,7 @@ export function createFirePresentation<T extends FireBuilding>(deps: FirePresent
               const tree = 'fuel' in point && point.fuel === 'tree';
               flame.position.set(point.x, point.y + (tree ? 0.3 : 0), point.z);
               scaleStructureFlame(flame, tree);
+              if ('fuel' in point && point.fuel === 'grass') flame.scale.set(2.4, 1.1, 2.4);
             }
           });
         }

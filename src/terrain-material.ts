@@ -56,15 +56,19 @@ export function createTerrainMaterial(textures: TerrainTextures, origin: THREE.V
         uniform vec2 terrainOrigin;
         uniform float terrainDirection;
         attribute vec4 terrainBlend;
+        attribute float terrainScorch;
         varying vec2 terrainCoordinate;
+        varying float terrainAsh;
         varying vec4 terrainWeights;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         terrainCoordinate = position.xz * vec2(1.0, terrainDirection) + terrainOrigin;
+        terrainAsh = terrainScorch;
         terrainWeights = vec4(terrainBlend.xy, terrainBlend.z,
           max(terrainBlend.w, smoothstep(0.35, 0.72, 1.0 - normal.y)));`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec2 terrainCoordinate;
+        varying float terrainAsh;
         varying vec4 terrainWeights;
         uniform sampler2D terrainColorAtlas;
         uniform sampler2D terrainSurfaceAtlas;
@@ -91,7 +95,7 @@ export function createTerrainMaterial(textures: TerrainTextures, origin: THREE.V
           + terrainSample(terrainColorAtlas, terrainUv, vec2(0, 1)) * weights.w
           + terrainSample(terrainColorAtlas, terrainUv, vec2(1, 1)) * dirt
           + terrainSample(terrainColorAtlas, terrainUv, vec2(2, 1)) * snow;
-        diffuseColor.rgb *= groundColor * mix(vec3(1.0), vColor, 0.25);`)
+        diffuseColor.rgb *= groundColor * mix(vec3(1.0), vColor, 0.25) * mix(vec3(1.0), vec3(0.31, 0.27, 0.24), terrainAsh);`)
       .replace('#include <roughnessmap_fragment>', `
         vec3 surface0 = terrainSample(terrainSurfaceAtlas, terrainUv, vec2(0, 0));
         vec3 surface1 = terrainSample(terrainSurfaceAtlas, terrainUv, vec2(1, 0));

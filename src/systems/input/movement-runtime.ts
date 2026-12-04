@@ -52,6 +52,7 @@ export interface MovementRuntimeDependencies {
   proneSurface(position: { x: number; y: number; z: number }, bearing: number): number | undefined;
   enterProne(): void;
   roverSurfaceAt(x: number, z: number, referenceY: number): number;
+  parkedRoverBlocks?(x: number, y: number, z: number): boolean;
   transportCameraAngle(angle: number, start: GeographicPosition, destination: GeographicPosition): number;
   transportCharacterYaw(yaw: number, start: GeographicPosition, destination: GeographicPosition): number;
   reportCollisionUnavailable(reason: string): void;
@@ -109,7 +110,8 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
       transportedHeading = transportBearing(oldVehicleGeographic, nextGeographic, headingBearing);
       const stationCenter = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, deps.vehicle.position.x, deps.vehicle.position.z);
       const blocked = roverPathBlocked(deps.vehicle.position, nextPosition, (x, z) => deps.world.heightAt(x, z) <= -0.5
-        || Boolean(stationCenter && serviceStationWall(x, z, stationCenter, 1)))
+        || Boolean(stationCenter && serviceStationWall(x, z, stationCenter, 1))
+        || deps.parkedRoverBlocks?.(x, nextY, z) === true)
         || roverHitsExistingObjects(deps.vehicle.position, nextPosition, deps.vehicle.position.y, deps.buildingRecords, deps.structures);
       if (!blocked) {
         roverTravel = Math.hypot(nextX - deps.vehicle.position.x, nextZ - deps.vehicle.position.z) * Math.sign(proposal.signedMeters);

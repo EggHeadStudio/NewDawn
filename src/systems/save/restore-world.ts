@@ -59,7 +59,7 @@ interface RestoreWorldDependencies {
   readonly tools: NonNullable<SaveData['tools']>;
   readonly torch: NonNullable<SaveData['torch']>;
   restoreBucket?(load: SaveData['bucket']): void;
-  restoreBrushFires?(fires: SaveData['brushFires']): void;
+  restoreBrushFires?(fires: SaveData['brushFires'], burntGrass: SaveData['burntGrass']): void;
   readonly handledStones: HandledStones;
   readonly gameSession: Pick<GameSessionState, 'gameMinutes' | 'day' | 'gameSpeed'>;
   readonly buildings: THREE.Group[];
@@ -152,7 +152,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     deps.world.updateChunks(savedPlayerPosition.x, savedPlayerPosition.z, true);
     deps.world.restore(save.terrain);
     deps.world.restoreDepleted(save.depleted ?? []);
-    deps.restoreBrushFires?.(save.brushFires);
+    deps.restoreBrushFires?.(save.brushFires, save.burntGrass);
     deps.world.restoreTreeHarvest(save.version >= 13 ? save.treeHarvest ?? {} : {});
     deps.world.restoreMining(save.version >= 8 ? (save.mining ?? {}) : {});
     deps.player.position.set(savedPlayerPosition.x, deps.world.heightAt(savedPlayerPosition.x, savedPlayerPosition.z), savedPlayerPosition.z);

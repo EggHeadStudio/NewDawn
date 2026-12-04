@@ -18,6 +18,7 @@ import { acaciaGeometry } from './systems/vegetation/acacia';
 import { editedTerrainAt } from './systems/vegetation/terrain-cover';
 import { COASTAL_REPEAT_METERS, createCoastalWaterMaterial, seaWeatherEnergy } from './systems/terrain/coastal-water';
 import type { VegetationFirePoint } from './systems/fire/brush';
+import { BURNT_GRASS_LIMIT, grassCell, grassId } from './systems/fire/grass';
 import { highlandCentres, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import { isFloorPiece, type StructuralPiece } from './construction';
@@ -247,6 +248,8 @@ export class World {
   private radius: number;
   private vegetationQuality: VegetationQuality = 'medium';
   private coverFloorBuckets = new Map<string, Array<Pick<StructuralPiece, 'x' | 'z' | 'y'>>>();
+  private burntGrass = new Set<string>();
+  private burntGrassChunks = new Set<string>();
   private treeFocus = { x: 0, z: 0 };
   private lastTreeDetailFocus: { x: number; z: number } | null = null;
   readonly size = CHUNK_SIZE;
@@ -392,15 +395,21 @@ export class World {
     const colors = geometry.attributes.color;
     const positions = geometry.attributes.position;
     const blends = geometry.attributes.terrainBlend;
+    const scorch = geometry.attributes.terrainScorch;
     const snow = new THREE.Color('#d7e5df');
+    const scorched = this.burntGrassChunks.has(this.grassChunkKey(chunk.x * CHUNK_SIZE + CHUNK_SIZE / 2, chunk.z * CHUNK_SIZE + CHUNK_SIZE / 2));
+    const ash = scorched ? new THREE.Color('#302822') : undefined;
     for (let i = 0; i < colors.count; i++) {
       const base = new THREE.Color().setRGB(chunk.baseColors[i * 3], chunk.baseColors[i * 3 + 1], chunk.baseColors[i * 3 + 2]);
       if (this.highlandTerrain && positions.getY(i) >= HIGHLAND_SNOW_LINE) base.set('#e5edf0');
       else if (autumn && this.highlandTerrain) base.multiply(autumn);
       if (this.season === 'Winter' && positions.getY(i) > 0.45) base.lerp(snow, 0.75);
-      colors.setXYZ(i, base.r, base.g, base.b);
       const x = chunk.x * CHUNK_SIZE + CHUNK_SIZE / 2 + chunk.terrainCoordinates[i * 2];
       const z = chunk.z * CHUNK_SIZE + CHUNK_SIZE / 2 + chunk.terrainCoordinates[i * 2 + 1];
+      const burnt = ash && this.burntGrass.has(grassId(x, z));
+      if (burnt) base.lerp(ash, 0.72);
+      scorch.setX(i, burnt ? 1 : 0);
+      colors.setXYZ(i, base.r, base.g, base.b);
       const biome = this.surfaceBiome(x, z);
       blends.setY(i, biome === 'desert' ? 1 : THREE.MathUtils.clamp((0.7 - positions.getY(i)) / 0.7, 0, 1));
       blends.setZ(i, biome === 'snow' || (this.season === 'Winter' && positions.getY(i) > 0.45) ? 1 : 0);
@@ -408,6 +417,7 @@ export class World {
     }
     colors.needsUpdate = true;
     blends.needsUpdate = true;
+    scorch.needsUpdate = true;
     for (const object of chunk.objects) {
       if (object instanceof THREE.InstancedMesh && object.userData.groundCover) {
         const material = object.material as THREE.MeshStandardMaterial;
@@ -484,6 +494,7 @@ export class World {
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 4));
+    geometry.setAttribute('terrainScorch', new THREE.Float32BufferAttribute(new Float32Array(pos.count), 1));
     geometry.computeVertexNormals();
     const center = planetCoordinates(x0 + CHUNK_SIZE / 2, z0 + CHUNK_SIZE / 2);
     const terrainOrigin = new THREE.Vector2(center.x % 48, center.z % 48);
@@ -856,10 +867,12 @@ export class World {
     const matrix = new THREE.Matrix4();
     const basis = [0, 1, 2, 4, 5, 6, 8, 9, 10];
     const changedVertex = (x: number, z: number) => Math.abs(this.terrainMod.get(coordinateKey(x, z)) ?? 0) > 1e-8;
+    const burned = this.burntGrassChunks.has(this.grassChunkKey(x0 + CHUNK_SIZE / 2, z0 + CHUNK_SIZE / 2));
     for (const [mesh, coordinates] of chunk.coverCoordinates) {
       let hidden = chunk.hiddenCover.get(mesh);
       const editedGrass = mesh.userData.groundCover === 'grass' && this.terrainMod.size > 0;
-      if (!hidden && !floors.size && !editedGrass) continue;
+      const burntGrass = burned && mesh.userData.groundCover === 'grass';
+      if (!hidden && !floors.size && !editedGrass && !burntGrass) continue;
       if (!hidden) { hidden = new Map(); chunk.hiddenCover.set(mesh, hidden); }
       let changed = false;
       for (let i = 0; i < coordinates.length / 2; i++) {
@@ -869,7 +882,8 @@ export class World {
         const centerX = Math.round(x / 2) * 2, centerZ = Math.round(z / 2) * 2;
         const xs = Math.abs(x - centerX) === 1 ? [centerX, centerX - 2] : [centerX];
         const zs = Math.abs(z - centerZ) === 1 ? [centerZ, centerZ - 2] : [centerZ];
-        const covered = editedGrass && editedTerrainAt(x, z, changedVertex)
+        const covered = burntGrass && this.burntGrass.has(grassId(x, z))
+          || editedGrass && editedTerrainAt(x, z, changedVertex)
           || xs.some(fx => zs.some(fz => (floors.get(`${fx},${fz}`) ?? []).some(floor =>
             Math.abs(floor.x - x) <= 1 && Math.abs(floor.z - z) <= 1
             && ground <= floor.y + 0.18 && ground >= floor.y - 0.85)));
@@ -1088,7 +1102,72 @@ export class World {
     return nearest;
   }
 
-  findFlammableVegetation(point: { x: number; y: number; z: number }, ignored: ReadonlySet<string>, range = 1.65, kind: 'food' | 'wood' = 'food') {
+  private grassChunkKey(x: number, z: number) {
+    const point = planetCoordinates(x, z);
+    return `${Math.floor(point.x / CHUNK_SIZE)},${Math.floor(point.z / CHUNK_SIZE)}`;
+  }
+
+  private grassFireNear(point: { x: number; y: number; z: number }, range: number, allowed: (id: string) => boolean) {
+    let nearest: VegetationFirePoint | undefined;
+    let distance = range;
+    const cx = Math.floor(point.x / CHUNK_SIZE), cz = Math.floor(point.z / CHUNK_SIZE);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const chunk = this.chunks.get(`${cx + dx},${cz + dz}`);
+      if (!chunk) continue;
+      for (const [mesh, coordinates] of chunk.coverCoordinates) {
+        if (mesh.userData.groundCover !== 'grass') continue;
+        const hidden = chunk.hiddenCover.get(mesh);
+        for (let i = 0; i < coordinates.length / 2; i++) {
+          if (hidden?.has(i)) continue;
+          const x = chunk.x * CHUNK_SIZE + coordinates[2 * i], z = chunk.z * CHUNK_SIZE + coordinates[2 * i + 1];
+          if (Math.abs(z - point.z) >= distance * 1.01) continue;
+          const horizontal = planetDistanceMeters({ x, z }, point);
+          if (horizontal >= distance) continue;
+          const id = grassId(x, z);
+          if (!allowed(id) || this.burntGrass.has(id)) continue;
+          const ground = this.heightAt(x, z);
+          if (ground <= 0.5 || ground >= HIGHLAND_SNOW_LINE) continue;
+          const y = ground + 0.13;
+          const d = Math.hypot(horizontal, point.y - y);
+          if (d >= distance) continue;
+          nearest = { x, y, z, id, fuel: 'grass' };
+          distance = d;
+        }
+      }
+    }
+    return nearest;
+  }
+
+  private markGrassChunks(cell: { x: number; z: number }, chunks: Set<string>) {
+    for (const dx of [-2, 0, 2]) for (const dz of [-2, 0, 2]) chunks.add(this.grassChunkKey(cell.x + dx, cell.z + dz));
+  }
+
+  private refreshGrassChunks(affected: ReadonlySet<string>) {
+    for (const chunk of this.chunks.values()) {
+      if (!affected.has(this.grassChunkKey((chunk.x + 0.5) * CHUNK_SIZE, (chunk.z + 0.5) * CHUNK_SIZE))) continue;
+      this.updateFloorCover(chunk);
+      this.colorChunk(chunk);
+    }
+  }
+
+  burntGrassSnapshot() { return [...this.burntGrass]; }
+
+  restoreBurntGrass(ids: readonly string[]) {
+    const old = this.burntGrassChunks;
+    this.burntGrass = new Set(ids);
+    this.burntGrassChunks = new Set();
+    for (const id of ids) {
+      const cell = grassCell(id);
+      if (cell) this.markGrassChunks(cell, this.burntGrassChunks);
+    }
+    this.refreshGrassChunks(new Set([...old, ...this.burntGrassChunks]));
+  }
+
+  findFlammableVegetation(point: { x: number; y: number; z: number }, ignored: ReadonlySet<string>, range = 1.65, kind: 'food' | 'wood' | 'grass' = 'food') {
+    if (kind === 'grass') {
+      if (this.burntGrass.size >= BURNT_GRASS_LIMIT || this.season === 'Winter') return undefined;
+      return this.grassFireNear(point, range, id => !ignored.has(id));
+    }
     let nearest: VegetationFirePoint | undefined;
     let distance = range;
     for (const object of this.group.children) {
@@ -1107,9 +1186,18 @@ export class World {
     return nearest;
   }
 
-  vegetationFireUnavailable(id: string) { return this.depleted.has(id) || this.treeHarvest.has(id); }
+  vegetationFireUnavailable(id: string) {
+    return grassCell(id) ? this.burntGrass.has(id) || this.burntGrass.size >= BURNT_GRASS_LIMIT
+      : this.depleted.has(id) || this.treeHarvest.has(id);
+  }
 
   loadedVegetationFirePoint(id: string): VegetationFirePoint | undefined {
+    const cell = grassCell(id);
+    if (cell) {
+      const point = nearestPlanetPosition(cell.x, cell.z, this.treeFocus.x, this.treeFocus.z);
+      if (planetDistanceMeters(point, this.treeFocus) >= 21) return undefined;
+      return this.grassFireNear({ ...point, y: this.heightAt(point.x, point.z) + 0.13 }, 3.2, candidate => candidate === id);
+    }
     const object = this.group.children.find(item => item.userData.resourceId === id
       && (item.userData.resource === 'food' || item.userData.resource === 'wood'));
     if (!object) return undefined;
@@ -1120,6 +1208,16 @@ export class World {
 
   burnVegetation(id: string) {
     if (this.vegetationFireUnavailable(id)) return false;
+    const cell = grassCell(id);
+    if (cell) {
+      if (!this.loadedVegetationFirePoint(id)) return false;
+      this.burntGrass.add(id);
+      const changedChunks = new Set<string>();
+      this.markGrassChunks(cell, changedChunks);
+      for (const key of changedChunks) this.burntGrassChunks.add(key);
+      this.refreshGrassChunks(changedChunks);
+      return true;
+    }
     const copies = this.group.children.filter(object => object.userData.resourceId === id
       && (object.userData.resource === 'food' || object.userData.resource === 'wood'));
     if (!copies.length) return false;

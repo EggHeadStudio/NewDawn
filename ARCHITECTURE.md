@@ -20,6 +20,16 @@ Carried bodies get drop priority; loose bodies yield to ordinary interactions. W
 
 `systems/terrain/coastal-water.ts` shades the streamed water mesh using seabed depth, wind and smoothed resolved weather energy. Deeper storm swells, surface normals and foam are visual; swimming and underwater transitions still use the existing sea level.
 
+### Reserve rovers and grass fire
+
+`systems/vehicle/fleet.ts` chooses up to six separated, supported, obstacle-checked reserve sites around the starting region. It reuses the rover rig and swaps parked poses with the one existing active drive controller when the nearest rover is entered. Optional bounded `parkedRovers` records preserve the other poses while `vehicle` retains its existing save shape. Nearby rigs allocate on demand and reset on world changes.
+
+The existing local vegetation fire budget now includes canonical two-metre grass patches. Grass uses the same reach, line-of-sight, single relay and water quench as other vegetation. Burnt grass is separate from harvested resources; its bounded save mark masks the loaded ground-cover instances and tints the terrain. Chunk keys confine refresh work to affected terrain.
+
+### Interior NPC shelter routing
+
+`systems/npc/interior-route.ts` searches the existing bounded ownership room graph for same-level shared doors. The shelter protocol advances through swing-clear approach, centred crossing and clearance waypoints. Only doors the worker can reach and operate are moved; internally opened doors close after crossing. Leaving recomputes the route from the actor's current room, including after Continue. This is not a general navigation mesh or a stair/hatch planner.
+
 ### Nocturnal mountain wanderers
 
 `systems/aliens/wanderers.ts` owns at most two noncombatant quadrupeds, validated optional `nightWanderers` save state, terrain-sampled feet and two-bone presentation IK. Movement/crushing pauses until the corresponding local GLB is loaded; daytime and distant simulation pause without catch-up. Once per night a bounded spawn search checks the whole silhouette and living actors. Nearby planted feet participate in living-body collision; creatures preserve silhouette separation from each other. `wanderer-contacts.ts` caches spherical construction buckets by lifecycle revision and bounds contact batches to 32. Damage uses existing material/collapse/building-stock protections, without refunds or inventory deletion.

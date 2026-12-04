@@ -18,6 +18,26 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('accepts a bounded spare rover fleet without changing legacy saves', () => {
+    const rover = { x: 97, y: 1.8, z: -13, yaw: Math.PI / 2 };
+    expect(isSaveData(oldSave())).toBe(true);
+    expect(isSaveData({ ...oldSave(), parkedRovers: [rover] })).toBe(true);
+    expect(isSaveData({ ...oldSave(), parkedRovers: [rover, { ...rover, x: rover.x + PLANET_WIDTH }] })).toBe(false);
+    expect(isSaveData({ ...oldSave(), parkedRovers: [{ ...rover, y: Infinity }] })).toBe(false);
+    expect(isSaveData({ ...oldSave(), parkedRovers: Array.from({ length: 7 }, (_, z) => ({ ...rover, z })) })).toBe(false);
+  });
+
+  it('distinguishes an active grass fire from previously burnt ground', () => {
+    const active = { id: 'grass:2,-1', ticks: 2 };
+    const burnt = 'grass:1,-1';
+    const save = { ...oldSave(), brushFires: [active], burntGrass: [burnt] };
+    expect(isSaveData(save)).toBe(true);
+    expect(isSaveData({ ...save, burntGrass: [burnt, active.id] })).toBe(false);
+    expect(isSaveData({ ...save, burntGrass: [burnt, burnt] })).toBe(false);
+    expect(isSaveData({ ...save, burntGrass: ['grass:99999999,0'] })).toBe(false);
+    expect(isSaveData({ ...save, burntGrass: ['2,-1'] })).toBe(false);
+  });
+
   it('round-trips optional night wanderers but rejects corrupt or cross-world state', () => {
     const nightWanderers = createWandererFixture({ seed: 1847, kind: 'tall-tusked', position: { x: 4, z: 5 }, heading: 0 });
     expect(isSaveData(JSON.parse(JSON.stringify({ ...oldSave(), nightWanderers })))).toBe(true);

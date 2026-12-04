@@ -2,6 +2,8 @@
 
 This is the durable vision, not a claim that the features exist. See [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md), [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [TEST_REPORT.md](TEST_REPORT.md) for current evidence and limitations.
 
+**Authorized continuation, 2026-12-04:** continue the remaining gameplay work on existing `main` and publish verified slices. The reserve rover, bounded grass-fire and same-floor NPC shelter checkpoints do not replace the longer-term transportation, ecology, terrain, NPC or physics requirements. See the tracker for what remains.
+
 **Authorized follow-up, 2026-12-04:** prioritize shoulder carry and responsive ocean visuals for the next in-place delivery. Preserve the larger scope: NPC behavior/building and multi-room routes, expanded homes/Storage, final alien/wildlife art and ecology, taming/riding, grass fires, wider mountains, more discoverable rovers, and outboard boats with drift, boarding, driving and wave response. The carry and water slice does not complete those requirements.
 
 **Authorized delivery, 2026-12-04:** remove excavation from E/mobile Interact and legacy ambient humanoid enemies; add persistent carryable decaying bodies and two nonaggressive nocturnal leviathans with construction contact damage, then verify, commit/push this existing `main` and pause. Terrain tools retain excavation. The intermittent landscape Storage paint case may remain open by explicit user acceptance; do not describe it as fixed.
