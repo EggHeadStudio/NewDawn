@@ -112,13 +112,13 @@ describe('wildlife presentation', () => {
 
   it('collapses a restored carcass, shows nearby flies, decays and removes its visual', () => {
     const { scene, live, presentation } = fixture();
-    presentation.resetWildlife([{ ...animal('bird', 0), health: 0, carcassAge: 60 }]);
+    presentation.resetWildlife([{ ...animal('bird', 0), health: 0, carcassAge: 12 * 3600 }]);
     const model = presentation.animalModels.get('bird-0')!;
     expect(model.rotation.z).toBeCloseTo(-Math.PI / 2);
     expect(scene.getObjectByName('carcass-flies')?.visible).toBe(true);
     expect(updateAuthoredAnimal).not.toHaveBeenCalled();
     const initialScale = model.scale.x;
-    live.wildlife[0].carcassAge = 800;
+    live.wildlife[0].carcassAge = 24 * 3600;
     presentation.updateAnimalModels(1000, 0.1);
     expect(model.scale.x).toBeLessThan(initialScale);
     live.playerGeographic = planetPositionToGeographic(200, 0);

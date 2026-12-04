@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { weatherForDay, type Weather } from '../src/calendar';
 
 type SavedWorld = {
-  resources: { wood: number };
+  resources: { wood: number; stone: number };
   minerals: { coal: number };
   torch?: { crafted: boolean; equipped: boolean; lit: boolean };
   buildings: Array<{ kind: string; id?: string; lit?: boolean; x: number; z: number }>;
+  wildlife?: unknown[];
   terrain: Record<string, number>;
   player: { x: number; z: number };
   npc: { x: number; z: number };
@@ -17,7 +18,7 @@ type SavedWorld = {
   calendar: { minute: number; day: number };
 };
 
-async function worldRecord(page: Page, update?: 'resources' | 'night' | 'day') {
+async function worldRecord(page: Page, update?: 'resources' | 'campfire-resources' | 'night' | 'day') {
   return page.evaluate(update => new Promise<SavedWorld>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
     request.onerror = () => reject(request.error);
@@ -29,16 +30,18 @@ async function worldRecord(page: Page, update?: 'resources' | 'night' | 'day') {
       let data: SavedWorld;
       get.onsuccess = () => {
         data = get.result;
-        if (update === 'resources') {
+        if (update === 'resources' || update === 'campfire-resources') {
           data.version = 11;
           delete data.planetPositions;
-        }
-        if (update === 'resources') {
           data.resources.wood = 30;
+          if (update === 'campfire-resources') {
+            data.resources.stone = 4;
+            data.wildlife = [];
+          }
           data.minerals.coal = 2;
           data.npc = { x: data.player.x + 30, z: data.player.z + 30 };
           data.vehicle = { x: data.player.x - 30, z: data.player.z - 30 };
-          data.calendar.minute = 0;
+          data.calendar.minute = update === 'campfire-resources' ? 1140 : 0;
         } else if (update) data.calendar.minute = update === 'day' ? 720 : 0;
         if (update) store.put(data, 'primary');
       };
@@ -147,12 +150,15 @@ test('shows actual sunrise, sunset and weather-dependent nights', { tag: ['@envi
   }
 });
 
-test('places a torch post and lights, extinguishes and reloads it', { tag: ['@fire'] }, async ({ page }) => {
+for (const fixture of [
+  { kind: 'torchpost', name: 'torch post', actionName: 'torch', toastName: 'Torch post' },
+  { kind: 'campfire', name: 'campfire', actionName: 'campfire', toastName: 'Campfire' },
+] as const) test(`places a ${fixture.name} and lights, extinguishes and reloads it`, { tag: ['@fire'] }, async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
-  await worldRecord(page, 'resources');
+  await worldRecord(page, fixture.kind === 'campfire' ? 'campfire-resources' : 'resources');
   await continueWorld(page);
   await page.locator('#toolHubButton').click();
   await page.locator('#inventoryButton').click();
@@ -162,7 +168,7 @@ test('places a torch post and lights, extinguishes and reloads it', { tag: ['@fi
   await page.locator('#closeCraft').click();
   const start = await worldRecord(page);
   await page.locator('[data-tool="build"]').click();
-  await selectBuildItem(page, '[data-building="torchpost"]');
+  await selectBuildItem(page, `[data-building="${fixture.kind}"]`);
   await page.waitForTimeout(1000);
   const point = await page.evaluate(player => {
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
@@ -181,30 +187,37 @@ test('places a torch post and lights, extinguishes and reloads it', { tag: ['@fi
   expect(point, 'No accessible post placement near the survivor').not.toBeNull();
   await page.mouse.move(point!.x, point!.y);
   await page.locator('#confirmBuild').click();
-  await expect.poll(async () => (await worldRecord(page)).buildings.filter(building => building.kind === 'torchpost').length).toBe(1);
+  await expect.poll(async () => (await worldRecord(page)).buildings.filter(building => building.kind === fixture.kind).length).toBe(1);
   await page.locator('#cancelBuild').click();
-  const placed = (await worldRecord(page)).buildings.find(building => building.kind === 'torchpost')!;
+  const placed = (await worldRecord(page)).buildings.find(building => building.kind === fixture.kind)!;
+  expect(placed.lit).toBe(false);
+  if (fixture.kind === 'campfire') expect((await worldRecord(page)).resources.stone).toBe(start.resources.stone - 4);
   expect(Math.hypot(placed.x - start.player.x, placed.z - start.player.z), `Placed post: ${JSON.stringify(placed)}`).toBeLessThan(2.5);
-  await expect(page.locator('#controlsHint')).toContainText('Light torch');
+  await expect(page.locator('#controlsHint')).toContainText(`Light ${fixture.actionName}`);
   await page.mouse.click(1000, 500);
   await expect.poll(() => page.evaluate(() => document.pointerLockElement?.id)).toBe('game');
   await expect(page.locator('#controlsHint')).toContainText('MOUSE LOOK ACTIVE');
-  await expect(page.locator('#controlsHint')).toContainText('Light torch');
+  await expect(page.locator('#controlsHint')).toContainText(`Light ${fixture.actionName}`);
   await page.keyboard.press('e');
-  await expect(page.locator('#toast')).toHaveText('Torch post lit');
+  await expect(page.locator('#toast')).toHaveText(`${fixture.toastName} lit`);
+  if (fixture.kind === 'campfire' && captureScreenshots) {
+    await expect.poll(() => page.evaluate(() =>
+      (window as Window & { __newDawnState(): { constructionStages: unknown[] } }).__newDawnState().constructionStages.length)).toBe(0);
+    await page.screenshot({ path: info.outputPath('campfire-lit.png') });
+  }
   await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
   await save(page);
-  const first = (await worldRecord(page)).buildings.find(building => building.kind === 'torchpost')!;
+  const first = (await worldRecord(page)).buildings.find(building => building.kind === fixture.kind)!;
   expect(first.lit).toBe(true);
   expect(first.id).toBeTruthy();
   await continueWorld(page);
   await page.keyboard.press('e');
-  await expect(page.locator('#toast')).toHaveText('Torch post extinguished');
+  await expect(page.locator('#toast')).toHaveText(`${fixture.toastName} extinguished`);
   await page.keyboard.press('e');
-  await expect(page.locator('#toast')).toHaveText('Torch post lit');
+  await expect(page.locator('#toast')).toHaveText(`${fixture.toastName} lit`);
   await save(page);
-  const restored = (await worldRecord(page)).buildings.find(building => building.kind === 'torchpost')!;
+  const restored = (await worldRecord(page)).buildings.find(building => building.kind === fixture.kind)!;
   expect(restored.id).toBe(first.id);
   expect(restored.lit).toBe(true);
   await page.reload();

@@ -3,7 +3,7 @@ import { addPiece, isFloorPiece, isRoomWall, isWindow, replacePiece, replacement
 import type { ConstructionStages } from '../../construction-animation';
 import type { Effects } from '../../effects';
 import type { ConstructionInputState } from '../../game/construction-input';
-import { spend, type BuildingKind, type Inventory } from '../../gameplay';
+import { isFireFixtureKind, spend, type BuildingKind, type Inventory } from '../../gameplay';
 import type { PowerNode } from '../../power';
 import type { RoadSegment } from '../../roads';
 import type { SmeltingJob } from '../../smelting';
@@ -20,6 +20,7 @@ export type BuildingRecord = PowerNode & {
   lit?: boolean;
   contents?: ResourceStock;
   paintColor?: string;
+  damage?: number;
   owner?: StructureOwner;
 };
 
@@ -100,7 +101,7 @@ export function createBuildAction(deps: BuildActionDependencies) {
     deps.buildings.push(building);
     deps.buildingRecords.push({ kind: deps.input.buildKind, x: building.position.x, z: building.position.z, y: building.position.y, rotation: deps.input.buildRotation, charge: 0, powered: false,
       ...(deps.input.buildKind === 'storage' ? { owner: 'player' as const } : {}),
-      ...(deps.input.buildKind === 'torchpost' ? { id: (0, deps.newPieceId)(), lit: false } : {}) });
+      ...(isFireFixtureKind(deps.input.buildKind) ? { id: (0, deps.newPieceId)(), lit: false } : {}) });
     deps.constructionStages.startBuilding(deps.input.buildKind, building, 'build');
     (0, deps.syncConstructionStages)();
     (0, deps.markStructureCollisionDirty)();

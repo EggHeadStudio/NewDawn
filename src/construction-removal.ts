@@ -84,16 +84,24 @@ export type RemovableBuilding = {
   contents?: ResourceStock;
   smelting?: SmeltingJob;
   charge?: number;
+  damage?: number;
+  paintColor?: string;
 };
 
-export function planBuildingRemoval(building: RemovableBuilding, freeCapacity: number): RemovalPlan<object> {
+export function buildingRemovalProblem(building: RemovableBuilding) {
   if (building.contents && stockTotal(building.contents) > 0) {
-    return { ok: false, reason: 'Empty Storage before removing it' };
+    return 'Empty Storage before removing it';
   }
-  if (building.smelting) return { ok: false, reason: 'Wait for smelting to finish before removal' };
+  if (building.smelting) return 'Wait for smelting to finish before removal';
   if (building.kind === 'battery' && (building.charge ?? 0) > 0) {
-    return { ok: false, reason: 'Drain the battery before removing it' };
+    return 'Drain the battery before removing it';
   }
+  return undefined;
+}
+
+export function planBuildingRemoval(building: RemovableBuilding, freeCapacity: number): RemovalPlan<object> {
+  const reason = buildingRemovalProblem(building);
+  if (reason) return { ok: false, reason };
   const refund = halfCost(buildingCosts[building.kind]);
   const capacity = capacityProblem(refund, freeCapacity);
   return capacity ? { ok: false, reason: capacity } : { ok: true, refund };

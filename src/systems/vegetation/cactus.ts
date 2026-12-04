@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const SIDES = 16;
-const SEGMENTS = 16;
+const SEGMENTS = 12;
 
 function cactusGeometry(variant: number) {
   const positions: number[] = [];
@@ -11,22 +11,24 @@ function cactusGeometry(variant: number) {
   const spine = new THREE.Color('#d4cba3');
   const up = new THREE.Vector3(0, 1, 0);
 
-  function tube(curve: (t: number) => THREE.Vector3, radius: number, ribCount: number) {
+  function tube(curve: (t: number) => THREE.Vector3, radius: number, barrel = false) {
     const start = positions.length / 3;
     for (let row = 0; row <= SEGMENTS; row++) {
       const t = row / SEGMENTS;
       const center = curve(t);
       const tangent = curve(Math.min(1, t + 0.001)).sub(curve(Math.max(0, t - 0.001))).normalize();
       const orientation = new THREE.Quaternion().setFromUnitVectors(up, tangent);
-      const crown = t < 0.875 ? 1 : Math.sqrt(Math.max(0, 1 - ((t - 0.875) / 0.125) ** 2));
+      const crown = barrel ? Math.pow(Math.sin(Math.PI * (0.25 + 0.75 * t)), 0.58)
+        : t < 0.83 ? 1 - 0.09 * t : 0.925 * Math.sqrt(Math.max(0, 1 - ((t - 0.83) / 0.17) ** 2));
       for (let column = 0; column < SIDES; column++) {
         const angle = column * Math.PI * 2 / SIDES;
-        const ridge = 0.88 + 0.12 * Math.cos(angle * ribCount);
+        const ridge = 0.88 + 0.12 * Math.cos(angle * 8);
         const radial = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)).applyQuaternion(orientation);
         const point = center.clone().addScaledVector(radial, radius * crown * ridge);
         positions.push(point.x, point.y, point.z);
-        const shade = 0.87 + ridge * 0.13 + 0.05 * Math.sin(row * 0.7 + column * 0.9 + variant);
-        colors.push(green.r * shade, green.g * shade, green.b * shade);
+        const shade = 0.66 + ridge * 0.32 + 0.09 * Math.sin(row * 0.68 + column * 0.9 + variant);
+        const baseTan = Math.max(0, 1 - t * 5) * 0.12;
+        colors.push(green.r * shade + baseTan, green.g * shade + baseTan * 0.46, green.b * shade);
       }
     }
     for (let row = 0; row < SEGMENTS; row++) for (let column = 0; column < SIDES; column++) {
@@ -37,14 +39,14 @@ function cactusGeometry(variant: number) {
       const d = start + (row + 1) * SIDES + next;
       indices.push(a, b, c, c, b, d);
     }
-    for (let row = 2; row < 14; row += 3) for (let column = 0; column < SIDES; column += 2) {
+    for (let row = 2; row < 11; row += 2) for (let column = 0; column < SIDES; column += 2) {
       const pointIndex = start + row * SIDES + column;
       const point = new THREE.Vector3(positions[pointIndex * 3], positions[pointIndex * 3 + 1], positions[pointIndex * 3 + 2]);
       const center = curve(row / SEGMENTS);
       const radial = point.clone().sub(center).normalize();
       const tangent = curve(Math.min(1, row / SEGMENTS + 0.001)).sub(curve(Math.max(0, row / SEGMENTS - 0.001))).normalize();
       const edge = new THREE.Vector3().crossVectors(radial, tangent).normalize().multiplyScalar(0.006);
-      const tip = point.clone().addScaledVector(radial, 0.035).addScaledVector(tangent, 0.008);
+      const tip = point.clone().addScaledVector(radial, 0.033).addScaledVector(tangent, 0.014);
       const spike = positions.length / 3;
       for (const vertex of [point.clone().sub(edge), point.clone().add(edge), tip]) {
         positions.push(vertex.x, vertex.y, vertex.z);
@@ -54,11 +56,14 @@ function cactusGeometry(variant: number) {
     }
   }
 
-  tube(t => new THREE.Vector3(0.015 * Math.sin(t * Math.PI), t * 1.45, 0), 0.19, 8);
+  const barrel = variant === 0;
+  tube(t => new THREE.Vector3((barrel ? 0.018 : 0.059) * Math.sin(t * Math.PI / 2),
+    t * (barrel ? 0.91 : 1.45), 0.027 * t * t), barrel ? 0.24 : 0.18, barrel);
   const branches = variant === 0 ? [] : variant === 1 ? [-1] : [-1, 1];
   for (const side of branches) {
-    tube(t => new THREE.Vector3(side * (0.12 + 0.24 * Math.sin(Math.min(1, t * 2) * Math.PI / 2)),
-      0.58 + t * (side < 0 ? 0.64 : 0.48), 0), 0.095, 8);
+    tube(t => new THREE.Vector3(side * (0.095 + 0.242 * Math.sin(Math.min(1, t * 1.65) * Math.PI / 2)),
+      (side < 0 ? 0.5 : 0.75) + t * (side < 0 ? 0.70 : 0.42),
+      side * 0.11 * Math.sin(t * Math.PI / 2)), side < 0 ? 0.098 : 0.077);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -71,7 +76,7 @@ function cactusGeometry(variant: number) {
 
 export class CactusAssets {
   private readonly geometries = new Map<number, THREE.BufferGeometry>();
-  private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
 
   create(variant: number) {
     let geometry = this.geometries.get(variant);

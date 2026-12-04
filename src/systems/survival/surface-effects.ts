@@ -6,6 +6,7 @@ import type { PlayerMotionState } from '../../game/player-motion';
 import type { VehicleMotionState } from '../../game/vehicle-motion';
 import type { WaterEffects } from '../../water-effects';
 import { biomeAt, type World } from '../../world';
+import { HIGHLAND_SNOW_LINE } from '../terrain/highlands';
 
 interface SurfaceEffectsDependencies {
   readonly player: Object3D;
@@ -30,7 +31,7 @@ export function createSurfaceEffects(deps: SurfaceEffectsDependencies) {
     footprints.update(dt, deps.player.position, !vehicleMotion.driving && playerMotion.grounded && !touchingWater && !(0, deps.gameplayBlocked)(), (x, z) => {
       const height = deps.world.heightAt(x, z);
       if (floorSurface(structures, x, z, deps.player.position.y, height) > height + 0.05) return undefined;
-      return footprintSurface(biomeAt(x, z, deps.seed), season, weather, height);
+      return footprintSurface(height >= HIGHLAND_SNOW_LINE ? 'snow' : biomeAt(x, z, deps.seed), season, weather, height);
     }, (x, z) => deps.world.heightAt(x, z));
     playerMotion.rippleTimer = Math.max(0, playerMotion.rippleTimer - dt);
     if (touchingWater && !playerMotion.waterContact) {

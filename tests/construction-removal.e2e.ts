@@ -583,7 +583,7 @@ test(`a supported upper floor and ${upperKind} prevent removing their supports: 
 }
 
 for (const layout of [layouts[0], layouts[2]]) {
-test(`digging cannot undermine a floor: ${layout.name}`, { tag: ['@construction'] }, async ({ browser }) => {
+test(`Interact never excavates a supporting floor: ${layout.name}`, { tag: ['@construction'] }, async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
     hasTouch: layout.touch, isMobile: layout.touch });
   const page = await context.newPage();
@@ -621,7 +621,7 @@ test(`digging cannot undermine a floor: ${layout.name}`, { tag: ['@construction'
     await reloadGame(page, layout);
     if (layout.touch) await press(page, layout, '#actionB');
     else await page.keyboard.press('e');
-    await expect(page.locator('#toast')).toHaveText('Cannot dig under construction');
+    await expect(page.locator('#toast')).toHaveText('Nothing to interact with');
     const after = await saveWhilePaused(page, layout);
     expect(after.terrain).toEqual(fixture.terrain);
     expect(after.structures).toEqual(fixture.structures);

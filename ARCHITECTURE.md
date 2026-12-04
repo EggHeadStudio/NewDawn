@@ -8,6 +8,44 @@
 
 ## Current architecture
 
+### Corpse lifecycle
+
+`systems/wildlife/carcass.ts` uses game-second ages: fresh before 12 h, rotting with climate-limited flies at 12–24 h, skeleton at 24–48 h, then removal. The simulation passes calendar speed into wildlife aging. `systems/wildlife/bodies.ts` owns optional validated `SaveData.bodies`, carried state, bounded presentation and collision-checked drops; dead workers retain their original identity/inventory and expired-body tombstones. A scene-scoped `defeat.ts` callback reserves and saves one body at defeat, then transfers rendering ownership after the larger alien's 1.15s collapse. Mid-collapse saves restore one settled body. `main.ts` registers update/load/reset and snapshot wiring. E/mobile Interact harvests fresh animal remains into capacity-checked Pack food or carries/drops human/alien remains. Kill hits no longer mint animal food. The budget reserves 72 worker records and keeps at most 88 enemy remains, reclaiming the oldest non-carried enemy at saturation.
+
+Carried bodies get drop priority; loose bodies yield to ordinary interactions. Workers with recoverable supplies retain the existing loot panel, including capacity checks, which also exposes the Carry Body action. Worker floor clearance stays part of the persisted corpse height.
+
+### Nocturnal mountain wanderers
+
+`systems/aliens/wanderers.ts` owns at most two noncombatant quadrupeds, validated optional `nightWanderers` save state, terrain-sampled feet and two-bone presentation IK. Movement/crushing pauses until the corresponding local GLB is loaded; daytime and distant simulation pause without catch-up. Once per night a bounded spawn search checks the whole silhouette and living actors. Nearby planted feet participate in living-body collision; creatures preserve silhouette separation from each other. `wanderer-contacts.ts` caches spherical construction buckets by lifecycle revision and bounds contact batches to 32. Damage uses existing material/collapse/building-stock protections, without refunds or inventory deletion.
+
+The camera far plane is at least 800m for these very large silhouettes; streamed terrain/nature budgets and ordinary fog remain unchanged. Only wanderer materials have quarter-density depth fog, so elevated bodies can be seen beyond the ground-clutter fog distance. Their models have no shadow-map casting or new lights. This is bounded local fauna, not persistent whole-planet migration or final anatomical/art acceptance.
+
+### Prompt #13 coastal water and grass
+
+The coastal material uses stable projected-grid phase coordinates and the existing per-vertex shoreline depth, which terrain edits refresh. Cross-swell and gust modulation use integer spatial harmonics over a 384-metre period, preserving phase continuity at coordinate wraps. Wind changes swell speed, surface amplitude and foam; the visual surface does not change the swimming level. Grass density and height vary in meadow/forest patches within the existing per-cell and vegetation LOD budgets; the edited-terrain mask still owns grass suppression.
+
+### Prompt #13 fire fixtures and structural spread
+
+Campfires use the ordinary paid building lifecycle and the pooled fire-light/spark presentation. Campfires and torch posts have distinct building kinds with the same validated, unique ID and saved lit state. The ring has its own low collision profile. `systems/fire/spread.ts` advances nearby campfires and up to four burning structures on a bounded cadence; only exposed combustible pieces ignite, then use the shared damage and collapse path. Fire persists on those pieces, and a successful, unobstructed pour consumes the bucket's single saved water charge without repairing damage. Enclosed lights are noncombustible structural attachments; they reuse the nearby light pool without entering spread or spark simulation. Wall lights require a solid wall; ceiling lights require a manual roof tile.
+
+Vegetation fire uses the existing `brushFires` save field for up to two active resource IDs, their remaining local ticks and whether their relay has been spent. A shrub lit directly can ignite one exposed neighboring shrub within 3.5 metres; the secondary fire cannot relay again. Nearby campfires and burning wood can also ignite untouched standing trees. Trees do not relay, and trees with harvest progress are protected. Restore resolves each ID to the streamed resource; outside local simulation range, burning pauses rather than disappearing or consuming unloaded resources. The bucket remains a saved water charge, with its held prop derived from the player pose, not stored separately.
+
+### Prompt #13 alien breaches
+
+`systems/aliens/variants.ts` owns body sizes, windups and spawn odds. Larger aliens use the existing prey-awareness and bounded collision runtime; a swing locks the blocking edge or standalone solid on the last known prey route and rechecks the same obstruction at impact. Both paths use shared demolition and preserve protected building contents. A calm medium stalker can also hunt visible nearby ground wildlife when it has no human cue; the impact rechecks prey identity, distance and cover before applying damage and saving the wildlife state. The current variants use independent locally cached rigs derived from the tracked small alien source; the runtime samples their swing clips against the simulation timer.
+
+Stalkers beyond close range can also use the bounded spawn-time cover search. Candidate checks use the variant's radius and eye height. Seeking plays the slower approach gait; waiting plays the authored scanning crouch. Sensed prey or a timeout ends the wait. Giants pursue rather than selecting hiding spots and restrict wildlife targets to large grazers.
+
+### Prompt #13 highland terrain
+
+New worlds save `highlandTerrain: true`; existing saves without it retain their exact generation profile. The two bounded ridges modify the same vertices sampled by rendered triangles, edits and ground collision. Snow above 34 metres is an altitude band independent of rain/cloud suppression in dry regions, and the detailed Atlas samples the live ground height. Streamed shrubs above the snow line use frosted art without changing their resource IDs.
+
+### Prompt #13 structural damage
+
+Structural pieces can save an optional integer `damage` percentage; older records without it remain intact. Axe swings resolve against the same aimed piece at impact. `systems/construction/damage.ts` applies material resistance and uses the existing support graph to identify collapse before changing the structure list. Destruction does not refund materials; the demolition runtime shares paint, roof, floor-cover and collision cleanup between dismantling and destruction.
+
+Standalone buildings use the same timed axe contact and an optional saved damage percentage. Damage darkens the existing or painted surface without tinting fire and storage contents. Destruction shares building cleanup with dismantling but yields no refund; stocked Storage, active smelters and charged batteries are protected from removal.
+
 ### Four-area continuation
 
 `src/systems/npc/home-session.ts` adapts live world/actor getters to finite builder resources, supported eight-stage starter-home plans, explicit player handovers and collision-checked local door routes. Worker records carry optional validated build progress, six-unit building packs and personal saw state. A saw handover uses a counted tool or consumes two wood and two iron; no uncounted selected tool or private Storage stock is minted into NPC supplies. Existing needs, danger and player orders retain priority.

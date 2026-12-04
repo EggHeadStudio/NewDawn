@@ -1,0 +1,16 @@
+Night mountain wanderers — original NewDawn project work.
+
+Author: OpenAI coding assistant, created for the NewDawn project, 2026-12-04.
+Source: tools/blender/night_wanderers.py (local, reproducible procedural sculpt).
+Editable sources: art-source/night-wanderer-tall-tusked.blend and
+art-source/night-wanderer-broad-backed.blend.
+Runtime: wanderer-tall-tusked.glb and wanderer-broad-backed.glb.
+
+No third-party meshes, scans, textures, animation or paid assets were used.
+These original project assets follow the project's own terms; this notice
+does not assert a third-party CC license or dedicate project work to CC0.
+No protected prompt10 experiments or existing creature sources are inputs.
+
+These are original art candidates, not a claim of final art acceptance.
+The parent must inspect actual gameplay at human-relative scale, on desktop
+and mobile, before approving silhouette, terrain contact and performance.

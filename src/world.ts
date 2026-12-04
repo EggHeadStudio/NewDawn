@@ -10,7 +10,14 @@ import { createTerrainMaterial, TerrainTextures } from './terrain-material';
 import { NatureAssets, type NatureTreeVariant } from './nature-assets';
 import { GroundNatureAssets, type GroundAssetKind } from './ground-nature-assets';
 import { CactusAssets } from './systems/vegetation/cactus';
+import { tropicalGeometry } from './systems/vegetation/tropical';
+import { aridShrub } from './systems/vegetation/arid-shrub';
+import { palmFanGeometry } from './systems/vegetation/palm';
+import { acaciaGeometry } from './systems/vegetation/acacia';
 import { editedTerrainAt } from './systems/vegetation/terrain-cover';
+import { COASTAL_REPEAT_METERS, createCoastalWaterMaterial } from './systems/terrain/coastal-water';
+import type { VegetationFirePoint } from './systems/fire/brush';
+import { highlandCentres, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import { isFloorPiece, type StructuralPiece } from './construction';
 import type { RoadSegment } from './roads';
@@ -76,7 +83,10 @@ function islandHeight(x: number, z: number, seed: number) {
 }
 
 export function terrainHeight(x: number, z: number, seed: number) {
-  const point = planetCoordinates(x, z);
+  return canonicalTerrainHeight(planetCoordinates(x, z), seed);
+}
+
+function canonicalTerrainHeight(point: { x: number; z: number }, seed: number) {
   const distance = Math.max(Math.abs(point.x), Math.abs(point.z));
   if (distance <= 48) return islandHeight(point.x, point.z, seed);
   const outside = planetHeight(point.x, point.z, seed);
@@ -240,8 +250,11 @@ export class World {
   readonly size = CHUNK_SIZE;
   readonly step = 1;
 
-  constructor(seed: number, renderDistance = 1, alphaCoverage = false) {
+  private readonly mountains: ReturnType<typeof highlandCentres> | undefined;
+
+  constructor(seed: number, renderDistance = 1, alphaCoverage = false, readonly highlandTerrain = false) {
     this.seed = seed;
+    this.mountains = highlandTerrain ? highlandCentres(seed) : undefined;
     this.radius = Math.max(1, Math.min(3, Math.floor(renderDistance)));
     this.natureAssets = typeof document === 'undefined' ? null : new NatureAssets(family => {
       for (const chunk of this.chunks.values()) {
@@ -371,7 +384,8 @@ export class World {
 
   private colorChunk(chunk: Chunk) {
     const terrain = chunk.terrain.material as THREE.MeshStandardMaterial;
-    terrain.color.set(this.season === 'Autumn' ? '#f2d1a6' : '#ffffff');
+    const autumn = this.season === 'Autumn' ? new THREE.Color('#f2d1a6') : null;
+    terrain.color.set(!this.highlandTerrain && autumn ? autumn : '#ffffff');
     const geometry = chunk.terrain.geometry;
     const colors = geometry.attributes.color;
     const positions = geometry.attributes.position;
@@ -379,11 +393,13 @@ export class World {
     const snow = new THREE.Color('#d7e5df');
     for (let i = 0; i < colors.count; i++) {
       const base = new THREE.Color().setRGB(chunk.baseColors[i * 3], chunk.baseColors[i * 3 + 1], chunk.baseColors[i * 3 + 2]);
+      if (this.highlandTerrain && positions.getY(i) >= HIGHLAND_SNOW_LINE) base.set('#e5edf0');
+      else if (autumn && this.highlandTerrain) base.multiply(autumn);
       if (this.season === 'Winter' && positions.getY(i) > 0.45) base.lerp(snow, 0.75);
       colors.setXYZ(i, base.r, base.g, base.b);
       const x = chunk.x * CHUNK_SIZE + CHUNK_SIZE / 2 + chunk.terrainCoordinates[i * 2];
       const z = chunk.z * CHUNK_SIZE + CHUNK_SIZE / 2 + chunk.terrainCoordinates[i * 2 + 1];
-      const biome = biomeAt(x, z, this.seed);
+      const biome = this.surfaceBiome(x, z);
       blends.setY(i, biome === 'desert' ? 1 : THREE.MathUtils.clamp((0.7 - positions.getY(i)) / 0.7, 0, 1));
       blends.setZ(i, biome === 'snow' || (this.season === 'Winter' && positions.getY(i) > 0.45) ? 1 : 0);
       blends.setW(i, biome === 'rock' ? 1 : 0);
@@ -450,10 +466,10 @@ export class World {
       const x = pos.getX(i) + x0 + CHUNK_SIZE / 2;
       const z = pos.getZ(i) + z0 + CHUNK_SIZE / 2;
       pos.setY(i, this.vertexHeight(x, z));
-      const biome = biomeAt(x, z, this.seed);
+      const biome = this.surfaceBiome(x, z);
       const geographic = planetCoordinates(x, z);
       const latitude = geographic.z / PLANET_HEIGHT * 180;
-      const climate = climateZone(latitude, pos.getY(i) * 100, 800,
+      const climate = climateZone(latitude, (this.highlandTerrain ? Math.min(7, pos.getY(i)) : pos.getY(i)) * 100, 800,
         0.5 + seededNoise(geographic.x, geographic.z, this.seed) * 0.35, this.seed);
       color.set(terrainPalette(biome, climate));
       const variation = Math.sin(geographic.x * 0.31 + this.seed) * Math.cos(geographic.z * 0.27 - this.seed);
@@ -488,34 +504,15 @@ export class World {
     terrain.position.set(x0 + CHUNK_SIZE / 2, 0, z0 + CHUNK_SIZE / 2);
     terrain.userData.chunk = `${cx},${cz}`;
     terrain.receiveShadow = true;
-    const waterMaterial = new THREE.MeshPhysicalMaterial({
-      color: '#4e9daa', transparent: true, opacity: 0.76, roughness: 0.24, metalness: 0.05, depthWrite: false,
-    });
-    const waterOrigin = { value: new THREE.Vector2((x0 + CHUNK_SIZE / 2) % 48, (z0 + CHUNK_SIZE / 2) % 48) };
-    waterMaterial.onBeforeCompile = shader => {
-      shader.uniforms.waterTime = this.waterTime;
-      shader.uniforms.waterWind = this.waterWind;
-      shader.uniforms.waterOrigin = waterOrigin;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform vec2 waterOrigin;\nattribute float waterDepth;\nvarying vec2 waterCoordinate;\nvarying float shoreDepth;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nwaterCoordinate = vec2(position.x, -position.y) + waterOrigin;\nshoreDepth = waterDepth;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float waterTime;\nuniform float waterWind;\nvarying vec2 waterCoordinate;\nvarying float shoreDepth;')
-        .replace('#include <color_fragment>', `#include <color_fragment>
-          float wave = sin(waterCoordinate.x * 0.392699 + waterCoordinate.y * 0.261799 + waterTime * 0.8);
-          wave += sin(waterCoordinate.x * 0.261799 - waterCoordinate.y * 0.392699 - waterTime * 0.55);
-          float glint = smoothstep(0.9, 1.7, wave) * (0.18 + 0.12 * waterWind);
-          diffuseColor.rgb *= 0.9 + wave * 0.09;
-          diffuseColor.rgb += vec3(0.25, 0.31, 0.28) * glint;
-          diffuseColor.a *= smoothstep(0.0, 0.35, shoreDepth);`);
-    };
+    const waterMaterial = createCoastalWaterMaterial(new THREE.Vector2((x0 + CHUNK_SIZE / 2) % COASTAL_REPEAT_METERS,
+      (z0 + CHUNK_SIZE / 2) % COASTAL_REPEAT_METERS), this.waterTime, this.waterWind);
     const waterGeometry = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE);
     waterGeometry.setIndex(geometry.getIndex()!.clone());
     const waterDepth = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) waterDepth[i] = -0.08 - pos.getY(i);
     waterGeometry.setAttribute('waterDepth', new THREE.BufferAttribute(waterDepth, 1));
+    waterGeometry.setAttribute('waterOffset', new THREE.BufferAttribute(terrainCoordinates, 2));
     const water = new THREE.Mesh(waterGeometry, waterMaterial);
-    water.userData.waterOrigin = waterOrigin;
     water.rotation.x = -Math.PI / 2;
     water.position.set(x0 + CHUNK_SIZE / 2, -0.08, z0 + CHUNK_SIZE / 2);
     water.name = 'water';
@@ -658,8 +655,9 @@ export class World {
     const pz = z + (seededNoise(point.z, point.x, this.seed + 3) - 0.5) * (point.reflected ? -1 : 1);
     const h = legacy ? terrainHeight(px, pz, this.seed) : this.heightAt(px, pz);
     const surface = legacy ? this.heightAt(px, pz) : h;
-    const biome = biomeAt(px, pz, this.seed);
-    const family = vegetationFamilyAt(px, pz, this.seed);
+    const biome = this.surfaceBiome(px, pz);
+    const family = this.highlandTerrain && (biome === 'rock' || this.baseHeight(px, pz) >= HIGHLAND_SNOW_LINE)
+      ? 'none' : vegetationFamilyAt(px, pz, this.seed);
     const canGrowTree = (family === 'deciduous' || family === 'conifer')
       && seededNoise(point.x, point.z, this.seed + 8) > (family === 'conifer' ? 0.52 : 0.42);
     if (harvest && !canGrowTree) throw new Error(`Tree harvest does not match resource ${id}`);
@@ -713,15 +711,22 @@ export class World {
       } else if (placement.kind === 'food') {
         const bush = new THREE.Group();
         bush.position.set(px, surface, pz);
-        const foliage = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), new THREE.MeshStandardMaterial({ color: '#487a4a', roughness: 1 }));
-        foliage.userData.bushFoliage = true;
-        foliage.position.y = 0.4;
-        foliage.scale.set(1, 0.7, 0.85);
-        bush.add(foliage);
-        const berries = new THREE.Mesh(new THREE.IcosahedronGeometry(0.12, 0), new THREE.MeshStandardMaterial({ color: '#cd6863' }));
-        berries.userData.bushBerries = true;
-        berries.position.set(0.25, 0.63, 0.24);
-        bush.add(berries);
+        const frosted = this.highlandTerrain && surface >= HIGHLAND_SNOW_LINE;
+        if (family === 'cactus' || frosted) {
+          bush.userData.aridShrub = family === 'cactus';
+          bush.userData.frostedShrub = frosted;
+          bush.add(aridShrub(seededNoise(seedX, seedZ, this.seed + 27), frosted));
+        } else {
+          const foliage = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), new THREE.MeshStandardMaterial({ color: '#487a4a', roughness: 1 }));
+          foliage.userData.bushFoliage = true;
+          foliage.position.y = 0.4;
+          foliage.scale.set(1, 0.7, 0.85);
+          bush.add(foliage);
+          const berries = new THREE.Mesh(new THREE.IcosahedronGeometry(0.12, 0), new THREE.MeshStandardMaterial({ color: '#cd6863' }));
+          berries.userData.bushBerries = true;
+          berries.position.set(0.25, 0.63, 0.24);
+          bush.add(berries);
+        }
         bush.userData.resource = 'food';
         object = bush;
       }
@@ -762,13 +767,16 @@ export class World {
         const px = x + n - 0.5;
         const pz = z + (seededNoise(point.z, point.x, this.seed + 71) - 0.5) * (point.reflected ? -1 : 1);
         const y = this.heightAt(px, pz);
-        const biome = biomeAt(px, pz, this.seed);
-        if (y < 0.5 || biome === 'rock' || biome === 'ocean' || biome === 'desert'
-          || n < (biome === 'grass' ? 0.5 : 0.58)) continue;
+        const biome = this.surfaceBiome(px, pz);
+        if (y < 0.5 || y >= HIGHLAND_SNOW_LINE || biome === 'rock' || biome === 'ocean' || biome === 'desert') continue;
+        const meadow = 0.5 + 0.5 * Math.sin(point.x * 0.19 + this.seed) * Math.cos(point.z * 0.21 - this.seed);
+        const cutoff = biome === 'grass' ? 0.5 - 0.22 * meadow : biome === 'forest' ? 0.58 - 0.12 * meadow : 0.58;
+        if (n < cutoff) continue;
         transform.position.set(px - x0, y + 0.13, pz - z0);
-        const rotation = n > 0.97 ? seededNoise(point.x, point.z, this.seed + 199) : n;
+        const rotation = seededNoise(point.x, point.z, this.seed + 199);
         transform.rotation.set(0, rotation * Math.PI * 2, (n - 0.5) * 0.25);
-        transform.scale.setScalar(0.7 + n * 0.7);
+        const scale = 0.7 + n * 0.7;
+        transform.scale.set(scale, n <= 0.92 ? 0.62 + rotation * 0.78 : scale, scale);
         transform.updateMatrix();
         (n > 0.97 ? flowers : biome === 'forest' && n > 0.92 ? ferns : grass).push(transform.matrix.clone());
       }
@@ -900,7 +908,7 @@ export class World {
       && (kind === 'grass' || kind === 'fern')) {
       this.groundAssets.installCover(object, kind);
     } else if (kind === 'shrub' && object.userData.resource === 'food') {
-      if (this.groundAssets.installBush(object)) {
+      if (!object.userData.aridShrub && !object.userData.frostedShrub && this.groundAssets.installBush(object)) {
         const placeholder = object.children.find(child => child.userData.bushBerries);
         if (placeholder) { object.remove(placeholder); disposeObject(placeholder); }
       }
@@ -1076,6 +1084,46 @@ export class World {
       if (d < distance) { distance = d; nearest = object; }
     }
     return nearest;
+  }
+
+  findFlammableVegetation(point: { x: number; y: number; z: number }, ignored: ReadonlySet<string>, range = 1.65, kind: 'food' | 'wood' = 'food') {
+    let nearest: VegetationFirePoint | undefined;
+    let distance = range;
+    for (const object of this.group.children) {
+      const id: unknown = object.userData.resourceId;
+      if (object.userData.resource !== kind || typeof id !== 'string' || ignored.has(id) || this.vegetationFireUnavailable(id)) continue;
+      const location = this.resourceLocation(object);
+      const horizontal = planetDistanceMeters(point, location);
+      if (horizontal >= distance) continue;
+      const y = this.heightAt(location.x, location.z) + (kind === 'wood' ? 0.8 : 0.4);
+      const candidate = Math.hypot(horizontal, point.y - y);
+      if (candidate < distance) {
+        distance = candidate;
+        nearest = { id, ...location, y, ...(kind === 'wood' ? { fuel: 'tree' } : {}) };
+      }
+    }
+    return nearest;
+  }
+
+  vegetationFireUnavailable(id: string) { return this.depleted.has(id) || this.treeHarvest.has(id); }
+
+  loadedVegetationFirePoint(id: string): VegetationFirePoint | undefined {
+    const object = this.group.children.find(item => item.userData.resourceId === id
+      && (item.userData.resource === 'food' || item.userData.resource === 'wood'));
+    if (!object) return undefined;
+    const location = this.resourceLocation(object);
+    const tree = object.userData.resource === 'wood';
+    return { id, ...location, y: this.heightAt(location.x, location.z) + (tree ? 0.8 : 0.4), ...(tree ? { fuel: 'tree' } : {}) };
+  }
+
+  burnVegetation(id: string) {
+    if (this.vegetationFireUnavailable(id)) return false;
+    const copies = this.group.children.filter(object => object.userData.resourceId === id
+      && (object.userData.resource === 'food' || object.userData.resource === 'wood'));
+    if (!copies.length) return false;
+    this.depleted.add(id);
+    for (const copy of copies) this.removeResource(copy);
+    return true;
   }
 
   findNearestDeposit(x: number, z: number, range: number) {
@@ -1377,9 +1425,13 @@ export class World {
     root.userData.treeBaseYaw = root.rotation.y;
     const height = species === 'palm' ? 5.9 : species === 'birch' ? 2.5
       : species === 'pine' ? 2.35 : species === 'acacia' ? 2.1 : 1.8;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(species === 'birch' ? 0.11 : 0.16, 0.26, height, 7),
+    const trunkGeometry = new THREE.CylinderGeometry(species === 'birch' ? 0.11 : 0.16, 0.26, height, 7);
+    const variation = root.rotation.y / (2 * Math.PI);
+    const branching = species === 'acacia' ? acaciaGeometry(height, variation, trunkGeometry)
+      : species === 'tropical' ? tropicalGeometry(height, variation, trunkGeometry) : undefined;
+    const trunk = new THREE.Mesh(branching?.branches ?? trunkGeometry,
       new THREE.MeshStandardMaterial({ color: species === 'birch' ? '#d2c9b0' : '#806044', roughness: 1 }));
-    trunk.position.y = height / 2;
+    if (!branching) trunk.position.y = height / 2;
     trunk.castShadow = true;
     root.add(trunk);
     const foliage = (geometry: THREE.BufferGeometry, color: string, tier: number) => {
@@ -1398,28 +1450,22 @@ export class World {
         crown.position.y = (pine ? 1.5 : 1.0) + i * (pine ? 0.65 : 0.48);
       }
     } else if (species === 'palm') {
-      for (let i = 0; i < 5; i++) {
-        const leaf = foliage(new THREE.ConeGeometry(0.2, 1.45, 4), i % 2 ? '#447c4a' : '#609058', i % 3);
-        const angle = i * Math.PI * 2 / 5;
-        leaf.position.set(Math.cos(angle) * 0.52, height + 0.12, Math.sin(angle) * 0.52);
-        leaf.rotation.set(Math.sin(angle) * 1.12, 0, -Math.cos(angle) * 1.12);
-      }
-    } else if (species === 'acacia') {
-      for (let i = 0; i < 3; i++) {
-        const crown = foliage(new THREE.IcosahedronGeometry(0.78, 1), ['#627e4d', '#76915b', '#54754b'][i], i);
-        crown.position.set((i - 1) * 0.6, height + (i === 1 ? 0.28 : 0), i === 1 ? -0.22 : 0.1);
-        crown.scale.set(1.05, 0.32, 0.8);
-      }
+      palmFanGeometry(height, variation).forEach((geometry, i) => {
+        foliage(geometry, ['#527846', '#678d4c', '#76954f'][i], i).material.side = THREE.DoubleSide;
+      });
+    } else if (branching) {
+      const palette = species === 'acacia' ? ['#526c3c', '#6d8248', '#4b663c'] : ['#397253', '#518558', '#326648'];
+      branching.crowns.forEach((geometry, i) => {
+        foliage(geometry, palette[i], i).material.side = THREE.DoubleSide;
+      });
     } else {
       const colors = species === 'birch' ? ['#7b9d65', '#8bab70', '#6d955f']
-        : species === 'maple' ? ['#497c49', '#649052', '#52854c']
-          : species === 'tropical' ? ['#286c46', '#378052', '#4b8b55'] : ['#47774b', '#588655', '#3d7049'];
+        : species === 'maple' ? ['#497c49', '#649052', '#52854c'] : ['#47774b', '#588655', '#3d7049'];
       for (let i = 0; i < 3; i++) {
         const crown = foliage(new THREE.IcosahedronGeometry(species === 'oak' ? 0.85 : 0.7, species === 'maple' ? 0 : 1), colors[i], i);
         crown.position.set((i - 1) * (species === 'birch' ? 0.25 : 0.55),
           height + (i === 1 ? 0.5 : 0), i === 1 ? -0.15 : 0.12);
         if (species === 'birch') crown.scale.set(0.75, 1.35, 0.75);
-        if (species === 'tropical') crown.scale.set(1.2, 0.65, 1);
       }
     }
     root.userData.resource = 'wood';
@@ -1633,8 +1679,8 @@ export class World {
   }
 
   animate(time: number, wind: number, dt: number) {
-    this.waterTime.value = (this.waterTime.value + dt) % (Math.PI * 40);
     this.waterWind.value = Math.max(0, Math.min(1.6, wind));
+    this.waterTime.value = (this.waterTime.value + dt * (0.65 + this.waterWind.value * 0.82)) % (Math.PI * 40);
     if (this.natureAssets) {
       this.natureAssets.wind.time.value = time * 0.001;
       this.natureAssets.wind.wind.value = this.waterWind.value;
@@ -1657,8 +1703,32 @@ export class World {
     }
   }
 
+  private baseHeight(x: number, z: number) {
+    const point = planetCoordinates(x, z);
+    const base = canonicalTerrainHeight(point, this.seed);
+    if (!this.mountains) return base;
+    return base + highlandUplift(point.x, point.z, this.mountains);
+  }
+
+  private surfaceBiome(x: number, z: number): Biome {
+    if (this.mountains) {
+      const point = planetCoordinates(x, z);
+      const uplift = highlandUplift(point.x, point.z, this.mountains);
+      if (uplift > 0) {
+        const base = canonicalTerrainHeight(point, this.seed);
+        const height = base + uplift + (this.terrainMod.get(coordinateKey(x, z)) ?? 0);
+        if (height >= HIGHLAND_SNOW_LINE) return 'snow';
+        if (height >= 8) return 'rock';
+        if (height > 0.45 && base < 0.45) {
+          return desertCoordinates(point, this.seed) ? 'desert' : 'grass';
+        }
+      }
+    }
+    return biomeAt(x, z, this.seed);
+  }
+
   private vertexHeight(x: number, z: number) {
-    return terrainHeight(x, z, this.seed) + (this.terrainMod.get(coordinateKey(x, z)) ?? 0);
+    return this.baseHeight(x, z) + (this.terrainMod.get(coordinateKey(x, z)) ?? 0);
   }
 
   heightAt(x: number, z: number) {
@@ -1702,7 +1772,7 @@ export class World {
         const previous = this.terrainMod.get(key) ?? 0;
         let next = previous;
         const edge = Math.max(0, 1 - Math.hypot(dx, dz) / (radius + 0.01));
-        const original = terrainHeight(gx, gz, this.seed);
+        const original = this.baseHeight(gx, gz);
         if (operation === 'lower') next = previous - 0.28 * edge;
         if (operation === 'raise') next = previous + 0.28 * edge;
         if (operation === 'flatten' && targetHeight !== undefined) next = targetHeight - original;

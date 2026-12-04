@@ -59,7 +59,7 @@ export function createEntityProjection(deps: EntityProjectionDependencies) {
       const point = nearestPlanetPosition(piece.x, piece.z, deps.player.position.x, deps.player.position.z);
       if (piece.x !== point.x || piece.z !== point.z) {
         if (planetCoordinates(piece.x, piece.z).reflected !== planetCoordinates(point.x, point.z).reflected) {
-          if (piece.kind === 'stairs' || piece.kind === 'hatch' || isLadder(piece.kind)) {
+          if (piece.kind === 'stairs' || piece.kind === 'hatch' || piece.kind === 'wallLight' || isLadder(piece.kind)) {
             if (piece.rotation === 0) piece.rotation = 2;
             else if (piece.rotation === 2) piece.rotation = 0;
           }

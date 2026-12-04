@@ -1,6 +1,9 @@
 export type Resource = 'wood' | 'stone' | 'food' | 'water';
 export type Inventory = Record<Resource, number>;
-export type BuildingKind = 'shelter' | 'storage' | 'lamp' | 'generator' | 'turbine' | 'battery' | 'cable' | 'smelter' | 'torchpost';
+export type BuildingKind = 'shelter' | 'storage' | 'lamp' | 'generator' | 'turbine' | 'battery' | 'cable' | 'smelter' | 'torchpost' | 'campfire';
+export const isFireFixtureKind = (kind: string): kind is 'torchpost' | 'campfire' => kind === 'torchpost' || kind === 'campfire';
+export const CAMPFIRE_RADIUS = 0.55;
+export const CAMPFIRE_HEIGHT = 0.25;
 export type Cost = Partial<Inventory>;
 export type Tool = 'axe' | 'pickaxe';
 export type HandTool = 'fists' | 'stick' | 'axe' | 'stones' | 'saw' | 'pickaxe';
@@ -30,6 +33,7 @@ export const buildingCosts: Record<BuildingKind, Cost> = {
   cable: { wood: 1, stone: 1 },
   smelter: { wood: 6, stone: 8 },
   torchpost: { wood: 3 },
+  campfire: { wood: 3, stone: 4 },
 };
 
 export function canAfford(inventory: Inventory, cost: Cost) {
@@ -47,6 +51,7 @@ export interface BuildingPosition extends Position { kind: BuildingKind }
 
 export function buildingRadius(kind: BuildingKind) {
   return kind === 'shelter' ? 2.55 : kind === 'storage' ? 1.75
+    : kind === 'campfire' ? CAMPFIRE_RADIUS
     : kind === 'lamp' || kind === 'cable' || kind === 'torchpost' ? 0.4 : kind === 'battery' ? 0.7 : kind === 'generator' || kind === 'smelter' ? 1.1 : 0.9;
 }
 

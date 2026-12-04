@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   boundaryGroundIsSupported, excavatedPlacementClear, FLOOR_HEIGHT, floorBlocksBody, hatchBlocksBody,
-  isBeam, isBoundaryPiece, isDoor, isEdgePiece, isFloorPiece, isLadder, isPost, isWindow, pieceBlocks, replacementProblem, replacementTarget,
+  isBeam, isBoundaryPiece, isDoor, isEdgePiece, isFloorPiece, isLadder, isPost, isWindow, pieceBlocks, pieceLocal, replacementProblem, replacementTarget,
   snapPiece, suggestFloorEdge, type PieceKind, type PieceRotation, type StructuralPiece,
 } from '../../construction';
 import type { ConstructionInputState } from '../../game/construction-input';
@@ -43,6 +43,19 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
       deps.buildTarget.set(x, deps.world.heightAt(x, z), z);
       return;
     }
+    if (deps.constructionInput.buildKind === 'wallLight' || deps.constructionInput.buildKind === 'ceilingLight') {
+      const mount = deps.structures.filter(piece => piece.level === deps.constructionInput.buildLevel
+        && Math.hypot(piece.x - x, piece.z - z) <= 1.45
+        && (deps.constructionInput.buildKind === 'wallLight' ? piece.kind === 'wall' || piece.kind === 'stoneWall'
+          : piece.kind === 'roof' && !piece.automatic))
+        .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+      if (mount) {
+        const side = pieceLocal(mount, deps.player.position.x, deps.player.position.z).z >= 0 ? 0 : 2;
+        deps.constructionInput.buildRotation = (mount.rotation + side) * Math.PI / 2;
+        deps.buildTarget.set(mount.x, mount.y, mount.z);
+        return;
+      }
+    }
     if (isEdgePiece(deps.constructionInput.buildKind) && !deps.constructionInput.manualBuildOrientation) {
       const targetKinds: PieceKind[] = isDoor(deps.constructionInput.buildKind) ? ['doorframe'] : isWindow(deps.constructionInput.buildKind) ? ['windowframe']
         : (['wall', 'doorframe', 'windowframe'] as PieceKind[]).filter(kind => kind !== deps.constructionInput.buildKind);
@@ -74,7 +87,8 @@ export function createBuildPlacement(deps: BuildPlacementDependencies) {
       id: 'preview', kind: deps.constructionInput.buildKind, x: deps.buildTarget.x, z: deps.buildTarget.z, y: deps.buildTarget.y,
       level: deps.constructionInput.buildLevel, rotation: (isEdgePiece(deps.constructionInput.buildKind) || isBeam(deps.constructionInput.buildKind) ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 2
         : deps.constructionInput.buildKind === 'stairs' || deps.constructionInput.buildKind === 'hatch' || isLadder(deps.constructionInput.buildKind)
-          || isFurniture(deps.constructionInput.buildKind) ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
+          || deps.constructionInput.buildKind === 'wallLight' || isFurniture(deps.constructionInput.buildKind)
+          ? Math.round(deps.constructionInput.buildRotation / (Math.PI / 2)) % 4 : 0) as PieceRotation,
       open: false,
     };
   }

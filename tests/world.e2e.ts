@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { geographicDistanceMeters, moveGeographic } from '../src/geography';
-import { geographicToPlanetPosition, PLANET_WIDTH, planetCoordinates, planetPositionToGeographic } from '../src/planet';
+import { geographicToPlanetPosition, PLANET_WIDTH, planetCoordinates, planetDistanceMeters, planetPositionToGeographic } from '../src/planet';
 import { seededNoise, terrainHeight, vegetationFamilyAt } from '../src/world';
 
 async function save(page: Page) {
@@ -434,7 +434,13 @@ test('renders biome-selected arid vegetation in a streamed planetary region', { 
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
-  await page.waitForTimeout(1000);
+  await expect.poll(async () => {
+    const plants = await page.evaluate(() => (window as Window & { __newDawnState(): {
+      cacti: Array<{ x: number; z: number }>; bushes: Array<{ x: number; z: number; arid: boolean }>;
+    } }).__newDawnState());
+    return plants.cacti.some(point => planetDistanceMeters(point, cactus!) < 1)
+      && plants.bushes.some(point => point.arid && planetDistanceMeters(point, player) < 14);
+  }).toBe(true);
   const review = test.info().outputPath('batch-005c');
   if (captureScreenshots) await mkdir(review, { recursive: true });
   if (captureScreenshots) await page.screenshot({ path: join(review, 'arid-vegetation-gameplay.png') });

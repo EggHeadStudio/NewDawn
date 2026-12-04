@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { disposeCharacter } from '../../characters';
+import { defeatEnemy } from '../aliens/defeat';
 import type { StructuralPiece } from '../../construction';
 import type { Effects } from '../../effects';
 import type { HandTool } from '../../gameplay';
@@ -31,6 +31,7 @@ export interface PlayerStoneDependencies {
   readonly climbing: boolean;
   readonly prone: boolean;
   readonly proneBlend: number;
+  readonly carryingBody?: boolean;
   stones: number;
   selectedWeapon: HandTool;
   attackCooldown: number;
@@ -52,6 +53,7 @@ export function createPlayerStoneProjectiles(deps: PlayerStoneDependencies) {
   const stoneRay = new THREE.Raycaster();
 
   function throwStone() {
+    if (deps.carryingBody) { deps.toast('Drop the body first'); return; }
     if (!deps.gameStarted || deps.gameplayBlocked() || deps.driving || deps.buildMode || deps.climbing || deps.attackCooldown > 0) return;
     if (deps.prone || deps.proneBlend >= 0.05) { deps.toast('Stand up first'); return; }
     if (deps.handledStones.hand === 'right') { deps.toast('Move or put away the stone before throwing'); return; }
@@ -75,7 +77,7 @@ export function createPlayerStoneProjectiles(deps: PlayerStoneDependencies) {
     forward.normalize();
     const target = deps.enemies.find(enemy => {
       const distance = planetDistanceMeters(deps.player.position, enemy.position);
-      if (distance > 12 || distance <= 0.1) return false;
+      if (enemy.userData.dead || distance > 12 || distance <= 0.1) return false;
       const local = frame.toLocal(enemy.position);
       const offset = new THREE.Vector3(local.x - localPlayer.x, 0, local.z - localPlayer.z);
       return offset.normalize().dot(forward) > 0.75
@@ -129,6 +131,7 @@ export function createPlayerStoneProjectiles(deps: PlayerStoneDependencies) {
         const workers = deps.workerEntries().filter(entry => (entry.state.health ?? 100) > 0 && entry.actor.visible);
         const candidates = [...deps.enemies, ...workers.map(entry => entry.actor)];
         for (const candidate of candidates) {
+          if (candidate.userData.dead) continue;
           const worker = workers.find(entry => entry.actor === candidate);
           const center = candidate.position.clone().add(new THREE.Vector3(0, 1, 0));
           const horizontalLength = direction.x ** 2 + direction.z ** 2;
@@ -155,9 +158,7 @@ export function createPlayerStoneProjectiles(deps: PlayerStoneDependencies) {
           hitEnemy.userData.health = (hitEnemy.userData.health as number) - 2;
           hitEnemy.userData.hurtAnimation = 0.35;
           if (hitEnemy.userData.health <= 0) {
-            deps.scene.remove(hitEnemy);
-            disposeCharacter(hitEnemy);
-            deps.enemies.splice(deps.enemies.indexOf(hitEnemy), 1);
+            defeatEnemy(deps.scene, deps.enemies, hitEnemy);
           }
           deps.toast('Stone hit!');
         }

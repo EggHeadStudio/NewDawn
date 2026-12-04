@@ -64,6 +64,41 @@ function fixture(stages?: Pick<ConstructionStages, 'startPiece' | 'startRoad' | 
 }
 
 describe('demolition runtime', () => {
+  it('wears standalone wood faster than masonry without destroying stored materials or returning salvage', () => {
+    const f = fixture();
+    const storage: Building = { kind: 'storage', x: 0, y: 1, z: 0, contents: { ...emptyStock(), wood: 12 } };
+    const campfire: Building = { kind: 'campfire', x: 3, y: 1, z: 0 };
+    const models = [new THREE.Group(), new THREE.Group()];
+    f.buildings.push(...models);
+    f.buildingRecords.push(storage, campfire);
+    expect(f.runtime.damageBuilding(models[0], 30)).toMatchObject({ status: 'damaged', damage: 30 });
+    expect(f.runtime.damageBuilding(models[1], 30)).toMatchObject({ status: 'damaged', damage: 10 });
+    expect(f.runtime.damageBuilding(models[0], 90)).toMatchObject({ status: 'blocked' });
+    expect(storage.contents?.wood).toBe(12);
+    expect(f.buildingRecords).toContain(storage);
+    expect(f.runtime.damageBuilding(models[1], 270)).toMatchObject({ status: 'destroyed' });
+    expect(f.buildingRecords).toEqual([storage]);
+    expect(f.calls).toContain('forget-fire');
+    expect(f.resources).toEqual({ wood: 0, stone: 0, food: 0, water: 0 });
+  });
+
+  it('wears wood faster than stone or steel and collapses supported floors without salvage', () => {
+    const f = fixture();
+    f.state.ground = 1;
+    const north: StructuralPiece = { id: 'north', kind: 'wall', x: 0, y: 1, z: -1, level: 0, rotation: 0, open: false };
+    const south: StructuralPiece = { ...north, id: 'south', kind: 'stoneWall', z: 1 };
+    const door: StructuralPiece = { ...north, id: 'door', kind: 'metalDoor', x: 10 };
+    const upper: StructuralPiece = { ...north, id: 'upper', kind: 'floor', y: 3.4, z: 0, level: 1 };
+    f.structures.push(north, south, upper, door);
+    for (const piece of [north, south, door]) f.runtime.damagePiece(piece, 30);
+    expect([north.damage, south.damage, door.damage]).toEqual([30, 10, 8]);
+    expect(f.structures).toContain(upper);
+    f.calls.length = 0;
+    expect(f.runtime.damagePiece(north, 70).status).toBe('destroyed');
+    expect(f.structures).toEqual([south, door]);
+    expect(f.resources).toEqual({ wood: 0, stone: 0, food: 0, water: 0 });
+    expect(f.calls).toEqual(['dirty', 'construction', 'cover:0', 'objective', 'placement', 'save:false']);
+  });
   it.each(['finish', 'reset'])('keeps Storage alive during demolition, then disposes its buffers once on %s', end => {
     const stages = new ConstructionStages();
     const f = fixture(stages);

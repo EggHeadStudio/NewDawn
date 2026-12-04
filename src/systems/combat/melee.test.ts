@@ -38,6 +38,10 @@ function fixture() {
     workerEntries: () => workers,
     worldDistance: (a: THREE.Vector3, b: THREE.Vector3) => a.distanceTo(b),
     hurtWorker: vi.fn(),
+    aimedStructure: vi.fn<MeleeDependencies['aimedStructure']>(),
+    damageStructure: vi.fn(),
+    aimedBuilding: vi.fn(),
+    damageBuilding: vi.fn(),
     updateResources: vi.fn(),
     toast: vi.fn(),
   } satisfies MeleeDependencies;
@@ -45,6 +49,24 @@ function fixture() {
 }
 
 describe('player melee runtime', () => {
+  it('only damages the same aimed structure at the axe impact frame', () => {
+    const f = fixture();
+    const piece: StructuralPiece = { id: 'wall', kind: 'wall', x: 0, z: 1, y: 0, level: 0, open: false, rotation: 0 };
+    const hit = { piece, point: new THREE.Vector3(0, 1, 1) };
+    f.live.aimedStructure.mockReturnValue(hit);
+    f.live.selectedWeapon = 'axe';
+    f.meleeAttack();
+    f.updateMelee(0.1);
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    f.live.aimedStructure.mockReturnValue({ ...hit, piece: { ...piece, id: 'other' } });
+    f.updateMelee(0.2);
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    f.live.attackCooldown = 0;
+    f.live.aimedStructure.mockReturnValue(hit);
+    f.meleeAttack();
+    f.updateMelee(0.3);
+    expect(f.live.damageStructure).toHaveBeenCalledExactlyOnceWith(piece, hit.point);
+  });
   it('rechecks obstruction at impact and clears pending attacks on reset', () => {
     const f = fixture();
     const enemy = new THREE.Group();
@@ -94,7 +116,7 @@ describe('player melee runtime', () => {
     expect(f.live.hurtWorker).toHaveBeenCalledWith(worker);
   });
 
-  it('uses the live wildlife collection and grants real food after a lethal hit', () => {
+  it('uses the live wildlife collection and leaves food in the fresh carcass after a lethal hit', () => {
     const f = fixture();
     const deer: AnimalState = {
       id: 'deer-1', species: 'deer', x: 0, z: 1, homeX: 0, homeZ: 1,
@@ -105,13 +127,13 @@ describe('player melee runtime', () => {
     f.meleeAttack();
     f.updateMelee(0.3);
     expect(f.live.wildlife).toEqual([expect.objectContaining({ id: 'deer-1', health: 0, carcassAge: 0 })]);
-    expect(f.live.resources.food).toBe(3);
+    expect(f.live.resources.food).toBe(0);
     expect(f.live.effects.burst).toHaveBeenCalledWith(expect.any(THREE.Vector3), 'blood');
-    expect(f.live.updateResources).toHaveBeenCalledOnce();
+    expect(f.live.updateResources).not.toHaveBeenCalled();
     f.live.attackCooldown = 0;
     f.meleeAttack();
     f.updateMelee(0.3);
-    expect(f.live.resources.food).toBe(3);
-    expect(f.live.updateResources).toHaveBeenCalledOnce();
+    expect(f.live.resources.food).toBe(0);
+    expect(f.live.updateResources).not.toHaveBeenCalled();
   });
 });

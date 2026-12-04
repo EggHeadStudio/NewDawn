@@ -153,8 +153,12 @@ for (const layout of [
   });
 }
 
-test('walks from the shore into swimming and back onto land', { tag: ['@input'] }, async ({ page }) => {
+test('walks from the shore into swimming and back onto land', { tag: ['@input'] }, async ({ page }, info) => {
   test.setTimeout(80000);
+  const shaderErrors: string[] = [];
+  page.on('console', message => {
+    if (message.type() === 'error' && /shader error|VALIDATE_STATUS/i.test(message.text())) shaderErrors.push(message.text());
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -197,6 +201,7 @@ test('walks from the shore into swimming and back onto land', { tag: ['@input'] 
   await page.locator('#pauseButton').click();
   await page.locator('#cameraFollow').uncheck();
   await page.locator('#resumeGame').click();
+  if (captureScreenshots) await page.screenshot({ path: info.outputPath('coastal-water.png') });
   await page.keyboard.down('w');
   await expect.poll(async () => (await state(page)).swimming, { timeout: 15000 }).toBe(true);
   await page.keyboard.up('w');
@@ -204,4 +209,5 @@ test('walks from the shore into swimming and back onto land', { tag: ['@input'] 
   await expect.poll(async () => (await state(page)).swimming, { timeout: 15000 }).toBe(false);
   await page.keyboard.up('s');
   await expect.poll(async () => (await state(page)).player.y, { timeout: 10000 }).toBeGreaterThan(-1.3);
+  expect(shaderErrors).toEqual([]);
 });

@@ -37,6 +37,7 @@ export interface GatherDependencies {
   readonly climbing: boolean;
   readonly prone: boolean;
   readonly proneBlend: number;
+  readonly carryingBody?: boolean;
   gatherHintTimer: number;
   gatherHint: string;
   attackCooldown: number;
@@ -47,6 +48,7 @@ export interface GatherDependencies {
   hostileWorkerInReach(): unknown;
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
   meleeAttack(): void;
+  axeConstructionInReach(): boolean;
   packCanCollect(amount: number): boolean;
   updateResources(): void;
   updateObjective(): void;
@@ -113,7 +115,7 @@ export function createGatherRuntime(deps: GatherDependencies) {
         deps.gatherHint = `saw ${name}`;
       }
     }
-    if (deps.enemies.some(item => deps.worldDistance(item.position, deps.player.position) < 2.8)
+    if (deps.enemies.some(item => !item.userData.dead && deps.worldDistance(item.position, deps.player.position) < 2.8)
       || deps.wildlife.some(item => item.health > 0
         && geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2)) {
       deps.gatherHint = 'attack';
@@ -124,10 +126,12 @@ export function createGatherRuntime(deps: GatherDependencies) {
   }
 
   function gather(includeCombat = true) {
+    if (deps.carryingBody) { deps.toast('Drop the body first'); return; }
     if (!deps.gameStarted || deps.gameplayBlocked() || deps.driving || deps.buildMode || deps.climbing) return;
     if (deps.prone || deps.proneBlend >= 0.05) { deps.toast('Stand up first'); return; }
-    if (includeCombat && (deps.enemies.some(item => deps.worldDistance(item.position, deps.player.position) < 2.8)
+    if (includeCombat && (deps.enemies.some(item => !item.userData.dead && deps.worldDistance(item.position, deps.player.position) < 2.8)
       || deps.hostileWorkerInReach()
+      || (deps.selectedWeapon === 'axe' && deps.axeConstructionInReach())
       || deps.wildlife.some(item => item.health > 0
         && geographicDistanceMeters(item.geographic ?? planetPositionToGeographic(item.x, item.z), deps.playerGeographic) < 2))) {
       deps.meleeAttack();

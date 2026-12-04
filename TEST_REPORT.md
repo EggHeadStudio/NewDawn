@@ -1,5 +1,164 @@
 # Test report
 
+## Authorized release additions — 2026-12-04, full gate failed; focused repair checks passed
+
+- Frozen-source serial Chrome full gate: **723/746 passed, 23 failed** in **2h 42m 20s**; no skips or retries. Report: `p13-release-final.json`. Eighteen failures exposed body interaction masking nearby living workers, replacing inventory recovery, or lowering a deceased worker's saved floor height. The other failures were one non-atomic alien windup observation, one portrait construction aim, two reflected-pole fixtures changing the seed while retaining the old world's wanderer snapshot, and one obsolete legacy-enemy spawn expectation.
+- Repairs preserve worker loot and floor clearance, add Carry Body to the dead worker's loot panel, and keep ordinary interactions ahead of loose carcasses while preserving drop priority. The pole fixtures remove the original seed's wanderer state, the windup check samples attack and damage in one frame, portrait construction reacquires the target, and the natural night test checks the newly required alien-only cap. **38/38** targeted units, **1391/1391** complete units and production build passed after repairs.
+- Final serial Chrome follow-up: **33/33 passed** in **10.7 minutes**, covering all 23 original failures and 10 directly related journeys, including three persistent-door smoke layouts. Desktop, portrait and landscape touch emulation exercised loot, inventory conservation, elevated-body persistence, living-NPC interactions and construction; the body journeys also checked carry/Continue/drop and decay. Report: `p13-release-repair.json`. A complete rerun was not performed, so the **723/746** full run remains a failure.
+
+- Interact excavation removal and alien-only natural spawning: **21/21** targeted Vitest cases passed.
+- Chrome serial E/mobile Interact journeys: **2/2** passed at desktop and 844x390 touch emulation. The supporting floor and saved terrain remain unchanged. Artifact directory: `p13-no-interact-dig`.
+- Final complete units **1391/1391** and production build passed. Existing >500KB bundle warning remains. The preceding unit run failed **18/1391** because the VM-based timber audit lacked the new body snapshot dependency; its fixture was corrected, then **53/53** directly related tests and the complete unit rerun passed.
+- Body browser iteration: initial **2/3**, with portrait interrupted by concurrent Vite reloads (detached UI returned to menu); subsequent combined **5/7** passed the body/defeat journeys but rejected fractional structural coordinates in the two new giant fixtures. After grid snapping, giant contact/reload passed **2/2**. A framing run **0/2** then stalled because the test kept pointer lock while clicking Pause; the fixture now releases it.
+- Final combined body/wanderer check **6/8**: desktop 1280x720 and touch-emulated portrait 390x844 human/alien carrying, worker inventory conservation, movement, safe drop/Continue, fresh-only single food harvest and fresh/rotting/bones/expiry restoration passed. Both authored giants destroyed a wall and preserved stocked Storage across Continue. The two defeat journeys exposed missing immediate body-save notification; after fixing that real defect, **11/11** body units and **2/2** authored-death/persistent-body journeys passed (`p13-body-defeat-save`).
+- Inspected actual gameplay captures in `p13-body-wanderer-final`: a carried human/alien, corpse stages, tall-tusked desktop and broad-backed portrait viewed upward with ordinary camera controls. Skeletons and carry poses are coarse; fly activity remains climate-limited. Each short 180-frame giant sample measured **60.0 FPS**, **16.8ms desktop / 16.7ms portrait p95**, **0 frames >50ms**. These scripted single-creature samples do not establish worst-case or physical-device performance.
+- Affected production/input selection **4/5**: all four larger GLBs were served on first use after going offline, Terrain edits/undo and both mobile simultaneous-input journeys passed. The remaining gameplay test still expected the old wolf-kill toast; after updating it for intentional harvest-on-Interact behavior, its focused rerun passed **1/1**. Existing blood, corpse, terrain, construction, inventory and reload assertions remain.
+- Earlier failures and the user's accepted intermittent landscape Storage paint exception remain recorded below. Follow-up evidence supports the authorized push without claiming a passing full browser run or physical-device checks.
+
+## Prompt #13 continuation — full Chrome regression, release blocked
+
+- Installed Chrome, one worker, frozen application source: **736/740 passed**, **4 failed**, no skips or flaky retries, in **2 h 49 min 43 s**. The production build and **1339/1339** Vitest tests had passed before this run.
+- Landscape construction paint could not target Storage. The hungry-resident recruitment and Follow journey timed out on desktop, touch-emulated portrait and touch-emulated landscape.
+- Focused serial rerun **4/4**: the recruitment test now restores an unrecruited survivor rather than preserving the setup's `stay` order, and explicitly checks that Recruit is enabled before clicking. Landscape Storage paint passed unchanged; the original failure was not reproduced and its cause remains unconfirmed. This does not change the failed full-run result. No commit, push or publication.
+- On 2026-12-04 the user explicitly accepted leaving the intermittent landscape Storage paint issue open for this delivery. It is not treated as a release blocker or a proven fix.
+
+## Prompt #13 continuation — production rig cache and tree flames, local
+
+- **1339/1339** Vitest tests and production build passed. Chrome **1280×720** passed the two focused vegetation-fire journeys after the flame change. The inspected reload capture shows the taller tree flame while the nearby campfire is extinguished; the shared flame pool reuses its ordinary scale for brush.
+- A fresh Chrome context loaded `/NewDawn/`, waited for the service worker and then went offline. After offline reload, the first requests for both larger alien GLBs were served successfully by the service worker (**1/1**), confirming offline availability, not a production combat run.
+
+## Prompt #13 continuation — varied coastal foam, local
+
+- **51/51** world tests passed, including shoreline depth refresh and grid alignment on reprojection. Production build and `git diff --check` passed.
+- Chrome **1440×900** passed the shoreline walk, swim and return with no shader errors. The same gameplay view before and after the change shows the repeated offshore dot grids replaced by irregular, elongated foam patches. The shoreline still follows the angular heightfield, and this pass did not measure physical-device rendering.
+
+## Prompt #13 continuation — grounded alien clips, local
+
+- Blender measured the stalker up to **28.6 cm below** a flat reference in the scanning crouch and the giant up to **19.3 cm above** it during a swing. After regeneration, sampling the exported Three.js skins measured **1.7–1.9 cm** clearance for stalk and crouch, and **4.0 cm** for the giant strike. Production build and `git diff --check` passed.
+- Chrome **4/4** serial: stalking and saved prey, a giant shelter breach and reload, stalker concealment, and a five-second two-alien frame sample. The three desktop journeys used **1280×720**; the touch-emulated **844×390** sample reported **60.0 FPS**, **16.7 ms p95**, zero frames over 50 ms. Gameplay captures show both larger silhouettes together and the stalker approaching prey; the concealment capture obscures the alien. This is neither final multi-angle art acceptance nor a physical-device result. No full browser release gate was run.
+
+## Prompt #13 continuation — standing-tree ignition, local
+
+- **1338/1338** Vitest tests passed after the standalone breach and vegetation-fire changes. Production build and `git diff --check` passed.
+- Chrome **1280×720**, **5/5** serial: shrub relay, standing-tree ignition and Continue, paid enclosed lights, structural fire and paid fill/carry/pour. The standing tree kept burning after the campfire was switched off in the reload fixture, then disappeared without granting timber and stayed gone on the next Continue. The inspected capture shows the trunk next to the lit campfire; the two flames overlap at that camera angle.
+
+## Prompt #13 continuation — hostile standalone breaches, local
+
+- **23/23** focused alien and demolition units passed, including original blocker identity and prevention of damage before impact. Production build and `git diff --check` passed.
+- Chrome **1280×720**: first selection **3/4**; all structural breaches passed, but the standalone torch-post fixture let the giant move around the narrow post instead of committing to a strike. A standalone shelter on the pursuit line then passed **1/1**: stone resistance reduced the strike to 22 damage, no through-cover injury, destruction reopened the route, and the shelter remained gone after Continue. Gameplay captures reviewed; the shelter partly occludes the giant during windup.
+
+## Prompt #13 continuation — procedural fan-palm fallback, local
+
+- **54/54** focused world and nature-asset units passed; production build and `git diff --check` passed.
+- Installed Chrome passed **4/4** serial journeys: authored palm harvest and reload at desktop, touch portrait and touch landscape, plus a desktop GLB failure/retry with previously felled timber. The fallback gameplay capture shows the downed trunk and crown at ground level, partly cut off by the frame. This is not standing-canopy art acceptance or physical-device evidence.
+
+## Prompt #13 continuation — frosted highland plants, local
+
+- **71/71** focused world and worker units passed, with production build and `git diff --check`. The world test checked that edible shrubs at both streamed summits select the frosted variant above the snow line.
+- Installed Chrome **1280×720** passed **2/2** serially: the dry summit climb and Continue, plus the lowland arid-resource journey. The inspected summit capture shows smaller cool-colored branches with red berries instead of the bright lowland shrubs; terrain and rock repetition remain visible.
+
+## Prompt #13 continuation — survivors retreat from giants, local
+
+- Installed Chrome **1440×900** passed **4/4** serially: the existing wounded-survivor cases and a healthy survivor evading a giant around a short wall. The survivor kept the `stay` order and carried materials; Continue without the transient enemy returned the survivor to resting. Full Vitest passed **1337/1337**, production build and `git diff --check` passed at this checkpoint.
+
+## Prompt #13 continuation — giant prey and coastline, local
+
+- Chrome **1280×720** passed **3/3** on frozen source: the stalker hunted the resting rabbit, the giant ignored the closer rabbit and hunted the cow, and both carcasses survived Continue. The dry summit journey also passed. The giant's normal-distance capture shows its silhouette but the carcass overlaps the fixture wall, so this is not carcass/animation art acceptance.
+- The earlier environment selection passed **2/3**: shoreline swimming and arid vegetation passed; the summit run returned to the menu during traversal while an unrelated source edit could trigger Vite reload. The frozen-source summit rerun passed, but does not erase the earlier failure. The inspected shoreline capture shows separate nearshore foam and whitecap patches; open-water repetition still shows in the pattern. **59/59** focused environment/save units and **17/17** focused alien units passed in separate runs, along with production build and diff checks.
+
+## Prompt #13 continuation — standalone axe damage and summit route, local
+
+- The first Chrome selection passed **2/3**: the existing desktop and touch-emulated wooden-wall journeys passed, but the new torch post never took damage. Keyboard gathering only routed axe contacts on structural pieces to melee. Extending that route to standalone buildings fixed the failure; the next serial selection passed **4/4**, including the torch post, both wall journeys and the dry summit route.
+- Chrome verified a torch post's increasing damage, a Continue between hits, destruction without a material refund, and absence after a second Continue. The gameplay capture showed the darkened post lit at 84% damage. The dry-route player walked from below the 34-metre snow line to the summit area above 49.5 metres, saved and continued at the same elevation. The summit capture shows snow and footprints, but sparse plants and rocks remain repetitive.
+- Full Vitest passed **1337/1337**, production build and `git diff --check` passed. No full browser or physical-device run.
+
+## Prompt #13 continuation — bounded brush relay, local
+
+- **93/93** focused fire, save and world units passed, with production build and `git diff --check`. The relay test verified the two active shrubs deplete but a third does not ignite after restore.
+- Installed Chrome **1280×720** passed **4/4** serially: after Continue with its campfire already off, a burning shrub lit a second shrub, and both stayed depleted after another Continue. The gameplay capture showed both flames beside the extinguished ring. Existing wood spread, safe mounted lighting and the carried water bucket also passed. No physical-device or full browser run.
+
+## Prompt #13 continuation — stalker concealment, local
+
+- Installed Chrome **1280×720** passed **8/9** on the first serial run: the stalker sought cover and crouched, but the close breach fixture received `concealed` instead of `idle` before it could make its noise cue. Restricting the stalker's spawn-time cover search to at least 3 metres preserved its close-range response. The unchanged breach assertion, distant concealment, and wildlife hunt/reload then passed **3/3** serially. The first run remains failed.
+- Inspected gameplay captures of the crouch in the initial run. The dedicated cover route hides the alien from the default camera; the initial breach fixture shows the scanning pose from behind. Final multi-angle art acceptance remains open. **17/17** focused alien units, production build and `git diff --check` passed on the corrected source.
+
+## Prompt #13 continuation — optimized alien skins, local
+
+- Full Vitest passed **1335/1335**. After the brush-save allocation cleanup, the focused save/brush selection passed **35/35**, with production build and `git diff --check` passing.
+- Installed Chrome **1280×720** passed **3/4** serially on the reduced meshes: both defeats and the giant's breach passed; the stalker hunt reached the carcass assertion, but Chrome aborted navigation on reload. The unchanged hunt then passed **1/1**, including Continue. Both collapse captures were inspected at gameplay distance.
+- A separate **2/2** Chrome timing run sampled five seconds each: two small aliens at **1280×720** and one stalker plus one giant at touch-emulated **844×390**. Both samples measured **60.0 FPS**, **16.7 ms p95** and **zero frames over 50 ms**. These scripted encounters are not physical-device or full-regression evidence.
+
+## Prompt #13 continuation — saved burning brush, water bucket and arid plants, local
+
+- **110/110** focused fire, save and world cases passed, then **41/41** covered the held prop, pose and save integration along with the new brush-save checks. Chrome passed **4/4** across active brush, wood, mounted lights and bucket. Active brush was reloaded with its source already off, consumed the plant and kept the resulting depletion on a second Continue. The bucket follow-up **1/1** verified the saved charge restores the visible carried bucket and disappears after a single pour; inspected at normal gameplay distance.
+- **55/55** focused terrain, vegetation and debug cases and the production build passed. The existing arid-region Chrome journey verified the original cactus position and nearby regional edible shrubs on Continue (**1/1**). The inspected capture shows barrel and column silhouettes and sparse fruit-bearing stems instead of the large placeholder globes. The ground and resource composition remain stylized. These Chrome captures used **1280×720**; no new physical-device tests or frame-time measurements.
+
+## Prompt #13 continuation — foothill climb, local
+
+- Installed Chrome **1280×720** passed **1/1**: the player walked a 57-metre projected route from the dry foothill, more than 12 metres below the snow line, to the snow above 34 metres, then saved and continued at elevation. This crossed the same live terrain used for collisions without moving the player by fixture after the start. Gameplay captures confirmed the dry slope, snow and footprints; repetitive rock/ground patterns remain visible. This is one controlled route, not a summit, physical-device or full browser gate.
+
+## Prompt #13 continuation — slow approach and larger collision bodies, local
+
+- The first Chrome hunt fixture expected a stalking gait but placed the player within the rabbit's startle radius; the stalker pursued it without the slower gait. Moving the observer behind the screen and outside that radius passed **1/1**: the authored stalk played, the rabbit became a carcass, and Continue retained it. The approach capture was inspected.
+- **67/67** directly affected unit cases passed. The first production build then caught an invalid wooden door name in the new test fixture; the corrected door cases passed **7/7**, and the production build and `git diff --check` passed. Full Vitest subsequently passed **1333/1333**. The wider giant body now counts in door/gate clearance and NPC building siting as it already does in movement.
+- The integrated Chrome selection passed **9/9** serially: stalker death and hunt, both larger breaches, undead breach, small-alien cover behavior, and door operation/reload on desktop and both touch-emulated orientations. No physical-device or full browser gate was run.
+
+## Prompt #13 continuation — tropical broadleaf canopy, local
+
+- **56/56** focused vegetation and terrain tests passed, with production build and `git diff --check`. Installed Chrome passed **3/3** serially: desktop **1280×720**, touch-emulated portrait **390×844**, and touch-emulated landscape **844×390**. The player walked to the same fixed regional tree and Continue restored its resource ID and coordinates on all three.
+- Desktop and portrait gameplay captures show that forked branches and hanging leaves replace the round crown; the leaf edges and size are still stylized. The near model increases geometry without adding draws. No new frame-time measurement, physical-device run or full browser suite was performed for this slice.
+
+## Prompt #13 continuation — authored alien defeat, local
+
+- **51/51** focused alien, combat, NPC and gathering cases passed. A new complete Vitest run passed **1332/1332** after the integration fixes, separate from the failed run below. The production build and `git diff --check` passed.
+- Installed Chrome **1280×720** passed **2/2** serially: four axe contacts defeated a stalker, its authored death played before removal without further player damage, and a giant still breached a blocking wall on its impact beat. The first collapse capture exposed ground clipping; after correcting both rigs in Blender 4.3, the stalker passed its focused rerun **1/1** and the off-centre gameplay capture showed it falling. Across the 34 baked frames, minimum skinned-mesh clearance over a flat floor was **2.95 cm** (stalker) and **2.09 cm** (giant). Giant defeat was checked in Blender, not in gameplay. No physical-device or full browser run.
+
+## Prompt #13 continuation — highlands, brush and hostile wall damage, local
+
+- **113/113** focused terrain/save/Atlas and related cases passed and production build passed. Rendered-triangle ray intersections matched collision height on both ranges; the same coordinates retained their original heights on the legacy profile. Installed Chrome **1280×720** crossed the dry band's 34-metre snow line on foot during a global rain day, saw clear weather, and continued above the snow line. The first version passed; a later attempt with an extra camera gesture timed out. The validated final route and brush depletion passed **2/2** serially. Normal-game captures of the snow transition and visible secondary brush flame were inspected.
+- The final brush/depletion and undead blocker cases passed **2/2** serially in installed Chrome. The brush persisted as depleted after burning and Continue; focused tests also covered a water pour. The undead injured the blocking wall, did not hit the player through it, and wall damage survived reload. No physical-device or full browser run.
+- Full Vitest ran **1313/1332**: the timber audit lacked the new inventory bucket and the debug hook forwarded a fourth argument for old three-argument callers. The corrected focused rerun passed **20/20** across both affected files, and production build passed. The original full result remains recorded as failed.
+
+## Prompt #13 continuation — stalker wildlife hunt, local
+
+- **83/83** focused alien, wildlife, construction support and fire units passed; production build passed. The added impact case inserts a wall after windup and verifies the isolated target is only hurt with a clear path.
+- Serial installed Chrome **2/3** passed both existing breach journeys; the new hunt fixture failed save validation. A first fixture retry still had a nonconforming animal ID; after using species-valid health and ID, the focused hunt passed **1/1** at **1280×720**, with the carcass present after Continue. The normal-camera image shows the medium stalker beside the carcass. No natural-spawn, mobile or full regression evidence for this change.
+
+## Prompt #13 continuation — enclosed wall and ceiling lights, local
+
+- **214/214** focused construction, fire, projection and save units passed, and the production build passed. A focused **34/34** follow-up covered the additional backing-removal/collapse case and non-sparking light pool. The first build exposed an invalid resource type; both fixtures now use ordinary stone costs.
+- Installed Chrome **1/1**, **1280×720**: paid placement of both fixtures, Continue, and no structural ignition. The first attempt timed out because the test did not exit placement before selecting the next fixture. The corrected night capture shows actual local illumination; its stripped-down mount scene is not a finished indoor art review. No physical-device or full-regression run.
+
+## Prompt #13 continuation — procedural acacia, local
+
+- **52/52** focused world and vegetation LOD units passed; production build passed with the existing bundle warning. Serial installed Chrome **3/3** at desktop **1280×720** and touch emulation **390×844 / 844×390**: approached a naturally streamed acacia from a controlled regional save and verified the same tree after Continue.
+- Normal-camera captures show the fork and discontinuous canopy; foliage is still stylized. This does not verify physical devices, long-distance travel, frame-time parity, or a full regression.
+
+## Prompt #13 continuation — structural fire and water bucket, local
+
+- **54/54** focused Vitest cases passed after correcting the torch post's oversized sight obstruction; production build passed with the existing bundle warning. The prior focused run failed **33/34**.
+- Serial installed Chrome passed **4/4**: campfire spread, persistent burning and destruction after Continue, paid bucket fill/carry/reload/single-use, torch post and campfire placement/lighting/save round trips. The previous browser run failed **2/3** on the campfire placement search; the unchanged journey passed on rerun. The normal-distance spread screenshot was inspected. No new mobile, physical-device or full-regression evidence.
+
+## Prompt #13 continuation — coastline and grass, local
+
+- **55/55** focused Vitest cases passed; production build passed with the existing bundle warning. Serial installed Chrome **3/3**: shoreline swimming and return at **1440×900** without shader errors; grass LOD and precise edit visibility on revisit/undo/restore; actual terrain editing and Continue in **390×844** touch emulation.
+- Normal-distance captures showed shallow foam/whitecaps and reloaded mobile grass. A five-second mobile-emulation sample after terrain reload was **59.2 FPS**, **16.7 ms p95**, **one frame >50 ms**. Not a physical device or a biome-wide performance result. No full regression ran.
+
+## Prompt #13 continuation — campfire, local
+
+- **76/76** focused Vitest cases passed; production build passed with the existing bundle warning. The initial focused unit run exposed a legacy fixture labeled as a modern save; the corrected case checks the actual compatible fixture schema.
+- Installed Chrome, **1440×900**: original torch post passed. The new campfire initially failed on missing stone in the fixture, then wildlife interrupted a funded night run. The isolated rerun passed paid placement, ignition, extinguishing, export/import and restoration. No new physical-device or full regression evidence.
+
+## Prompt #13 continuation — alien breaches, local
+
+- **19/19** targeted Vitest cases passed, including breach windup and a door opened before contact; production build passed with the existing bundle-size warning.
+- Installed Chrome, serial, **2/2** at **1280×720**: noise attracted each larger variant, authored windup preceded damage, the closed wall protected the player through the first hit, and the alien advanced after the breach. Continue restored the destroyed wall's absence. Gameplay captures reviewed at normal camera distance; no multi-angle art sign-off, new performance measurements, physical-device check or full regression.
+
+## Prompt #13 continuation — structural damage, local
+
+- **93/93** focused Vitest cases passed across seven files (melee, gathering, support, demolition, lifecycle, save and timber audit); production build passed with the existing bundle-size warning.
+- Installed Chrome, serial, **2/2**: desktop **1440×900** and touch emulation **390×844** used real axe controls, persisted partial damage and removal across Continue, and received no salvage. Desktop captures showed progressive surface darkening at normal gameplay distance. No physical device or new full regression.
+
 ## Four-area continuation — integration checkpoint, 2026-12-03
 
 - The frozen-source serial installed-Chrome full regression **failed: 669/712 passed, 43 failed**, finishing at **20:52 EET** after approximately **2.6 hours**. Units passed **1292/1292**; source/test fingerprints were unchanged during the run. Failures covered ordinary NPC gathering/movement, wildlife behavior and asynchronous disposal, undersized Atlas touch controls and older travel/construction/collision fixtures. Delivery was held for the grouped corrections below; these do not turn that full gate into a pass.

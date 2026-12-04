@@ -3,6 +3,7 @@ import type { StructuralPiece } from '../../construction';
 import type { AnimalState } from '../../wildlife';
 import { geographicToPlanetPosition, PlanetTangentFrame } from '../../planet';
 import { pieceOffset } from '../../construction';
+import { enemyBodySize } from '../aliens/variants';
 import { gateClearance } from './gate-clearance';
 
 const gate: StructuralPiece = { id: 'gate', kind: 'woodGate', x: 0, z: 1, y: 0, level: 0, rotation: 0, open: false };
@@ -10,6 +11,14 @@ const sheep: AnimalState = { id: 'sheep-0', species: 'sheep', x: 0, z: 0.5, home
   heading: 0, health: 3, behavior: 'rest', decisionTimer: 1, attackTimer: 0, decisions: 0 };
 
 describe('gate swing clearance', () => {
+  it('keeps a door open when only the larger alien reaches its swept volume', () => {
+    const door: StructuralPiece = { ...gate, kind: 'door', open: true };
+    const position = { x: 0, y: 0, z: 1.63 };
+    const collision = { animalBody: vi.fn() };
+    expect(gateClearance(door, [{ position, ...enemyBodySize('alien', 'small') }], [], collision)).toBeNull();
+    expect(gateClearance(door, [{ position, ...enemyBodySize('alien', 'giant') }], [], collision)).toBe('blocked');
+  });
+
   it.each([0, 1] as const)('checks the rotated sweep and a rover at high latitude, rotation %i', rotation => {
     const position = geographicToPlanetPosition(80, 179.99999);
     const frame = new PlanetTangentFrame(position);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { carcassStage, type CarcassStage } from './carcass';
+import { CARCASS_BONES_SECONDS, CARCASS_FRESH_SECONDS, carcassStage, type CarcassStage } from './carcass';
 import { scavengerFlyActivity, type WildlifeEnvironment } from './environment';
 
 type Pose = {
@@ -68,14 +68,15 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     if (disposed || !Number.isFinite(age) || !Number.isFinite(ground)) return;
     const progress = Math.max(0, Math.min(1, age / 1.2));
     const stage = carcassStage(age);
-    const decay = stage === 'fresh' ? 1 : stage === 'decaying' ? 0.95 : 0.85;
+    const rot = Math.max(0, Math.min(1, (age - CARCASS_FRESH_SECONDS) / (CARCASS_BONES_SECONDS - CARCASS_FRESH_SECONDS)));
+    const decay = stage === 'fresh' ? 1 : stage === 'decaying' ? 1 - rot * 0.15 : 0.85;
     let pose = poses.get(id);
     if (!pose) {
       pose = { progress: -1, children: -1, unscaledLift: 0, unscaledTop: 0, scale: model.scale.clone(), visibility: new Map() };
       poses.set(id, pose);
     }
     model.userData.carcassStage = stage;
-    model.rotation.z = -Math.PI / 2 * progress;
+    model.rotation.z = model.userData.carcassGroundedPose ? 0 : -Math.PI / 2 * progress;
     model.scale.copy(pose.scale).multiplyScalar(decay);
     model.position.y = ground;
     const skeletal = stage === 'bones' || stage === 'soil' || stage === 'cleanup';
@@ -112,7 +113,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     }
     model.position.y += pose.unscaledLift * decay;
     const activity = scavengerFlyActivity(environment);
-    const showFlies = nearby && age >= 30 && (stage === 'fresh' || stage === 'decaying') && activity > 0.05;
+    const showFlies = nearby && stage === 'decaying' && activity > 0.05;
     let swarm = flies.get(id);
     if (swarm && !showFlies) {
       scene.remove(swarm);
@@ -122,6 +123,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     if (!swarm && showFlies && flies.size < MAX_CARCASS_SWARMS) {
       swarm = new THREE.Points(geometry, material);
       swarm.name = 'carcass-flies';
+      swarm.userData.carcassId = id;
       scene.add(swarm);
       flies.set(id, swarm);
     }

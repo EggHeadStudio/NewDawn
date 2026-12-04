@@ -40,6 +40,13 @@ export function renderPackPanel() {
     </div>
     <p id="backpackStatus" aria-live="polite"></p>
     <p id="torchStatus" aria-live="polite"></p>
+    <h3>FIRE BUCKET</h3>
+    <div class="pack-grid">
+      <button id="craftBucket" class="pack-action" aria-label="Craft bucket, 3 wood">${icon('water')}<strong>Craft bucket</strong><small>3 wood</small></button>
+      <button id="fillBucket" class="pack-action" aria-label="Fill bucket at the shore">${icon('water')}<strong>Fill bucket</strong><small>At the shore</small></button>
+      <button id="pourBucket" class="pack-action" aria-label="Pour bucket on nearby fire">${icon('water')}<strong>Pour water</strong><small>On nearest fire</small></button>
+    </div>
+    <p id="bucketStatus" aria-live="polite"></p>
     <h3>RESOURCES</h3><div id="basicInventory" class="pack-grid pack-items"></div>
     <h3>MINERALS &amp; MATERIALS</h3><div id="mineralInventory" class="pack-grid pack-items"></div>
   </div>

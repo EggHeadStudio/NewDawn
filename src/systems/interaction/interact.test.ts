@@ -2,7 +2,6 @@ import { Group, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StructuralPiece } from '../../construction';
 import { planetDistanceMeters } from '../../planet';
-import { STATION_RADIUS } from '../../service-station';
 import type { CharacterAction } from '../character/animation';
 import type { WorkerId } from '../npc/workers';
 import { runInteract, type InteractDependencies, type InteractionBuilding } from './interact';
@@ -126,6 +125,20 @@ function fixture() {
   };
 }
 
+describe('corpse interaction hook', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('uses the same guarded interaction path before other targets on desktop and mobile', () => {
+    const f = fixture();
+    const interactWithBody = vi.fn(() => true);
+    runInteract({ ...f.deps, interactWithBody });
+    expect(interactWithBody).toHaveBeenCalledOnce();
+    expect(f.deps.roverInteraction.enter).not.toHaveBeenCalled();
+    f.state.motion.prone = true;
+    runInteract({ ...f.deps, interactWithBody });
+    expect(interactWithBody).toHaveBeenCalledTimes(1);
+  });
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -236,25 +249,25 @@ describe('interact target selection', () => {
     expect(f.call()).toEqual([...searched, 'unlock', 'clear', 'open:storage:near-first']);
   });
 
-  it('retains station protection and terrain side-effect order without an immediate save', () => {
+  it('never excavates when Interact has no target, including near the station', () => {
     const f = fixture();
     f.state.stationRange = 2.5;
-    expect(f.call()).toEqual([...searched, 'residence?', 'toast:The service station ground is protected']);
-    f.state.stationRange = STATION_RADIUS + 1;
-    expect(f.call()).toEqual([...searched, 'residence?', 'dig:0,0', 'action:mine', 'time:0.6',
-      'burst:soil', 'toast:Excavated terrain']);
-    expect(f.state.world.dig).toHaveBeenCalledExactlyOnceWith(0, 0);
+    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Nothing to interact with']);
+    f.state.stationRange = Infinity;
+    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Nothing to interact with']);
+    expect(f.state.world.dig).not.toHaveBeenCalled();
+    expect(f.deps.effects.burst).not.toHaveBeenCalled();
     expect(f.deps.saveGame).not.toHaveBeenCalled();
   });
 
-  it('refuses to dig a supporting vertex and allows digging after the structure is removed', () => {
+  it('does not excavate with or without a supporting floor', () => {
     const f = fixture();
     f.state.structures = [{ id: 'floor', kind: 'floor', x: 0, y: 1, z: 0, level: 0, rotation: 0, open: false }];
-    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Cannot dig under construction']);
+    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Nothing to interact with']);
     expect(f.state.world.dig).not.toHaveBeenCalled();
     f.state.structures = [];
-    expect(f.call()).toEqual([...searched, 'residence?', 'dig:0,0', 'action:mine', 'time:0.6',
-      'burst:soil', 'toast:Excavated terrain']);
+    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Nothing to interact with']);
+    expect(f.state.world.dig).not.toHaveBeenCalled();
   });
 
   it('uses replacement player, world and building arrays rather than reset-time snapshots', () => {
@@ -266,9 +279,8 @@ describe('interact target selection', () => {
     f.state.buildings = [{ id: 'new-box', kind: 'storage', x: 21, z: 0 }];
     expect(f.call()).toEqual([...searched, 'unlock', 'clear', 'open:storage:new-box']);
     f.state.buildings = [];
-    expect(f.call()).toEqual([...searched, 'residence?', 'new-dig:20,0', 'action:mine', 'time:0.6',
-      'burst:soil', 'toast:Excavated terrain']);
-    expect(oldWorld.dig).toHaveBeenCalledOnce();
-    expect(f.state.world.dig).toHaveBeenCalledExactlyOnceWith(20, 0);
+    expect(f.call()).toEqual([...searched, 'residence?', 'toast:Nothing to interact with']);
+    expect(oldWorld.dig).not.toHaveBeenCalled();
+    expect(f.state.world.dig).not.toHaveBeenCalled();
   });
 });

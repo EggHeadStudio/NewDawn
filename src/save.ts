@@ -1,4 +1,4 @@
-import { buildingCosts, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
+import { buildingCosts, isFireFixtureKind, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import type { Outfit } from './assets';
 import type { NpcState } from './systems/npc/taru';
 import { safeSpawn } from './world';
@@ -10,6 +10,8 @@ import { isMineralInventory, type MineralInventory } from './economy';
 import { isIngots, isSmeltingJob, type SavedIngots, type SmeltingJob } from './smelting';
 import type { RoofAxis, RoofRequest } from './roof';
 import { isTorchState, type TorchState } from './systems/fire/torch';
+import type { BucketState } from './systems/fire/bucket';
+import { BRUSH_BURN_TICKS, BRUSH_FIRE_LIMIT, type SavedBrushFire } from './systems/fire/brush';
 import { isSurfacePaint, type SurfacePaint } from './paint';
 import type { RoadSegment } from './roads';
 import { geographicDistanceMeters, isAtlasState, isGeographicPosition, type AtlasState, type GeographicPosition } from './geography';
@@ -24,20 +26,26 @@ import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, is
 import { isDivingState, type DivingState } from './diving';
 import { isCommunityState, type CommunityState } from './systems/settlements/community';
 import { isStorageOwnership } from './systems/storage/ownership';
+import { isBodyStateList, type BodyState } from './systems/wildlife/bodies';
+import { isWandererSnapshot, type ReadonlyWandererSnapshot } from './systems/aliens/wanderers';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
   seed: number;
+  highlandTerrain?: true;
   outfit: Outfit;
   appearance?: CharacterAppearance;
   playerName?: string;
   npcAppearanceSeed?: number;
   wildlife?: AnimalState[];
+  bodies?: BodyState[];
+  nightWanderers?: ReadonlyWandererSnapshot;
   player: { x: number; z: number; y?: number };
   npc: { x: number; z: number };
   resources: Inventory;
-  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string; owner?: StructureOwner }>;
+  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string; damage?: number; owner?: StructureOwner }>;
   torch?: TorchState;
+  bucket?: Exclude<BucketState['load'], 'none'>;
   structures?: StructuralPiece[];
   autoRoof?: boolean;
   pendingRoofs?: RoofRequest[];
@@ -55,6 +63,7 @@ export interface SaveData {
   backpackEquipped?: boolean;
   onboarding?: OnboardingState;
   depleted?: string[];
+  brushFires?: SavedBrushFire[];
   treeHarvest?: TreeHarvestRecord;
   minerals?: MineralInventory;
   mining?: Record<string, number>;
@@ -101,8 +110,13 @@ function matchesProjectedPosition(value: GeographicPosition, position: unknown) 
 }
 
 export function isSaveData(value: unknown): value is SaveData {
+  if (value && typeof value === 'object' && 'nightWanderers' in value && value.nightWanderers !== undefined
+    && (!isWandererSnapshot(value.nightWanderers) || !('seed' in value) || value.nightWanderers.seed !== value.seed)) return false;
+  if (typeof value === 'object' && value !== null && 'bodies' in value
+    && (value as SaveData).bodies !== undefined && !isBodyStateList((value as SaveData).bodies)) return false;
   if (!isObject(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== 6 && value.version !== 7 && value.version !== 8 && value.version !== 9 && value.version !== 10 && value.version !== 11 && value.version !== 12 && value.version !== 13)
     || !isNumber(value.seed) || !safeSpawn(value.seed) || !['ember', 'sage', 'azure'].includes(String(value.outfit))
+    || (value.highlandTerrain !== undefined && value.highlandTerrain !== true)
     || !isPosition(value.player, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
     || !isPosition(value.npc, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
     || !isPosition(value.vehicle, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
@@ -129,15 +143,18 @@ export function isSaveData(value: unknown): value is SaveData {
     && Object.hasOwn(buildingCosts, b.kind) && isPosition(b, coordinateLimit) && isNumber(b.y) && isNumber(b.rotation)
     && (b.charge === undefined || (isNumber(b.charge) && b.charge >= 0 && b.charge <= 20))
     && (b.paintColor === undefined || (typeof b.paintColor === 'string' && /^#[0-9a-f]{6}$/i.test(b.paintColor)))
+    && (b.damage === undefined || (isNumber(b.damage) && Number.isInteger(b.damage) && b.damage > 0 && b.damage < 100))
     && (b.contents === undefined || (b.kind === 'storage' && isResourceStock(b.contents)))
     && isStorageOwnership(b)
     && (version >= 8 || b.kind !== 'smelter')
-    && (b.kind !== 'torchpost' || (version >= 9 && typeof b.id === 'string' && b.id.length > 0 && b.id.length <= 128 && typeof b.lit === 'boolean'))
+    && (!isFireFixtureKind(b.kind) || (version >= 9
+      && typeof b.id === 'string' && b.id.length > 0 && b.id.length <= 128 && typeof b.lit === 'boolean'))
     && (b.smelting === undefined || (version >= 8 && b.kind === 'smelter' && isSmeltingJob(b.smelting)
       && (version >= 9 || b.smelting.ore !== 'sand'))))) return false;
-  const postIds = value.buildings.filter(b => isObject(b) && b.kind === 'torchpost').map(b => (b as Record<string, unknown>).id);
+  const postIds = value.buildings.flatMap(b => isObject(b) && typeof b.kind === 'string' && isFireFixtureKind(b.kind) ? [b.id] : []);
   if (new Set(postIds).size !== postIds.length) return false;
   if (value.torch !== undefined && (value.version < 9 || !isTorchState(value.torch))) return false;
+  if (value.bucket !== undefined && value.bucket !== 'empty' && value.bucket !== 'water') return false;
   if (value.version >= 7) {
     if (!isObject(value.player) || !isNumber(value.player.y) || Math.abs(value.player.y) > 10000
       || !Array.isArray(value.structures) || value.structures.length > 10000
@@ -229,6 +246,17 @@ export function isSaveData(value: unknown): value is SaveData {
     || !Object.entries(value.mining).every(([key, n]) => /^-?\d+,-?\d+$/.test(key)
       && typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 3))) return false;
   if (value.depleted !== undefined && (!Array.isArray(value.depleted) || !value.depleted.every(id => typeof id === 'string' && /^-?\d+,-?\d+$/.test(id)))) return false;
+  if (value.brushFires !== undefined) {
+    if (!Array.isArray(value.brushFires) || value.brushFires.length > BRUSH_FIRE_LIMIT) return false;
+    const ids = new Set<string>();
+    for (const fire of value.brushFires) {
+      if (!isObject(fire) || typeof fire.id !== 'string' || !/^-?\d+,-?\d+$/.test(fire.id) || ids.has(fire.id)
+        || (Array.isArray(value.depleted) && value.depleted.includes(fire.id))
+        || typeof fire.ticks !== 'number' || !Number.isInteger(fire.ticks) || fire.ticks < 1 || fire.ticks > BRUSH_BURN_TICKS
+        || (fire.spreadSpent !== undefined && fire.spreadSpent !== true)) return false;
+      ids.add(fire.id);
+    }
+  }
   if (version >= 13 && (!isTreeHarvestRecord(value.treeHarvest)
     || (Array.isArray(value.depleted) && value.depleted.some(id => Object.hasOwn(value.treeHarvest as object, id))))) return false;
   if (value.version >= 3 && (value.appearance === undefined || value.playerName === undefined || value.npcAppearanceSeed === undefined)) return false;

@@ -644,6 +644,7 @@ for (const viewport of [
       await aim(floorPoint.x, floorPoint.y);
       await page.locator('#floorUp').click();
       await aim(floorPoint.x, floorPoint.y);
+      if (await page.locator('#placementStatus').innerText() !== 'Ready to place') await findTarget();
       await expect(page.locator('#placementStatus')).toHaveText('Ready to place');
       await place();
       await expect.poll(async () => (await readRecord(page)).structures?.length).toBe(4);

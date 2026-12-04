@@ -2,6 +2,7 @@ import { atlasBiomeColors } from './biomes';
 import { MAX_ATLAS_ZOOM, normalizeLongitude } from '../../geography';
 import { geographicToPlanetPosition } from '../../planet';
 import { biomeAt, terrainHeight, type Biome } from '../../world';
+import { HIGHLAND_SNOW_LINE } from '../terrain/highlands';
 
 export const ATLAS_TILE_SIZE = 32;
 export const MAX_ATLAS_DETAIL_TILES = 384;
@@ -100,7 +101,7 @@ export function sampleAtlasTile(tile: AtlasTile, seed: number, budget: number,
     const ground = heightAt(position.x, position.z);
     if (!Number.isFinite(ground)) throw new RangeError('Atlas terrain sample is unavailable');
     const generated = biomeAt(position.x, position.z, seed);
-    const biome = ground < -0.15 ? 'ocean' : ground < 0.45 ? 'beach'
+    const biome = ground < -0.15 ? 'ocean' : ground < 0.45 ? 'beach' : ground >= HIGHLAND_SNOW_LINE ? 'snow'
       : generated === 'ocean' || generated === 'beach' ? 'grass' : generated;
     const color = biomeColor(biome);
     const shade = Math.max(-12, Math.min(12, ground * 1.2));

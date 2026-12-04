@@ -23,7 +23,8 @@ export function renderWorkerPanel() {
     </div>
     <button id="ainoLoot" class="secondary hidden">TAKE AINO'S STONE</button>
     <button id="ainoLootFood" class="secondary hidden">TAKE AINO'S FOOD</button>
-    <button id="ainoLootWater" class="secondary hidden">TAKE WATER</button><p id="workerPersonality" class="hidden"></p></div>
+    <button id="ainoLootWater" class="secondary hidden">TAKE WATER</button>
+    <button id="workerCarryBody" class="secondary hidden">CARRY BODY</button><p id="workerPersonality" class="hidden"></p></div>
 `;
 }
 
@@ -32,6 +33,7 @@ interface WorkerPanelDependencies {
   resources: Inventory;
   packCanCollect(amount: number): boolean;
   canFollow?(id: string): boolean;
+  carryBody?(id: WorkerState['id']): boolean;
   transferSupply?(id: string, material: BuilderMaterial | 'saw'): NpcSupplyTransferResult;
   updateResources(): void;
   saveGame(notify: boolean): Promise<boolean>;
@@ -78,6 +80,7 @@ export function installWorkerPanel(deps: WorkerPanelDependencies) {
     document.querySelector('#ainoLoot')!.classList.toggle('hidden', !dead || state.carrying === 0);
     document.querySelector('#ainoLootFood')!.classList.toggle('hidden', !dead || !state.inventory?.food);
     document.querySelector('#ainoLootWater')!.classList.toggle('hidden', !dead || !state.inventory?.water);
+    document.querySelector('#workerCarryBody')!.classList.toggle('hidden', !dead || !deps.carryBody);
     const giveWater = document.querySelector<HTMLButtonElement>('#ainoGiveWater')!;
     giveWater.classList.toggle('hidden', dead);
     giveWater.disabled = angry || deps.resources.water < 1 || (state.inventory?.water ?? 0) >= 2;
@@ -136,6 +139,12 @@ export function installWorkerPanel(deps: WorkerPanelDependencies) {
     refresh();
     await deps.saveGame(false);
   }));
+  document.querySelector('#workerCarryBody')!.addEventListener('click', () => {
+    const state = deps.selectedWorkerEntry()?.state;
+    if (state && (state.health ?? 100) <= 0 && deps.carryBody?.(state.id)) {
+      document.querySelector('#ainoPanel')!.classList.add('hidden');
+    }
+  });
   document.querySelector('#ainoLoot')!.addEventListener('click', async () => {
     const state = deps.selectedWorkerEntry()?.state;
     if (!state || (state.health ?? 100) > 0 || !state.carrying || !deps.packCanCollect(state.carrying)) return;

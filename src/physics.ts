@@ -1,4 +1,5 @@
 import { doorOpenLeaf, DOOR_HALF_WIDTH, edgeHeight, FLOOR_HEIGHT, gateOpenLeaf, hatchLidBlocks, isBeam, isDoor, isEdgePiece, isFloorPiece, isGate, isLadder, isPost, isSwingingEdge, pieceBlocks, pieceLocal, type StructuralPiece } from './construction';
+import { CAMPFIRE_HEIGHT, CAMPFIRE_RADIUS } from './gameplay';
 import { PlanetTangentFrame, planetDistanceMeters } from './planet';
 import { storageBodyBlocks, storageRayBlocked } from './systems/storage/collision';
 
@@ -31,6 +32,8 @@ export function structuralPieceBlocks(piece: StructuralPiece, x: number, y: numb
 export function buildingBlocks(building: SolidBuilding, x: number, z: number, radius = 0.35, y?: number, height = 1.65) {
   // An explicit radius is a caller-supplied solid obstacle, not a shed model.
   if (building.kind === 'storage' && building.radius === undefined) return storageBodyBlocks(building, x, z, radius, y, height);
+  if (building.kind === 'campfire') return (y === undefined || y < building.y + CAMPFIRE_HEIGHT && y + height > building.y)
+    && Math.hypot(x - building.x, z - building.z) < CAMPFIRE_RADIUS + radius;
   const size = building.radius ?? (building.kind === 'shelter' ? 2.4 : building.kind === 'storage' ? 1.75 : 1.35);
   return Math.hypot(x - building.x, z - building.z) < size + radius;
 }
@@ -164,7 +167,17 @@ export function rayIsObstructed(
       ? segmentsTouch(fromX, fromZ, toX, toZ, a, across, b, across)
       : segmentsTouch(fromX, fromZ, toX, toZ, across, a, across, b))) return true;
   }
-  return buildings.some(building => building.kind === 'storage' && building.radius === undefined
-    ? storageRayBlocked(building, { x: fromX, y: fromY, z: fromZ }, { x: toX, y: toY, z: toZ })
-    : segmentDistanceSquared(fromX, fromZ, toX, toZ, building.x, building.z) < (building.radius ?? 1.8) ** 2);
+  return buildings.some(building => {
+    if (building.kind === 'campfire' || building.kind === 'torchpost') {
+      const radius = building.kind === 'campfire' ? CAMPFIRE_RADIUS : 0.19;
+      const height = building.kind === 'campfire' ? CAMPFIRE_HEIGHT : 1.78;
+      return segmentIntersectsBox([fromX, fromY, fromZ], [toX, toY, toZ], [
+        [building.x - radius, building.x + radius], [building.y, building.y + height],
+        [building.z - radius, building.z + radius],
+      ]);
+    }
+    return building.kind === 'storage' && building.radius === undefined
+      ? storageRayBlocked(building, { x: fromX, y: fromY, z: fromZ }, { x: toX, y: toY, z: toZ })
+      : segmentDistanceSquared(fromX, fromZ, toX, toZ, building.x, building.z) < (building.radius ?? 1.8) ** 2;
+  });
 }

@@ -34,6 +34,37 @@ test.afterAll(async () => {
   }
 });
 
+test('the offline production shell serves larger alien and wanderer rigs on first use', { tag: '@aliens' }, async ({ browser }) => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(productionURL);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) {
+        await new Promise<void>(resolve => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
+      }
+    });
+    await context.setOffline(true);
+    await page.reload();
+    for (const model of ['breach-stalker', 'breach-giant', 'wanderer-tall-tusked', 'wanderer-broad-backed']) {
+      const path = `./assets/aliens/${model}.glb`;
+      const [response, magic] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith(path.slice(1))),
+        page.evaluate(async path => {
+          const response = await fetch(path);
+          if (!response.ok) throw new Error(`Alien rig: ${response.status}`);
+          return new TextDecoder().decode((await response.arrayBuffer()).slice(0, 4));
+        }, path),
+      ]);
+      expect(response.fromServiceWorker()).toBe(true);
+      expect(magic).toBe('glTF');
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test('menu logo fits desktop and touch layouts in both color schemes', { tag: ['@ui'] }, async ({ browser }, testInfo) => {
   for (const [name, width, height] of [
     ['desktop', 1280, 720], ['portrait', 390, 844], ['landscape', 844, 390],

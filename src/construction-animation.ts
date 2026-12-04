@@ -126,7 +126,7 @@ export class ConstructionStages {
     const dimensions: Record<BuildingKind, [number, number, number]> = {
       shelter: [3.1, 2.25, 3.1], storage: [2 * STORAGE_LAYOUT.halfWidth, STORAGE_LAYOUT.wallHeight, 2 * STORAGE_LAYOUT.halfDepth], lamp: [0.42, 2.4, 0.42],
       generator: [1.8, 1.25, 1.2], turbine: [0.7, 3.8, 0.7], battery: [1.05, 1.1, 0.8],
-      cable: [0.38, 0.85, 0.38], smelter: [1.7, 1.75, 1.7], torchpost: [0.3, 1.7, 0.3],
+      cable: [0.38, 0.85, 0.38], smelter: [1.7, 1.75, 1.7], torchpost: [0.3, 1.7, 0.3], campfire: [1, 0.23, 1],
     };
     const [width, height, depth] = dimensions[kind];
     const group = new THREE.Group();

@@ -58,6 +58,8 @@ interface RestoreWorldDependencies {
   readonly rest: { healingCredit: number };
   readonly tools: NonNullable<SaveData['tools']>;
   readonly torch: NonNullable<SaveData['torch']>;
+  restoreBucket?(load: SaveData['bucket']): void;
+  restoreBrushFires?(fires: SaveData['brushFires']): void;
   readonly handledStones: HandledStones;
   readonly gameSession: Pick<GameSessionState, 'gameMinutes' | 'day' | 'gameSpeed'>;
   readonly buildings: THREE.Group[];
@@ -72,7 +74,7 @@ interface RestoreWorldDependencies {
   readonly vehicleMotion: VehicleMotionState;
   readonly waterLevel: number;
   readonly surfaceSwimY: number;
-  resetWorld(): void;
+  resetWorld(highlandTerrain?: boolean): void;
   setBackpackVisible(visible: boolean): void;
   resetWildlife(animals: NonNullable<SaveData['wildlife']>): void;
   updateHeldStoneVisual(): void;
@@ -107,7 +109,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     deps.appearance = save.appearance ?? defaultAppearance(save.outfit);
     deps.characterName = save.playerName ?? 'Survivor';
     deps.npcAppearanceSeed = save.npcAppearanceSeed ?? (((deps.seed >>> 0) + 53917) >>> 0);
-    (0, deps.resetWorld)();
+    (0, deps.resetWorld)(save.highlandTerrain === true);
     deps.seededFounders = save.seededFounders === true || (save.additionalWorkers?.some(worker =>
       !isWandererId(worker.id) && worker.generatedIdentity !== undefined) ?? false);
     deps.backpackEquipped = save.backpackEquipped ?? true;
@@ -128,6 +130,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     deps.rest.healingCredit = save.healingCredit ?? 0;
     deps.tools.push(...toolsFromSave(save));
     Object.assign(deps.torch, save.torch ?? { crafted: false, equipped: false, lit: false });
+    deps.restoreBucket?.(save.bucket);
     deps.combat.stones = save.stones ?? 0;
     deps.combat.selectedWeapon = save.selectedWeapon ?? 'fists';
     if (save.handledStones) {
@@ -149,6 +152,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     deps.world.updateChunks(savedPlayerPosition.x, savedPlayerPosition.z, true);
     deps.world.restore(save.terrain);
     deps.world.restoreDepleted(save.depleted ?? []);
+    deps.restoreBrushFires?.(save.brushFires);
     deps.world.restoreTreeHarvest(save.version >= 13 ? save.treeHarvest ?? {} : {});
     deps.world.restoreMining(save.version >= 8 ? (save.mining ?? {}) : {});
     deps.player.position.set(savedPlayerPosition.x, deps.world.heightAt(savedPlayerPosition.x, savedPlayerPosition.z), savedPlayerPosition.z);
@@ -162,7 +166,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     (0, deps.setGameSpeedInput)(deps.gameSession.gameSpeed);
     save.buildings.forEach(record => {
       const building = (0, deps.createBuilding)(record.kind);
-      if (record.paintColor) paintBuilding(building, record.paintColor);
+      if (record.paintColor || record.damage) paintBuilding(building, record.paintColor, record.damage);
       building.position.set(record.x, record.kind === 'storage' ? record.y : deps.world.heightAt(record.x, record.z), record.z);
       building.rotation.y = record.rotation;
       if (record.kind === 'storage') refreshStorageVisual(building, record.contents);

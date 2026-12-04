@@ -13,6 +13,7 @@ import type { RenderSettings } from '../../game/render-settings';
 import { resetRoofSettings, type RoofState } from '../../game/roof-state';
 import type { GameSessionState } from '../../game/session';
 import type { VehicleMotionState } from '../../game/vehicle-motion';
+import { isFireFixtureKind } from '../../gameplay';
 import type { AtlasState, GeographicPosition } from '../../geography';
 import type { SurfacePaint } from '../../paint';
 import { planetPositionToGeographic } from '../../planet';
@@ -71,7 +72,7 @@ interface WorldResetDependencies<TWorld extends ResettableWorld> {
   readonly effects: Pick<Effects, 'reset'>;
   readonly footprints: Pick<Footprints, 'reset'>;
   readonly constructionStages: Pick<ConstructionStages, 'clear'>;
-  createWorld(seed: number, renderDistance: number, foliageAlphaCoverage: boolean): TWorld;
+  createWorld(seed: number, renderDistance: number, foliageAlphaCoverage: boolean, highlandTerrain: boolean): TWorld;
   useAuthoredCharacter: ReturnType<typeof createAuthoredCharacterLoader>;
   exitToolModes(): void;
   detachHeldStone(): void;
@@ -101,7 +102,7 @@ interface WorldResetDependencies<TWorld extends ResettableWorld> {
 }
 
 export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldResetDependencies<TWorld>) {
-  return function resetWorld() {
+  return function resetWorld(highlandTerrain = false) {
     const {
       scene, renderSettings, foliageAlphaCoverage, characterProfile, populationState, inventoryState,
       survivalState, playerMotion, cameraInput, vehicleMotion, combat, pointerInput, gameSession, npcState,
@@ -114,7 +115,7 @@ export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldRese
     (0, deps.exitToolModes)();
     scene.remove(deps.world.group);
     deps.world.dispose();
-    deps.world = (0, deps.createWorld)(deps.seed, renderSettings.renderDistance, foliageAlphaCoverage);
+    deps.world = (0, deps.createWorld)(deps.seed, renderSettings.renderDistance, foliageAlphaCoverage, highlandTerrain);
     deps.world.setVegetationQuality(renderSettings.graphicsQuality);
     scene.add(deps.world.group);
     (0, deps.detachHeldStone)();
@@ -129,7 +130,7 @@ export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldRese
     buildings.forEach((building, index) => {
       scene.remove(building);
       if (buildingRecords[index]?.kind === 'storage') { disposeStorageVisual(building); return; }
-      if (buildingRecords[index]?.kind !== 'torchpost') return;
+      if (!isFireFixtureKind(buildingRecords[index]?.kind ?? '')) return;
       building.traverse(object => {
         if (!(object instanceof THREE.Mesh)) return;
         object.geometry.dispose();

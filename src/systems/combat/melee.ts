@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { disposeCharacter } from '../../characters';
+import { defeatEnemy } from '../aliens/defeat';
 import type { StructuralPiece } from '../../construction';
 import type { Effects } from '../../effects';
 import type { HandTool, Inventory } from '../../gameplay';
@@ -17,6 +17,8 @@ type WorkerEntry = { actor: THREE.Group; state: WorkerState; runtime: WorkerRunt
 type PendingMelee =
   | { target: THREE.Group; kind: 'enemy'; damage: number; time: number }
   | { target: THREE.Group; kind: 'worker'; damage: number; time: number }
+  | { target: StructuralPiece; kind: 'structure'; time: number }
+  | { target: THREE.Group; kind: 'building'; time: number }
   | { target: AnimalState; kind: 'animal'; damage: number; time: number };
 
 export interface MeleeDependencies {
@@ -37,6 +39,7 @@ export interface MeleeDependencies {
   readonly prone: boolean;
   readonly proneBlend: number;
   readonly selectedWeapon: HandTool;
+  readonly carryingBody?: boolean;
   attackCooldown: number;
   animationAction: CharacterAction;
   animationActionTime: number;
@@ -45,6 +48,10 @@ export interface MeleeDependencies {
   workerEntries(): WorkerEntry[];
   worldDistance(a: THREE.Vector3, b: THREE.Vector3): number;
   hurtWorker(entry: WorkerEntry): void;
+  aimedStructure(): { piece: StructuralPiece; point: THREE.Vector3 } | undefined;
+  damageStructure(piece: StructuralPiece, point: THREE.Vector3): void;
+  aimedBuilding(): { model: THREE.Group; point: THREE.Vector3 } | undefined;
+  damageBuilding(model: THREE.Group, point: THREE.Vector3): void;
   updateResources(): void;
   toast(message: string): void;
 }
@@ -54,9 +61,21 @@ export function createMeleeRuntime(deps: MeleeDependencies) {
 
   function meleeAttack() {
     if (!deps.gameStarted || deps.gameplayBlocked() || deps.driving || deps.buildMode || deps.climbing) return;
+    if (deps.carryingBody) { deps.toast('Drop the body first'); return; }
     if (deps.prone || deps.proneBlend >= 0.05) { deps.toast('Stand up first'); return; }
     if (deps.attackCooldown > 0) return;
-    const enemy = deps.enemies.find(item => deps.worldDistance(item.position, deps.player.position) < 2.8);
+    const structure = deps.selectedWeapon === 'axe' ? deps.aimedStructure() : undefined;
+    const building = !structure && deps.selectedWeapon === 'axe' ? deps.aimedBuilding() : undefined;
+    const construction = structure ? { target: structure.piece, kind: 'structure' as const }
+      : building ? { target: building.model, kind: 'building' as const } : undefined;
+    if (construction) {
+      deps.attackCooldown = 0.6;
+      deps.animationAction = 'attack';
+      deps.animationActionTime = 0.5;
+      pendingMelee = { ...construction, time: 0.28 };
+      return;
+    }
+    const enemy = deps.enemies.find(item => !item.userData.dead && deps.worldDistance(item.position, deps.player.position) < 2.8);
     if (enemy) {
       const toEnemy = enemy.position.clone().sub(deps.player.position).setY(0);
       if (toEnemy.lengthSq() === 0) return;
@@ -109,14 +128,21 @@ export function createMeleeRuntime(deps: MeleeDependencies) {
   }
 
   function updateMelee(dt: number) {
+    if (deps.carryingBody) { pendingMelee = null; return; }
     if (pendingMelee) {
       pendingMelee.time -= dt;
       if (pendingMelee.time <= 0) {
         const pending = pendingMelee;
         pendingMelee = null;
-        if (pending.kind === 'enemy') {
+        if (pending.kind === 'structure') {
+          const hit = deps.aimedStructure();
+          if (hit?.piece === pending.target) deps.damageStructure(hit.piece, hit.point);
+        } else if (pending.kind === 'building') {
+          const hit = deps.aimedBuilding();
+          if (hit?.model === pending.target) deps.damageBuilding(hit.model, hit.point);
+        } else if (pending.kind === 'enemy') {
           const enemy = pending.target;
-          if (deps.enemies.includes(enemy)) {
+          if (deps.enemies.includes(enemy) && !enemy.userData.dead) {
             const blocked = rayIsObstructed(deps.player.position.x, deps.player.position.y + 1, deps.player.position.z,
               enemy.position.x, enemy.position.y + 1, enemy.position.z, deps.structures, deps.buildingRecords);
             if (!blocked && deps.worldDistance(enemy.position, deps.player.position) <= 2.8) {
@@ -124,9 +150,7 @@ export function createMeleeRuntime(deps: MeleeDependencies) {
               enemy.userData.hurtAnimation = 0.35;
               deps.effects.burst(enemy.position.clone().add(new THREE.Vector3(0, 1, 0)), 'damage');
               if (enemy.userData.health <= 0) {
-                deps.scene.remove(enemy);
-                disposeCharacter(enemy);
-                deps.enemies.splice(deps.enemies.indexOf(enemy), 1);
+                defeatEnemy(deps.scene, deps.enemies, enemy);
                 deps.toast(`${enemy.userData.enemyKind as string} defeated`);
               } else deps.toast('Hit!');
             }
@@ -152,11 +176,7 @@ export function createMeleeRuntime(deps: MeleeDependencies) {
               deps.effects.burst(new THREE.Vector3(animal.x, deps.world.heightAt(animal.x, animal.z) + 0.6, animal.z), 'blood');
               if (animal.health <= 0) {
                 makeCarcass(animal);
-                if (animal.species !== 'wolf') {
-                  deps.resources.food += animal.species === 'deer' ? 3 : 1;
-                  deps.updateResources();
-                }
-                deps.toast(animal.species === 'wolf' ? 'Wolf defeated' : 'Food collected');
+                deps.toast(`${animal.species} defeated — interact with the fresh carcass to harvest`);
               } else deps.toast(`${animal.species} hit`);
             }
           }

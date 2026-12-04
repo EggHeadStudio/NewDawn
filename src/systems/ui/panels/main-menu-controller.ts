@@ -10,7 +10,7 @@ interface NewWorldDependencies {
   safeSpawn(seed: number): { x: number; z: number } | null;
   clearDiveRecovery(): void;
   enterImmersiveMode(): void;
-  resetWorld(): void;
+  resetWorld(highlandTerrain?: boolean): void;
   initializeServiceStation(): void;
   initializeAutonomousNpc(): void;
   initializeSecondSurvivor(): void;
@@ -36,7 +36,7 @@ export function createStartNewWorld(deps: NewWorldDependencies, inputs: NewWorld
     deps.npcAppearanceSeed = ((deps.seed >>> 0) + 53917) >>> 0;
     deps.onboarding = { mode: (0, inputs.introduction)() === 'free' ? 'free' : 'guide',
       gathered: false, openedPack: false };
-    (0, deps.resetWorld)();
+    (0, deps.resetWorld)(true);
     deps.seededFounders = true;
     (0, deps.initializeServiceStation)();
     (0, deps.initializeAutonomousNpc)();

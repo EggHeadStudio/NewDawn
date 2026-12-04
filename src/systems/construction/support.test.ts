@@ -28,6 +28,16 @@ describe('structural support during placement', () => {
     expect(supportRemovalProblem(floor, [floor, table], [], ground)).toBeNull();
   });
 
+  it('keeps mounted lights attached to their backing and drops them when the backing breaks', () => {
+    const wall = { ...piece('wall', 'wall', 0, 1, 1), rotation: 0 as const };
+    const light = { ...wall, id: 'mounted', kind: 'wallLight' as const, rotation: 2 as const };
+    const before = [wall, light];
+    expect(supportRemovalProblem(wall, before, [light], ground)).toBe('Remove the light before its mounting surface');
+    const collapsed: StructuralPiece[] = [];
+    expect(supportRemovalProblem(wall, before, [light], ground, dependent => collapsed.push(dependent))).toBeNull();
+    expect(collapsed).toEqual([light]);
+  });
+
   it('requires ground or founded opposing walls, and permits only one cell of overhang', () => {
     const upper = piece('upper', 'floor', 0, 3.4, 0);
     const walls = [piece('north', 'wall', 0, 1, -1), piece('south', 'doorframe', 0, 1, 1)];

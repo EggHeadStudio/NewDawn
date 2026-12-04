@@ -144,7 +144,7 @@ describe('world reset', () => {
 
     expect(deps.world).not.toBe(f.oldWorld);
     expect(f.oldWorld.dispose).toHaveBeenCalledOnce();
-    expect(deps.createWorld).toHaveBeenCalledExactlyOnceWith(1847, 2, true);
+    expect(deps.createWorld).toHaveBeenCalledExactlyOnceWith(1847, 2, true, false);
     expect(deps.world.setVegetationQuality).toHaveBeenCalledExactlyOnceWith('medium');
     expect(deps.player).not.toBe(f.player);
     expect(deps.npc).not.toBe(f.npc);
@@ -197,6 +197,6 @@ describe('world reset', () => {
     expect(firstWorld.dispose).toHaveBeenCalledOnce();
     expect(f.deps.world).not.toBe(firstWorld);
     expect(f.deps.player).not.toBe(firstPlayer);
-    expect(f.deps.createWorld).toHaveBeenLastCalledWith(1901, 2, true);
+    expect(f.deps.createWorld).toHaveBeenLastCalledWith(1901, 2, true, false);
   });
 });

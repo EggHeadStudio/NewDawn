@@ -14,11 +14,13 @@ export interface SaveSnapshotDependencies {
   vehicleGeographic: NonNullable<SaveData['planetPositions']>['vehicle'];
   npcGeographic: NonNullable<NonNullable<SaveData['planetPositions']>['npc']>;
   seed: number;
+  highlandTerrain?: boolean;
   outfit: SaveData['outfit'];
   appearance: NonNullable<SaveData['appearance']>;
   characterName: string;
   npcAppearanceSeed: number;
   wildlife: NonNullable<SaveData['wildlife']>;
+  bodies?: SaveData['bodies'];
   world: Pick<World, 'heightAt' | 'snapshot' | 'depletedSnapshot' | 'treeHarvestSnapshot' | 'miningSnapshot'>;
   autonomousNpcState: NonNullable<SaveData['autonomousNpc']> | null;
   secondSurvivorState: NonNullable<SaveData['secondSurvivor']> | null;
@@ -51,6 +53,8 @@ export interface SaveSnapshotDependencies {
   serviceStation: NonNullable<SaveData['serviceStation']> | null;
   tools: NonNullable<SaveData['tools']>;
   torch: NonNullable<SaveData['torch']>;
+  bucket?: SaveData['bucket'];
+  brushFires?: SaveData['brushFires'];
   gameMinutes: number;
   day: number;
   gameSpeed: number;
@@ -63,19 +67,21 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     autonomousNpcState, secondSurvivorState, workerEntries, pendingAdditionalWorkers, seededFounders,
     divingState, resources, buildingRecords, structures, autoRoof, roofStyle, roofAxis, pendingRoofs,
     roads, surfacePaint, atlasState, stones, handledStones, selectedWeapon, backpackEquipped, onboarding,
-    mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch,
+    mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch, bucket, brushFires,
     gameMinutes, day, gameSpeed,
   } = deps;
   const savedPlayer = playerMotion.climbing?.anchor ?? player.position;
   const savedGeographic = playerMotion.climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
   return structuredClone({
     version: 13,
+    ...(deps.highlandTerrain ? { highlandTerrain: true as const } : {}),
     seed,
     outfit,
     appearance: { ...appearance },
     playerName: characterName,
     npcAppearanceSeed,
     wildlife: wildlife.map(animal => ({ ...animal })),
+    ...(deps.bodies?.length ? { bodies: deps.bodies } : {}),
     player: { x: savedPlayer.x, y: savedPlayer.y, z: savedPlayer.z },
     planetPositions: {
       player: { ...savedGeographic, altitude: savedPlayer.y },
@@ -131,6 +137,8 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     ...(serviceStation ? { serviceStation: { ...serviceStation } } : {}),
     tools: [...tools],
     ...(torch.crafted ? { torch: { ...torch } } : {}),
+    ...(bucket ? { bucket } : {}),
+    ...(brushFires?.length ? { brushFires } : {}),
     calendar: { minute: gameMinutes, day, speed: gameSpeed },
     vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
   });

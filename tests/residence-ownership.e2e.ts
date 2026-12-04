@@ -344,12 +344,14 @@ for (const layout of layouts) test.describe(`residence ownership ${layout.name}`
     delete hungry.planetPositions;
     hungry.player = { x: site.x, y: site.y + 0.18, z: site.z - 1.6 };
     Object.assign(hungry.autonomousNpc!, { x: site.x, y: site.y + 0.18, z: site.z - 2.6, hunger: 0 });
+    delete hungry.autonomousNpc!.order;
     await writeSave(page, hungry);
     await reloadGame(page, layout.touch);
     if (layout.touch) await page.locator('#actionB').tap(); else await page.keyboard.press('e');
     await expect(page.locator('#ainoPanel')).toBeVisible();
     await expect(page.locator('#workerTrust')).toHaveText('Trust: 70');
     await expect(page.locator('#workerDetails')).toContainText('fullness 0');
+    await expect(page.locator('#ainoRecruit')).toBeEnabled();
     await activate(page.locator('#ainoRecruit'), layout.touch);
     await expect(page.locator('#ainoRecruit')).toBeDisabled();
     await activate(page.locator('[data-aino-order="follow"]'), layout.touch);

@@ -18,7 +18,7 @@ export function createViewportRuntime(deps: ViewportDependencies) {
     );
     deps.scene.fog.near = fog.near;
     deps.scene.fog.far = fog.far;
-    deps.camera.far = deps.settings.renderDistance * 24 + 140;
+    deps.camera.far = Math.max(800, deps.settings.renderDistance * 24 + 140);
     deps.camera.updateProjectionMatrix();
   }
 

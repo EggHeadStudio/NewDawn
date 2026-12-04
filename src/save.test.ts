@@ -5,6 +5,7 @@ import { emptyMinerals } from './economy';
 import { PLANET_WIDTH, planetPositionToGeographic } from './planet';
 import { emptyStock, PACK_CAPACITY, STORAGE_CAPACITY } from './storage';
 import { EXTRA_WORKERS, newAdditionalWorker, newAutonomousNpc, newSecondSurvivor, newWanderer } from './systems/npc/workers';
+import { createWandererFixture } from './systems/aliens/wanderers';
 
 function oldSave() {
   return {
@@ -17,6 +18,19 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('round-trips optional night wanderers but rejects corrupt or cross-world state', () => {
+    const nightWanderers = createWandererFixture({ seed: 1847, kind: 'tall-tusked', position: { x: 4, z: 5 }, heading: 0 });
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...oldSave(), nightWanderers })))).toBe(true);
+    expect(isSaveData({ ...oldSave(), nightWanderers: { ...nightWanderers, seed: 123 } })).toBe(false);
+    expect(isSaveData({ ...oldSave(), nightWanderers: { ...nightWanderers, creatures: [null] } })).toBe(false);
+  });
+  it('round-trips optional finite bodies and rejects duplicated carry state without changing old saves', () => {
+    const body = { id: 'body:1', kind: 'alien', age: 500, x: 0, y: 0, z: 1, yaw: 0, carried: true };
+    expect(isSaveData(oldSave())).toBe(true);
+    expect(isSaveData(JSON.parse(JSON.stringify({ ...oldSave(), bodies: [body] })))).toBe(true);
+    expect(isSaveData({ ...oldSave(), bodies: [body, { ...body, id: 'body:2' }] })).toBe(false);
+    expect(isSaveData({ ...oldSave(), bodies: [{ ...body, age: Infinity }] })).toBe(false);
+  });
   it('preserves bounded community governance without changing legacy saves', () => {
     const policy = { anchor: 'home-floor', residentLimit: 12, followerLimit: 3, radius: 50,
       proposal: { rule: 'radius', value: 60, day: 2, electorate: ['player', 'aino'], yes: ['player'], no: [] } };

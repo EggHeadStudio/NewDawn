@@ -307,18 +307,23 @@ test('a small alien appears through normal night spawning in an older save', { t
   if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('normal-night-encounter.png') });
 });
 
-test('a busier seeded night adds a bounded non-wizard threat alongside the alien', { tag: ['@aliens', '@combat'] }, async ({ page }) => {
-  test.setTimeout(110000);
+test('a busier seeded night stays capped at one alien and spawns no legacy enemies', { tag: ['@aliens', '@combat'] }, async ({ page }) => {
+  test.setTimeout(100000);
   await page.goto('./');
   await page.locator('#newGame').click();
   await prepareLevelGround(page, 'night', 2);
   await expect.poll(async () => (await state(page)).enemies.some(enemy => enemy.kind === 'alien'), { timeout: 50000 }).toBe(true);
-  await expect.poll(async () => (await state(page)).enemies.length, { timeout: 65000 }).toBe(2);
-  const kinds = (await state(page)).enemies.map(enemy => enemy.kind);
-  expect(kinds).toContain('alien');
-  expect(kinds).toContain('undead');
-  expect(kinds).not.toContain('raider');
-  expect(kinds).not.toContain('necromancer');
+  const observed = await page.evaluate(() => new Promise<{ max: number; kinds: string[] }>(resolve => {
+    const kinds = new Set<string>();
+    let max = 0;
+    const timer = setInterval(() => {
+      const { enemies } = (window as Window & { __newDawnState(): { enemies: Array<{ kind: string }> } }).__newDawnState();
+      max = Math.max(max, enemies.length);
+      for (const enemy of enemies) kinds.add(enemy.kind);
+    }, 250);
+    setTimeout(() => { clearInterval(timer); resolve({ max, kinds: [...kinds] }); }, 33000);
+  }));
+  expect(observed).toEqual({ max: 1, kinds: ['alien'] });
 });
 
 test('a quieter seeded night remains bounded to one ambient threat', { tag: ['@combat'] }, async ({ page }) => {
@@ -362,22 +367,31 @@ test('a small alien waits in cover and investigates sound without attacking thro
   await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
 });
 
-test('a small alien moves into concealment before waiting', { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
-  await page.goto('./');
-  await page.locator('#newGame').click();
-  await prepareLevelGround(page, 'cover');
-  const { player } = await state(page);
-  await page.evaluate(({ x, z }) => {
-    (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
-      .__newDawnSpawnEnemy('alien', x + 5, z + 4);
-  }, player);
-  const initial = (await state(page)).enemies[0];
-  expect(initial.ambush?.phase).toBe('seeking');
-  await expect.poll(async () => (await state(page)).enemies[0]?.ambush?.phase, { timeout: 8000 }).toBe('waiting');
-  const hidden = (await state(page)).enemies[0];
-  expect(planetDistanceMeters(initial, hidden)).toBeGreaterThan(0.5);
-  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-seek-cover.png') });
-});
+for (const variant of ['small', 'stalker'] as const) {
+  test(`a ${variant} alien moves into concealment before waiting`, { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
+    await page.goto('./');
+    await page.locator('#newGame').click();
+    await prepareLevelGround(page, 'cover');
+    const { player, health } = await state(page);
+    await page.evaluate(({ x, z, variant }) => {
+      (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number, variant: string) => void })
+        .__newDawnSpawnEnemy('alien', x + 5, z + 4, variant);
+    }, { ...player, variant });
+    const initial = (await state(page)).enemies[0];
+    expect(initial.ambush?.phase).toBe('seeking');
+    if (variant === 'stalker') {
+      await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toBe('stalk');
+    }
+    await expect.poll(async () => (await state(page)).enemies[0]?.ambush?.phase, { timeout: 8000 }).toBe('waiting');
+    if (variant === 'stalker') {
+      await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toBe('concealed');
+      expect((await state(page)).health).toBe(health);
+    }
+    const hidden = (await state(page)).enemies[0];
+    expect(planetDistanceMeters(initial, hidden)).toBeGreaterThan(0.5);
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-seek-cover.png') });
+  });
+}
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
   test(`touch combat with a small alien at ${viewport.width}x${viewport.height}`, { tag: ['@aliens', '@combat', '@smoke'] }, async ({ browser }, testInfo) => {
@@ -402,35 +416,39 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   });
 }
 
-test('samples gameplay frame timing with two small aliens', { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
-  await page.goto('./');
-  await page.locator('#newGame').click();
-  await prepareLevelGround(page, 'ranged');
-  const { player } = await state(page);
-  const positions = [movePlanetPosition(player, 0, 10), movePlanetPosition(player, 90, 12)];
-  await page.evaluate(points => {
-    const spawn = (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void }).__newDawnSpawnEnemy;
-    for (const point of points) spawn('alien', point.x, point.z);
-  }, positions);
-  await expect.poll(async () => (await state(page)).enemies.filter(enemy => enemy.authoredAnimation !== null).length).toBe(2);
-  await page.waitForTimeout(2000);
-  const timings = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
-    const frames: number[] = [];
-    let start = 0, previous = 0;
-    const sample = (now: number) => {
-      if (!start) start = previous = now;
-      else { frames.push(now - previous); previous = now; }
-      if (now - start < 5000) requestAnimationFrame(sample);
-      else {
-        const sorted = [...frames].sort((a, b) => a - b);
-        resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
-          over50: frames.filter(frame => frame > 50).length });
-      }
-    };
-    requestAnimationFrame(sample);
-  }));
-  console.log('Two-alien frame sample:', JSON.stringify(timings));
-  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('two-aliens.png') });
+for (const larger of [false, true]) test.describe(larger ? 'touch-emulated landscape' : 'desktop alien timing', () => {
+  if (larger) test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+
+  test(`samples gameplay frame timing with ${larger ? 'stalker and giant' : 'two small aliens'}`, { tag: ['@aliens', '@combat'] }, async ({ page }, testInfo) => {
+    await page.goto('./');
+    await page.locator('#newGame').click();
+    await prepareLevelGround(page, 'ranged');
+    const { player } = await state(page);
+    const positions = [movePlanetPosition(player, 0, 10), movePlanetPosition(player, 90, 12)];
+    await page.evaluate(({ points, larger }) => {
+      const spawn = (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number, variant?: string) => void }).__newDawnSpawnEnemy;
+      points.forEach((point, index) => spawn('alien', point.x, point.z, larger ? index === 0 ? 'stalker' : 'giant' : undefined));
+    }, { points: positions, larger });
+    await expect.poll(async () => (await state(page)).enemies.filter(enemy => enemy.authoredAnimation !== null).length).toBe(2);
+    await page.waitForTimeout(2000);
+    const timings = await page.evaluate(() => new Promise<{ fps: number; p95: number; over50: number }>(resolve => {
+      const frames: number[] = [];
+      let start = 0, previous = 0;
+      const sample = (now: number) => {
+        if (!start) start = previous = now;
+        else { frames.push(now - previous); previous = now; }
+        if (now - start < 5000) requestAnimationFrame(sample);
+        else {
+          const sorted = [...frames].sort((a, b) => a - b);
+          resolve({ fps: frames.length * 1000 / (now - start), p95: sorted[Math.floor(sorted.length * 0.95)],
+            over50: frames.filter(frame => frame > 50).length });
+        }
+      };
+      requestAnimationFrame(sample);
+    }));
+    console.log(larger ? 'Larger-alien touch-emulated frame sample:' : 'Two-alien frame sample:', JSON.stringify(timings));
+    if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('two-aliens.png') });
+  });
 });
 
 test('samples gameplay frame timing with two active enemies', { tag: ['@combat'] }, async ({ page }, testInfo) => {

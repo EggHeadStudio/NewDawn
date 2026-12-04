@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { edgeHeight, FLOOR_HEIGHT, isBeam, isDoor, isFloorPiece, isGate, isPost, isSwingingEdge, isWindow, type StructuralPiece } from '../../construction';
+import { edgeHeight, FLOOR_HEIGHT, isBeam, isDoor, isFloorPiece, isGate, isPost, isSwingingEdge, isWindow, pieceOffset, type StructuralPiece } from '../../construction';
 import { buildingRadius, type BuildingKind } from '../../gameplay';
 import type { RoadSegment } from '../../roads';
 import { isFurniture } from './furniture';
@@ -27,6 +27,15 @@ export function positionRemovalOutline(removalOutline: THREE.Group, target: Outl
     removalOutline.scale.set(2.05, 0.12, 2.05);
   } else {
     const piece = target.piece;
+    if (piece.kind === 'wallLight' || piece.kind === 'ceilingLight') {
+      const wall = piece.kind === 'wallLight';
+      const offset = pieceOffset(piece.rotation, 0, wall ? 0.18 : 0);
+      removalOutline.position.set(piece.x + offset.x, piece.y + (wall ? 1.83 : FLOOR_HEIGHT - 0.15), piece.z + offset.z);
+      removalOutline.rotation.y = piece.rotation * Math.PI / 2;
+      removalOutline.scale.set(wall ? 0.3 : 0.36, wall ? 0.36 : 0.22, wall ? 0.26 : 0.36);
+      removalOutline.visible = true;
+      return;
+    }
     if (isFurniture(piece.kind)) {
       const table = piece.kind === 'woodTable';
       removalOutline.position.set(piece.x, piece.y + (table ? 0.58 : 0.45), piece.z);

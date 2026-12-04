@@ -78,6 +78,17 @@ function flame() {
   return group;
 }
 
+export function createStructureFlame() {
+  const fire = flame();
+  scaleStructureFlame(fire);
+  fire.visible = false;
+  return fire;
+}
+
+export function scaleStructureFlame(fire: THREE.Group, tree = false) {
+  fire.scale.set(2.6, tree ? 5 : 2.4, 2.6);
+}
+
 export function updateFireAnimation(time: number, wind: number) {
   flameTime.value = time;
   flameWind.value = wind;
@@ -106,18 +117,20 @@ export function createHandTorch() {
   return { group, fire, light };
 }
 
-export function attachHandTorch(character: THREE.Group, torch: THREE.Group) {
+export function attachLeftHandProp(character: THREE.Group, prop: THREE.Group) {
   const authored = character.getObjectByName('authored-character');
   const hand = authored?.getObjectByName('hand_l') ?? character.getObjectByName('elbowL');
   if (!hand) return;
-  if (torch.parent !== hand) {
-    hand.add(torch);
-    torch.position.set(0, authored ? 0 : -0.25, authored ? 0 : 0.06);
+  if (prop.parent !== hand) {
+    hand.add(prop);
+    prop.position.set(0, authored ? 0 : -0.25, authored ? 0 : 0.06);
   }
   hand.updateWorldMatrix(true, false);
   hand.getWorldQuaternion(handRotation);
-  torch.quaternion.copy(handRotation.invert());
+  prop.quaternion.copy(handRotation.invert());
 }
+
+export const attachHandTorch = attachLeftHandProp;
 
 export function torchFirePosition(fire: THREE.Object3D, renderOrigin: THREE.Vector3) {
   return fire.getWorldPosition(new THREE.Vector3()).add(renderOrigin);
@@ -137,6 +150,36 @@ export function createTorchPost() {
   fire.visible = false;
   fire.name = 'post-flame';
   group.add(post, bowl, fire);
+  return group;
+}
+
+export function createCampfire() {
+  const group = new THREE.Group();
+  const stone = new THREE.MeshStandardMaterial({ color: '#655f55', roughness: 1 });
+  const wood = new THREE.MeshStandardMaterial({ color: '#463323', roughness: 1 });
+  const rockShape = new THREE.IcosahedronGeometry(0.17, 1);
+  const logShape = new THREE.CylinderGeometry(0.075, 0.09, 0.58, 7);
+  for (let i = 0; i < 9; i++) {
+    const angle = i * Math.PI * 2 / 9;
+    const rock = new THREE.Mesh(rockShape, stone);
+    rock.position.set(Math.cos(angle) * 0.39, 0.095, Math.sin(angle) * 0.39);
+    rock.rotation.set(i * 0.43, angle, i * 0.26);
+    rock.scale.set(1, 0.66 + (i % 3) * 0.1, 0.82);
+    rock.castShadow = true;
+    group.add(rock);
+  }
+  for (let i = 0; i < 3; i++) {
+    const log = new THREE.Mesh(logShape, wood);
+    log.rotation.set(0, i * Math.PI / 3, Math.PI / 2, 'YXZ');
+    log.position.y = 0.09 + i * 0.06;
+    group.add(log);
+  }
+  const fire = flame();
+  fire.name = 'post-flame';
+  fire.position.y = 0.21;
+  fire.scale.set(2, 1.8, 2);
+  fire.visible = false;
+  group.add(fire);
   return group;
 }
 

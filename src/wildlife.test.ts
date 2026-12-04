@@ -344,13 +344,13 @@ describe('wildlife', () => {
     expect(isWildlifeState(animals)).toBe(true);
     expect(isWildlifeState([{ ...rabbit, carcassAge: undefined }])).toBe(false);
     expect(isWildlifeState([{ ...rabbit, carcassAge: -1 }])).toBe(false);
-    expect(isWildlifeState([{ ...rabbit, carcassAge: 900 }])).toBe(false);
+    expect(isWildlifeState([{ ...rabbit, carcassAge: 48 * 3600 }])).toBe(false);
     expect(isWildlifeState([{ ...wolf, carcassAge: 1 }])).toBe(false);
     expect(isWildlifeState([{ ...wolf, health: -1 }])).toBe(false);
     expect(isWildlifeState([wolf, wolf])).toBe(false);
     const saved = JSON.parse(JSON.stringify(animals)) as AnimalState[];
     expect(isWildlifeState(saved)).toBe(true);
-    updateWildlife(saved, 899.9, 1847, { x: 30, z: 30 }, () => 1, () => {});
+    updateWildlife(saved, 48 * 3600 - 0.1, 1847, { x: 30, z: 30 }, () => 1, () => {});
     expect(saved.map(item => item.species)).toEqual(['wolf']);
   });
 

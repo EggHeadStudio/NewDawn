@@ -3,6 +3,7 @@ import {
   type GeographicPosition,
 } from './geography';
 import { geographicToPlanetPosition, nearestPlanetPosition, PlanetTangentFrame, planetPositionToGeographic } from './planet';
+import { CAMPFIRE_HEIGHT, CAMPFIRE_RADIUS } from './gameplay';
 import { DOOR_HALF_WIDTH, edgeHeight, FLOOR_HEIGHT, GATE_HALF_WIDTH, isBeam, isDoor, isEdgePiece, isGate, isLadder, isPost, isSwingingEdge, pieceOffset, type StructuralPiece } from './construction';
 import type { SolidBuilding } from './physics';
 import type { AnimalState, Species } from './wildlife';
@@ -246,6 +247,8 @@ function structureObstacles(piece: StructuralPiece): CollisionObstacle[] {
 
 function buildingObstacles(building: SolidBuilding, index: number): CollisionObstacle[] {
   const extra = building as SolidBuilding & { id?: string; height?: number };
+  if (building.kind === 'campfire') return [{ type: 'circle', id: `building:${extra.id ?? index}`,
+    position: building, radius: CAMPFIRE_RADIUS, bottomY: building.y, topY: building.y + CAMPFIRE_HEIGHT }];
   if (building.kind === 'storage' && building.radius === undefined) return STORAGE_SOLIDS.map(solid => {
     const bottomY = building.y + solid.y - solid.height / 2, topY = bottomY + solid.height;
     const id = `building:${extra.id ?? index}:${solid.name}`;

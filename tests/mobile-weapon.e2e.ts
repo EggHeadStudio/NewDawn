@@ -557,7 +557,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await expect(page.locator('#toast')).not.toHaveText('No stones remaining');
       const beforeB = await state(page);
       await actionSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [bTouch] });
-      await expect(page.locator('#toast')).toHaveText('Excavated terrain');
+      await expect(page.locator('#toast')).toHaveText('Nothing to interact with');
       await page.waitForTimeout(300);
       const afterB = await state(page);
       expect(Math.hypot(afterB.player.x - beforeB.player.x, afterB.player.z - beforeB.player.z)).toBeGreaterThan(0.1);
@@ -571,7 +571,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await cancelSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick] });
       await cancelSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick, attack] });
       await cancelSession.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-      await expect(page.locator('#toast')).toHaveText('Excavated terrain');
+      await expect(page.locator('#toast')).toHaveText('Nothing to interact with');
       await expect(page.locator('#stick')).toHaveAttribute('style', 'transform: translate(0px, 0px);');
       await cancelSession.detach();
 

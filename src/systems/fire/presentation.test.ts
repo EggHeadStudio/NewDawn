@@ -2,6 +2,7 @@ import { Group, PointLight, Vector3 } from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { createHandTorch, fireLightIntensity } from './renderer';
 import { createFirePresentation } from './presentation';
+import type { StructuralPiece } from '../../construction';
 
 function fixture() {
   const player = new Group();
@@ -28,6 +29,39 @@ function fixture() {
 }
 
 describe('fire presentation', () => {
+  it('uses a taller flame on a standing tree without retaining it when the pool slot is reused', () => {
+    const { deps } = fixture();
+    const group = new Group();
+    const shrub = { id: '2,0', x: 2, y: 1.4, z: 0 };
+    const tree = { id: '1,0', x: 1, y: 1.8, z: 0, fuel: 'tree' as const };
+    const flames = [tree, shrub];
+    const fire = createFirePresentation({ ...deps, structures: [], structureFlames: [group], brushFlames: () => flames });
+    fire.update(0.1, 2000, 0);
+    const treeHeight = group.scale.y;
+    expect(group.position.y).toBeGreaterThan(tree.y);
+    flames.shift();
+    fire.update(0.6, 2600, 0);
+    expect(group.position.toArray()).toEqual([shrub.x, shrub.y, shrub.z]);
+    expect(group.scale.y).toBeLessThan(treeHeight);
+  });
+
+  it('uses the bounded light pool for mounted fixtures without emitting sparks', () => {
+    const { deps } = fixture();
+    deps.torch.lit = false;
+    const structures: StructuralPiece[] = [
+      { kind: 'wallLight', id: 'mounted', x: 0, y: 1, z: 1, level: 0, rotation: 2, open: false },
+      { kind: 'ceilingLight', id: 'upstairs', x: 0, y: 8, z: 0, level: 3, rotation: 0, open: false },
+    ];
+    const fire = createFirePresentation({ ...deps, structures });
+    fire.update(0.1, 2000, 0);
+    expect(deps.postLights[0].position.toArray()).toEqual([0, 2.83, 0.52]);
+    expect(deps.postLights[0].intensity).toBeGreaterThan(0);
+    expect(deps.fireSparks.update).toHaveBeenLastCalledWith([deps.postLights[1].position], 2, 0);
+    structures.shift();
+    fire.update(1, 3000, 0);
+    expect(deps.postLights[1].intensity).toBe(0);
+  });
+
   it('updates torch and nearby post lighting while culling distant posts', () => {
     const { deps, presentation } = fixture();
     presentation.update(0.1, 2000, 0.7);

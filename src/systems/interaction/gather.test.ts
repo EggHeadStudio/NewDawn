@@ -55,6 +55,7 @@ function fixture() {
     hostileWorkerInReach: () => undefined,
     worldDistance: (a: THREE.Vector3, b: THREE.Vector3) => a.distanceTo(b),
     meleeAttack: vi.fn(),
+    axeConstructionInReach: () => false,
     packCanCollect: vi.fn(() => true),
     updateResources: vi.fn(),
     updateObjective: vi.fn(),

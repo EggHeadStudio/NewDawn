@@ -177,9 +177,20 @@ export function createPlacementSupportChecker() {
 export function supportRemovalProblem(
   removed: StructuralPiece, before: readonly StructuralPiece[], after: readonly StructuralPiece[],
   heightAt: (x: number, z: number) => number,
+  onUnsupported?: (piece: StructuralPiece) => void,
 ): string | null {
   if (!isRoomWall(removed.kind) && !isFloorPiece(removed.kind)
     && !isPost(removed.kind) && !isBeam(removed.kind) && removed.kind !== 'roof') return null;
+  const lightKind = removed.kind === 'roof' && !removed.roofShape ? 'ceilingLight'
+    : removed.kind === 'wall' || removed.kind === 'stoneWall' ? 'wallLight' : null;
+  if (lightKind) {
+    for (const light of after) {
+      if (light.kind !== lightKind || light.x !== removed.x || light.z !== removed.z
+        || Math.abs(light.y - removed.y) >= HEIGHT_TOLERANCE) continue;
+      if (!onUnsupported) return 'Remove the light before its mounting surface';
+      onUnsupported(light);
+    }
+  }
   if (isFloorPiece(removed.kind)) {
     // Preserve incomplete legacy ladders, but do not break a previously usable
     // hatch/landing pair. Removing the ladder first remains possible.
@@ -192,13 +203,15 @@ export function supportRemovalProblem(
         && piece.x === ladder.x + offset.x && piece.z === ladder.z + offset.z
         && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE);
       if (hatch(before) && landing(before) && (!hatch(after) || !landing(after))) {
-        return 'Remove the ladder before its hatch or landing';
+        if (!onUnsupported) return 'Remove the ladder before its hatch or landing';
+        onUnsupported(ladder);
       }
     }
-    if (after.some(piece => isFurniture(piece.kind) && piece.x === removed.x && piece.z === removed.z
+    for (const furniture of after.filter(piece => isFurniture(piece.kind) && piece.x === removed.x && piece.z === removed.z
       && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE
       && furnitureFloor(piece, before) === removed && !furnitureFloor(piece, after))) {
-      return 'Remove furniture before its supporting floor';
+      if (!onUnsupported) return 'Remove furniture before its supporting floor';
+      onUnsupported(furniture);
     }
     const ascents = after.filter(piece => (isLadder(piece.kind) || piece.kind === 'stairs') && piece.x === removed.x && piece.z === removed.z
       && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE);
@@ -208,8 +221,9 @@ export function supportRemovalProblem(
       if (Math.abs(ground - removed.y) > 0.25
         && !after.some(piece => isFloorPiece(piece.kind) && piece.x === removed.x && piece.z === removed.z
           && Math.abs(piece.y - removed.y) < HEIGHT_TOLERANCE && !(piece.kind === 'hatch' && piece.open))) {
-        return isLadder(ascents[0].kind) ? 'Remove the ladder before its supporting floor'
+        if (!onUnsupported) return isLadder(ascents[0].kind) ? 'Remove the ladder before its supporting floor'
           : 'Remove the stairs before their supporting floor';
+        ascents.forEach(onUnsupported);
       }
     }
   }
@@ -269,11 +283,14 @@ export function supportRemovalProblem(
     if (wasSupported === 'no') continue;
     const isSupported = check(next);
     if (isSupported === 'unavailable') return 'Cannot verify structural support';
-    if (isSupported === 'no') return isFloor ? 'Remove supported floors before this piece'
-      : isPost(piece.kind) ? 'Remove supported posts before this piece'
-        : isBeam(piece.kind) ? 'Remove supported beams before this piece'
-          : piece.kind === 'roof' ? 'Remove supported roofs before this piece'
-          : isRoomWall(piece.kind) ? 'Remove supported walls before this piece' : 'Remove supported edges before this piece';
+    if (isSupported === 'no') {
+      if (onUnsupported) onUnsupported(piece);
+      else return isFloor ? 'Remove supported floors before this piece'
+        : isPost(piece.kind) ? 'Remove supported posts before this piece'
+          : isBeam(piece.kind) ? 'Remove supported beams before this piece'
+            : piece.kind === 'roof' ? 'Remove supported roofs before this piece'
+            : isRoomWall(piece.kind) ? 'Remove supported walls before this piece' : 'Remove supported edges before this piece';
+    }
   }
   return null;
 }

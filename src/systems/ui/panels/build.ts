@@ -48,6 +48,9 @@ export const catalog: Array<{ kind: BuildKind; name: string; cost: Partial<Inven
   { kind: 'cable', name: 'Cable post', cost: buildingCosts.cable, icon: '⌁' },
   { kind: 'smelter', name: 'Smelter', cost: buildingCosts.smelter, icon: '♨' },
   { kind: 'torchpost', name: 'Wooden Torch Post', cost: buildingCosts.torchpost, icon: '♨' },
+  { kind: 'campfire', name: 'Campfire', cost: buildingCosts.campfire, icon: '♨' },
+  { kind: 'wallLight', name: 'Enclosed wall light', cost: pieceCosts.wallLight, icon: '◉' },
+  { kind: 'ceilingLight', name: 'Enclosed ceiling light', cost: pieceCosts.ceilingLight, icon: '◉' },
 ];
 
 const catalogPaths: Record<BuildKind, string> = {
@@ -59,7 +62,8 @@ const catalogPaths: Record<BuildKind, string> = {
   woodFenceLow: 'fences/wood', woodFence: 'fences/wood', woodGate: 'fences/wood',
   metalFenceLow: 'fences/metal', metalFence: 'fences/metal', metalGate: 'fences/metal',
   stoneBarrierLow: 'fences/stone', stoneBarrier: 'fences/stone',
-  lamp: 'lights', torchpost: 'lights', shelter: 'facilities', storage: 'facilities',
+  lamp: 'lights', torchpost: 'lights', campfire: 'lights', shelter: 'facilities', storage: 'facilities',
+  wallLight: 'lights', ceilingLight: 'lights',
   smelter: 'facilities', generator: 'power', turbine: 'power', battery: 'power', cable: 'power',
 };
 const catalogCategories: Array<{ path: string; label: string }> = [

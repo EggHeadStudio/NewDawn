@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnimalState } from '../../wildlife';
 import { consumeCarcass, scavengingTarget } from './scavenging';
+import { CARCASS_BONES_SECONDS } from './carcass';
 
 function animal(species: AnimalState['species'], x: number, health: number, carcassAge?: number): AnimalState {
   return { id: `${species}-0`, species, x, z: 0, homeX: x, homeZ: 0, heading: 0, health,
@@ -19,10 +20,10 @@ describe('bounded scavenging', () => {
 
   it('consumes finite remains in proportion to healing and cannot reuse an exhausted carcass', () => {
     const wolf = animal('wolf', 0, 1);
-    const remains = animal('deer', 1, 0, 597);
+    const remains = animal('deer', 1, 0, CARCASS_BONES_SECONDS - 3);
     consumeCarcass(wolf, remains, 3, 100);
     expect(wolf.health).toBeCloseTo(1.05);
-    expect(remains.carcassAge).toBe(600);
+    expect(remains.carcassAge).toBe(CARCASS_BONES_SECONDS);
     consumeCarcass(wolf, remains, 3, 100);
     consumeCarcass(wolf, remains, 3, NaN);
     expect(wolf.health).toBeCloseTo(1.05);

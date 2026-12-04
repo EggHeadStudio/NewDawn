@@ -147,6 +147,16 @@ const text: Record<string, string> = {
   'SAVE WORLD': 'TALLENNA MAAILMA', 'MAIN MENU': 'PÄÄVALIKKO', 'Auto follow': 'Kameran automaattiseuranta',
   'Pause game': 'Taukovalikko', 'Could not save language setting': 'Kieliasetuksen tallennus epäonnistui',
   Storage: 'Varasto', Interact: 'Toimi', Jump: 'Hyppää', 'Stand up': 'Nouse', 'Stand up first': 'Nouse ensin',
+  'Nothing to interact with': 'Ei toimintokohdetta',
+  'Drop body': 'Laske ruumis', 'Carry body': 'Kanna ruumista', 'CARRY BODY': 'KANNA RUUMISTA', 'Harvest carcass': 'Ota lihaa',
+  'Body dropped': 'Ruumis laskettu maahan',
+  'No safe place to drop the body': 'Ruumiille ei löydy turvallista laskupaikkaa',
+  'Empty your hands first': 'Tyhjennä ensin kätesi',
+  'Carrying body — interact again to drop': 'Kannat ruumista — laske se toimintopainikkeella',
+  'Drop the body first': 'Laske ensin ruumis maahan',
+  'Pack is full': 'Reppu on täynnä',
+  'E or B harvests fresh animal carcasses into real Pack food. Bodies stay fresh for 12 game hours, rot with flies until 24 hours, then remain as skeletons until 48 hours. E or B picks up human or alien remains with empty hands; press again to drop them on safe ground. Carrying and decay persist through Continue.':
+    'E tai B ottaa tuoreesta eläimen ruhosta ruokaa reppuun. Ruumiit pysyvät tuoreina 12 pelituntia, mätänevät kärpästen kanssa 24 tuntiin asti ja säilyvät luurankoina 48 tuntiin asti. E tai B nostaa ihmisen tai alienin jäänteet tyhjin käsin; paina uudelleen laskeaksesi ne turvalliseen paikkaan. Kantaminen ja maatuminen säilyvät tallennuksessa.',
   'Storage is unavailable': 'Varasto ei ole käytettävissä',
   Air: 'Ilma', Breath: 'Hengitys', Surface: 'Pintaan',
   'Resting: 1 food and 1 water per meal': 'Lepo: ateria kuluttaa 1 ruoan ja 1 veden',
@@ -429,6 +439,18 @@ const replacements = Object.entries({ ...fragments, ...words }).sort((a, b) => b
 
 export function translate(message: string, language: Language): string {
   if (language === 'en') return message;
+  const harvested = /^Harvested (\d+) food$/.exec(message);
+  if (harvested) return `Otettu ${harvested[1]} ruokaa`;
+  const corpseKill = /^(.+) defeated — interact with the fresh carcass to harvest$/.exec(message);
+  if (corpseKill) {
+    const species: Record<string, string> = { deer: 'Peura', rabbit: 'Jänis', sheep: 'Lammas', cow: 'Lehmä',
+      horse: 'Hevonen', wolf: 'Susi', fox: 'Kettu', bear: 'Karhu', squirrel: 'Orava', bird: 'Lintu',
+      snake: 'Käärme', reindeer: 'Poro', moose: 'Hirvi' };
+    return `${species[corpseKill[1]] ?? corpseKill[1]} kaadettu — ota lihaa tuoreesta ruhosta toimintopainikkeella`;
+  }
+  for (const action of ['Drop body', 'Carry body', 'Harvest carcass']) {
+    if (message.includes(`E ${action}`)) return message.replace(`E ${action}`, `E ${text[action].toLowerCase()}`);
+  }
   const buildingHome = /^(.+) is building a home$/.exec(message);
   if (buildingHome) return `${buildingHome[1]} rakentaa kotia`;
   const seekingShelter = /^(.+) is seeking shelter$/.exec(message);

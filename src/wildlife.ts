@@ -186,6 +186,7 @@ export function updateWildlife(
   onPreyHit?: (prey: AnimalState) => void,
   people: readonly WildlifePerson[] = [],
   environment?: WildlifeEnvironment,
+  carcassTimeScale = 1,
 ) {
   if (!Number.isFinite(dt) || dt < 0) return;
   const snapshot = animals.map(animal => ({ ...animal }));
@@ -361,5 +362,5 @@ export function updateWildlife(
       } else animal.heading += Math.PI * 0.6;
     }
   }
-  advanceCarcasses(animals, dt);
+  advanceCarcasses(animals, dt * carcassTimeScale);
 }

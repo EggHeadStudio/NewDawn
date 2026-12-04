@@ -86,6 +86,24 @@ for (const viewport of [
     test.use({ viewport: { width: viewport.width, height: viewport.height },
       hasTouch: viewport.touch, isMobile: viewport.touch });
 
+    for (const species of ['acacia', 'tropical']) test(`streams a warm-region ${species} and restores the same tree after Continue`, { tag: ['@vegetation'] }, async ({ page }, info) => {
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await visitRegion(page, viewport.touch);
+      const start = await state(page);
+      const distance = (tree: Tree) => Math.hypot(tree.x - start.player.x, tree.z - start.player.z);
+      const target = start.trees.filter(tree => tree.species === species).sort((a, b) => distance(a) - distance(b))[0];
+      expect(target).toBeDefined();
+      await walkTo(page, target, viewport.touch);
+      if (captureScreenshots) await page.screenshot({ path: info.outputPath(`${species}-gameplay.png`) });
+      await save(page, viewport.touch);
+      await page.reload();
+      await activate(page, '#continueGame', viewport.touch);
+      await expect.poll(async () => (await state(page)).trees.find(tree => tree.id === target.id))
+        .toMatchObject({ species, x: target.x, z: target.z });
+      expect(errors).toEqual([]);
+    });
+
     test('works an existing regional palm and preserves partial and depleted timber', { tag: ['@vegetation'] }, async ({ page }, testInfo) => {
       test.setTimeout(240000);
       const errors: string[] = [];
@@ -156,7 +174,7 @@ for (const viewport of [
   });
 }
 
-test('preserves a previous fallen palm while the model fails and retries', { tag: ['@vegetation'] }, async ({ page }) => {
+test('preserves a previous fallen palm while the model fails and retries', { tag: ['@vegetation'] }, async ({ page }, info) => {
   test.setTimeout(120000);
   let requests = 0;
   await page.route('**/assets/environment/trees/vinish-fan-palm.glb', route => {
@@ -168,6 +186,10 @@ test('preserves a previous fallen palm while the model fails and retries', { tag
   await expect.poll(() => requests).toBe(1);
   await expect.poll(target).toMatchObject({ species: 'palm', authored: false,
     harvest: { phase: 'fallen', progress: 1, total: 5 } });
+  if (captureScreenshots) {
+    await walkTo(page, (await target())!, false, 4);
+    await page.screenshot({ path: info.outputPath('fallen-palm-fallback.png') });
+  }
   await page.waitForTimeout(1000);
   expect(requests).toBe(1);
   await page.unroute('**/assets/environment/trees/vinish-fan-palm.glb');

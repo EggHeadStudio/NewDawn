@@ -2,6 +2,16 @@
 
 This is the durable vision, not a claim that the features exist. See [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md), [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [TEST_REPORT.md](TEST_REPORT.md) for current evidence and limitations.
 
+**Authorized delivery, 2026-12-04:** remove excavation from E/mobile Interact and legacy ambient humanoid enemies; add persistent carryable decaying bodies and two nonaggressive nocturnal leviathans with construction contact damage, then verify, commit/push this existing `main` and pause. Terrain tools retain excavation. The intermittent landscape Storage paint case may remain open by explicit user acceptance; do not describe it as fixed.
+
+Delivery gate: full Chrome **723/746** (failed), then corrections verified **33/33** targeted browser journeys including all 23 failures, **1391/1391** complete units and production build. This is not a second passing full run. See the tracker for remaining work; no next milestone is authorized by this delivery.
+
+**Authorized continuation:** Prompt #13 alien roster and behavior, damage/fire/lights, and warm-biome/grass/mountain/coastal environment work. Start with persistent structural damage as the prerequisite for breaches and fire. Verify one playable slice at a time; no automatic publication.
+
+Local checkpoints now cover durable material damage and fire, optimized stalker and giant rigs, stalker concealment, warm-biome plant updates and an on-foot snowline crossing. Final art, broader damage and NPC integration, and the release gate are still open; see the tracker and test report.
+
+**Local checkpoint:** Shared damage drives axe strikes, larger alien and melee-hostile breaches against walls and standalone blockers, and limited structural fires. Stalkers use an authored approach for resting prey; both larger rigs have defeat clips. Campfires can burn berry brush and standing trees; enclosed lights and shore-filled buckets are playable. Wind-scaled foam, denser grass, forked acacias and broadleaves, folded palm fallback leaves and two climbable snowy ridges for new worlds are present. Final alien and warm-biome art, grass fire and terrain/device acceptance remain open.
+
 **Current authorization, 2026-12-03:** deliver the checked NPC, homes/construction, settlements/Atlas and animal continuation through the existing `main`, then pause for the user's instructions. The implementation uses the existing modular architecture. The frozen-source full release gate **failed 669/712** in approximately **2.6 hours**; its failing journeys subsequently passed grouped correction checks, with **1317/1317** units, production build and final affected UI/voting checks passing. The full suite was not rerun after corrections and is not claimed green. This delivery does not complete every requirement within the four areas, authorize an unrelated major milestone or declare the broader Prompt #11–13 vision complete. Remaining requirements stay in the tracker; older pause/local/publication notes below remain historical evidence.
 
 At the start of every development batch, read these four documents, identify the highest-priority unfinished dependencies and continue from the existing code. At the end, update the tracker, completed and partial work, blockers, executed tests and next milestone. Preserve unfinished requirements and save compatibility.

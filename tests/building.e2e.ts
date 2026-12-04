@@ -404,12 +404,14 @@ test.describe('touch camera gestures', () => {
     await collectTree(page, tree.id);
     await expect(page.locator('#toast')).toContainText('wood');
     await walkTo(page, initial.player);
+    await save(page);
+    const terrainBefore = (await readSave(page)).terrain;
     await page.keyboard.press('e');
-    await expect(page.locator('#toast')).toHaveText('Excavated terrain');
+    await expect(page.locator('#toast')).toHaveText('Nothing to interact with');
     await save(page);
     const first = await readSave(page);
     expect(first.resources.wood).toBeGreaterThan(0);
-    expect(Object.values(first.terrain).some(value => value < 0)).toBeTruthy();
+    expect(first.terrain).toEqual(terrainBefore);
 
     await setScenario(page, 'npc');
     await page.reload();
@@ -459,7 +461,7 @@ test.describe('touch camera gestures', () => {
     await page.locator('#continueGame').click();
     await expect(page.locator('#pauseButton')).toBeVisible();
     await page.keyboard.press('Space');
-    await expect(page.locator('#toast')).toHaveText('Wolf defeated');
+    await expect(page.locator('#toast')).toHaveText('wolf defeated — interact with the fresh carcass to harvest');
     await expect.poll(() => page.evaluate(() => (window as Window & {
       __newDawnState: () => { lastImpactEffect: string | null }
     }).__newDawnState().lastImpactEffect)).toBe('blood');

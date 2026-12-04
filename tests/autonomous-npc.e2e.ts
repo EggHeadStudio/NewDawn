@@ -147,11 +147,11 @@ test('overlapping saved workers separate and remain separated after reload', { t
   await expect.poll(separation).toBeGreaterThanOrEqual(0.7);
 });
 
-for (const { enemyKind, shortWall } of [
-  { enemyKind: 'alien', shortWall: false }, { enemyKind: 'raider', shortWall: false },
-  { enemyKind: 'alien', shortWall: true },
+for (const { enemyKind, shortWall, variant } of [
+  { enemyKind: 'alien', shortWall: false, variant: undefined }, { enemyKind: 'raider', shortWall: false, variant: undefined },
+  { enemyKind: 'alien', shortWall: true, variant: undefined }, { enemyKind: 'alien', shortWall: true, variant: 'giant' },
 ] as const) {
-test(`an injured survivor retreats from a visible ${enemyKind}${shortWall ? ' around a short wall' : ''}`, { tag: ['@npc', '@aliens'] }, async ({ page }, testInfo) => {
+test(`a ${variant ? 'healthy' : 'wounded'} survivor retreats from a visible ${variant ?? enemyKind}${shortWall ? ' around a short wall' : ''}`, { tag: ['@npc', '@aliens'] }, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.locator('#newGame').click();
@@ -181,7 +181,7 @@ test(`an injured survivor retreats from a visible ${enemyKind}${shortWall ? ' ar
   saved.player = { x: site.x, y: site.y, z: site.z + 9 };
   saved.npc = { x: site.x + 30, z: site.z + 30 };
   saved.vehicle = { ...saved.vehicle, x: site.x + 35, z: site.z + 35 };
-  saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x, z: site.z, health: 20,
+  saved.autonomousNpc = { ...saved.autonomousNpc!, x: site.x, z: site.z, health: variant ? 100 : 20,
     carrying: 2, activity: 'waiting', order: 'stay' };
   saved.secondSurvivor = { ...saved.secondSurvivor!, x: site.x + 30, z: site.z + 30, order: 'stay' };
   saved.calendar.minute = 720;
@@ -197,10 +197,10 @@ test(`an injured survivor retreats from a visible ${enemyKind}${shortWall ? ' ar
     __newDawnState(): { autonomousNpc: { x: number; z: number; health: number; activity: string; order: string; carrying: number } };
   }).__newDawnState());
   await expect.poll(async () => (await state()).autonomousNpc?.z).toBeCloseTo(site.z, 1);
-  await page.evaluate(({ x, z, enemyKind }) => {
-    (window as unknown as { __newDawnSpawnEnemy(kind: string, x: number, z: number): void })
-      .__newDawnSpawnEnemy(enemyKind, x, z + 3);
-  }, { ...site, enemyKind });
+  await page.evaluate(({ x, z, enemyKind, variant }) => {
+    (window as Window & { __newDawnSpawnEnemy(kind: string, x: number, z: number, variant?: string): void })
+      .__newDawnSpawnEnemy(enemyKind, x, z + 3, variant);
+  }, { ...site, enemyKind, variant });
   await expect.poll(async () => (await state()).autonomousNpc?.activity, { timeout: 5000 }).toBe('fleeing');
   await expect.poll(async () => (await state()).autonomousNpc?.z, { timeout: 5000 }).toBeLessThan(site.z - 0.3);
   if (shortWall) {

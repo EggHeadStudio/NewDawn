@@ -9,6 +9,8 @@ import type { SurfacePaint } from '../paint';
 import type { RoadSegment } from '../roads';
 import type { PlanetaryRuntimeFrame } from '../runtime-frame';
 import type { ServiceStation } from '../service-station';
+import type { AlienVariant } from '../systems/aliens/variants';
+import type { BodyDebugState } from '../systems/wildlife/bodies';
 import { removalTargetKey, visibleInScene, type RemovalTarget } from '../systems/construction/removal-picker';
 import type { BuildingRecord } from '../systems/construction/build-runtime';
 import type { createPhysicalStoneRuntime } from '../systems/interaction/physical-stones';
@@ -19,6 +21,7 @@ import type { GameContext } from './context';
 
 export interface DebugDependencies {
   readonly context: GameContext;
+  wandererSnapshot?(): unknown;
   readonly runtimeFrame: PlanetaryRuntimeFrame;
   readonly npc: THREE.Group;
   readonly handTorch: { group: THREE.Group };
@@ -51,8 +54,9 @@ export interface DebugDependencies {
   readonly canvas: Pick<HTMLCanvasElement, 'getBoundingClientRect'>;
   stoneHandlingSnapshot: ReturnType<typeof createPhysicalStoneRuntime>['stoneHandlingSnapshot'];
   workerEntries(): readonly Pick<WorkerEntry, 'actor' | 'state'>[];
+  bodySnapshot?(): readonly BodyDebugState[];
   atlasPosition(): { latitude: number };
-  spawnEnemy(kind: EnemyKind, x: number, z: number): void;
+  spawnEnemy(kind: EnemyKind, x: number, z: number, variant?: AlienVariant): void;
 }
 
 export function installGameDebug(target: object, deps: DebugDependencies) {
@@ -72,6 +76,8 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         powerLines, sun, moon, stoneHandlingSnapshot, workerEntries, atlasPosition,
       } = deps;
       return {
+        bodies: deps.bodySnapshot?.() ?? [],
+        nightWanderers: deps.wandererSnapshot?.(),
         player: { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y },
         vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
           yaw: vehicle.rotation.y, speed: vehicleMotion.vehicleSpeed, driving: vehicleMotion.driving },
@@ -90,6 +96,7 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
           heldTools: ['chop', 'mine', 'weapon', 'stick', 'saw'].filter(kind =>
             (player.getObjectByName('authored-character') ?? player).getObjectByName(`tool-${kind}`)?.visible),
           torch: handTorch.group.visible,
+          bucket: player.getObjectByName('carried-water-bucket')?.visible ?? false,
         },
         npcVisual: {
           authored: Boolean(npc.getObjectByName('authored-character')),
@@ -145,8 +152,11 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         bushes: world.group.children.filter(object => object.userData.resource === 'food').map(object => {
           const point = world.resourceLocation(object);
           return { id: object.userData.resourceId as string, x: point.x, z: point.z,
+            arid: object.userData.aridShrub === true,
             authored: object.children.some(child => child.userData.bushFoliage && child.userData.natureGround) };
         }),
+        cacti: world.group.children.filter(object => object.userData.vegetationFamily === 'cactus')
+          .map(object => world.resourceLocation(object)),
         deposits: world.group.children.filter(object => object.userData.depositId).map(object => {
           const point = world.resourceLocation(object);
           return { id: object.userData.depositId as string, x: point.x, z: point.z,
@@ -167,11 +177,13 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         projectiles: thrownStones.map(({ mesh, motion }) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, velocityY: motion.velocity.y })),
         enemyProjectiles: enemyProjectiles.map(({ mesh, remaining }) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, remaining })),
         enemies: enemies.map(enemy => ({ id: enemy.id, kind: enemy.userData.enemyKind as EnemyKind,
+          variant: enemy.userData.alienVariant as AlienVariant | undefined,
           x: enemy.position.x, y: enemy.position.y, z: enemy.position.z,
           health: enemy.userData.health as number, awareness: { ...(enemy.userData.awareness as EnemyAwareness) },
           target: enemy.userData.targetKind as AlienTarget,
           ambush: enemy.userData.ambush as AlienAmbush | null,
-          authoredAnimation: enemy.getObjectByName('authored-alien')?.userData.animation ?? null })),
+          authoredAnimation: enemy.getObjectByName('authored-alien')?.userData.animation ?? null,
+          breachWindup: enemy.userData.breach ? { damage: enemy.userData.breach.blocker.damage ?? null } : null })),
         wildlife: wildlife.map(animal => ({ id: animal.id, species: animal.species, x: animal.x, z: animal.z, health: animal.health,
           heading: animal.heading, visualHeading: animalModels.get(animal.id)?.rotation.y ?? null,
           behavior: animal.behavior, carcassAge: animal.carcassAge ?? null,
@@ -240,7 +252,8 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
     },
   });
   Object.defineProperty(target, '__newDawnSpawnEnemy', {
-    value: (kind: EnemyKind, x: number, z: number) => (0, deps.spawnEnemy)(kind, x, z),
+    value: (kind: EnemyKind, x: number, z: number, variant?: AlienVariant) => variant
+      ? (0, deps.spawnEnemy)(kind, x, z, variant) : (0, deps.spawnEnemy)(kind, x, z),
   });
   Object.defineProperty(target, '__newDawnFoliageClearance', {
     value: () => {

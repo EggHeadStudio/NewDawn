@@ -3,12 +3,10 @@ import { isDoor, isGate, type StructuralPiece } from '../../construction';
 import type { Effects } from '../../effects';
 import type { PlayerMotionState } from '../../game/player-motion';
 import { planetDistanceMeters } from '../../planet';
-import { STATION_RADIUS } from '../../service-station';
 import type { World } from '../../world';
 import type { CharacterAction } from '../character/animation';
 import { togglePostFlame, type TorchState } from '../fire/torch';
 import type { WorkerId } from '../npc/workers';
-import { terrainTouchesStructures, terrainVertexKey } from '../terrain/structure-protection';
 
 export interface InteractionBuilding {
   kind: string;
@@ -23,6 +21,7 @@ export interface InteractDependencies<T extends InteractionBuilding> {
   readonly buildMode: boolean;
   readonly playerMotion: Pick<PlayerMotionState, 'climbing' | 'prone' | 'proneBlend'>;
   readonly driving: boolean;
+  readonly carryingBody?: boolean;
   readonly structures: readonly StructuralPiece[];
   readonly buildingRecords: readonly T[];
   readonly player: Actor;
@@ -40,6 +39,7 @@ export interface InteractDependencies<T extends InteractionBuilding> {
   animationAction: CharacterAction;
   animationActionTime: number;
   gameplayBlocked(): boolean;
+  interactWithBody?(): boolean;
   nearestPost(): { record: T & { lit: boolean }; distance: number } | undefined;
   stationDistance(position: { x: number; z: number }): number;
   nearestWorker(): { state: { id: WorkerId } } | undefined;
@@ -63,6 +63,7 @@ export function runInteract<T extends InteractionBuilding>(deps: InteractDepende
     deps.roverInteraction.exit();
     return;
   }
+  if (deps.carryingBody && deps.interactWithBody?.()) return;
   const door = deps.structures.filter(piece => ((isDoor(piece.kind) || isGate(piece.kind)) && Math.abs(piece.y - deps.player.position.y) < 2)
     || (piece.kind === 'hatch' && Math.abs(piece.y - deps.player.position.y) < 2.7))
     .map(piece => ({ piece, distance: planetDistanceMeters(piece, deps.player.position) }))
@@ -92,7 +93,8 @@ export function runInteract<T extends InteractionBuilding>(deps: InteractDepende
   if (post && post.distance <= Math.min((0, deps.worldDistance)(deps.vehicle.position, deps.player.position), (0, deps.worldDistance)(deps.npc.position, deps.player.position), smelter?.distance ?? Infinity, storage?.distance ?? Infinity)) {
     if (!togglePostFlame(post.record, deps.torch)) { (0, deps.toast)('Equip and ignite your torch first'); return; }
     deps.firePresentation.invalidate();
-    (0, deps.toast)(post.record.lit ? 'Torch post lit' : 'Torch post extinguished');
+    const name = post.record.kind === 'campfire' ? 'Campfire' : 'Torch post';
+    (0, deps.toast)(`${name} ${post.record.lit ? 'lit' : 'extinguished'}`);
     void (0, deps.saveGame)(false);
     return;
   }
@@ -119,19 +121,11 @@ export function runInteract<T extends InteractionBuilding>(deps: InteractDepende
     (0, deps.refreshAinoPanel)();
     document.querySelector('#ainoPanel')!.classList.remove('hidden');
     document.querySelector<HTMLButtonElement>('#closeAino')!.focus();
+  } else if (deps.interactWithBody?.()) {
+    return;
   } else if ((0, deps.currentResidence)()?.status === 'complete') {
     (0, deps.openResidencePanel)();
   } else {
-    if (stationRange < STATION_RADIUS + 1) { (0, deps.toast)('The service station ground is protected'); return; }
-    const vertex = terrainVertexKey(Math.round(deps.player.position.x), Math.round(deps.player.position.z));
-    if (terrainTouchesStructures(new Set([vertex]), deps.structures)) {
-      (0, deps.toast)('Cannot dig under construction');
-      return;
-    }
-    deps.world.dig(deps.player.position.x, deps.player.position.z);
-    deps.animationAction = 'mine';
-    deps.animationActionTime = 0.6;
-    deps.effects.burst(deps.player.position, 'soil');
-    (0, deps.toast)('Excavated terrain');
+    (0, deps.toast)('Nothing to interact with');
   }
 }

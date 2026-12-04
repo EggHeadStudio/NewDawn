@@ -115,6 +115,14 @@ const parts: Record<PieceKind, Part[]> = {
       size: [0.14, 0.44, 0.35] as [number, number, number], color: '#725039',
     })),
   ],
+  wallLight: [
+    { offset: [0, 1.83, 0.13], size: [0.26, 0.32, 0.1], color: '#484842' },
+    { offset: [0, 1.84, 0.23], size: [0.18, 0.24, 0.12], color: '#ffcb82' },
+  ],
+  ceilingLight: [
+    { offset: [0, FLOOR_HEIGHT - 0.11, 0], size: [0.32, 0.08, 0.32], color: '#484842' },
+    { offset: [0, FLOOR_HEIGHT - 0.19, 0], size: [0.25, 0.1, 0.25], color: '#ffcb82' },
+  ],
   stairs: Array.from({ length: 8 }, (_, index) => {
     const height = (index + 1) * FLOOR_HEIGHT / 8;
     return { offset: [0, height / 2, -0.875 + index * 0.25], size: [1.8, height, 0.25], color: '#91663e' } as Part;
@@ -486,7 +494,12 @@ export class ConstructionRenderer {
             this.doors.push({ piece, mesh, index, part });
           }
           this.setMatrix(mesh, index, piece, part, this.angles.get(piece.id) ?? 0);
-          if (kind === 'roof') mesh.setColorAt(index, new THREE.Color(group.color));
+          if (kind === 'roof' || piece.damage) {
+            mesh.setColorAt(index, new THREE.Color(kind === 'roof' ? group.color : '#ffffff').multiplyScalar(1 - (piece.damage ?? 0) * 0.007));
+          }
+        });
+        if (mesh.instanceColor && kind !== 'roof') group.pieces.forEach((piece, index) => {
+          if (!piece.damage) mesh.setColorAt(index, new THREE.Color('#ffffff'));
         });
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -508,6 +521,7 @@ export class ConstructionRenderer {
           const faded = new THREE.InstancedMesh(geometry, fadedMaterial, group.pieces.length);
           faded.position.copy(mesh.position);
           faded.instanceMatrix.copy(mesh.instanceMatrix);
+          faded.instanceColor = mesh.instanceColor;
           faded.instanceMatrix.needsUpdate = true;
           faded.receiveShadow = true;
           faded.visible = group.pieces.some(piece => (this.occlusionOpacity.get(piece.id) ?? 1) < 0.999);
@@ -562,7 +576,8 @@ export class ConstructionRenderer {
         this.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.rotationInFrame({ ...piece, rotation: 0 }));
         this.matrix.compose(this.position, this.quaternion, new THREE.Vector3(1, 1, 1));
         mesh.setMatrixAt(index, this.matrix);
-        mesh.setColorAt(index, new THREE.Color(surfaceColor(paints.find(paint => paint.pieceId === piece.id), clay ? '#a84d34' : '#704c38')));
+        mesh.setColorAt(index, new THREE.Color(surfaceColor(paints.find(paint => paint.pieceId === piece.id), clay ? '#a84d34' : '#704c38'))
+          .multiplyScalar(1 - (piece.damage ?? 0) * 0.007));
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

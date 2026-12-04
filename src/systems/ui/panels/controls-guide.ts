@@ -12,6 +12,7 @@ export function renderControlsGuide() {
       <p>To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.</p>
       <h3>Actions and items</h3>
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
+      <p>E or B harvests fresh animal carcasses into real Pack food. Bodies stay fresh for 12 game hours, rot with flies until 24 hours, then remain as skeletons until 48 hours. E or B picks up human or alien remains with empty hands; press again to drop them on safe ground. Carrying and decay persist through Continue.</p>
       <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
       <p>Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.</p>
       <p>Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.</p>
@@ -21,6 +22,7 @@ export function renderControlsGuide() {
       <p>F picks up a stone, G swaps hands, H moves it between hand and Pack, J drops it. Touch: use the matching buttons in Tools.</p>
       <h3>Building and travel</h3>
       <p>B or Build opens construction categories, including roads and paving. Choose a category and item; Back returns to the previous level. Aim and click or use Space / A to place; R rotates, [ and ] change level. Use the on-screen controls on touch.</p>
+      <p>Face a structure at close range with an axe, then press Space or tap the weapon button to damage it. Destroying a support can bring down other pieces without returning materials.</p>
       <p>Place a wood hatch at the upper level above stairs. E or B opens and closes it from nearby.</p>
       <p>Rotate the ladder and hatch with R or Rotate so the hatch opens away from the ladder exit. Place a floor on the exit side. Open the hatch, stand at the ladder and press V or Jump. W/S or the joystick climbs; hold up to step onto the landing, then release before walking. Reload returns to the landing where you started.</p>
       <p>Tools → Remove starts persistent removal. Point at your construction and click or tap; Exit, Escape or touch B leaves removal.</p>

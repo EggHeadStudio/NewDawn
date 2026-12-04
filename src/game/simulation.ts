@@ -145,7 +145,7 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
           body: { id: `worker:${entry.state.id}`, pose: { position: entry.actor.position, bottomY: entry.actor.position.y }, radius: 0.35, height: 1.8 },
           alive: () => (entry.state.health ?? 100) > 0,
           hit: (damage: number, predator: AnimalState) => (0, deps.hurtWorkerByPredator)(entry, damage, predator),
-        })), wildlifeEnvironment);
+        })), wildlifeEnvironment, gameSession.gameSpeed * 60);
       (0, deps.updateAnimalModels)(elapsed, dt);
 
       deps.utilities.rotateTurbines(dt);

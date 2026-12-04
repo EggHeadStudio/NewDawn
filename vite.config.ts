@@ -55,6 +55,8 @@ function offlineShell(): Plugin {
         './assets/animals/reindeer.glb',
         './assets/animals/bay-horse.glb', './assets/animals/bay-horse-LICENSE.txt',
         './assets/aliens/prompt10-alien-refined-v3.glb',
+        './assets/aliens/breach-stalker.glb', './assets/aliens/breach-giant.glb',
+        './assets/aliens/wanderer-tall-tusked.glb', './assets/aliens/wanderer-broad-backed.glb',
         './assets/environment/trees/vinish-trees-LICENSE.txt',
         ...assets.map(name => `./${name}`), ...characters, ...terrain, ...trees, ...ground, ...construction,
       ];

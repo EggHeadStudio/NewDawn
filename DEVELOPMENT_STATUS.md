@@ -1,5 +1,49 @@
 # Development status
 
+## Authorized release additions, 2026-12-04 — targeted repairs verified
+
+Fresh animal carcasses provide finite, capacity-checked food through E/mobile Interact instead of awarding food on the killing hit. Human/alien bodies can be carried and safely dropped; carried state and ages resume on Continue without duplicating worker inventory. For a worker with recoverable supplies, Interact opens the loot panel with a Carry Body action. Decay is 0–12 game hours fresh, 12–24 rotting/flies, 24–48 skeleton, then removal. Climate-limited flies and coarse skeleton/carry poses remain.
+
+Two original Blender-authored elephant-like night wanderers are integrated: tall-tusked (~159m) and broad-backed (~94m). They do not stalk or attack, use terrain-following feet and damage contacted construction through the shared protected demolition path. At most two exist, nearby simulation is bounded, daylight hides/pauses them, and state survives Continue. Both verified destruction of a wall without deleting stocked Storage. Short desktop/portrait-emulated samples measured 60 FPS; final horror art and physical-device acceptance are not implied.
+
+E/mobile Interact no longer excavates without a target; dedicated Terrain controls still work. Natural night enemies no longer include legacy knife-wielding humanoids/wizards (developer scenarios retain them). The user permits leaving the intermittent landscape Storage paint case unresolved. The full Chrome gate failed **723/746**. After corrections, **33/33** targeted browser journeys covering all 23 failures, **1391/1391** complete units and production build passed. No second full browser run is claimed. The authorized push is followed by a development pause.
+
+## Prompt #13 continuation — coastal foam, local and partial
+
+Cross-swell and gust modulation break up the repeating offshore foam grid without changing the swim surface. The desktop shoreline crossing passed and the normal-camera capture shows elongated patches. Shoreline geometry and physical-device acceptance remain open.
+
+## Prompt #13 continuation — alien floor contact, local and partial
+
+Regenerated the editable Blender rigs and offline GLBs after correcting the stalker's sinking approach/crouch and the giant's lifted strike. Root offsets do not change windup timing. Desktop gameplay and a short touch-emulated performance sample passed; final horror art and physical-device acceptance remain open.
+
+## Prompt #13 continuation — standing-tree fire, local and partial
+
+Nearby campfires and structural fire can consume an untouched standing tree without awarding timber. Trees share the saved two-fire vegetation cap with brush, have no onward spread and do not replace in-progress timber harvests. Five desktop Chrome fire journeys passed; grass ignition and device acceptance remain open.
+
+## Prompt #13 continuation — warm plants and snowline, local and partial
+
+The fan-palm fallback adds folded leaves without changing the existing GLB or saved harvest. Four Chrome palm journeys covered failure/retry and continued harvest across desktop and emulated mobile. The dry summit journey and lowland plant journey also passed after correcting frost selection above the snowline. Wider plant and coastal art acceptance remains open.
+
+## Prompt #13 continuation — coastline and grass, local and partial
+
+The existing water mesh now shows moving wind-scaled swell, whitecaps and shallow breaking foam without changing the swim surface. Meadow and forest grass is denser and more varied while terrain edits still remove affected grass across reloads. Warm-region acacias and tropical broadleaves now have real forks and leaf silhouettes without changing locations, collision or saved timber. New worlds get two climbable highland ranges with snow above 34 metres, including one in a dry region; old saves retain their old terrain heights. Ridge variety, warm-region art and broader shoreline, weather and mobile acceptance remain open.
+
+## Prompt #13 continuation — campfire, local and partial
+
+A distinct stone-ring campfire can be built with 3 wood and 4 stone, lit with the hand torch, extinguished and restored from saves. Nearby exposed wood can ignite, spread to other wood and collapse; the structure keeps burning through Continue. Exposed berry bushes can also burn, be saved by water, or be permanently consumed. An active shrub can relay once to a neighbor, and the remaining burn ticks and spent relay survive travel/reload; tree and grass ignition are not implemented. A crafted bucket can carry one shore-water charge, visibly held when the left hand is free, and consume it on an unobstructed fire without reversing damage. Torch posts and enclosed wall/ceiling lights do not start fires. Ceiling placement is limited to manual roof tiles.
+
+## Prompt #13 continuation — alien breaches, local and partial
+
+The stalker and giant play a short authored defeat before removal. They immediately stop attacking, blocking movement or being targeted as combatants, and both defeats have been observed in Chrome gameplay. The stalker uses a slower authored approach on resting prey before a faster final approach. The reduced meshes were sampled in a scripted touch-emulated encounter; final multi-angle art review and physical-device performance remain open.
+
+Medium stalkers and rare giants can break cover while pursuing a detected player or worker. A medium stalker can walk into concealment and use a scanning crouch while waiting. It also hunts nearby visible ground wildlife without a human cue; surviving prey flees after impact and kills produce saved carcasses. The variants differ in size, speed, force and windup; small alien behavior is retained. The locally built Blender variants use new strike/recoil poses and distinct proportions, but are derivative prototypes, not approved final art. Broader independent tactics and comprehensive art/LOD review remain open.
+
+Giants target large grazers instead of small prey and provoke retreat from even healthy workers. Workers retain their orders and cargo, use existing shelter and detour logic, and remember the giant briefly after turning away. This does not add coordinated follower defense or NPC building damage.
+
+## Prompt #13 continuation — structural damage, local
+
+An axe can damage a close, aimed construction piece. Wood, glass, stone/clay and steel resist differently; accumulated damage darkens the surface and persists on reload. Destruction opens the collision and can collapse supported pieces without a material refund. Larger aliens and melee hostiles (undead, raiders and armored enemies) wind up against an edge or standalone building blocking a known target route. A giant damaged and destroyed a stone-cost shelter in Chrome. Standalone destruction protects kept stock, active smelting and charged batteries. Friendly workers do not damage buildings.
+
 ## Four-area delivery checkpoint
 
 NPC paid home construction/material handovers and guest door routes, dependency-aware building support/removal, enterable stock-backed Storage, living settlement governance/historical Atlas layers and expanded wildlife/horse integration are connected in `main`. The frozen-source full release gate **failed 669/712**, with **43 failures**, in approximately **2.6 hours**. Its failing journeys subsequently passed grouped correction checks: ordinary work no longer stalls behind unfunded building, escape/disposal defects are fixed, controlled fixtures respect real collisions, and new Atlas controls meet touch sizes. Post-fix units passed **1317/1317**, production build passed, and the final affected panel/voting check passed **6/6** after the intermediate **101/105** and **54/57** runs recorded in `TEST_REPORT.md`. The entire 712-case suite was not rerun after these corrections and is not claimed green. The checked delivery is ready for the user's authorized commit/push, followed by a development pause.

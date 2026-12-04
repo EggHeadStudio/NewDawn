@@ -16,16 +16,16 @@ describe('render viewport integration', () => {
 
     viewport.updateTerrainFog();
     expect(scene.fog.far).toBe(36);
-    expect(camera.far).toBe(164);
+    expect(camera.far).toBe(800);
     settings.renderDistance = 3;
     settings.graphicsQuality = 'high';
     viewport.updateTerrainFog();
     expect(scene.fog.far).toBe(84);
-    expect(camera.far).toBe(212);
+    expect(camera.far).toBe(800);
     scene.fog = null;
     settings.renderDistance = 1;
     viewport.updateTerrainFog();
-    expect(camera.far).toBe(212);
+    expect(camera.far).toBe(800);
   });
 
   it('re-reads quality and pointer type when the viewport changes', () => {

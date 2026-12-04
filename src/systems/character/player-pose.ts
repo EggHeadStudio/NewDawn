@@ -11,6 +11,7 @@ interface PlayerPoseDependencies {
   readonly combat: CombatState;
   animateCharacter: ReturnType<typeof createCharacterAnimator>;
   updateHeldStoneVisual(): void;
+  updateBucketVisual?(dt: number): void;
 }
 
 export function createPlayerPose(deps: PlayerPoseDependencies) {
@@ -28,5 +29,6 @@ export function createPlayerPose(deps: PlayerPoseDependencies) {
     }
     attachHandTorch(deps.player, deps.handTorch.group);
     (0, deps.updateHeldStoneVisual)();
+    deps.updateBucketVisual?.(dt);
   };
 }

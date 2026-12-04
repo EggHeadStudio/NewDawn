@@ -13,6 +13,7 @@ describe('streamed cactus assets', () => {
     expect(copy.geometry).toBe(branched.geometry);
     expect(copy.material).toBe(branched.material);
     expect(branchBounds.max.x - branchBounds.min.x).toBeGreaterThan(singleBounds.max.x - singleBounds.min.x);
+    expect(singleBounds.max.y).toBeLessThan(branchBounds.max.y * 0.74);
     const positions = branched.geometry.getAttribute('position');
     for (let index = 0; index < positions.count; index++) {
       expect(Math.hypot(positions.getX(index), positions.getZ(index))).toBeLessThanOrEqual(0.5);

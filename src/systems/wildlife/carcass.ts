@@ -1,12 +1,14 @@
 import type { AnimalState } from '../../wildlife';
 
-export const CARCASS_LIFETIME_SECONDS = 15 * 60;
-export const CARCASS_BONES_SECONDS = 10 * 60;
+// Ages are game seconds, not wall-clock seconds. Old saves retain their age.
+export const CARCASS_FRESH_SECONDS = 12 * 60 * 60;
+export const CARCASS_LIFETIME_SECONDS = 48 * 60 * 60;
+export const CARCASS_BONES_SECONDS = 24 * 60 * 60;
 export type CarcassStage = 'fresh' | 'decaying' | 'bones' | 'soil' | 'cleanup';
 
 export function carcassStage(age: number): CarcassStage {
   if (!Number.isFinite(age) || age >= CARCASS_LIFETIME_SECONDS) return 'cleanup';
-  return age < 120 ? 'fresh' : age < CARCASS_BONES_SECONDS ? 'decaying' : age < 840 ? 'bones' : 'soil';
+  return age < CARCASS_FRESH_SECONDS ? 'fresh' : age < CARCASS_BONES_SECONDS ? 'decaying' : 'bones';
 }
 
 export function makeCarcass(animal: AnimalState) {

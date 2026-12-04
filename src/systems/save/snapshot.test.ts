@@ -163,9 +163,13 @@ describe('save snapshot', () => {
     const aino = newAutonomousNpc(1847, 1, 1);
     const sini = newAdditionalWorker(1847, EXTRA_WORKERS[0], 2, 2);
     f.deps.autonomousNpcState = aino;
+    f.deps.bodies = [{ id: 'body:1', kind: 'human', x: 0, y: 1, z: 0, yaw: 0, age: 900, carried: true }];
     f.workers.push({ state: aino }, { state: sini });
     const snapshot = captureSaveSnapshot(f.deps);
     expect(isSaveData(snapshot)).toBe(true);
+    expect(snapshot.bodies?.[0].carried).toBe(true);
+    f.deps.bodies[0].age = 1000;
+    expect(snapshot.bodies?.[0].age).toBe(900);
     expect(snapshot.additionalWorkers?.map(worker => worker.id)).toEqual(['sini']);
     f.deps.resources.wood = 7;
     f.deps.buildingRecords[0].contents!.wood = 9;

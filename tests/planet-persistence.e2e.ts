@@ -24,6 +24,7 @@ type Fixture = {
   seed: number;
   version: number;
   planetPositions?: unknown;
+  nightWanderers?: unknown;
   player: { x: number; y: number; z: number };
   npc: { x: number; z: number };
   vehicle: { x: number; z: number };
@@ -189,6 +190,7 @@ for (const pole of [{ name: 'north', sign: 1 }, { name: 'south', sign: -1 }]) {
         request.onerror = () => reject(request.error);
       });
       record.seed = 500;
+      delete record.nightWanderers; // The fixture changes planet seeds; wanderers belong to the original world.
       record.calendar.minute = 720;
       const z = sign * (height / 2 + 4);
       const road = { id: 'polar-road', kind: 'dirt', x: -width / 2, z: sign * (height / 2 - 6),

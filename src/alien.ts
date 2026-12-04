@@ -4,7 +4,7 @@ import type { WorkerId } from './systems/npc/workers';
 
 type Point = { x: number; z: number };
 export type AlienAmbush = { phase: 'seeking' | 'waiting'; cover: Point; watch: Point; remaining: number };
-export type AlienTarget = 'player' | WorkerId;
+export type AlienTarget = 'player' | WorkerId | `animal:${string}`;
 export const ALIEN_ATTACK_DURATION = 0.6;
 export const ALIEN_ATTACK_IMPACT_DELAY = 0.12;
 

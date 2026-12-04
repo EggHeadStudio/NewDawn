@@ -2,6 +2,7 @@ import { emptyMinerals, type MineralInventory } from '../../economy';
 import type { Inventory, Tool } from '../../gameplay';
 import type { HandledStones } from '../../handled-stones';
 import type { TorchState } from '../fire/torch';
+import type { BucketState } from '../fire/bucket';
 
 export interface InventoryState {
   readonly resources: Inventory;
@@ -9,6 +10,7 @@ export interface InventoryState {
   readonly ingots: { iron: number; copper: number; glass: number };
   readonly tools: Tool[];
   readonly torch: TorchState;
+  readonly bucket: BucketState;
   readonly handledStones: HandledStones;
   ironPickaxe: boolean;
   backpackEquipped: boolean;
@@ -21,6 +23,7 @@ export function createInventoryState(): InventoryState {
     ingots: { iron: 0, copper: 0, glass: 0 },
     tools: [],
     torch: { crafted: false, equipped: false, lit: false },
+    bucket: { load: 'none' },
     handledStones: { hand: null, dropped: [] },
     ironPickaxe: false,
     backpackEquipped: true,
@@ -40,5 +43,6 @@ export function resetRefinedStock(state: InventoryState) {
 export function resetEquipment(state: InventoryState) {
   state.tools.length = 0;
   Object.assign(state.torch, { crafted: false, equipped: false, lit: false });
+  state.bucket.load = 'none';
   state.backpackEquipped = true;
 }

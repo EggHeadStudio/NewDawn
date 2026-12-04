@@ -147,8 +147,8 @@ describe('home-directed sleep and group movement', () => {
 
 describe('staged remains and local insect climate', () => {
   it('uses distinct stages and conserves identity and consumed nutrition across reload', () => {
-    expect([0, 119, 120, 599, 600, 839, 840, 900].map(carcassStage))
-      .toEqual(['fresh', 'fresh', 'decaying', 'decaying', 'bones', 'bones', 'soil', 'cleanup']);
+    expect([0, 12 * 3600 - 1, 12 * 3600, 24 * 3600 - 1, 24 * 3600, 48 * 3600 - 1, 48 * 3600].map(carcassStage))
+      .toEqual(['fresh', 'fresh', 'decaying', 'decaying', 'bones', 'bones', 'cleanup']);
     const deer = animal('deer');
     makeCarcass(deer);
     const remains = [deer];
@@ -163,9 +163,9 @@ describe('staged remains and local insect climate', () => {
     if (!isWildlifeState(restored)) throw new Error('Invalid save');
     expect(restored[0].id).toBe('deer-0');
     expect(restored[0].carcassAge).toBe(age);
-    advanceCarcasses(restored, 900 - age);
+    advanceCarcasses(restored, 48 * 3600 - age);
     expect(restored).toEqual([]);
-    expect(scavengingTarget(wolf, [{ ...deer, carcassAge: 600 }], 3)).toBeUndefined();
+    expect(scavengingTarget(wolf, [{ ...deer, carcassAge: 24 * 3600 }], 3)).toBeUndefined();
   });
 
   it.each([
@@ -176,7 +176,7 @@ describe('staged remains and local insect climate', () => {
     expect(scavengerFlyActivity(environment)).toBe(0);
   });
 
-  it('bounds flies globally and switches flesh to bone proxies to soil, disposing every instance', () => {
+  it('bounds flies globally and keeps bone proxies for the whole second day, disposing every instance', () => {
     const scene = new THREE.Scene();
     const visuals = createCarcassVisuals(scene);
     const models: THREE.Group[] = [];
@@ -184,17 +184,19 @@ describe('staged remains and local insect climate', () => {
       const model = new THREE.Group();
       model.add(new THREE.Object3D());
       models.push(model);
-      visuals.update(String(i), model, 60, 1, true, 0, warm);
+      visuals.update(String(i), model, 12 * 3600 - 1, 1, true, 0, warm);
+      expect(scene.getObjectByName('carcass-flies')?.visible ?? false).toBe(i > 0);
+      visuals.update(String(i), model, 12 * 3600, 1, true, 0, warm);
     }
     expect(scene.children.filter(child => child.name === 'carcass-flies')).toHaveLength(MAX_CARCASS_SWARMS);
     const flesh = models[0].children[0];
-    visuals.update('0', models[0], 600, 1, true, 0, warm);
+    visuals.update('0', models[0], 24 * 3600, 1, true, 0, warm);
     expect(flesh.visible).toBe(false);
     expect(models[0].getObjectByName('carcass-bones-proxy')?.visible).toBe(true);
     expect(models[0].userData.carcassStage).toBe('bones');
-    visuals.update('0', models[0], 850, 1, true, 0, warm);
-    expect(models[0].getObjectByName('carcass-bones-proxy')?.visible).toBe(false);
-    expect(scene.getObjectByName('carcass-soil')?.visible).toBe(true);
+    visuals.update('0', models[0], 48 * 3600 - 1, 1, true, 0, warm);
+    expect(models[0].getObjectByName('carcass-bones-proxy')?.visible).toBe(true);
+    expect(scene.getObjectByName('carcass-soil')?.visible).toBe(false);
     visuals.dispose();
     expect(scene.children).toEqual([]);
     expect(models[0].getObjectByName('carcass-bones-proxy')).toBeUndefined();

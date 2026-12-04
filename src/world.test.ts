@@ -7,8 +7,37 @@ import {
 } from './planet';
 import { geographicDistanceMeters } from './geography';
 import { requiresPickaxe, type DepositKind } from './economy';
+import { highlandCentres, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
 
 describe('procedural world', () => {
+  it('streams real, snowy highland collision while leaving the same old-world terrain unchanged', () => {
+    const seed = 1847;
+    const world = new World(seed, 1, false, true);
+    const legacy = new World(seed);
+    try {
+      for (const centre of highlandCentres(seed)) {
+        const { x, z } = centre;
+        const height = world.heightAt(x, z);
+        expect(height).toBeGreaterThan(HIGHLAND_SNOW_LINE + 12);
+        expect(legacy.heightAt(x, z)).toBeCloseTo(terrainHeight(x, z, seed), 5);
+        expect(world.heightAt(x, z + 180)).toBeCloseTo(legacy.heightAt(x, z + 180), 5);
+        world.updateChunks(x, z, true);
+        world.group.updateMatrixWorld(true);
+        const px = x + 0.6, pz = z + 0.7;
+        const ray = new THREE.Raycaster(new THREE.Vector3(px, 100, pz), new THREE.Vector3(0, -1, 0));
+        expect(world.intersectTerrain(ray)?.y).toBeCloseTo(world.heightAt(px, pz), 4);
+        const terrain = world.group.children.find((object): object is THREE.Mesh =>
+          object instanceof THREE.Mesh && object.userData.chunk === `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`)!;
+        const index = ((z % CHUNK_SIZE + CHUNK_SIZE) % CHUNK_SIZE) * (CHUNK_SIZE + 1) + (x % CHUNK_SIZE + CHUNK_SIZE) % CHUNK_SIZE;
+        expect(terrain.geometry.getAttribute('terrainBlend').getZ(index)).toBe(1);
+        const summitShrubs = world.group.children.filter(object => object.userData.resource === 'food'
+          && object.position.y >= HIGHLAND_SNOW_LINE);
+        expect(summitShrubs.length).toBeGreaterThan(0);
+        expect(summitShrubs.every(object => object.userData.frostedShrub)).toBe(true);
+      }
+    } finally { world.dispose(); legacy.dispose(); }
+  });
+
   it('uses the actual desert and beach biome instead of painting them green from the climate', () => {
     expect(terrainPalette('desert', 'tropical-seasonal')).toBe('#c9ad72');
     expect(terrainPalette('beach', 'tropical-rainforest')).toBe('#d8c58a');
@@ -532,6 +561,7 @@ describe('procedural world', () => {
       && object.position.x === terrain.position.x && object.position.z === terrain.position.z)!;
     const positions = terrain.geometry.getAttribute('position');
     const depths = water.geometry.getAttribute('waterDepth');
+    const waterOffsets = water.geometry.getAttribute('waterOffset');
     const index = 5 * (CHUNK_SIZE + 1) + 7;
     const x = terrain.position.x + positions.getX(index);
     const z = terrain.position.z + positions.getZ(index);
@@ -546,6 +576,8 @@ describe('procedural world', () => {
     const waterPositions = water.geometry.getAttribute('position');
     expect(water.position.x + waterPositions.getX(index)).toBeCloseTo(point.x, 5);
     expect(water.position.z - waterPositions.getY(index)).toBeCloseTo(point.z, 5);
+    expect(waterOffsets.getX(index)).toBeCloseTo(x - CHUNK_SIZE / 2, 5);
+    expect(waterOffsets.getY(index)).toBeCloseTo(z - CHUNK_SIZE / 2, 5);
     world.dispose();
   });
 

@@ -3,7 +3,7 @@ import {
   createStorage, createWindTurbine,
 } from '../../assets';
 import type { BuildingKind } from '../../gameplay';
-import { createTorchPost } from '../fire/renderer';
+import { createCampfire, createTorchPost } from '../fire/renderer';
 
 export function createBuilding(kind: BuildingKind) {
   if (kind === 'storage') return createStorage();
@@ -14,5 +14,6 @@ export function createBuilding(kind: BuildingKind) {
   if (kind === 'cable') return createCable();
   if (kind === 'smelter') return createSmelter();
   if (kind === 'torchpost') return createTorchPost();
+  if (kind === 'campfire') return createCampfire();
   return createShelter();
 }

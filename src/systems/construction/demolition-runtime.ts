@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { isFloorPiece, type StructuralPiece } from '../../construction';
 import type { ConstructionStages } from '../../construction-animation';
-import { applyRemovalRefund, planBuildingRemoval, planPieceRemoval, planRoadRemoval, type RemovableBuilding } from '../../construction-removal';
-import type { Inventory } from '../../gameplay';
+import { applyRemovalRefund, buildingRemovalProblem, planBuildingRemoval, planPieceRemoval, planRoadRemoval, type RemovableBuilding } from '../../construction-removal';
+import { paintBuilding } from '../../building-paint';
+import { buildingCosts, type Inventory } from '../../gameplay';
 import { surfaceColor, type SurfacePaint } from '../../paint';
 import { roadSlots, type RoadSegment } from '../../roads';
 import type { RoofRequest } from '../../roof';
@@ -10,6 +11,7 @@ import type { World } from '../../world';
 import type { PaintHistoryEntry } from './paint-runtime';
 import type { RemovalTarget } from './removal-picker';
 import { roofKey } from './roof-runtime';
+import { strikeStructure } from './damage';
 
 interface DemolitionDependencies<T extends RemovableBuilding> {
   readonly structures: StructuralPiece[];
@@ -45,6 +47,36 @@ interface DemolitionDependencies<T extends RemovableBuilding> {
 }
 
 export function createDemolitionRuntime<T extends RemovableBuilding>(deps: DemolitionDependencies<T>) {
+  function finishPieceLoss(removed: Iterable<StructuralPiece>, excludedRoofs: Iterable<StructuralPiece>) {
+    const pieces = [...removed];
+    for (const piece of excludedRoofs) {
+      if (piece.kind !== 'roof') continue;
+      const key = roofKey(piece);
+      const pending = deps.pendingRoofs.get(key);
+      if (pending && !pending.excludedCells?.some(cell => cell.x === piece.x && cell.z === piece.z)) {
+        deps.pendingRoofs.set(key, { ...pending, excludedCells: [...(pending.excludedCells ?? []), { x: piece.x, z: piece.z }] });
+      }
+    }
+    const removedIds = new Set(pieces.map(piece => piece.id));
+    deps.surfacePaint.splice(0, deps.surfacePaint.length, ...deps.surfacePaint.filter(paint => !removedIds.has(paint.pieceId)));
+    for (const entry of deps.paintHistory) entry.paints = entry.paints.filter(paint => !removedIds.has(paint.pieceId));
+    (0, deps.markStructureCollisionDirty)();
+    (0, deps.refreshConstruction)();
+    if (deps.roads.some(road => road.kind === 'paving')) (0, deps.refreshRoads)();
+    if (pieces.some(piece => isFloorPiece(piece.kind))) deps.world.setFloorCover(deps.structures, deps.roads);
+  }
+
+  function damagePiece(piece: StructuralPiece, force: number) {
+    const result = strikeStructure(deps.structures, piece, force, (x, z) => deps.world.heightAt(x, z));
+    if (result.status === 'destroyed') {
+      finishPieceLoss(result.removed, result.removed);
+      (0, deps.updateObjective)();
+      (0, deps.updatePlacement)();
+    } else if (result.status === 'damaged') (0, deps.refreshConstruction)();
+    if (result.status === 'damaged' || result.status === 'destroyed') void (0, deps.saveGame)(false);
+    return result;
+  }
+
   function dismantlePiece(piece: StructuralPiece) {
     const plan = planPieceRemoval(piece.id, deps.structures, (0, deps.packRoom)(), (x, z) => deps.world.heightAt(x, z));
     if (!plan.ok) {
@@ -58,22 +90,7 @@ export function createDemolitionRuntime<T extends RemovableBuilding>(deps: Demol
       const paint = deps.surfacePaint.find(item => item.pieceId === removed.id);
       deps.constructionStages.startPiece(removed, 'remove', surfaceColor(paint, '') || undefined);
     }
-    if (piece.kind === 'roof') {
-      const key = roofKey(piece);
-      const pending = deps.pendingRoofs.get(key);
-      if (pending && !pending.excludedCells?.some(cell => cell.x === piece.x && cell.z === piece.z)) {
-        deps.pendingRoofs.set(key, { ...pending, excludedCells: [...(pending.excludedCells ?? []), { x: piece.x, z: piece.z }] });
-      }
-    }
-    (0, deps.markStructureCollisionDirty)();
-    const removedIds = new Set(plan.removed.map(removed => removed.id));
-    deps.surfacePaint.splice(0, deps.surfacePaint.length, ...deps.surfacePaint.filter(paint => !removedIds.has(paint.pieceId)));
-    for (let index = 0; index < deps.paintHistory.length; index++) {
-      deps.paintHistory[index].paints = deps.paintHistory[index].paints.filter(paint => !removedIds.has(paint.pieceId));
-    }
-    (0, deps.refreshConstruction)();
-    if (deps.roads.some(road => road.kind === 'paving')) (0, deps.refreshRoads)();
-    if (plan.removed.some(removed => isFloorPiece(removed.kind))) deps.world.setFloorCover(deps.structures, deps.roads);
+    finishPieceLoss(plan.removed, [piece]);
     (0, deps.updateResources)(false);
     (0, deps.updateObjective)();
     (0, deps.updatePlacement)();
@@ -81,6 +98,41 @@ export function createDemolitionRuntime<T extends RemovableBuilding>(deps: Demol
       ? 'Removed; materials returned' : 'Removed; no materials returned', false);
     void (0, deps.saveGame)(false);
     return true;
+  }
+
+  function removeBuilding(model: THREE.Group, record: T, index: number) {
+    if ((0, deps.isStorageActive)(record)) (0, deps.closeStorage)();
+    if ((0, deps.isSmelterActive)(record)) (0, deps.clearSmelter)();
+    deps.buildings.splice(index, 1);
+    deps.buildingRecords.splice(index, 1);
+    (0, deps.forgetFire)(record);
+    model.traverse(object => { if (object instanceof THREE.Light) object.visible = false; });
+    const fire = model.getObjectByName('post-flame');
+    if (fire) fire.visible = false;
+    deps.constructionStages.startBuilding(record.kind, model, 'remove');
+    (0, deps.markStructureCollisionDirty)();
+    (0, deps.updatePowerLines)();
+  }
+
+  function damageBuilding(model: THREE.Group, force: number) {
+    const recordIndex = deps.buildings.indexOf(model);
+    const record = deps.buildingRecords[recordIndex];
+    if (!record || !Number.isFinite(force) || force <= 0) return { status: 'missed' } as const;
+    const resistance = buildingCosts[record.kind].stone ? 3 : 1;
+    const damage = (record.damage ?? 0) + Math.max(1, Math.round(force / resistance));
+    if (damage < 100) {
+      record.damage = damage;
+      paintBuilding(model, record.paintColor, damage);
+      void (0, deps.saveGame)(false);
+      return { status: 'damaged', damage } as const;
+    }
+    const reason = buildingRemovalProblem(record);
+    if (reason) return { status: 'blocked', reason } as const;
+    removeBuilding(model, record, recordIndex);
+    (0, deps.updateObjective)();
+    (0, deps.updatePlacement)();
+    void (0, deps.saveGame)(false);
+    return { status: 'destroyed' } as const;
   }
 
   function dismantleTarget(target: RemovalTarget<T>) {
@@ -109,18 +161,8 @@ export function createDemolitionRuntime<T extends RemovableBuilding>(deps: Demol
     if (index < 0 || deps.buildingRecords[index] !== target.record) return;
     const plan = planBuildingRemoval(target.record, (0, deps.packRoom)());
     if (!plan.ok) { (0, deps.showRemovalFeedback)(target, plan.reason, true); return; }
-    if ((0, deps.isStorageActive)(target.record)) (0, deps.closeStorage)();
-    if ((0, deps.isSmelterActive)(target.record)) (0, deps.clearSmelter)();
-    deps.buildings.splice(index, 1);
-    deps.buildingRecords.splice(index, 1);
-    (0, deps.forgetFire)(target.record);
-    target.model.traverse(object => { if (object instanceof THREE.Light) object.visible = false; });
-    const fire = target.model.getObjectByName('post-flame');
-    if (fire) fire.visible = false;
-    deps.constructionStages.startBuilding(target.record.kind, target.model, 'remove');
-    (0, deps.markStructureCollisionDirty)();
+    removeBuilding(target.model, target.record, index);
     applyRemovalRefund(plan.refund, deps.resources, deps.ingots, deps.mineralInventory);
-    (0, deps.updatePowerLines)();
     (0, deps.updateResources)(false);
     (0, deps.updateObjective)();
     (0, deps.showRemovalFeedback)(null, Object.values(plan.refund).some(amount => amount > 0)
@@ -128,5 +170,5 @@ export function createDemolitionRuntime<T extends RemovableBuilding>(deps: Demol
     void (0, deps.saveGame)(false);
   }
 
-  return { dismantleTarget };
+  return { dismantleTarget, damagePiece, damageBuilding };
 }

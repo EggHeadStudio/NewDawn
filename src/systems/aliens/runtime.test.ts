@@ -10,18 +10,22 @@ import { createWildlifeCollision, type CollisionMoveRequest, type CollisionMoveR
 import { newWorkerRuntime } from '../npc/runtime';
 import { newAutonomousNpc } from '../npc/workers';
 import { createEnemyRuntime, type EnemyRuntimeDependencies } from './runtime';
+import type { AnimalState } from '../../wildlife';
+import * as authoredAlien from '../../authored-alien';
+import { ALIEN_DEATH_TIME, defeatEnemy, registerEnemyCorpseHandler } from './defeat';
 
 function fixture() {
   const player = new THREE.Group();
   player.position.set(20, 2, 20);
   const workers: ReturnType<EnemyRuntimeDependencies['workerEntries']> = [];
+  const animals: AnimalState[] = [];
   const live = {
     scene: new THREE.Scene(),
     world: { heightAt: (_x: number, _z: number) => 2 },
     player,
     playerGeographic: planetPositionToGeographic(player.position.x, player.position.z, player.position.y),
     structures: [] as StructuralPiece[],
-    buildingRecords: [],
+    buildingRecords: [] as EnemyRuntimeDependencies['buildingRecords'][number][],
     serviceStation: null as ServiceStation | null,
     enemies: [] as THREE.Group[],
     torch: { equipped: false, lit: false },
@@ -42,14 +46,18 @@ function fixture() {
     spawnEnemy: vi.fn(),
     playerDetectionPoint: () => ({ x: player.position.x, y: player.position.y + 1.2, z: player.position.z }),
     workerEntries: () => workers,
+    animals: () => animals,
+    hurtAnimal: vi.fn(),
     worldDistance: (a: THREE.Vector3, b: THREE.Vector3) => a.distanceTo(b),
     hurtWorkerByAlien: vi.fn(),
+    damageStructure: vi.fn(),
+    damageBuilding: vi.fn(),
     damagePlayer: vi.fn(),
     spawnEnemyProjectile: vi.fn(),
     reportCollisionUnavailable: vi.fn(),
     animateCharacter: vi.fn(),
   } satisfies EnemyRuntimeDependencies;
-  return { live, workers, ...createEnemyRuntime(live) };
+  return { live, workers, animals, ...createEnemyRuntime(live) };
 }
 
 function alienAt(x: number, z: number, attackTarget = 'player') {
@@ -63,6 +71,67 @@ function alienAt(x: number, z: number, attackTarget = 'player') {
 }
 
 describe('enemy update runtime', () => {
+  it.each(['stalker', 'giant'] as const)('finishes the grounded %s death clip before transferring persistent ownership', variant => {
+    const f = fixture();
+    const actor = alienAt(20, 19);
+    Object.assign(actor.userData, { health: 0, alienVariant: variant });
+    f.live.scene.add(actor);
+    f.live.enemies.push(actor);
+    const handler = vi.fn(() => true);
+    registerEnemyCorpseHandler(f.live.scene, handler);
+    const animate = vi.spyOn(authoredAlien, 'updateAuthoredAlien').mockReturnValue(true);
+    defeatEnemy(f.live.scene, f.live.enemies, actor);
+    expect(handler).toHaveBeenCalledExactlyOnceWith(actor, 'pending');
+    f.updateEnemies(0.1, 0, { daylight: 1 }, 0, false);
+    expect(f.live.enemies).toContain(actor);
+    expect(animate).toHaveBeenLastCalledWith(actor, 0.1, false, false,
+      expect.objectContaining({ deathProgress: expect.closeTo(0.1 / ALIEN_DEATH_TIME) }));
+    expect(actor.rotation.z).toBe(0);
+    defeatEnemy(f.live.scene, f.live.enemies, actor);
+    expect(handler).toHaveBeenCalledTimes(1);
+    f.updateEnemies(ALIEN_DEATH_TIME, 0, { daylight: 1 }, 0, false);
+    expect(animate).toHaveBeenLastCalledWith(actor, ALIEN_DEATH_TIME, false, false,
+      expect.objectContaining({ deathProgress: 1 }));
+    expect(actor.userData.carcassGroundedPose).toBe(true);
+    expect(handler).toHaveBeenLastCalledWith(actor, 'complete');
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(f.live.enemies).toEqual([]);
+    expect(f.live.scene.children).toContain(actor);
+    animate.mockRestore();
+  });
+  it('never fills an occupied night roster with legacy humanoids', () => {
+    const f = fixture();
+    f.live.gameMinutes = 1320;
+    f.live.day = 20;
+    f.live.enemies.push(alienAt(30, 20));
+    f.updateEnemies(0.1, 0, { daylight: 0 }, 0, false);
+    expect(f.live.spawnEnemy).not.toHaveBeenCalled();
+    f.live.enemies.length = 0;
+    f.updateEnemies(0.1, 0, { daylight: 0 }, 0, false);
+    expect(f.live.spawnEnemy).toHaveBeenCalledOnce();
+    expect(f.live.spawnEnemy.mock.calls[0][0]).toBe('alien');
+  });
+  it('lets a stalker hunt a nearby animal but rechecks cover at the attack impact', () => {
+    const f = fixture();
+    const prey: AnimalState = { id: 'hare', species: 'rabbit', x: 0, z: 1.1, homeX: 0, homeZ: 1.1,
+      heading: 0, health: 1, behavior: 'rest', decisionTimer: 4, attackTimer: 0, decisions: 0 };
+    f.animals.push(prey);
+    const enemy = alienAt(0, 0);
+    Object.assign(enemy.userData, { alienVariant: 'stalker', senseTimer: 0, attackTimer: 0, attackAnimation: 0 });
+    f.live.enemies.push(enemy);
+    f.updateEnemies(0.01, 0, { daylight: 1 }, 0, false);
+    expect(enemy.userData.targetKind).toBe('animal:hare');
+    expect(enemy.userData.attackAnimation).toBeGreaterThan(0);
+    f.live.structures.push({ id: 'obstruction', kind: 'wall', x: 0, y: 2, z: 0.6, level: 0, rotation: 0, open: false });
+    f.updateEnemies(0.45, 0, { daylight: 1 }, 0, false);
+    expect(f.live.hurtAnimal).not.toHaveBeenCalled();
+    f.live.structures.length = 0;
+    enemy.userData.attackAnimation = 0.85;
+    f.updateEnemies(0.45, 0, { daylight: 1 }, 0, false);
+    expect(f.live.hurtAnimal).toHaveBeenCalledExactlyOnceWith(prey, expect.any(Number), enemy);
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+  });
+
   it('uses the live world for safe night spawning and observes the spawn cooldown', () => {
     const f = fixture();
     f.live.gameMinutes = 1320;
@@ -96,6 +165,66 @@ describe('enemy update runtime', () => {
     expect(f.live.hurtWorkerByAlien).toHaveBeenCalledWith(worker, enemyProfiles.alien.damage, alien);
     f.updateEnemies(0.13, 0, { daylight: 1 }, 0, false);
     expect(f.live.hurtWorkerByAlien).toHaveBeenCalledOnce();
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['stalker', 'alien', 0.44, 34], ['giant', 'alien', 0.8, 66], ['small', 'undead', 0.3, 18],
+  ] as const)('winds up a %s %s breach and hits only its original blocker', (variant, kind, impact, force) => {
+    const f = fixture();
+    const alien = alienAt(20, 18.5);
+    Object.assign(alien.userData, {
+      alienVariant: variant, enemyKind: kind, attackTimer: 0, attackAnimation: 0,
+      awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 },
+    });
+    const door: StructuralPiece = { id: 'door', kind: 'door', x: 20, y: 2, z: 19.65, level: 0, rotation: 0, open: false };
+    const unrelated = { ...door, id: 'side', x: 22 };
+    f.live.enemies.push(alien);
+    f.live.structures.push(unrelated, door);
+    const step = (dt: number) => f.updateEnemies(dt, 0, { daylight: 1 }, 0, false);
+    step(0.01);
+    step(impact - 0.05);
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    door.open = true;
+    step(0.06);
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+
+    door.open = false;
+    alien.userData.attackTimer = 0;
+    step(0.01);
+    step(impact + 0.01);
+    step(0.1);
+    expect(f.live.damageStructure).toHaveBeenCalledExactlyOnceWith(door, force);
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+  });
+
+  it('breaches the nearest standalone blocker without redirecting a spent windup to its replacement', () => {
+    const f = fixture();
+    const alien = alienAt(20, 17.6);
+    Object.assign(alien.userData, {
+      alienVariant: 'giant', attackTimer: 0, attackAnimation: 0,
+      awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 },
+    });
+    const post = { kind: 'torchpost', x: 20, y: 2, z: 18.9 };
+    const door: StructuralPiece = { id: 'door', kind: 'door', x: 20, y: 2, z: 19.65, level: 0, rotation: 0, open: false };
+    f.live.enemies.push(alien);
+    f.live.buildingRecords.push(post);
+    f.live.structures.push(door);
+    const step = (dt: number) => f.updateEnemies(dt, 0, { daylight: 1 }, 0, false);
+    step(0.01);
+    expect(alien.userData.attackAnimation).toBe(1.35);
+    step(0.7);
+    expect(f.live.damageBuilding).not.toHaveBeenCalled();
+    f.live.buildingRecords[0] = { ...post };
+    step(0.11);
+    expect(f.live.damageBuilding).not.toHaveBeenCalled();
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    alien.userData.attackTimer = 0;
+    step(0.01);
+    step(0.81);
+    expect(f.live.damageBuilding).toHaveBeenCalledExactlyOnceWith(f.live.buildingRecords[0], 66);
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
     expect(f.live.damagePlayer).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,27 @@
 import { expect, it } from 'vitest';
 import { translate } from './language';
 
+it('translates corpse actions, safety feedback and finite food without changing counts', () => {
+  const expected: Record<string, string> = {
+    'Drop body': 'Laske ruumis', 'Carry body': 'Kanna ruumista', 'Harvest carcass': 'Ota lihaa',
+    'Body dropped': 'Ruumis laskettu maahan',
+    'No safe place to drop the body': 'Ruumiille ei löydy turvallista laskupaikkaa',
+    'Empty your hands first': 'Tyhjennä ensin kätesi',
+    'Carrying body — interact again to drop': 'Kannat ruumista — laske se toimintopainikkeella',
+    'Drop the body first': 'Laske ensin ruumis maahan', 'Pack is full': 'Reppu on täynnä',
+    'Harvested 3 food': 'Otettu 3 ruokaa',
+  };
+  for (const [english, finnish] of Object.entries(expected)) {
+    expect(translate(english, 'fi')).toBe(finnish);
+    expect(translate(english, 'en')).toBe(english);
+  }
+  expect(translate('deer defeated — interact with the fresh carcass to harvest', 'fi'))
+    .toBe('Peura kaadettu — ota lihaa tuoreesta ruhosta toimintopainikkeella');
+  expect(translate('Right-drag camera · WASD move · E Carry body · Space gather · B build', 'fi'))
+    .toContain('E kanna ruumista');
+  expect(translate('Nothing to interact with', 'fi')).toBe('Ei toimintokohdetta');
+});
+
 it('translates fleeing status for fixed and generated survivors', () => {
   expect(translate('Aino is fleeing', 'fi')).toBe('Aino pakenee');
   expect(translate('Élodie is fleeing', 'fi')).toBe('Élodie pakenee');

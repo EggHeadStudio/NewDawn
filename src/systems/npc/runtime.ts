@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { dampAngle } from '../../camera';
 import { disposeCharacter } from '../../characters';
+import { defeatEnemy } from '../aliens/defeat';
 import { floorSurface, workerFloorBlocksMove, type StructuralPiece } from '../../construction';
 import type { Effects } from '../../effects';
 import { canDetectPlayer, enemySightBlocked } from '../../enemy-awareness';
@@ -29,6 +30,10 @@ export type WorkerRuntime = { workTimer: number; blockedTime: number; attackCool
   navigationGoal: THREE.Vector3 | null; navigationActivity: AutonomousActivity | null;
   navigationDistance: number; navigationTimer: number; navigationRetry: number;
   scoutTarget: THREE.Vector3 | null; scoutSequence: number };
+
+function isGiantThreat(enemy: THREE.Group) {
+  return enemy.userData.enemyKind === 'alien' && enemy.userData.alienVariant === 'giant';
+}
 
 export function newWorkerRuntime(): WorkerRuntime {
   return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, corpseSupportTimer: 0, senseTimer: 0, threatMemory: 0, threat: null,
@@ -239,6 +244,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       return;
     }
     runtime.senseTimer -= dt;
+    if (runtime.threat?.actor.userData.dead) runtime.threat = null;
     runtime.threatMemory = Math.max(0, runtime.threatMemory - dt);
     runtime.predatorMemory = Math.max(0, runtime.predatorMemory - dt);
     if (runtime.senseTimer <= 0) {
@@ -247,7 +253,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       let nearest = 8;
       for (const candidate of deps.enemies) {
         const distance = deps.worldDistance(actor.position, candidate.position);
-        if (distance >= nearest || !canDetectPlayer(distance,
+        if (candidate.userData.dead || distance >= nearest || !canDetectPlayer(distance,
           THREE.MathUtils.degToRad(planetBearingDegrees(actor.position, candidate.position)) - actor.rotation.y,
           daylight, false, false) || !visible(candidate.position)) continue;
         enemy = candidate;
@@ -257,7 +263,8 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         if (runtime.threat?.actor !== enemy) runtime.blockedTime = 0;
         runtime.threat = { actor: enemy, lastSeen: enemy.position.clone() };
         runtime.threatMemory = 3;
-      } else if ((state.health ?? 100) > 30 || runtime.threatMemory === 0) runtime.threat = null;
+      } else if (runtime.threatMemory === 0
+        || ((state.health ?? 100) > 30 && runtime.threat && !isGiantThreat(runtime.threat.actor))) runtime.threat = null;
       let predator: AnimalState | undefined;
       let predatorDistance = 8;
       for (const animal of deps.wildlife) {
@@ -301,7 +308,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
       state.activity = 'waiting';
       const { actor: enemy, lastSeen } = runtime.threat;
       const distance = deps.worldDistance(actor.position, lastSeen);
-      if ((state.health ?? 100) <= 30 && distance > 1.4) {
+      if (isGiantThreat(enemy) || ((state.health ?? 100) <= 30 && distance > 1.4)) {
         state.activity = 'fleeing';
         destination = retreat(lastSeen);
       } else if (distance > 1.4) destination = lastSeen;
@@ -312,9 +319,7 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         enemy.userData.hurtAnimation = 0.35;
         deps.effects.burst(enemy.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 'damage');
         if (enemy.userData.health <= 0) {
-          deps.scene.remove(enemy);
-          disposeCharacter(enemy);
-          deps.enemies.splice(deps.enemies.indexOf(enemy), 1);
+          defeatEnemy(deps.scene, deps.enemies, enemy);
           runtime.threat = null;
         }
       }

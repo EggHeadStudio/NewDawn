@@ -50,7 +50,7 @@ export function createTaruRuntime(deps: TaruRuntimeDependencies) {
     npc.userData.workTimer = Math.max(0, ((npc.userData.workTimer as number | undefined) ?? 0) - dt);
     const storageIndex = deliveryStorageIndex();
     const storage = deps.buildings[storageIndex];
-    const threat = deps.enemies.find(enemy => deps.worldDistance(enemy.position, npc.position) < 6);
+    const threat = deps.enemies.find(enemy => !enemy.userData.dead && deps.worldDistance(enemy.position, npc.position) < 6);
     const activity = chooseNpcActivity(npcState, Boolean(storage), Boolean(threat));
     let destination: THREE.Vector3 | undefined;
     if (activity === 'gathering' && npcState.job !== 'idle') {
