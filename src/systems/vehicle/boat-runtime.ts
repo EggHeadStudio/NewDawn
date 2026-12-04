@@ -2,15 +2,17 @@ import { MathUtils, Vector3, type Group, type Scene } from 'three';
 import { cameraRelativeMovement, dampAngle } from '../../camera';
 import type { GameSystem } from '../../game/system';
 import { transportBearing } from '../../geography';
-import { movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates, planetDistanceMeters, planetPositionToGeographic } from '../../planet';
+import { bearingToProjectedAngle, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetCoordinates, planetDistanceMeters, planetPositionToGeographic, projectedAngleToBearing } from '../../planet';
 import { SEA_LEVEL } from '../terrain/sea-surface';
 import { createOutboardBoat } from './boat-model';
-import { DECK_BOW, DECK_SIDE, DECK_STERN, DECK_Y, HELM_ALONG, hullFits, hullPoint, hullWavePose, type BoatDeck, type BoatRecord } from './boat-motion';
+import { advanceBoatMotion, createBoatMotion, DECK_BOW, DECK_SIDE, DECK_STERN, DECK_Y, HELM_ALONG,
+  SHORE_ENTRIES, hullFits, hullPoint, hullWavePose, type BoatDeck, type BoatRecord, type BoatMotion } from './boat-motion';
+import { createVehicleDiscovery, VEHICLE_SAVE_LIMIT, vehicleRegion } from './discovery';
 
 type Point = { x: number; z: number };
 type Position = Point & { y: number };
 type Mode = 'boarding' | 'deck' | 'helm' | 'leaving';
-type Boat = BoatRecord & { speed: number; visible?: ReturnType<typeof createOutboardBoat> };
+type Boat = BoatRecord & BoatMotion & { visible?: ReturnType<typeof createOutboardBoat> };
 type Rider = BoatDeck & { mode: Mode; start: Vector3; lift: number; exit?: Position & { swimming: boolean; yaw: number } };
 
 interface BoatDependencies {
@@ -20,28 +22,35 @@ interface BoatDependencies {
   readonly swimming: boolean;
   readonly diving: boolean;
   initialBoats(): BoatRecord[];
+  discoverBoats?(seed: number, anchor: Point): BoatRecord[];
   ground(x: number, z: number): number;
   wave(x: number, z: number): number;
   blocked(x: number, y: number, z: number): boolean;
   placePlayer(position: Position, yaw: number, aboard: boolean, swimming?: boolean): void;
   changed(): void;
   wake(x: number, z: number): void;
+  followHeading?(yaw: number, dt: number): void;
   toast(text: string): void;
 }
 
 const yawAngle = (yaw: number) => Math.atan2(Math.sin(yaw), Math.cos(yaw));
-const degrees = MathUtils.radToDeg;
-const radians = MathUtils.degToRad;
 const pose = new Vector3();
 
 export function createBoatRuntime(deps: BoatDependencies) {
   let boats: Boat[] | undefined;
   let rider: Rider | undefined;
   let wakeTime = 0;
-  const fleet = (): Boat[] => boats ??= deps.initialBoats().map(record => ({ ...record, speed: 0 }));
+  let discoveryTime = 0;
+  let capacityNotice = false;
+  const discovery = createVehicleDiscovery();
+  const nearby = new Set<number>();
+  const restoreBoat = (record: BoatRecord): Boat => ({ ...record, ...createBoatMotion(record.capsized) });
+  const fleet = (): Boat[] => boats ??= deps.initialBoats().map(restoreBoat);
   const canonicalize = (boat: Boat): BoatRecord => {
     const point = planetCoordinates(boat.x, boat.z);
-    return { x: point.x, z: point.z, yaw: yawAngle(point.reflected ? Math.PI - boat.yaw : boat.yaw), shore: { ...boat.shore } };
+    return { x: point.x, z: point.z, yaw: yawAngle(point.reflected ? Math.PI - boat.yaw : boat.yaw),
+      shore: { ...boat.shore }, ...(boat.site === undefined ? {} : { site: boat.site }),
+      ...(boat.capsized ? { capsized: true } : {}) };
   };
   function show(boat: Boat) {
     if (!boat.visible) {
@@ -50,42 +59,55 @@ export function createBoatRuntime(deps: BoatDependencies) {
     }
     const { y, pitch, roll } = hullWavePose(boat, boat.yaw, deps.wave);
     const root = boat.visible.root;
-    root.rotation.set(pitch, boat.yaw, roll);
+    root.rotation.set(pitch, boat.yaw, roll + boat.bank);
     root.position.set(boat.x, y, boat.z);
     return root;
   }
   function moveHull(boat: Boat, dt: number, throttle: number, steer: number, powered: boolean) {
     let heading = boat.yaw;
     const { x, z } = boat;
-    if (powered) {
-      const pitch = boat.visible?.root.rotation.x ?? 0;
-      const climb = -pitch * Math.sign(throttle);
-      const resistance = MathUtils.clamp(1 - climb * 1.4, 0.72, 1.08);
-      boat.speed = MathUtils.damp(boat.speed, throttle * (throttle < 0 ? 2.2 : 8) * resistance, throttle === 0 ? 1.65 : 0.85, dt);
-      heading += steer * Math.min(1.05, Math.abs(boat.speed) * 0.34) * Math.sign(boat.speed) * dt;
-    } else {
-      const shore = planetBearingDegrees(boat, boat.shore);
-      if (planetDistanceMeters(boat, boat.shore) < 1.5) { boat.speed = 0; return; }
-      const waveGradient = hullWavePose(boat, radians(shore), deps.wave).pitch;
-      boat.speed = MathUtils.damp(boat.speed, 0.36 + MathUtils.clamp(waveGradient * 0.6, -0.10, 0.14), 0.32, dt);
-    }
-    const travel = powered || boat.speed < 0 ? degrees(heading) : planetBearingDegrees(boat, boat.shore);
+    const surface = hullWavePose(boat, heading, deps.wave);
+    const shore = planetBearingDegrees(boat, boat.shore);
+    const gradient = powered ? 0 : hullWavePose(boat, bearingToProjectedAngle(boat, shore), deps.wave).pitch;
+    const driftSpeed = planetDistanceMeters(boat, boat.shore) < 1.5 ? 0
+      : 0.36 + MathUtils.clamp(gradient * 0.6, -0.10, 0.14);
+    const wasCapsized = boat.capsized;
+    const motion = advanceBoatMotion(boat, { throttle, steer, powered, pitch: surface.pitch, waveRoll: surface.roll, driftSpeed }, dt);
+    Object.assign(boat, motion);
+    heading += motion.turn;
+    if (!wasCapsized && boat.capsized) ejectCapsizedRider(boat);
+    const headingBearing = projectedAngleToBearing(boat, heading);
+    const travel = powered && !boat.capsized ? projectedAngleToBearing(boat, heading + boat.slipYaw) : shore;
     if (Math.abs(boat.speed) < 0.012) return;
     const moved = movePlanetPosition(boat, travel + (boat.speed < 0 ? 180 : 0), Math.abs(boat.speed) * dt);
-    const nextYaw = radians(transportBearing(planetPositionToGeographic(x, z), moved.geographic, degrees(heading)));
+    const nextYaw = bearingToProjectedAngle(moved, transportBearing(planetPositionToGeographic(x, z), moved.geographic, headingBearing));
     if (!hullFits(moved, nextYaw, deps.ground, (px, pz) => deps.blocked(px, SEA_LEVEL - 0.28, pz))
       || fleet().some(other => other !== boat && planetDistanceMeters(moved, other) < 3.8)) {
       boat.speed = 0;
+      boat.slipYaw = 0;
+      boat.yawRate = 0;
       return;
     }
     boat.x = moved.x;
     boat.z = moved.z;
     boat.yaw = yawAngle(nextYaw);
-    if (powered && Math.hypot(moved.x - x, moved.z - z) > dt * 1.1 && (wakeTime -= dt) <= 0) {
+    if (powered && !boat.capsized && planetDistanceMeters({ x, z }, moved) > dt * 1.1 && (wakeTime -= dt) <= 0) {
       const wake = hullPoint(boat, boat.yaw, 0, -2.05);
       deps.wake(wake.x, wake.z);
       wakeTime = 0.24;
     }
+  }
+  function ejectCapsizedRider(boat: Boat) {
+    if (!rider || fleet()[rider.slot] !== boat) return;
+    const exit = SHORE_ENTRIES.map(([side, along]) => hullPoint(boat, boat.yaw, side * 0.85, along * 0.85)).find(point =>
+      ![0.35, 0.7, 1].some(t => deps.blocked(MathUtils.lerp(boat.x, point.x, t),
+        Math.max(SEA_LEVEL, deps.ground(point.x, point.z)) + 0.1, MathUtils.lerp(boat.z, point.z, t)))) ?? boat;
+    const ground = deps.ground(exit.x, exit.z);
+    rider = undefined;
+    deps.placePlayer({ x: exit.x, z: exit.z, y: Math.max(ground + 0.02, SEA_LEVEL - 0.18) },
+      boat.yaw, false, ground < SEA_LEVEL - 1.2);
+    deps.toast('Boat capsized — swim alongside and Interact to right it');
+    deps.changed();
   }
   function deckPosition(boat: Boat, side: number, along: number, lift = 0) {
     const root = show(boat);
@@ -114,6 +136,14 @@ export function createBoatRuntime(deps: BoatDependencies) {
     if (!rider) {
       const entry = nearestBoarding();
       if (!entry) return false;
+      const boat = fleet()[entry.slot];
+      if (boat.capsized) {
+        Object.assign(boat, createBoatMotion());
+        show(boat);
+        deps.toast('Boat righted — climb aboard');
+        deps.changed();
+        return true;
+      }
       rider = { ...entry, mode: 'boarding', start: deps.player.position.clone(), lift: 0 };
       return true;
     }
@@ -147,7 +177,7 @@ export function createBoatRuntime(deps: BoatDependencies) {
     const exit = options.find(point => preferred.length > 0 && point.index === 0)
       ?? options.sort((a, b) => b.ground - a.ground)[0];
     if (!exit) { deps.toast('No clear place to leave the boat'); return true; }
-    const yaw = radians(planetBearingDegrees(deps.player.position, exit));
+    const yaw = bearingToProjectedAngle(deps.player.position, planetBearingDegrees(deps.player.position, exit));
     rider.mode = 'leaving';
     rider.exit = { x: exit.x, y: exit.y, z: exit.z, yaw, swimming: exit.ground < SEA_LEVEL - 1.2 };
     rider.start.copy(deps.player.position);
@@ -158,6 +188,7 @@ export function createBoatRuntime(deps: BoatDependencies) {
     if (!rider) return undefined;
     const boat = fleet()[rider.slot];
     moveHull(boat, dt, MathUtils.clamp(-inputZ, -1, 1), MathUtils.clamp(inputX, -1, 1), rider.mode === 'helm');
+    if (!rider) return 0;
     let yaw = deps.player.rotation.y, movement = 0;
     if (rider.exit) {
       const exit = rider.exit;
@@ -178,7 +209,7 @@ export function createBoatRuntime(deps: BoatDependencies) {
       rider.lift = Math.min(1, rider.lift + dt / 0.82);
       const t = rider.lift;
       const seat = deckPosition(boat, rider.side, rider.along);
-      if (t < 0.99) yaw = radians(planetBearingDegrees(deps.player.position, seat));
+      if (t < 0.99) yaw = bearingToProjectedAngle(deps.player.position, planetBearingDegrees(deps.player.position, seat));
       const horizontal = MathUtils.smoothstep(t, 0.27, 1);
       seat.set(MathUtils.lerp(rider.start.x, seat.x, horizontal),
         MathUtils.lerp(rider.start.y, seat.y, MathUtils.smoothstep(t, 0, 0.78)) + Math.sin(Math.PI * t) * 0.37,
@@ -188,7 +219,10 @@ export function createBoatRuntime(deps: BoatDependencies) {
       if (t === 1) { rider.mode = 'deck'; deps.changed(); }
       return 0;
     }
-    if (rider.mode === 'helm') yaw = boat.yaw;
+    if (rider.mode === 'helm') {
+      yaw = boat.yaw;
+      if (Math.abs(boat.speed) > 0.15) deps.followHeading?.(boat.yaw, dt);
+    }
     else if (Math.hypot(inputX, inputZ) > 0.08) {
       const direction = cameraRelativeMovement(inputX, inputZ, deps.cameraAngle);
       const cos = Math.cos(boat.yaw), sin = Math.sin(boat.yaw);
@@ -212,19 +246,48 @@ export function createBoatRuntime(deps: BoatDependencies) {
     boats = undefined;
     rider = undefined;
     wakeTime = 0;
+    discoveryTime = 0;
+    discovery.reset();
+    nearby.clear();
+    capacityNotice = false;
   }
   const system: GameSystem = {
     id: 'outboard-boats',
     init() {},
     update(_context, dt) {
-      fleet().forEach((boat, slot) => {
-        if (rider?.slot === slot) return;
-        const distance = planetDistanceMeters(boat, deps.player.position);
-        if (distance > (boat.visible ? 155 : 130)) {
-          boat.visible?.dispose();
-          boat.visible = undefined;
-          return;
+      discoveryTime -= dt;
+      if (discoveryTime <= 0) {
+        discoveryTime = 0.5;
+        const region = deps.discoverBoats && discovery.next(deps.player.position);
+        const list = fleet();
+        if (region) {
+          if (list.length >= VEHICLE_SAVE_LIMIT) {
+            if (!capacityNotice) deps.toast('Boat discovery storage is full; existing boats are preserved');
+            capacityNotice = true;
+          } else {
+            deps.discoverBoats!(region.seed, region.anchor).forEach((record, slot) => {
+              const site = `${region.key}:${slot}`;
+              if (list.length >= VEHICLE_SAVE_LIMIT || vehicleRegion(record).key !== region.key
+                || planetDistanceMeters(record, deps.player.position) > 200
+                || !hullFits(record, record.yaw, deps.ground, (x, z) => deps.blocked(x, SEA_LEVEL - 0.28, z))
+                || list.some(other => other.site === site || planetDistanceMeters(other, record) < 24)) return;
+              list.push(restoreBoat({ ...record, site }));
+            });
+          }
         }
+        nearby.clear();
+        list.forEach((boat, slot) => {
+          if (rider?.slot === slot || planetDistanceMeters(boat, deps.player.position) <= (boat.visible ? 155 : 130)) {
+            nearby.add(slot);
+          } else {
+            boat.visible?.dispose();
+            boat.visible = undefined;
+          }
+        });
+      }
+      for (const slot of nearby) {
+        if (rider?.slot === slot) continue;
+        const boat = fleet()[slot];
         const point = nearestPlanetPosition(boat.x, boat.z, deps.player.position.x, deps.player.position.z);
         if (planetCoordinates(boat.x, boat.z).reflected !== planetCoordinates(point.x, point.z).reflected) {
           boat.yaw = yawAngle(Math.PI - boat.yaw);
@@ -233,7 +296,7 @@ export function createBoatRuntime(deps: BoatDependencies) {
         boat.z = point.z;
         moveHull(boat, dt, 0, 0, false);
         show(boat);
-      });
+      }
     },
     onSave(_context, save) {
       save.outboardBoats = fleet().map(canonicalize);
@@ -242,7 +305,7 @@ export function createBoatRuntime(deps: BoatDependencies) {
     },
     onLoad(_context, save) {
       reset();
-      if (save.outboardBoats) boats = save.outboardBoats.map(record => ({ ...record, speed: 0 }));
+      if (save.outboardBoats) boats = save.outboardBoats.map(restoreBoat);
       if (!save.boatDeck) return;
       rider = { ...save.boatDeck, mode: 'deck', lift: 1, start: deps.player.position.clone() };
       const boat = fleet()[rider.slot];
@@ -260,10 +323,13 @@ export function createBoatRuntime(deps: BoatDependencies) {
     helmGrip: () => rider?.mode === 'helm' ? fleet()[rider.slot].visible?.grip.getWorldPosition(new Vector3()) : undefined,
     hint: () => rider ? rider.mode === 'helm' ? 'Release helm' : rider.mode === 'boarding' ? 'Boarding'
       : rider.mode === 'leaving' ? 'Leaving boat' : 'Take helm'
-      : nearestBoarding() ? deps.swimming ? 'Climb aboard' : 'Board boat' : undefined,
+      : (() => {
+        const entry = nearestBoarding();
+        return entry ? fleet()[entry.slot].capsized ? 'Right boat' : deps.swimming ? 'Climb aboard' : 'Board boat' : undefined;
+      })(),
     debug: () => ({ mode: rider?.mode ?? null, boats: fleet().filter(boat => boat.visible).map(boat => ({
       ...canonicalize(boat), speed: boat.speed, y: boat.visible!.root.position.y, pitch: boat.visible!.root.rotation.x,
-      roll: boat.visible!.root.rotation.z,
+      roll: boat.visible!.root.rotation.z, slipYaw: boat.slipYaw, bank: boat.bank,
     })) }),
   };
 }

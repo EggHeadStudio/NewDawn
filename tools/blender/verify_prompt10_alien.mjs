@@ -1,5 +1,6 @@
 // Structural/deformation check for the standalone GLB; no browser or game state.
 // node tools/blender/verify_prompt10_alien.mjs public/assets/aliens/prompt10-alien-candidate-v2.glb
+// Append stalker or giant when checking a breach variant's distinct clip contract.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -7,16 +8,21 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const filename = process.argv[2];
 assert.ok(filename, 'Expected GLB filename');
+const variant = process.argv[3];
+assert.ok(variant === undefined || variant === 'stalker' || variant === 'giant', 'Unknown breach variant');
 const bytes = readFileSync(filename);
 const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 const gltf = await new Promise((resolve, reject) => new GLTFLoader().parse(buffer, '', resolve, reject));
 const meshes = [];
 gltf.scene.traverse(obj => { if (obj.isMesh) meshes.push(obj); });
 assert.ok(meshes.length > 0 && meshes.every(m => m.isSkinnedMesh), 'Every creature mesh must be skinned');
+assert.ok(meshes.every(m => m.skeleton.bones.length === 16), 'The shared 16-joint skeleton must remain intact');
 const triangles = meshes.reduce((sum, m) => sum + (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3, 0);
 const names = gltf.animations.map(clip => clip.name).sort();
-assert.deepEqual(names, ['attack', 'idle', 'run', 'walk']);
-assert.ok(triangles < 16000, `Unexpected triangle count ${triangles}`);
+assert.deepEqual(names, variant === 'stalker' ? ['attack', 'concealed', 'death', 'hurt', 'idle', 'run', 'stalk']
+  : variant === 'giant' ? ['attack', 'death', 'hurt', 'idle', 'run'] : ['attack', 'idle', 'run', 'walk']);
+assert.ok(triangles < (variant ? 10000 : 16000), `Unexpected triangle count ${triangles}`);
+assert.ok(meshes.length <= 4, 'Alien exceeds its four skinned draw budget');
 assert.equal(gltf.cameras.length, 0, 'Studio camera must not be exported');
 const mixer = new THREE.AnimationMixer(gltf.scene);
 const p = new THREE.Vector3();
@@ -58,7 +64,8 @@ for (const clip of gltf.animations) {
     }
   }
   assert.ok(maxMovement > .002, `${clip.name} has no visible deformation`);
-  assert.ok(loopDelta < .003, `${clip.name} ends away from its starting pose: ${loopDelta}m`);
+  if (clip.name === 'death') assert.ok(loopDelta > .2, 'Defeat must finish collapsed, not reset upright');
+  else assert.ok(loopDelta < .003, `${clip.name} ends away from its starting pose: ${loopDelta}m`);
   console.log(`${clip.name}: ${clip.duration.toFixed(3)}s, max vertex movement ${maxMovement.toFixed(3)}m, sampled vertical ${minY.toFixed(3)}..${maxY.toFixed(3)}m, end delta ${loopDelta.toFixed(4)}m`);
 }
 console.log(`PASS ${triangles} triangles; ${meshes.length} skinned draws; ${bytes.length} bytes`);

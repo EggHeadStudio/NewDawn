@@ -50,6 +50,97 @@ if pigment:
     for datum in pigment.data:
         datum.color = tuple(min(1, datum.color[i] * tint[i]) for i in range(3)) + (1,)
 
+# Layered, joint-weighted dermal shields share the skin draw and source rig.
+vertices, faces, bindings = [], [], []
+
+
+def shield(centre, normal, width, length, relief, bone):
+    centre, normal = Vector(centre), Vector(normal).normalized()
+    up = Vector((0, 0, 1)) if abs(normal.z) < .9 else Vector((0, 1, 0))
+    right = normal.cross(up).normalized()
+    up = right.cross(normal).normalized()
+    outline = [(0, 1.05), (-.70, .65), (-1, .05), (-.74, -.85),
+               (0, -1.2), (.74, -.85), (1, .05), (.70, .65)]
+    start = len(vertices)
+    for scale, depth in [(1, 0), (.86, .42), (.28, .94)]:
+        for x, z in outline:
+            vertices.append(centre + right * (x * width * scale)
+                            + up * (z * length * scale) + normal * (depth * relief))
+            bindings.append(bone)
+    vertices.extend([centre + normal * relief, centre - normal * .006])
+    bindings.extend([bone, bone])
+    for ring in range(2):
+        for i in range(8):
+            a, b = start + ring * 8 + i, start + ring * 8 + (i + 1) % 8
+            faces.append((a, b, b + 8, a + 8))
+    for i in range(8):
+        faces.extend([(start + 16 + i, start + 16 + (i + 1) % 8, start + 24),
+                      (start + (i + 1) % 8, start + i, start + 25)])
+
+
+def mandible(side):
+    path = [(side * .085, -.35, 1.025, .022),
+            (side * .145, -.425, 1.005, .019),
+            (side * .13, -.49, .985, .012),
+            (side * .065, -.515, 1.005, .001)]
+    start = len(vertices)
+    for x, y, z, radius in path:
+        for i in range(8):
+            angle = i * math.tau / 8
+            vertices.append(Vector((x + math.cos(angle) * radius, y, z + math.sin(angle) * radius)))
+            bindings.append("head")
+    for ring in range(len(path) - 1):
+        for i in range(8):
+            a, b = start + ring * 8 + i, start + ring * 8 + (i + 1) % 8
+            faces.append((a, b, b + 8, a + 8))
+    faces.extend([tuple(start + i for i in reversed(range(8))),
+                  tuple(start + 24 + i for i in range(8))])
+
+
+for i, height in enumerate([.72, .81, .90, .97]):
+    shield((0, .13 + (.035 if giant else 0), height), (0, 1, .18),
+           (.19 if giant else .105) * (1 - abs(i - 1.4) * .12),
+           .067 if giant else .060, .055 if giant else .045, "spine")
+if giant:
+    for height in [.74, .83, .91]:
+        shield((0, -.10, height), (0, -1, .1), .17, .068, .038, "spine")
+for side, suffix in [(-1, "L"), (1, "R")]:
+    shield((side * (.215 if giant else .165), -.015, .92),
+           (side * .70, .20, .5), .082 if giant else .055, .095, .045, "upper_arm." + suffix)
+    for i in range(3):
+        shield((side * (.325 + i * .013), -.06 - i * .038, .39 - i * .065),
+               (side * .75, -.65, .05), .046 if giant else .031, .047, .027, "forearm." + suffix)
+    shield((side * .16, .055, .23), (side * .3, 1, .1), .042, .09, .028, "shin." + suffix)
+    mandible(side)
+shield((0, -.245 if giant else -.285, 1.108), (0, -.18, 1),
+       .105 if giant else .082, .13 if giant else .15, .043, "head")
+
+armour_mesh = bpy.data.meshes.new("Breach dermal shield topology")
+armour_mesh.from_pydata(vertices, [], faces)
+armour_mesh.update()
+armour = bpy.data.objects.new("Breach joint-weighted dermal shields", armour_mesh)
+bpy.context.collection.objects.link(armour)
+armour.parent = rig
+armour.data.materials.append(body.data.materials[0])
+for bone in set(bindings):
+    group = armour.vertex_groups.new(name=bone)
+    group.add([i for i, binding in enumerate(bindings) if binding == bone], 1, "REPLACE")
+source_color = body.data.color_attributes["Pigment"]
+armour_color = armour.data.color_attributes.new(name="Pigment", type=source_color.data_type, domain=source_color.domain)
+for i, datum in enumerate(armour_color.data):
+    vertex = armour_mesh.vertices[armour_mesh.loops[i].vertex_index if source_color.domain == "CORNER" else i]
+    x, y, z = vertex.co
+    mottling = .86 + .14 * math.sin(x * 91 + z * 47) * math.cos(y * 83 - z * 37)
+    tone = (.075, .12, .14) if giant else (.17, .105, .055)
+    datum.color = tuple(channel * mottling for channel in tone) + (1,)
+for face in armour_mesh.polygons:
+    face.use_smooth = True
+bpy.ops.object.select_all(action="DESELECT")
+body.select_set(True)
+armour.select_set(True)
+bpy.context.view_layer.objects.active = body
+bpy.ops.object.join()
+
 reduction = body.modifiers.new("Runtime skin triangle budget", "DECIMATE")
 reduction.ratio = .62
 reduction.use_collapse_triangulate = True
@@ -64,7 +155,7 @@ for track in list(animation.nla_tracks):
     else:
         track.mute = False
         if giant and track.name == "run":
-            track.strips[0].scale = 1.45
+            track.strips[0].scale = 1.5
 
 
 def clip(name, poses):

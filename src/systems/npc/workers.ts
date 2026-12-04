@@ -1,10 +1,17 @@
 import { PLANET_WIDTH } from '../../planet';
 import { generatedWorkerIdentity, isGeneratedWorkerIdentity, type GeneratedWorkerIdentity } from './identity';
 import { isBuilderInventory, isNpcHomeBuildState, type NpcHomeBuildState } from './home-state';
+import { isNavigationAnchor } from './travel-motion';
+import type { NpcTravelPoint } from './vertical-links';
 
 export type AutonomousActivity = 'resting' | 'waiting' | 'gathering' | 'delivering' | 'eating' | 'drinking' | 'following' | 'scouting' | 'fleeing' | 'building' | 'sheltering';
 export type AutonomousOrder = 'follow' | 'stay' | 'work';
 export type WandererId = `wanderer-${number}`;
+export type SettlerId = `settler-${number}`;
+export function isSettlerId(value: unknown): value is SettlerId {
+  return typeof value === 'string' && /^settler-(0|[1-9]\d*)$/.test(value)
+    && Number.isSafeInteger(Number(value.slice(8))) && Number(value.slice(8)) < 6_000_000_000;
+}
 export interface ReplacementState {
   remaining: number;
   successor?: WandererId;
@@ -41,6 +48,8 @@ export interface AutonomousNpcState {
   inventory?: WorkerInventory;
   homeBuild?: NpcHomeBuildState;
   equipment?: { saw?: boolean };
+  /** Interrupted climbs reload at the last verified landing, never mid-air. */
+  navigationAnchor?: NpcTravelPoint;
 }
 
 // This fixed second identity is deliberately not a general population registry.
@@ -58,7 +67,7 @@ export const EXTRA_WORKERS = [
   { id: 'ville', name: 'Ville', seedOffset: 899322 },
   { id: 'aava', name: 'Aava', seedOffset: 997237 },
 ] as const;
-export type AdditionalWorkerId = typeof EXTRA_WORKERS[number]['id'] | WandererId;
+export type AdditionalWorkerId = typeof EXTRA_WORKERS[number]['id'] | WandererId | SettlerId;
 export type FoundingWorkerId = typeof EXTRA_WORKERS[number]['id'];
 export type WorkerId = 'aino' | 'leena' | AdditionalWorkerId;
 export interface AdditionalWorkerState extends Omit<AutonomousNpcState, 'id' | 'name'> {
@@ -111,7 +120,7 @@ export function isWandererId(value: unknown): value is WandererId {
 }
 
 export function isWorkerId(value: unknown): value is WorkerId {
-  return value === 'aino' || value === 'leena' || isWandererId(value)
+  return value === 'aino' || value === 'leena' || isWandererId(value) || isSettlerId(value)
     || EXTRA_WORKERS.some(worker => worker.id === value);
 }
 
@@ -128,6 +137,13 @@ export function isAdditionalPopulation(value: unknown): value is AdditionalWorke
   if (!Array.isArray(value) || value.length > EXTRA_WORKERS.length + MAX_WANDERERS) return false;
   const ids = new Set<string>();
   return value.every(worker => {
+    if (isSettlerId(worker?.id)) {
+      if (ids.has(worker.id) || !isWorker(worker, worker.id, `Resident ${worker.id.slice(8)}`)
+        || worker.replacementOf !== undefined || worker.replacement !== undefined
+        || worker.generatedIdentity !== undefined && !isGeneratedWorkerIdentity(worker.generatedIdentity)) return false;
+      ids.add(worker.id);
+      return true;
+    }
     const definition = EXTRA_WORKERS.find(item => item.id === worker?.id);
     const index = isWandererId(worker?.id) ? Number(worker.id.slice(9)) : null;
     const id = definition?.id ?? (index === null ? null : `wanderer-${index}`);
@@ -211,6 +227,7 @@ function isWorker(value: unknown, id: string, name: string): boolean {
           && (npc.inventory as WorkerInventory).water! >= 0 && (npc.inventory as WorkerInventory).water! <= 2))
       && isBuilderInventory(npc.inventory as WorkerInventory)))
     && (npc.homeBuild === undefined || isNpcHomeBuildState(npc.homeBuild))
+    && (npc.navigationAnchor === undefined || isNavigationAnchor(npc.navigationAnchor))
     && (npc.equipment === undefined || (typeof npc.equipment === 'object' && npc.equipment !== null
       && !Array.isArray(npc.equipment) && ((npc.equipment as { saw?: unknown }).saw === undefined
         || typeof (npc.equipment as { saw?: unknown }).saw === 'boolean')))

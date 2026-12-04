@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import type { StructuralPiece } from '../../construction';
-import type { RemovableBuilding } from '../../construction-removal';
+import { buildingRemovalProblem, type RemovableBuilding } from '../../construction-removal';
 import { buildingCosts } from '../../gameplay';
 import type { SurfacePaint } from '../../paint';
 import type { RoadSegment } from '../../roads';
@@ -12,6 +12,7 @@ import type { PaintHistoryEntry } from './paint-runtime';
 import { roofKey } from './roof-runtime';
 import { ConstructionStages } from '../../construction-animation';
 import { createStorage } from '../storage/model';
+import { createNightWanderers, createWandererFixture, type WandererContact } from '../aliens/wanderers';
 
 type Building = RemovableBuilding & { x: number; y: number; z: number; paintColor?: string };
 
@@ -64,6 +65,45 @@ function fixture(stages?: Pick<ConstructionStages, 'startPiece' | 'startRoad' | 
 }
 
 describe('demolition runtime', () => {
+  it.each(['tall-tusked', 'broad-backed'] as const)('keeps stocked Storage safe during real %s crushing/demolition callbacks', kind => {
+    const f = fixture();
+    const contacts: WandererContact<StructuralPiece, Building>[] = [];
+    const models = new Map<Building, THREE.Group>();
+    const sim = createNightWanderers<StructuralPiece, Building>({
+      seed: 1847, heightAt: () => 2, player: () => ({ x: 0, z: 0 }),
+      calendar: () => ({ day: 20, night: true }), presentationReady: () => true,
+      spawnClear: () => true, contacts: () => contacts,
+      canDamage: contact => contact.kind === 'structure' || !buildingRemovalProblem(contact.target),
+      damageStructure: (piece, force) => { f.runtime.damagePiece(piece, force); },
+      damageBuilding: (record, force) => { f.runtime.damageBuilding(models.get(record)!, force); },
+    });
+    expect(sim.restore(createWandererFixture({ seed: 1847, kind, day: 20,
+      position: { x: 0, z: 0 }, heading: 0 }))).toBe(true);
+    const foot = sim.update(.1)[0].feet.find(foot => foot.planted)!;
+    const stocked: Building = { kind: 'storage', x: foot.x, y: foot.y, z: foot.z,
+      damage: 99, contents: { ...emptyStock(), wood: 12 } };
+    const empty: Building = { ...stocked, contents: emptyStock() };
+    const masonry: Building = { kind: 'shelter', x: foot.x, y: foot.y, z: foot.z, damage: 99 };
+    for (const [index, record] of [stocked, empty, masonry].entries()) {
+      const model = new THREE.Group();
+      models.set(record, model);
+      f.buildingRecords.push(record);
+      f.buildings.push(model);
+      contacts.push({ kind: 'building', id: `building-${index}`, target: record,
+        x: foot.x, z: foot.z, bottom: foot.y, top: foot.y + 3, radius: 1 });
+    }
+    for (let i = 0; i < 20; i++) sim.update(.1);
+    expect(f.buildingRecords).toEqual([stocked]);
+    expect(stocked.contents?.wood).toBe(12);
+    expect(stocked.damage).toBe(99);
+    // Even a direct destructive callback cannot bypass the contents guard.
+    expect(f.runtime.damageBuilding(models.get(stocked)!, 1000).status).toBe('blocked');
+    expect(f.buildingRecords).toEqual([stocked]);
+    expect(stocked.contents?.wood).toBe(12);
+    expect(f.resources).toEqual({ wood: 0, stone: 0, food: 0, water: 0 });
+    expect(f.calls.filter(call => call === 'save:false')).toHaveLength(2);
+  });
+
   it('wears standalone wood faster than masonry without destroying stored materials or returning salvage', () => {
     const f = fixture();
     const storage: Building = { kind: 'storage', x: 0, y: 1, z: 0, contents: { ...emptyStock(), wood: 12 } };

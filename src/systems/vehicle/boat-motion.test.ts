@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { safeSpawn, World } from '../../world';
 import { COASTAL_REPEAT_METERS, SEA_LEVEL, seaDisplacement } from '../terrain/sea-surface';
-import { findCoastalBoats, hullFits, hullWavePose, isBoatFleet } from './boat-motion';
+import { advanceBoatMotion, createBoatMotion, findCoastalBoats, hullFits, hullWavePose, isBoatDeck, isBoatFleet } from './boat-motion';
 import { planetDistanceMeters } from '../../planet';
 
 it('scouts real shallow and offshore starts without streaming terrain', () => {
@@ -37,4 +37,51 @@ it('uses the rendered depth-dependent swell to move and tilt the hull instead of
   expect(boat.y).toBeCloseTo(0.5);
   expect(boat.pitch).toBeLessThan(-0.15);
   expect(boat.roll).toBeGreaterThan(0.19);
+});
+
+it('turns the +Z bow right for right input, banks into the turn and retains recoverable sideways momentum', () => {
+  const input = { throttle: 1, steer: 1, powered: true, pitch: 0, waveRoll: 0, driftSpeed: 0.36 };
+  let right = { ...createBoatMotion(), speed: 8 };
+  let left = { ...right };
+  let rightTurn = 0, leftTurn = 0;
+  for (let frame = 0; frame < 60; frame++) {
+    const r = advanceBoatMotion(right, input, 1 / 30);
+    const l = advanceBoatMotion(left, { ...input, steer: -1 }, 1 / 30);
+    rightTurn += r.turn; leftTurn += l.turn;
+    right = r; left = l;
+  }
+  expect(rightTurn).toBeLessThan(-1);
+  expect(leftTurn).toBeCloseTo(-rightTurn);
+  expect(right.bank).toBeGreaterThan(0.3);
+  expect(left.bank).toBeCloseTo(-right.bank);
+  expect(right.slipYaw).toBeGreaterThan(0.2);
+  expect(right.capsized).toBe(false);
+  for (let frame = 0; frame < 120; frame++) right = advanceBoatMotion(right, { ...input, steer: 0 }, 1 / 30);
+  expect(Math.abs(right.slipYaw)).toBeLessThan(0.02);
+  expect(Math.abs(right.bank)).toBeLessThan(0.12);
+  expect(right.capsized).toBe(false);
+  const reverse = advanceBoatMotion({ ...createBoatMotion(), speed: -2 }, { ...input, throttle: -1 }, 1 / 30);
+  expect(reverse.turn).toBeGreaterThan(0);
+});
+
+it('can capsize from repeated fast weaving but not stationary steering or one sustained hard turn', () => {
+  const input = { throttle: 1, steer: 1, powered: true, pitch: 0, waveRoll: 0, driftSpeed: 0.36 };
+  let weaving = { ...createBoatMotion(), speed: 8 };
+  let turning = { ...weaving };
+  let stationary = createBoatMotion();
+  for (let frame = 0; frame < 360; frame++) {
+    weaving = advanceBoatMotion(weaving, { ...input, steer: Math.floor(frame / 24) % 2 ? -1 : 1 }, 1 / 30);
+    turning = advanceBoatMotion(turning, input, 1 / 30);
+    stationary = advanceBoatMotion(stationary, { ...input, throttle: 0 }, 1 / 30);
+  }
+  expect(weaving.capsized).toBe(true);
+  expect(Math.abs(weaving.bank)).toBeCloseTo(Math.PI);
+  expect(weaving.speed).toBeLessThan(0.3);
+  expect(turning.capsized).toBe(false);
+  expect(stationary.capsized).toBe(false);
+  expect(stationary.bank).toBe(0);
+  const record = { x: 0, z: 0, yaw: 0, shore: { x: 0, z: 30 }, capsized: true };
+  expect(isBoatFleet([record])).toBe(true);
+  expect(isBoatDeck({ slot: 0, side: 0, along: 0 }, [record])).toBe(false);
+  expect(isBoatFleet([{ ...record, capsized: 'yes' }])).toBe(false);
 });

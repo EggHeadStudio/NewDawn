@@ -3,7 +3,7 @@ import { DEFAULT_TRUST } from '../../ownership/residence-ownership';
 import type { WorkerRuntime } from '../../npc/runtime';
 import { recruitAutonomousNpc, workerDisplayName, workerIdentity, type AutonomousOrder, type WorkerState } from '../../npc/workers';
 import type { BuilderMaterial } from '../../npc/home-state';
-import { NPC_HOME_STAGES } from '../../npc/home-state';
+import { npcHomeStages } from '../../npc/home-state';
 import type { NpcSupplyTransferResult } from '../../npc/builder-transfer';
 
 export function renderWorkerPanel() {
@@ -87,9 +87,10 @@ export function installWorkerPanel(deps: WorkerPanelDependencies) {
     document.querySelector('#workerSupplies')!.classList.toggle('hidden', dead || !deps.transferSupply);
     const finnish = document.documentElement.lang === 'fi';
     const home = state.homeBuild;
+    const homeLabel = home?.version === 2 ? (finnish ? 'Kaksihuoneinen koti' : 'Two-room home') : (finnish ? 'Koti' : 'Home');
     document.querySelector('#workerBuilding')!.textContent = finnish
-      ? `Koti ${home?.stage ?? 0}/${NPC_HOME_STAGES} · puu ${state.inventory?.wood ?? 0} · kivi ${state.inventory?.stone ?? 0} · lasi ${state.inventory?.glass ?? 0} · saha ${state.equipment?.saw ? 'kyllä' : 'ei'}`
-      : `Home ${home?.stage ?? 0}/${NPC_HOME_STAGES} · wood ${state.inventory?.wood ?? 0} · stone ${state.inventory?.stone ?? 0} · glass ${state.inventory?.glass ?? 0} · saw ${state.equipment?.saw ? 'yes' : 'no'}`;
+      ? `${homeLabel} ${home?.stage ?? 0}/${npcHomeStages(home?.version ?? 2)} · puu ${state.inventory?.wood ?? 0} · kivi ${state.inventory?.stone ?? 0} · lasi ${state.inventory?.glass ?? 0} · saha ${state.equipment?.saw ? 'kyllä' : 'ei'}`
+      : `${homeLabel} ${home?.stage ?? 0}/${npcHomeStages(home?.version ?? 2)} · wood ${state.inventory?.wood ?? 0} · stone ${state.inventory?.stone ?? 0} · glass ${state.inventory?.glass ?? 0} · saw ${state.equipment?.saw ? 'yes' : 'no'}`;
     document.querySelectorAll<HTMLButtonElement>('[data-worker-supply]').forEach(button => {
       button.disabled = dead || angry || (button.dataset.workerSupply === 'saw' && Boolean(state.equipment?.saw));
     });

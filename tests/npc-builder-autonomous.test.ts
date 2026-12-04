@@ -99,10 +99,14 @@ describe('NPC builder finite construction', () => {
     const f = fixture();
     delete f.worker.homeBuild;
     f.run();
-    expect(f.worker.homeBuild?.stage).toBe(8);
-    expect(f.structures).toHaveLength(8);
-    expect(f.supplies[0].stock.wood).toBe(15);
-    expect(f.supplies[0].stock.stone).toBe(6);
+    expect(f.worker.homeBuild?.version).toBe(2);
+    expect(f.worker.homeBuild?.stage).toBe(15);
+    expect(f.structures).toHaveLength(15);
+    for (const material of ['wood', 'stone'] as const) {
+      const paid = f.structures.reduce((sum, piece) => sum + (pieceCosts[piece.kind][material] ?? 0), 0);
+      expect((material === 'wood' ? 30 : 12) - f.supplies[0].stock[material]!)
+        .toBe(paid + (f.worker.inventory?.[material] ?? 0));
+    }
     expect(f.supplies[0].stock.glass).toBe(1);
     for (let i = 0; i < 10; i++) expect(f.tick()).toBeNull(); // Completed-project retries must also yield.
   });
@@ -341,7 +345,8 @@ describe('NPC builder state validation and real shelter use', () => {
       expect(isAutonomousNpc({ ...worker, inventory })).toBe(false);
     }
     expect(isAutonomousNpc({ ...worker, equipment: { saw: 'free' } })).toBe(false);
-    for (const patch of [{ version: 2 }, { stage: 9 }, { workSeconds: Infinity }, { site: { x: 1, y: 3, z: 0 } }]) {
+    expect(isNpcHomeBuildState({ ...f.worker.homeBuild, version: 2, stage: 15 })).toBe(true);
+    for (const patch of [{ version: 3 }, { stage: 9 }, { workSeconds: Infinity }, { site: { x: 1, y: 3, z: 0 } }]) {
       expect(isNpcHomeBuildState({ ...f.worker.homeBuild, ...patch })).toBe(false);
     }
   });

@@ -52,6 +52,20 @@ export function planetBearingDegrees(start: { x: number; z: number }, destinatio
   return geographicBearing(planetPositionToGeographic(start.x, start.z), planetPositionToGeographic(destination.x, destination.z));
 }
 
+// Scene directions use projected axes; physical bearings use local east/north metres.
+export function projectedAngleToBearing(position: { x: number; z: number }, angle: number) {
+  const point = planetCoordinates(position.x, position.z);
+  const eastScale = Math.max(1e-8, Math.cos(point.z / PLANET_HEIGHT * Math.PI));
+  return Math.atan2(Math.sin(angle) * eastScale, Math.cos(angle) * (point.reflected ? -1 : 1)) * 180 / Math.PI;
+}
+
+export function bearingToProjectedAngle(position: { x: number; z: number }, bearing: number) {
+  const point = planetCoordinates(position.x, position.z);
+  const eastScale = Math.max(1e-8, Math.cos(point.z / PLANET_HEIGHT * Math.PI));
+  const radians = bearing * Math.PI / 180;
+  return Math.atan2(Math.sin(radians) / eastScale, Math.cos(radians) * (point.reflected ? -1 : 1));
+}
+
 function tangentOffset(origin: GeographicPosition, position: GeographicPosition) {
   const offset = geographicToLocal(origin, position);
   return { x: offset.x, z: -offset.z };

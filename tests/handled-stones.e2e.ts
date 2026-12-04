@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { selectBuildItem } from './build-menu';
 import { planetPositionToGeographic } from '../src/planet';
 import type { SaveData } from '../src/save';
+import { nearbyLifeRegions } from '../src/systems/settlements/world-sites';
 
 async function readSave(page: Page): Promise<SaveData> {
   return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
@@ -106,6 +107,11 @@ for (const layout of [
       initial.selectedWeapon = 'saw';
       initial.torch = { crafted: true, equipped: true, lit: true };
       initial.wildlife = [];
+      const localRegions = nearbyLifeRegions(initial.player, 192).map(region => `wildlife:${region.key}`);
+      initial.worldLife = { settlements: initial.worldLife?.settlements ?? [], encounters: [
+        ...(initial.worldLife?.encounters ?? []).filter(encounter => !localRegions.includes(encounter.id)),
+        ...localRegions.map(id => ({ id, animals: [] })),
+      ] };
       initial.calendar.minute = 720;
       await writeSave(page, initial);
       await reload();

@@ -1,10 +1,26 @@
 import { isDoor, isFloorPiece, isWindow, pieceCosts, pieceIronCost, type StructuralPiece } from '../../construction';
+import { buildingCosts, type BuildingKind } from '../../gameplay';
 import { supportRemovalProblem } from './support';
 
+export type ConstructionMaterial = 'wood' | 'stone' | 'metal' | 'glass' | 'unknown';
+
+/** Classify the load-bearing surface, not paint or a name substring. */
+export function structuralMaterial(piece: Pick<StructuralPiece, 'kind' | 'roofCover'>): ConstructionMaterial {
+  if (pieceIronCost(piece.kind)) return 'metal';
+  if (pieceCosts[piece.kind].stone || piece.roofCover === 'clay') return 'stone';
+  if (piece.kind === 'window') return 'glass';
+  return pieceCosts[piece.kind].wood ? 'wood' : 'unknown';
+}
+
+export function buildingMaterial(building: { kind: string }): ConstructionMaterial {
+  if (!Object.hasOwn(buildingCosts, building.kind)) return 'unknown';
+  const cost = buildingCosts[building.kind as BuildingKind];
+  return cost.stone ? 'stone' : cost.wood ? 'wood' : 'unknown';
+}
+
 function damageResistance(piece: StructuralPiece) {
-  if (pieceIronCost(piece.kind)) return 4;
-  if (pieceCosts[piece.kind].stone || piece.roofCover === 'clay') return 3;
-  return piece.kind === 'window' ? 0.6 : 1;
+  const material = structuralMaterial(piece);
+  return material === 'metal' ? 4 : material === 'stone' ? 3 : material === 'glass' ? 0.6 : 1;
 }
 
 function planCollapse(target: StructuralPiece, structures: readonly StructuralPiece[], heightAt: (x: number, z: number) => number) {

@@ -4,6 +4,7 @@ import type { StructuralPiece } from '../../construction';
 import { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import { createServiceStation, type ServiceStation } from '../../service-station';
 import { createEnemyProjectiles, type EnemyProjectileDependencies } from './enemy-projectiles';
+import { enemySightBlocked } from '../../enemy-awareness';
 
 function fixture() {
   const scene = new THREE.Scene();
@@ -37,6 +38,22 @@ function fixture() {
 }
 
 describe('enemy projectile runtime', () => {
+  it.each(['window', 'reinforcedWindow', 'stoneWall', 'metalDoor'] as const)('still stops a real projectile at %s after a vision-only query', kind => {
+    const f = fixture();
+    const enemy = new THREE.Group();
+    enemy.position.x = .2;
+    f.live.target = { x: .2, y: 1.3, z: 2 };
+    f.structures.push({ id: 'cover', kind, x: 0, y: 0, z: 1, rotation: 0, level: 0, open: false });
+    const blocked = enemySightBlocked({ x: .2, y: 1.3, z: 0 }, f.live.target,
+      f.structures, [], () => 0, undefined, { purpose: 'vision' });
+    expect(blocked).toBe(kind === 'stoneWall' || kind === 'metalDoor');
+    f.projectiles.spawnEnemyProjectile(enemy, 8);
+    f.projectiles.updateEnemyProjectiles(.4);
+    expect(f.damagePlayer).not.toHaveBeenCalled();
+    expect(f.projectiles.enemyProjectiles).toHaveLength(0);
+    expect(f.impacts).toEqual(['wood']); // Existing generic structural impact presentation.
+  });
+
   it('bounds active projectiles and removes their meshes on world reset', () => {
     const { scene, projectiles, updateRuntimeFrame } = fixture();
     const enemy = new THREE.Group();

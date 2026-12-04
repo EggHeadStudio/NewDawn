@@ -16,6 +16,23 @@
 
 **Narrative identity:** Hope and rediscovery after a catastrophic alien invasion. Old roads, homes, vehicles, factories, bridges and ports are weathered and overgrown; survivor settlements rebuild with salvage, wood, brick, metal and modern technology. Ancient-looking alien technology contrasts clearly with human materials. Nights sometimes feel eerie and dangerous; days can be breathtakingly beautiful.
 
+### Alien reference clarification — 2026-12-04
+
+The user's six supplied creature images establish an organic horror target, not approval of the current smooth humanoid or night-wanderer prototypes. Develop original designs using the following distinct silhouette and movement directions; recoloring or scaling one humanoid does not satisfy this roster.
+
+| Reference order | Design direction |
+| --- | --- |
+| 1 | Low stalking posture, wiry anatomy, very long articulated forelimbs and a predatory mouth/head silhouette. |
+| 2 | Elongated, multi-limbed creature with a hooked tail and visibly different support/locomotion from the humanoids. |
+| 3 | Heavy upright brute with broad shoulders, long grasping arms and an unfamiliar head/maw. |
+| 4 | Gaunt, tall creature with branching head forms, long arms and angular digitigrade legs. |
+| 5 | Lean, muscular biped with pale weathered skin, a crouched stance and long curved digits. |
+| 6 | Massive hunched, broad-shouldered creature with layered organic mass and weight-bearing forelimbs; the primary direction for the almost mountain-sized wanderer. |
+
+The user allows another supplied silhouette to inform the huge variant too. Preserve the established non-stalking, not inherently aggressive nocturnal wandering behavior and weight/contact destruction of buildings. Convey scale through nearby humans, trees and buildings, slow deliberate weight transfer and grounded contacts, not simply a larger transform. Require believable leathery/keratinous PBR surfaces, coherent anatomy, deformation and species-specific motion, followed by multi-angle and normal-distance in-game review. The references are visual guidance, not licensed runtime assets or an instruction to reproduce a particular third-party design exactly.
+
+The subsequent bounded organic study did not meet this gate: smooth humanoid anatomy and visible joined masses remained. Preserve its editable candidates for later refinement, but do not install them merely because rig, loop and size checks pass or describe them as the requested finished roster.
+
 **Rendering target:** Naturalistic realism suitable for a browser-based Three.js game. Aim for the **appearance** of high-quality current 3D game art, within measured web/mobile constraints. A high-quality realistic material on an optimized mesh is preferable to an enormous unoptimized photogrammetry model. Do not sacrifice truthful art direction to meet an arbitrary low-poly target.
 
 **Non-negotiable prohibitions in the default final art path:**

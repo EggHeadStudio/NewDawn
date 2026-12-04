@@ -1,5 +1,21 @@
 # Architecture
 
+## Remote controls and pursuit repair checkpoint, 2026-12-04
+
+Projected scene yaw is explicitly converted to/from physical geographic bearings at movement and heading-transport boundaries; floating render origin and canonical save coordinates remain unchanged. Actual remote Atlas travel and Continue pass on desktop and portrait emulation, without claiming complete tangent-scene migration.
+
+Short fleeing tasks use 0.4m route nodes rather than the normal 0.8m spacing so sloping wall ends remain reachable across frame cadences. Shared expansion/node limits are unchanged. Alien pursuit keeps a weak, transient reference to its selected breach until it is no longer the eligible in-reach blocker; material eligibility is rechecked at impact. Retargeted prey trigger immediate route planning before another obstruction is chosen. Pending searches cannot start a competing breach. No new save field or unbounded global simulation is introduced.
+
+## Worldwide life continuation, 2026-12-04 — active adapters, browser gate pending
+
+`systems/settlements/world-sites.ts` derives latitude-adjusted geographic cells on demand, with single-column polar caps and canonical seam/reflected-pole identities. `world-life.ts` owns bounded regional wildlife encounters and seeded founding hamlets. There was no existing global macro-village simulator in this checkout; this adapter reuses Atlas markers, the existing paid NPC home plan/session, population installation, structural ownership and community derivation rather than introducing another engine.
+
+The active registry adapter in `main.ts` considers at most one wildlife region and one hamlet region per one-second cadence. Up to 40 animals are live; remote encounter states pause beyond 300m and retain empty/expired source records. Founding hamlets have a deterministic paid prefix, at most eight stages and a finite remaining wood/glass pack, two food/water and one saw. Unencountered construction advances arithmetically with calendar days, not entity ticks. On a clear approach the prefix and one real worker transfer once to existing construction/population saves. After encounter, ordinary local NPC building owns progress; macro state never recreates demolished pieces or replaces a dead resident. Distant generated residents skip local NPC simulation. Existing founder/replacement behavior remains, with their shared 72-person ceiling protected.
+
+Budgets: 256 wildlife encounter records (each validated against the existing 40-animal state bound), 16 materialized hamlets, 72 total worker slots and the existing 10,000 structural-piece cap. Saturation preserves records and stops discovery with a notice instead of resetting visited populations. Representative global Atlas markers are derived lazily from 216 geographic samples; nearby cells and encountered sources supplement them without consuming the user's marker budget. Markers describe land-checked founding projects, not territorial claims; current resources, roads, property and bodies can prevent materialization. No global migration, trade or full distant economy is claimed.
+
+Optional `SaveData.worldLife` retains encounter ownership, founding source sites and breeding serial high-water marks; normal `wildlife`, `additionalWorkers` and `structures` retain live records. Source validation prevents duplicate settler sources, Continue avoids adding an already-live animal twice, and generated home IDs survive equivalent longitude projections. `createWildlife` now uses its actual spawn in geographic metres rather than projected zero. No tangent-render path, terrain height, mobile controls, vehicle runtime, corpse mechanics, authored art or precache list was changed by this slice. Existing polar collision overflow remains fail-closed, not a declaration of playable polar population.
+
 ## Adding a feature
 
 1. Put the feature in `src/systems/<feature>/` and register its `GameSystem` in the boot code when it needs the fixed-step lifecycle. Use typed `GameContext` dependencies and events where they help decouple systems; not every system needs the event bus.
@@ -10,9 +26,13 @@
 
 ### Outboard boats and waves
 
-`systems/vehicle/boat-motion.ts` scouts a bounded, seed-deterministic starter fleet from real shore and depth samples without loading chunks. `boat-runtime.ts` streams disposable procedural wooden hulls, moves them with inertia and hull-clearance probes, and holds riders in deck-local coordinates through boarding, walking, helming and jumping off. It stores optional boat records and occupied deck coordinates in the normal save lifecycle; Continue restores the deck with the helm released. Idle craft drift toward an assigned shore while nearby, not across the entire unloaded planet.
+`systems/vehicle/boat-motion.ts` scouts a bounded, seed-deterministic starter fleet from real shore and depth samples without loading chunks. Regional ocean sites also search for an actual dry shore at progressively larger distances: continental terrain is too gently graded to assume navigable depth within a few metres of land. `boat-runtime.ts` streams disposable procedural wooden hulls, moves them with inertia and hull-clearance probes, and holds riders in deck-local coordinates through boarding, walking, helming and jumping off. It stores optional boat records and occupied deck coordinates in the normal save lifecycle; Continue restores the deck with the helm released. Idle craft drift toward an assigned shore while nearby, not across the entire unloaded planet.
 
 `systems/terrain/sea-surface.ts` shares spatial frequencies and depth thresholds with the water shader. Hull samples at bow, stern and both sides drive heave, pitch, roll, grip position and the rider's support; waves also influence thrust and drift. The depth threshold reflects the current procedural seabed, which bottoms out at approximately 2.5 m. This is sampled hull dynamics, not a general fluid solver, and it does not change the swimming/dive plane.
+
+`boat-motion.ts` integrates speed-dependent yaw, water sideslip and a damped banking oscillator. The hull faces +Z, so right input produces negative Three.js yaw, matching rover steering. Successive high-speed reversals can amplify bank past the capsize threshold; wave roll contributes. Capsize stops propulsion, releases the rider into nearby checked water/support and persists as optional `BoatRecord.capsized`. Interact beside the overturned boat rights it before boarding again. Continue never restores a rider onto an overturned deck. Velocity, bank and slip are transient; an overturned hull stays overturned. Camera auto-follow respects its existing preference and manual-orbit cooldown.
+
+`vehicle/handling.ts` shares a bounded heading-lag/traction calculation between boats and rovers. Rover travel uses the slipped course while its chassis retains the steered heading, so the rear actually slides rather than merely animating. Collision sweeps follow that actual path; a blocking contact clears speed and slip. Straight travel damps slip without adding drift to saves or changing vehicle identities. These are bounded gameplay handling models, not tire-force, hull-flooding or full rigid-body solvers.
 
 ### Corpse lifecycle
 
@@ -20,7 +40,15 @@
 
 Carried bodies get drop priority; loose bodies yield to ordinary interactions. Workers with recoverable supplies retain the existing loot panel, including capacity checks, which also exposes the Carry Body action. Worker floor clearance stays part of the persisted corpse height.
 
-`systems/wildlife/body-motion.ts` resolves the animated outfit shoulder in the rebased scene, poses suspended limbs, and integrates the short gravity-driven release. The support-checked landing location is persisted immediately; falling presentation is transient and cannot be interacted with. This is not a general ragdoll solver.
+`systems/wildlife/body-motion.ts` resolves the animated outfit shoulder in the rebased scene and poses suspended limbs. Free human/alien rigs now use the 16-point default in `body-ragdoll.ts`, driven through `body-rig.ts` with static/dynamic proxies from `body-contact.ts`. A constrained rigid torso, linked limbs, swept contacts, gravity and sleep/wake replace the short drop-only presentation. Static contacts are reapplied after living-capsule pushes so actors cannot push joints through a raised floor. Validated settled joint poses survive Continue; velocities do not.
+
+The quadruped binding and animal-corpse runtime use configurable topology for all eleven rigged quadruped species, retain optional `AnimalState.corpsePhysics`, deep-copy pose snapshots and dispose streamed rigs. Human/alien and animal physics share a four-active scheduling budget. Existing identity, finite food, harvest and decay remain authoritative; birds/snakes keep unsupported fallback presentation rather than receiving a human skeleton. These are coarse positional joints and contact proxies, not independent axial twist, fingers, tails or a full rigid-body physics engine.
+
+### Nutrition and horse riding
+
+`wildlife/nutrition.ts` owns optional saved appetite and bounded local grazing; existing habitat, climate, threats and rest take precedence. Supported hungry predators may consume finite herbivore carcass food through the existing scavenging path. Player harvest shares the remaining whole-unit resource instead of duplicating the original yield. Appetite influences wild breeding and ridden-horse speed; it does not add offline starvation or finite vegetation depletion.
+
+`wildlife/riding.ts` consumes real Pack food for four taming payments and preserves trust, cooldown and ownership. Partial taming retains resistance/bucking/calming; owned-horse feeding also consumes food. A controlled horse is excluded from autonomous movement, and `rider-pose.ts` drives bareback contacts from the animated rig. Mounted tools/building/other vehicles/body carry are excluded. Saving an active mount records a checked nearby on-foot exit while retaining the horse identity, rather than restoring an invalid mounted player. Rider IK and feeding overlays are not final authored animation sets.
 
 ### Coastal water
 
@@ -28,13 +56,19 @@ Carried bodies get drop priority; loose bodies yield to ordinary interactions. W
 
 ### Reserve rovers and grass fire
 
-`systems/vehicle/fleet.ts` chooses up to six separated, supported, obstacle-checked reserve sites around the starting region. It reuses the rover rig and swaps parked poses with the one existing active drive controller when the nearest rover is entered. Optional bounded `parkedRovers` records preserve the other poses while `vehicle` retains its existing save shape. Nearby rigs allocate on demand and reset on world changes.
+`systems/vehicle/fleet.ts` preserves the starter reserves and discovers further supported, obstacle-checked sites worldwide. `vehicle/discovery.ts` derives seed-stable approximately 768 m geographic regions with latitude-adjusted longitude bands. Only one candidate region is searched per cadence tick; moving 96 m or crossing a region schedules another bounded local scan. Rovers/boats are retained only when approached, and only nearby visuals/simulation run. Optional `site` identities stay in the existing save arrays so moving a vehicle never regenerates its source on return or Continue. Each fleet has a 1,024-record save budget; reaching it displays a notification and preserves all existing records instead of discarding vehicles. No entire planet or unbounded mesh population is allocated.
+
+The rover fleet swaps parked poses with the one existing active drive controller when the nearest rover is entered, retaining the procedural source identity on the exchanged record. `vehicle` retains its existing save shape, and old fleet records without source identities remain valid.
 
 The existing local vegetation fire budget now includes canonical two-metre grass patches. Grass uses the same reach, line-of-sight, single relay and water quench as other vegetation. Burnt grass is separate from harvested resources; its bounded save mark masks the loaded ground-cover instances and tints the terrain. Chunk keys confine refresh work to affected terrain.
 
 ### Interior NPC shelter routing
 
-`systems/npc/interior-route.ts` searches the existing bounded ownership room graph for same-level shared doors. The shelter protocol advances through swing-clear approach, centred crossing and clearance waypoints. Only doors the worker can reach and operate are moved; internally opened doors close after crossing. Leaving recomputes the route from the actor's current room, including after Continue. This is not a general navigation mesh or a stair/hatch planner.
+`systems/npc/interior-route.ts` searches the existing bounded ownership room graph for same-level shared doors. The shelter protocol advances through swing-clear approach, centred crossing and clearance waypoints. Only doors the worker can reach and operate are moved; internally opened doors close after crossing. Leaving recomputes the route from the actor's current room, including after Continue.
+
+The shared navigation planner adds incremental collision-probed A* with a 48 m / 1,536-node search bound, a shared work budget, collision rechecks and construction-revision invalidation. Workers and Taru use the same local route primitives; unfinished searches are not reported as arrival. `vertical-links.ts` and `travel-motion.ts` represent supported stairs and usable open-hatch ladders, authorize access and advance physical movement between checked landings. Ladders require free hands. Invalidating a link stops travel; reload returns to its safe landing anchor. This is regional routing, not global pathfinding, universal mixed closed-door/multi-level planning or automatic retreat from an invalidated link.
+
+New NPC homes use a paid 15-stage, two-room plan; existing eight-stage projects retain their saved interpretation. Builders can physically collect real counted resources from worker-owned Storage, and ownership changes revoke that access. Storage shelving upgrades paid through the panel increase capacity from 2,400 to 3,600 and 4,800; transfers and NPC delivery use the same capacity rather than a display-only upgrade.
 
 ### Nocturnal mountain wanderers
 
@@ -61,6 +95,8 @@ Stalkers beyond close range can also use the bounded spawn-time cover search. Ca
 ### Prompt #13 highland terrain
 
 New worlds save `highlandTerrain: true`; existing saves without it retain their exact generation profile. The two bounded ridges modify the same vertices sampled by rendered triangles, edits and ground collision. Snow above 34 metres is an altitude band independent of rain/cloud suppression in dry regions, and the detailed Atlas samples the live ground height. Streamed shrubs above the snow line use frosted art without changing their resource IDs.
+
+The snow material blends over a six-metre, spatially varied altitude band and retreats from steep faces; exposed rock has periodic strata shading. This changes presentation only, not saved terrain heights, colliders, resource identities or mountain locations.
 
 ### Prompt #13 structural damage
 
@@ -258,6 +294,7 @@ Atlas travel's optional development rover aid uses `src/systems/atlas/rover-land
 - `src/onboarding.ts` validates optional introduction state and derives compact objectives from real gather/Pack progress, modular floors and Mira recruitment. `main.ts` offers guided or free play, pause-menu skip/restart, and persists the optional state in current saves; older saves without it load in free exploration. Skip, restart and recruitment success confirmations await a committed save rather than promising persistence while it is still pending. This does not implement the future full survivor tutorial.
 - `src/geography.ts` defines Earth-radius and equatorial-circumference constants, latitude/longitude normalization, haversine distance, great-circle bearing and forward movement, ECEF/tangent conversions, parallel transport of headings, hierarchical tile keys, climate zones and hemispheric season helpers. Forward movement and inverse tangent latitude use stable vector/`atan2` calculations for small polar offsets. Tangent inverse conversion selects the origin-facing hemisphere and rejects offsets beyond the planet radius; the far hemisphere cannot be distinguished from its orthographic projection. `src/planet.ts` adapts projected compatibility positions to canonical geography and provides a reusable `PlanetTangentFrame`; enemy collision uses it for geographically filtered nearby blockers. `main.ts` uses geographic movement for the player, rover, Mira and enemies; `src/wildlife.ts` uses it for animal movement and proximity. The frame is not yet integrated across entities, terrain and rendering.
 - `main.ts` keeps gameplay/save coordinates unwrapped and applies a 1,024-meter scene-root render origin. Camera and terrain/build placement rays account for the origin; this is a rendering precision mitigation, not a fully separated global/local/render transform architecture.
+- Camera-relative input and rendered yaw are projected directions, not geographic bearings. `planet.ts` explicitly converts them using the local east scale and reflected-copy north orientation before physical movement, and converts transported headings back for rendering. `systems/world/frame.ts` transports projected camera/character angles through that boundary, including the nearest equivalent copy. This fixes latitude-dependent screen drift without changing save positions or enabling the incomplete tangent-scene paths.
 - Roads and structures are moved to their nearest equivalent projected copies as the player travels; road models and attached paint markers follow those changes. `src/roads.ts` indexes road slots for linear-time connection refresh. This compatibility projection is not a canonical tangent-frame implementation.
 - The World Atlas is rendered by `main.ts` on a procedural canvas. M or the minimap opens it; it uses hierarchical equirectangular scale levels, persistent compact explored-tile IDs, named map markers and straight-line distance/transport estimates. Atlas state is optional in version-11-and-later saves and remains render-compatible with older saves.
 - `src/style.css` styles the interface; `public/` contains the PWA shell; `.github/workflows/deploy.yml` deploys the built Pages artifact.

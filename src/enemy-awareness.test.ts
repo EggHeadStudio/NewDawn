@@ -52,6 +52,19 @@ describe('enemy senses and search', () => {
       [{ kind: 'storage', ...middle, y: 0 }], flat)).toBe(true);
   });
 
+  it('opts into glazing vision across a rotated frame at high latitude without changing physical cover', () => {
+    const center = geographicToPlanetPosition(65, 179.99999);
+    const from = movePlanetPosition(center, 270, 2);
+    const to = movePlanetPosition(center, 90, 2);
+    const frame: StructuralPiece = { id: 'frame', kind: 'windowframe', ...center,
+      y: 0, rotation: 1, level: 0, open: false };
+    const pane: StructuralPiece = { ...frame, id: 'pane', kind: 'window' };
+    const a = { ...from, y: 1.3 }, b = { ...to, y: 1.3 };
+    expect(enemySightBlocked(a, b, [frame, pane], [], () => -1, undefined, { purpose: 'vision' })).toBe(false);
+    expect(enemySightBlocked(a, b, [frame, pane], [], () => -1)).toBe(true);
+    expect(enemySightBlocked(a, b, [frame, pane], [], () => 2, undefined, { purpose: 'vision' })).toBe(true);
+  });
+
   it('blocks vision through the new stone wall and below a half wall, but not above it', () => {
     const wall: StructuralPiece = { id: 'stone', kind: 'stoneWall', x: 0, z: 2, y: 0, level: 0, rotation: 0, open: false };
     const flat = () => -1;

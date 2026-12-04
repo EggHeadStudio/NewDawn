@@ -27,6 +27,14 @@ describe('authored alien visual', () => {
     const skeletonDispose = vi.spyOn(mesh.skeleton, 'dispose');
     expect(updateAuthoredAlien(first, 0.1, true, false)).toBe(true);
     expect(visual.userData.animation).toBe('run');
+    const run = (first.userData.authoredAlien.actions as Map<string, THREE.AnimationAction>).get('run')!;
+    const before = run.time;
+    updateAuthoredAlien(first, 0.1, true, false, { variant: 'small', duration: 0.6, attack: 0, hurt: 0, locomotionScale: 0.25 });
+    expect(run.time - before).toBeCloseTo(0.025);
+    expect(run.getEffectiveTimeScale()).toBe(0.25);
+    updateAuthoredAlien(first, 0.1, true, false, { variant: 'small', duration: 0.6, attack: 0, hurt: 0, locomotionScale: 0.75 });
+    expect(run.getEffectiveTimeScale()).toBe(0.75);
+    expect(run.time - before).toBeCloseTo(0.1); // continuous, not restarted
     expect(updateAuthoredAlien(first, 0.1, false, true)).toBe(true);
     expect(visual.userData.animation).toBe('attack');
     expect(updateAuthoredAlien(first, 0.1, false, false)).toBe(true);

@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { sawTree, timberAction, walkTo as walkToSite } from './timber-helpers';
 import { removePiece } from './removal-helpers';
+import { nearbyLifeRegions } from '../src/systems/settlements/world-sites';
 
 type Piece = { id: string; kind: string; x: number; z: number; y: number; level: number; rotation: number; open: boolean; automatic?: boolean; roofCover?: string; roofShape?: { style: string; axis: number; heights: number[] } };
 type World = { version: number; resources: { wood: number }; minerals: { clay: number; coal: number }; ingots: { glass: number }; structures: Piece[]; roofStyle?: string; pendingRoofs?: Array<{ y: number; level: number }>; player: { x: number; y: number; z: number }; npc: { x: number; z: number }; vehicle: { x: number; z: number } };
@@ -233,7 +234,8 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
   await page.goto('./');
   await page.locator('#newGame').click();
   await save(page);
-  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+  const localRegions = nearbyLifeRegions((await readRecord(page)).player, 192).map(region => `wildlife:${region.key}`);
+  await page.evaluate(localRegions => new Promise<void>((resolve, reject) => {
     const request = indexedDB.open('new-dawn', 1);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
@@ -249,12 +251,16 @@ test('builds a room through the interface and reshapes its paid roof', { tag: ['
         data.ingots.glass = 1;
         data.calendar.minute = 720;
         data.wildlife = [];
+        data.worldLife = { settlements: data.worldLife?.settlements ?? [], encounters: [
+          ...(data.worldLife?.encounters ?? []).filter((encounter: { id: string }) => !localRegions.includes(encounter.id)),
+          ...localRegions.map(id => ({ id, animals: [] })),
+        ] };
         store.put(data, 'primary');
       };
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => reject(tx.error);
     };
-  }));
+  }), localRegions);
   await page.reload();
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();

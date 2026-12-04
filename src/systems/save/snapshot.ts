@@ -4,10 +4,13 @@ import { planetPositionToGeographic } from '../../planet';
 import type { SaveData } from '../../save';
 import type { AdditionalWorkerState, WorkerState } from '../npc/workers';
 import type { World } from '../../world';
+import { cloneAnimalCorpse } from '../wildlife/animal-corpse-state';
 
 export interface SaveSnapshotDependencies {
   playerMotion: Pick<PlayerMotionState, 'climbing'>;
   player: Group;
+  /** Active mounts resume safely on foot at a checked, nearby exit. */
+  savedPlayerPosition?: { x: number; y: number; z: number };
   vehicle: Group;
   npc: Group;
   playerGeographic: NonNullable<SaveData['planetPositions']>['player'];
@@ -71,8 +74,10 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     mineralInventory, ingots, ironPickaxe, npcState, health, needs, rest, serviceStation, tools, torch, bucket, brushFires, burntGrass,
     gameMinutes, day, gameSpeed,
   } = deps;
-  const savedPlayer = playerMotion.climbing?.anchor ?? player.position;
-  const savedGeographic = playerMotion.climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
+  const savedPlayer = deps.savedPlayerPosition ?? playerMotion.climbing?.anchor ?? player.position;
+  const savedNpc = npcState.navigationAnchor ?? npc.position;
+  const savedNpcGeographic = npcState.navigationAnchor ? planetPositionToGeographic(savedNpc.x, savedNpc.z, savedNpc.y) : npcGeographic;
+  const savedGeographic = deps.savedPlayerPosition || playerMotion.climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
   return structuredClone({
     version: 13,
     ...(deps.highlandTerrain ? { highlandTerrain: true as const } : {}),
@@ -81,15 +86,16 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     appearance: { ...appearance },
     playerName: characterName,
     npcAppearanceSeed,
-    wildlife: wildlife.map(animal => ({ ...animal })),
+    wildlife: wildlife.map(animal => ({ ...animal,
+      ...(animal.corpsePhysics ? { corpsePhysics: cloneAnimalCorpse(animal.corpsePhysics) } : {}) })),
     ...(deps.bodies?.length ? { bodies: deps.bodies } : {}),
     player: { x: savedPlayer.x, y: savedPlayer.y, z: savedPlayer.z },
     planetPositions: {
       player: { ...savedGeographic, altitude: savedPlayer.y },
       vehicle: { ...vehicleGeographic, altitude: world.heightAt(vehicle.position.x, vehicle.position.z) },
-      npc: { ...npcGeographic, altitude: world.heightAt(npc.position.x, npc.position.z) },
+      npc: { ...savedNpcGeographic, altitude: savedNpc.y },
     },
-    npc: { x: npc.position.x, z: npc.position.z },
+    npc: { x: savedNpc.x, y: savedNpc.y, z: savedNpc.z },
     ...(autonomousNpcState ? { autonomousNpc: { ...autonomousNpcState } } : {}),
     ...(secondSurvivorState ? { secondSurvivor: { ...secondSurvivorState } } : {}),
     additionalWorkers: workerEntries().map(entry => entry.state)

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { doorOpenLeaf, gateOpenLeaf, isDoor, isEdgePiece, isGate, pieceBlocks, type StructuralPiece } from './construction';
 import type { BuildingPosition } from './gameplay';
+import { advanceSideslip } from './systems/vehicle/handling';
 
 /**
  * Dimensions are in the current projected gameplay frame. The root is at the
@@ -20,9 +21,9 @@ export const ROVER_DIMENSIONS = Object.freeze({
 export type RoverWheel = 'frontLeft' | 'frontRight' | 'rearLeft' | 'rearRight';
 export type RoverFour<T> = Record<RoverWheel, T>;
 export type RoverPose = { x: number; y: number; z: number; yaw: number };
-export type RoverDriveState = { speedMps: number; steerYawRad: number };
+export type RoverDriveState = { speedMps: number; steerYawRad: number; slipYawRad?: number };
 export type RoverDriveInput = { throttle: number; steer: number };
-export type RoverDriveProposal = RoverDriveState & { turnRad: number; signedMeters: number };
+export type RoverDriveProposal = RoverDriveState & { slipYawRad: number; turnRad: number; signedMeters: number };
 
 export function canExitRover(speedMps: number): boolean {
   return Number.isFinite(speedMps) && Math.abs(speedMps) <= 0.3;
@@ -85,7 +86,7 @@ export function proposeRoverDrive(
   input: RoverDriveInput,
   dt: number,
 ): RoverDriveProposal {
-  if (!Number.isFinite(dt) || dt <= 0) return { ...state, turnRad: 0, signedMeters: 0 };
+  if (!Number.isFinite(dt) || dt <= 0) return { ...state, slipYawRad: state.slipYawRad ?? 0, turnRad: 0, signedMeters: 0 };
   const throttle = THREE.MathUtils.clamp(input.throttle, -1, 1);
   const braking = state.speedMps * throttle < 0;
   const acceleration = braking ? BRAKE_DECELERATION : DRIVE_ACCELERATION;
@@ -107,12 +108,14 @@ export function proposeRoverDrive(
   const turnRad = Math.abs(speedMps) > 0.1
     ? speedMps / ROVER_DIMENSIONS.wheelbase * Math.tan(steerYawRad) * dt
     : 0;
-  return { speedMps, steerYawRad, turnRad, signedMeters: speedMps * dt };
+  const slipYawRad = advanceSideslip(state.slipYawRad ?? 0, turnRad, speedMps, 2.4, dt);
+  return { speedMps, steerYawRad, slipYawRad, turnRad, signedMeters: speedMps * dt };
 }
 
 /** A blocking contact stops the vehicle, including after a partially accepted move. */
 export function commitRoverDrive(proposal: RoverDriveProposal, blocked: boolean): RoverDriveState {
-  return { speedMps: blocked ? 0 : proposal.speedMps, steerYawRad: proposal.steerYawRad };
+  return { speedMps: blocked ? 0 : proposal.speedMps, steerYawRad: proposal.steerYawRad,
+    slipYawRad: blocked ? 0 : proposal.slipYawRad };
 }
 
 export function roverPathBlocked(start: { x: number; z: number }, end: { x: number; z: number },

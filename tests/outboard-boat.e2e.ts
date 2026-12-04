@@ -10,7 +10,7 @@ import { captureScreenshots } from './screenshot-policy';
 type LiveBoat = BoatRecord & { y: number; speed: number; pitch: number; roll: number };
 type Live = { player: { x: number; y: number; z: number }; cameraAngle: number; swimming: boolean; terrainReady: boolean;
   boats: { mode: string | null; boats: LiveBoat[] } };
-const live = (page: Page) => page.evaluate(() => (window as Window & { __newDawnState(): Live }).__newDawnState());
+const live = (page: Page) => page.evaluate(() => (window as typeof window & { __newDawnState(): Live }).__newDawnState());
 const mode = async (page: Page) => (await live(page)).boats.mode;
 const dayWith = (seed: number, weather: 'Clear' | 'Storm') =>
   Array.from({ length: 60 }, (_, day) => day + 1).find(day => weatherForDay(day, seed) === weather)!;
@@ -59,7 +59,7 @@ for (const touch of [false, true]) {
           const end = performance.now() + 3800;
           while (performance.now() < end) {
             await new Promise(resolve => requestAnimationFrame(resolve));
-            const state = (window as Window & { __newDawnState(): Live }).__newDawnState();
+            const state = (window as typeof window & { __newDawnState(): Live }).__newDawnState();
             const boat = state.boats.boats.find(({ x, z }) => Math.hypot(reference.x - x, reference.z - z) < 5)!;
             heights.push(boat.y); rider.push(state.player.y); angles.push(boat.pitch);
           }
@@ -83,7 +83,8 @@ for (const touch of [false, true]) {
         }
 
         await expect.poll(async () => (await live(page)).boats.boats.some(boat => boat.speed < -0.8
-          && planetDistanceMeters(departure, boat) > 1.1 && Math.abs(boat.yaw - departure.yaw) > 0.08)).toBe(true);
+          && planetDistanceMeters(departure, boat) > 1.1
+          && Math.atan2(Math.sin(boat.yaw - departure.yaw), Math.cos(boat.yaw - departure.yaw)) > 0.08)).toBe(true);
         if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         else { await page.keyboard.up('KeyD'); await page.keyboard.up('KeyS'); }
         if (captureScreenshots) await page.screenshot({ path: info.outputPath('under-power.png') });

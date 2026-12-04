@@ -20,7 +20,7 @@ import { createCoastalWaterMaterial, seaWeatherEnergy } from './systems/terrain/
 import { COASTAL_REPEAT_METERS, SEA_LEVEL, seaDisplacement } from './systems/terrain/sea-surface';
 import type { VegetationFirePoint } from './systems/fire/brush';
 import { BURNT_GRASS_LIMIT, grassCell, grassId } from './systems/fire/grass';
-import { highlandCentres, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
+import { highlandCentres, highlandSnowCoverage, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import { isFloorPiece, type StructuralPiece } from './construction';
 import type { RoadSegment } from './roads';
@@ -413,7 +413,9 @@ export class World {
       colors.setXYZ(i, base.r, base.g, base.b);
       const biome = this.surfaceBiome(x, z);
       blends.setY(i, biome === 'desert' ? 1 : THREE.MathUtils.clamp((0.7 - positions.getY(i)) / 0.7, 0, 1));
-      blends.setZ(i, biome === 'snow' || (this.season === 'Winter' && positions.getY(i) > 0.45) ? 1 : 0);
+      blends.setZ(i, this.season === 'Winter' && positions.getY(i) > 0.45 ? 1
+        : this.highlandTerrain && positions.getY(i) >= HIGHLAND_SNOW_LINE - 5
+          ? highlandSnowCoverage(x, z, positions.getY(i)) : biome === 'snow' ? 1 : 0);
       blends.setW(i, biome === 'rock' ? 1 : 0);
     }
     colors.needsUpdate = true;
@@ -491,7 +493,9 @@ export class World {
       const forest = 0.45 + 0.3 * Math.sin(geographic.x * 0.09 + this.seed)
         * Math.cos(geographic.z * 0.11 - this.seed);
       const sand = biome === 'desert' ? 1 : THREE.MathUtils.clamp((0.7 - pos.getY(i)) / 0.7, 0, 1);
-      blends.push(forest, sand, biome === 'snow' ? 1 : 0, biome === 'rock' ? 1 : 0);
+      const snow = this.highlandTerrain && pos.getY(i) >= HIGHLAND_SNOW_LINE - 5
+        ? highlandSnowCoverage(x, z, pos.getY(i)) : biome === 'snow' ? 1 : 0;
+      blends.push(forest, sand, snow, biome === 'rock' ? 1 : 0);
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 4));

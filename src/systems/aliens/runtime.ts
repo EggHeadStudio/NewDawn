@@ -12,7 +12,7 @@ import { advanceEnemyAwareness, canDetectPlayer, enemySightBlocked, hearingRange
 import { isFireFixtureKind, isNight } from '../../gameplay';
 import type { GeographicPosition } from '../../geography';
 import { resolvePlanetActorMove, type SolidBuilding } from '../../physics';
-import { movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic } from '../../planet';
+import { movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic, projectedAngleToBearing } from '../../planet';
 import type { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import type { ServiceStation } from '../../service-station';
 import { serviceStationWall } from '../../service-station-render';
@@ -24,8 +24,9 @@ import type { CharacterAction } from '../character/animation';
 import type { TorchState } from '../fire/torch';
 import type { WorkerRuntime } from '../npc/runtime';
 import type { WorkerState } from '../npc/workers';
-import { alienHuntsSpecies, alienVariant, alienVariants, breachTarget, chooseAlienVariant, enemyBodySize, type AlienVariant, type BreachBlocker } from './variants';
+import { alienHuntsSpecies, alienVariant, alienVariants, breachTarget, chooseAlienVariant, enemyBodySize, ordinaryAlienCanBreach, type AlienVariant, type BreachBlocker } from './variants';
 import { ALIEN_DEATH_TIME, completeEnemyDefeat, removeEnemy } from './defeat';
+import { createNpcRouteSearch, type NavigationPoint, type NpcRouteSearch } from '../npc/navigation';
 
 type WorkerEntry = { actor: THREE.Group; state: WorkerState; runtime: WorkerRuntime };
 type EnemyBuilding = SolidBuilding & { lit?: boolean; powered?: boolean };
@@ -68,7 +69,14 @@ export interface EnemyRuntimeDependencies {
 }
 
 export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
+  // Transient, weakly owned pursuit tasks; never serialize a search graph.
+  const committedBreaches = new WeakMap<THREE.Group, BreachBlocker>();
+  const pursuits = new WeakMap<THREE.Group, {
+    goal: { x: number; z: number }; distance: number; progress: number; retry: number;
+    search?: NpcRouteSearch; path: NavigationPoint[]; age: number;
+  }>();
   function updateEnemies(dt: number, elapsed: number, lighting: { daylight: number }, actualMovement: number, playerRunning: boolean) {
+    let searchBudget = 12; // Shared across the entire enemy roster this update.
     for (let index = deps.enemies.length - 1; index >= 0; index--) {
       const enemy = deps.enemies[index];
       if (enemy.userData.dead) {
@@ -96,7 +104,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
       shelter.refresh(deps.structures);
       for (let attempt = 0; attempt < 7; attempt++) {
         const offset = ((roll + attempt / 7) % 1 - 0.5) * 100;
-        const angle = THREE.MathUtils.radToDeg(deps.player.rotation.y) + 180 + offset;
+        const angle = projectedAngleToBearing(deps.player.position, deps.player.rotation.y + Math.PI + THREE.MathUtils.degToRad(offset));
         const spawn = movePlanetPosition(deps.player.position, angle, 16, deps.playerGeographic);
         const { x, z } = spawn;
         const spawnY = deps.world.heightAt(x, z);
@@ -121,17 +129,21 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
     const animalAt = (target: AlienTarget) => target.startsWith('animal:')
       ? animals.find(animal => animal.health > 0 && animal.id === target.slice(7)) : undefined;
     const animalPoint = (animal: AnimalState) => ({ x: animal.x, y: deps.world.heightAt(animal.x, animal.z) + 0.6, z: animal.z });
-    const hasEnemySight = (enemy: THREE.Group, to = deps.playerDetectionPoint()) => {
+    const hasEnemySight = (enemy: THREE.Group, to = deps.playerDetectionPoint(), vision = false) => {
       const from = { x: enemy.position.x, y: enemy.position.y + (enemy.userData.enemyKind === 'alien'
         ? alienVariants[alienVariant(enemy.userData.alienVariant)].height * 0.75 : 1.45), z: enemy.position.z };
       const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, enemy.position.x, enemy.position.z);
       const stationY = station ? deps.world.heightAt(station.x, station.z) : 0;
       return !enemySightBlocked(from, to, deps.structures, deps.buildingRecords, (x, z) => deps.world.heightAt(x, z),
-        (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)));
+        (x, y, z) => Boolean(station && y >= stationY && y <= stationY + 2.6 && serviceStationWall(x, z, station)),
+        { purpose: vision ? 'vision' : 'physical' });
     };
     const breachAt = (enemy: THREE.Group, target: { x: number; z: number }, reach: number) => {
       const breach = breachTarget(enemy.position, target, reach, deps.structures, deps.buildingRecords);
       if (!breach) return undefined;
+      // Check the nearest actual obstruction, never filter durable cover out
+      // of the ray. This also revalidates the material at the impact frame.
+      if (enemy.userData.enemyKind === 'alien' && !ordinaryAlienCanBreach(breach.blocker)) return undefined;
       const origin = { x: enemy.position.x, y: enemy.position.y + 1, z: enemy.position.z };
       const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, origin.x, origin.z);
       const stationY = station ? deps.world.heightAt(station.x, station.z) : 0;
@@ -191,7 +203,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
         enemy.userData.senseTimer = 0.2;
         const bearing = THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, deps.player.position));
         const seen = canDetectPlayer(enemyDistance, bearing - enemy.rotation.y, lighting.daylight, playerLit, deps.prone)
-          && hasEnemySight(enemy);
+          && hasEnemySight(enemy, deps.playerDetectionPoint(), kind === 'alien');
         const ambush = enemy.userData.ambush as AlienAmbush | null;
         const playerSeen = seen && (!ambush || enemyDistance < 5);
         const heard = enemyDistance <= playerNoiseRange;
@@ -199,7 +211,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
           const distance = deps.worldDistance(enemy.position, entry.actor.position);
           const seen = kind === 'alien' && (!ambush || distance < 5)
             && canDetectPlayer(distance, THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, entry.actor.position))
-              - enemy.rotation.y, lighting.daylight, false, false) && hasEnemySight(enemy, pointFor(entry));
+              - enemy.rotation.y, lighting.daylight, false, false) && hasEnemySight(enemy, pointFor(entry), true);
           return { ...entry, id: entry.state.id, distance, seen };
         });
         let target = kind === 'alien' ? selectAlienTarget(enemy.userData.targetKind as AlienTarget,
@@ -213,7 +225,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
             const distance = planetDistanceMeters(enemy.position, animal);
             if (distance >= closest || !canDetectPlayer(distance,
               THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, animal)) - enemy.rotation.y,
-              lighting.daylight, false, false) || !hasEnemySight(enemy, animalPoint(animal))) continue;
+              lighting.daylight, false, false) || !hasEnemySight(enemy, animalPoint(animal), true)) continue;
             prey = animal;
             closest = distance;
           }
@@ -235,14 +247,91 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
       const destination = ambush ? ambush.cover : awareness.mode === 'searching' && awareness.target
         ? movePlanetPosition(awareness.target, Math.floor((8 - awareness.remaining) / 2) * 90, 2)
         : awareness.target;
-      const bearing = destination ? planetBearingDegrees(enemy.position, destination) : 0;
       const distance = destination ? planetDistanceMeters(enemy.position, destination) : Infinity;
+      const candidateBreach = breachForce && (awareness.mode === 'investigating' || visible) && awareness.target
+        ? breachAt(enemy, awareness.target, profile.reach) : undefined;
+      // Finish a chosen multi-hit breach before considering a new detour.
+      const committedBreach = candidateBreach && committedBreaches.get(enemy) === candidateBreach.blocker;
+      if (!committedBreach) committedBreaches.delete(enemy);
+      let waypoint: NavigationPoint | undefined;
+      let routePending = false;
+      if (kind === 'alien' && destination && !ambush && !committedBreach
+        && (visible || awareness.mode === 'investigating' || awareness.mode === 'searching')) {
+        let task = pursuits.get(enemy);
+        if (!task || planetDistanceMeters(task.goal, destination) > 1) {
+          // Replan moving prey before committing to a different obstruction.
+          task = { goal: { ...destination }, distance, progress: task ? 0.6 : 0, retry: 0, path: [], age: 0 };
+          pursuits.set(enemy, task);
+        }
+        task.retry = Math.max(0, task.retry - dt);
+        task.progress += dt;
+        const clear = (from: NavigationPoint, to: NavigationPoint) => {
+          const ground = deps.world.heightAt(from.x, from.z);
+          const nextGround = deps.world.heightAt(to.x, to.z);
+          if (!Number.isFinite(ground) || !Number.isFinite(nextGround) || Math.abs(nextGround - ground) >= 0.2) return false;
+          const result = deps.wildlifeCollision.moveBody({
+            body: { id: `enemy:${enemy.id}`, pose: { position: from, bottomY: ground }, radius, height },
+            to: { position: to, bottomY: nextGround }, dt: 0,
+            canOccupy: point => {
+              const y = deps.world.heightAt(point.x, point.z);
+              const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, point.x, point.z);
+              return Number.isFinite(y) && y > -0.5 && Math.abs(y - ground) < 0.2
+                && !(station && serviceStationWall(point.x, point.z, station, radius));
+            },
+          });
+          if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
+          return result.status === 'clear';
+        };
+        if (!task.search && !task.path.length && task.retry === 0 && task.progress >= 0.6
+          && !activeBreach && enemy.userData.attackAnimation === 0) {
+          if (task.distance - distance < 0.15 && (distance > profile.reach * 0.75 || !hasEnemySight(enemy))) {
+            // Centre narrow door crossings instead of depending on a grid node
+            // accidentally lining up with the remaining capsule clearance.
+            const links = deps.structures.filter(piece => piece.kind === 'doorframe'
+              && planetDistanceMeters(enemy.position, piece) < 24).slice(0, 16).flatMap(frame => {
+              const center = { x: frame.x, z: frame.z, y: deps.world.heightAt(frame.x, frame.z) };
+              const a = { ...movePlanetPosition(frame, frame.rotation === 0 ? 0 : 90, 1.1), y: center.y };
+              const b = { ...movePlanetPosition(frame, frame.rotation === 0 ? 180 : 270, 1.1), y: center.y };
+              return [[a, center, b], [b, center, a]].map((points, index) => ({
+                id: `${frame.id}:${index}`, points,
+                usable: () => clear(points[0], points[1]) && clear(points[1], points[2]),
+              }));
+            });
+            task.search = createNpcRouteSearch(enemy.position, { ...task.goal, y: enemy.position.y }, clear, {
+              radius: 24, maxNodes: 512, spacing: 0.6, arrivalDistance: profile.reach * 0.75, links,
+              canFinish: point => !enemySightBlocked({ ...point, y: enemy.position.y + 1 },
+                { ...task!.goal, y: enemy.position.y + 1 }, deps.structures, deps.buildingRecords,
+                (x, z) => deps.world.heightAt(x, z)),
+            });
+            task.age = 0;
+          }
+          task.distance = distance; task.progress = 0;
+        }
+        if (task.search) {
+          task.age += dt;
+          if (searchBudget > 0) { task.search.advance(searchBudget); searchBudget = 0; }
+          if (task.search.status !== 'pending' || task.age > 4) {
+            task.path = task.search.status === 'found' ? [...task.search.path] : [];
+            task.search = undefined; task.retry = 1;
+          }
+        }
+        routePending = Boolean(task.search);
+        while (task.path.length && planetDistanceMeters(enemy.position, task.path[0]) < 0.15) task.path.shift();
+        waypoint = task.path[0];
+        // Recheck the live full-body sweep: door closure, construction edits,
+        // terrain loss and moving actors invalidate a stale route immediately.
+        if (waypoint && !clear(enemy.position, waypoint)) {
+          task.path = []; task.retry = 0.5; waypoint = undefined;
+        }
+      } else pursuits.delete(enemy);
+      const bearing = destination ? planetBearingDegrees(enemy.position, waypoint ?? destination) : 0;
       const stalking = kind === 'alien' && variant === 'stalker' && (ambush?.phase === 'seeking'
         || (visible && distance > 3.2 && animalAt(enemy.userData.targetKind as AlienTarget)?.behavior === 'rest'));
-      const breach = breachForce && (awareness.mode === 'investigating' || visible) && awareness.target
-        ? breachAt(enemy, awareness.target, profile.reach) : undefined;
+      const breach = committedBreach || (!waypoint && !routePending) ? candidateBreach : undefined;
       const intent = breach || (activeBreach && enemy.userData.attackAnimation > 0)
         || (kind === 'alien' && variant !== 'small' && enemy.userData.attackAnimation > 0) ? { movement: 0, attack: false }
+        : waypoint ? { movement: 1, attack: false }
+        : routePending ? { movement: 0, attack: false }
         : ambush ? { movement: ambush.phase === 'seeking' && distance > 0.55 ? stalking ? 0.75 : 1 : 0, attack: false }
         : visible && kind === 'alien' && variant !== 'small'
           ? { movement: distance > profile.reach * 0.8 ? stalking ? 0.55 : 1 : 0,
@@ -250,6 +339,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
         : visible ? (distance >= 18 ? { movement: 1, attack: false } : enemyIntent(kind, distance, enemy.userData.attackTimer === 0))
         : { movement: awareness.mode === 'investigating' || awareness.mode === 'searching' ? (distance > 0.75 ? 1 : 0) : 0, attack: false };
       let walking = 0;
+      const movementStart = { x: enemy.position.x, z: enemy.position.z };
       if (intent.movement === 0 && dt > 0) {
         const ground = deps.world.heightAt(enemy.position.x, enemy.position.z);
         if (!Number.isFinite(ground)) deps.reportCollisionUnavailable('unavailable');
@@ -278,7 +368,8 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
       if (destination) {
         const travelBearing = bearing + (intent.movement < 0 ? 180 : 0);
         const next = deps.runtimeFrame.move(enemy.position, planetPositionToGeographic(enemy.position.x, enemy.position.z, enemy.position.y),
-          travelBearing, dt * profile.speed * Math.abs(intent.movement));
+          travelBearing, Math.min(dt * profile.speed * Math.abs(intent.movement),
+            waypoint ? planetDistanceMeters(enemy.position, waypoint) : Infinity));
         const station = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, next.x, next.z);
         const nextGround = deps.world.heightAt(next.x, next.z);
         if (kind === 'alien' && intent.movement !== 0) {
@@ -337,6 +428,7 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
           enemy.userData.attackTimer = profile.cooldown;
           enemy.userData.attackAnimation = alien.duration;
           enemy.userData.breach = { blocker: breach.blocker, destination: { ...awareness.target } };
+          committedBreaches.set(enemy, breach.blocker);
         } else if (intent.attack && targetPosition && targetPoint && targetDistance <= profile.reach && canDetectPlayer(targetDistance,
           THREE.MathUtils.degToRad(planetBearingDegrees(enemy.position, targetPosition)) - enemy.rotation.y,
           lighting.daylight, target === 'player' && playerLit, target === 'player' && deps.prone) && hasEnemySight(enemy, targetPoint)) {
@@ -352,6 +444,8 @@ export function createEnemyRuntime(deps: EnemyRuntimeDependencies) {
       if (kind === 'alien') {
         if (!updateAuthoredAlien(enemy, dt, walking > 0, attack > 0, {
           variant, duration: alien.duration, attack, hurt, stalking, concealed: variant === 'stalker' && ambush?.phase === 'waiting',
+          locomotionScale: dt > 0 && walking > 0
+            ? planetDistanceMeters(movementStart, enemy.position) / (dt * profile.speed * walking) : 0,
         })) {
           animateSmallAlien(enemy, elapsed * 0.001, walking, attack > 0);
         }

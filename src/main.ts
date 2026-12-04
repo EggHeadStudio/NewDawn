@@ -26,6 +26,8 @@ import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
 import { makeCarcass } from './systems/wildlife/carcass';
 import { bodyDropSiteClear, createBodyRuntime } from './systems/wildlife/bodies';
+import { bodyWorldContact } from './systems/wildlife/body-contact';
+import { createCorpseBudget } from './systems/wildlife/corpse-budget';
 import { registerEnemyCorpseHandler } from './systems/aliens/defeat';
 import { enemyBodySize } from './systems/aliens/variants';
 import { createNightWanderers, createWandererView, WANDERER_SPEC } from './systems/aliens/wanderers';
@@ -85,16 +87,21 @@ import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createRoverFleet, findParkedRovers } from './systems/vehicle/fleet';
 import { createBoatRuntime } from './systems/vehicle/boat-runtime';
-import { findCoastalBoats } from './systems/vehicle/boat-motion';
+import { findCoastalBoats, findRegionalBoats } from './systems/vehicle/boat-motion';
 import { SEA_LEVEL } from './systems/terrain/sea-surface';
 import { createRoverVisualRuntime, sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
+import { createHorseRiding } from './systems/wildlife/riding';
+import { poseHorseRider, restoreHorseRider } from './systems/wildlife/rider-pose';
 import { createLivestockBreedingSystem } from './systems/wildlife/breeding-system';
 import { createCommunityRuntime } from './systems/settlements/runtime';
+import { createWorldLife } from './systems/settlements/world-life';
+import { npcHomeSiteProblem } from './systems/npc/home-sites';
 import { createGuestSession } from './systems/ownership/guest-session';
 import { createWildlifeSession } from './systems/wildlife/session';
 import { createEntityProjection } from './systems/world/entity-projection';
-import { createWorldFrameRuntime, projectGeographicPosition, transportAngle, worldDistance } from './systems/world/frame';
+import { createWorldFrameRuntime, projectGeographicPosition, transportProjectedAngle, worldDistance } from './systems/world/frame';
+import { dampAngle } from './camera';
 import { createWorldReset } from './systems/world/reset';
 import { createCollisionCache } from './systems/world/collision-cache';
 import { renderGameLayout } from './systems/ui/layout';
@@ -141,7 +148,7 @@ import { createPopulationRuntime } from './systems/npc/population';
 import { createPopulationState } from './systems/npc/population-state';
 import { createWorkerSurface } from './systems/npc/surface';
 import { createWorkerDamage } from './systems/npc/damage';
-import { workerDisplayName, type WorkerState } from './systems/npc/workers';
+import { isSettlerId, workerDisplayName, type WorkerState } from './systems/npc/workers';
 import { Effects, Precipitation } from './effects';
 import { updateWildlife } from './wildlife';
 import { installLanguageSelection } from './language';
@@ -151,7 +158,7 @@ import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
 import { enterImmersiveMode } from './pwa';
-import { movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic } from './planet';
+import { bearingToProjectedAngle, movePlanetPosition, nearestPlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic, projectedAngleToBearing } from './planet';
 import type { RoadSegment } from './roads';
 import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
@@ -186,7 +193,7 @@ const toolHubController = createToolHubController({
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
-  get climbing() { return Boolean(playerMotion.climbing); },
+  get climbing() { return Boolean(playerMotion.climbing) || Boolean(horseRiding.animal); },
   get player() { return actorState.player; },
   get handledStones() { return handledStones; },
   get tools() { return tools; },
@@ -331,7 +338,7 @@ const {
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
-  get climbing() { return Boolean(playerMotion.climbing); },
+  get climbing() { return Boolean(playerMotion.climbing) || Boolean(horseRiding.animal); },
   get toolMode() { return constructionInput.toolMode; },
   get stones() { return combat.stones; },
   set stones(value) { combat.stones = value; },
@@ -367,14 +374,25 @@ const wildlifeSession = createWildlifeSession({
   save: () => { void saveGame(false); },
   reportCollisionUnavailable,
 });
+const corpseBudget = createCorpseBudget();
 const { animalModels, resetWildlife, updateAnimalModels } = createWildlifePresentation({
   scene,
+  corpseBudget,
+  corpseContacts: origin => bodyWorldContact(origin, constructionState.structures, constructionState.buildingRecords,
+    (x, z) => worldState.world.heightAt(x, z),
+    (x, _y, z) => alienNaturalSiteClear({ x, z }, 0.2) && stationDistance({ x, z }) > 5,
+    [
+      { ...actorState.player.position, radius: 0.35, height: 1.8 },
+      ...workerEntries().filter(entry => (entry.state.health ?? 100) > 0)
+        .map(entry => ({ ...entry.actor.position, radius: 0.35, height: 1.8 })),
+    ]),
   get world() { return worldState.world; },
   get playerGeographic() { return actorState.playerGeographic; },
   get wildlife() { return worldState.wildlife; },
   set wildlife(value) { worldState.wildlife = value; },
   get environment() { return wildlifeSession.environment; },
   homeSite: wildlifeSession.homeSite,
+  riding: () => horseRiding.animal ? { id: horseRiding.animal.id, rear: horseRiding.rear } : undefined,
 });
 const npcState: NpcState = { recruited: false, job: 'idle', carrying: null };
 const combat = createCombatState();
@@ -406,11 +424,12 @@ const animateCharacter = createCharacterAnimator({
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
   get swimming() { return playerMotion.swimming; },
-  get climbing() { return Boolean(playerMotion.climbing) || boatRuntime.mode === 'boarding'; },
+  get climbing() { return Boolean(playerMotion.climbing) || boatRuntime.mode === 'boarding' || Boolean(horseRiding.animal); },
   get carryingBody() { return bodyRuntime.carrying; },
   get animationActionTime() { return combat.animationActionTime; },
 });
 const { npcDeliveryAmount, deliveryStorageIndex, updateNpc } = createTaruRuntime({
+  get navigationRevision() { return constructionLifecycle.revision; },
   get world() { return worldState.world; },
   get npc() { return actorState.npc; },
   npcState,
@@ -445,7 +464,7 @@ const { meleeAttack, updateMelee, clearMelee } = createMeleeRuntime({
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
-  get climbing() { return Boolean(playerMotion.climbing); },
+  get climbing() { return Boolean(playerMotion.climbing) || Boolean(horseRiding.animal); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
   get selectedWeapon() { return combat.selectedWeapon; },
@@ -527,7 +546,7 @@ const { thrownStones, throwStone, updateThrownStones, clearThrownStones } = crea
   get gameStarted() { return gameSession.gameStarted; },
   get driving() { return vehicleMotion.driving; },
   get buildMode() { return constructionInput.buildMode; },
-  get climbing() { return Boolean(playerMotion.climbing); },
+  get climbing() { return Boolean(playerMotion.climbing) || Boolean(horseRiding.animal); },
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
   get stones() { return combat.stones; },
@@ -620,7 +639,7 @@ const wildlifeCollision = createWildlifeCollision({
   player: () => ({
     body: { id: 'player', pose: { position: { x: actorState.player.position.x, z: actorState.player.position.z, geographic: actorState.playerGeographic },
       bottomY: actorState.player.position.y }, radius: 0.35, height: 1.8 },
-    driving: vehicleMotion.driving,
+    driving: vehicleMotion.driving || Boolean(horseRiding.animal),
   }),
   rover: () => null,
   groundY: (_animal, point) => worldState.world.heightAt(point.x, point.z),
@@ -733,7 +752,8 @@ const keyboardInput = createKeyboardInput({
   gameplayBlocked, togglePause, closeAtlas, setToolHub, cancelBuild,
   closeSmelter: () => smelterPanel.close(),
   closeStorage, closeStation: () => stationPanel.close(),
-  exitToolModes, selectWeapon, toggleBuild, interact, placeBuilding, gather: () => { if (!boatRuntime.mode) gather(); },
+  exitToolModes, selectWeapon, toggleBuild, interact, placeBuilding,
+  gather: () => { if (!horseRiding.calm() && !horseRiding.feedOwned() && !boatRuntime.mode) gather(); },
   rotateBuild, changeFloor, showMap, startJump, throwStone,
   pickUpStone, swapStoneHand, transferHeldStone, dropHeldStone,
 });
@@ -780,6 +800,8 @@ const actionB = document.querySelector<HTMLButtonElement>('#actionB')!;
 const jumpButton = document.querySelector<HTMLButtonElement>('#jumpButton')!;
 function startJump() {
   if (!gameSession.gameStarted || gameplayBlocked()) return;
+  if (horseRiding.animal) { horseRiding.dismount(); return; }
+  if (canInteractWithBoat() && !boatRuntime.mode && horseRiding.mount()) return;
   if (boatRuntime.mode) { boatRuntime.disembark(); return; }
   if (boatRuntime.hint() === 'Board boat' && canInteractWithBoat()) {
     interact();
@@ -788,6 +810,12 @@ function startJump() {
   startGroundJump();
 }
 function setJumpLabel(nearShoreBoat = false) {
+  if (horseRiding.animal) {
+    jumpButton.dataset.jumpState = 'horse';
+    jumpButton.setAttribute('aria-label', 'Dismount horse');
+    jumpButton.querySelector('span')!.textContent = 'Dismount';
+    return;
+  }
   if (!boatRuntime.mode && !nearShoreBoat) { setGroundJumpLabel(); return; }
   const label = nearShoreBoat ? 'Jump aboard' : boatRuntime.mode === 'deck' ? 'Jump overboard'
     : boatRuntime.mode === 'helm' ? 'Release helm first' : boatRuntime.mode === 'leaving' ? 'Leaving boat' : 'Boarding';
@@ -810,6 +838,7 @@ const touchActions = createTouchActions({
   suppressClick: suppressUiTouchClick,
 });
 touchActions.setupAction(actionA, () => {
+  if (horseRiding.calm() || horseRiding.feedOwned()) return;
   if (boatRuntime.mode === 'deck') startJump();
   else if (!boatRuntime.mode) constructionInput.buildMode ? placeBuilding() : gather(false);
 }, pressed => { vehicleMotion.accelerateTouch = pressed; }, () => vehicleMotion.driving || boatRuntime.mode === 'helm');
@@ -910,7 +939,9 @@ document.querySelector('#restartIntroduction')!.addEventListener('click', async 
 document.querySelector('#returnMenu')!.addEventListener('click', () => location.reload());
 document.querySelector('#closeBuild')!.addEventListener('click', cancelBuild);
 installPackVisibility({
-  session: gameSession, vehicleMotion, constructionInput, playerMotion,
+  session: gameSession,
+  vehicleMotion: { get driving() { return vehicleMotion.driving || Boolean(horseRiding.animal); } },
+  constructionInput, playerMotion,
   get onboarding() { return gameSession.onboarding; },
   closeResourceDetails, releasePointerLock, setToolHub,
   refreshEquipmentPanel: () => { refreshEquipmentPanel(); refreshBucketPanel(); },
@@ -1022,7 +1053,7 @@ function selectedWorkerEntry() {
 
 const {
   initializeAutonomousNpc, initializeSecondSurvivor, initializeAdditionalWorkers,
-  spawnPendingAdditionalWorkers, updateWorkerReplacements,
+  spawnPendingAdditionalWorkers, updateWorkerReplacements, installAdditionalWorker,
 } = createPopulationRuntime({
   scene,
   get world() { return worldState.world; },
@@ -1083,6 +1114,29 @@ const npcHomeSession = createNpcHomeSession({
   canSettle: (id, point) => communityRuntime.canSettle(id, point),
   invitationTarget: id => shelterGuests.destinationFor(id) ?? null,
   safeShelterTarget: id => shelterGuests.safeDestinationFor(id) ?? null,
+});
+const worldLife = createWorldLife({
+  seed: () => worldState.seed, day: () => gameSession.day, player: () => actorState.player.position,
+  animals: () => worldState.wildlife, heightAt: (x, z) => worldState.world.heightAt(x, z),
+  canOccupy(animal) {
+    const body = wildlifeCollision.animalBody(animal);
+    return wildlifeCollision.moveBody({ body, to: body.pose, dt: 1 / 30 }).status === 'clear';
+  },
+  siteClear: (site, worker) => !npcHomeSiteProblem(site, worker, {
+    structures: constructionState.structures, workers: () => workerEntries().map(e => e.state),
+    heightAt: (x, z) => worldState.world.heightAt(x, z), siteClear: npcHomeSession.siteClear,
+  }),
+  install(worker, pieces) {
+    if (workerEntries().some(e => e.state.id === worker.id)) return false;
+    if (workerEntries().length + populationState.pendingAdditionalWorkers.length >= 72
+      || constructionState.structures.length + pieces.length > 10000) return false;
+    constructionState.structures.push(...pieces);
+    installAdditionalWorker(worker);
+    refreshConstruction();
+    return true;
+  },
+  changed: () => { void saveGame(false); },
+  full: () => toast('World-life discovery limit reached. Existing encounters are preserved.'),
 });
 const { ownerName: residenceOwnerName, open: openResidence } = installResidencePanel({
   guestStaysEnabled: true,
@@ -1158,12 +1212,14 @@ const resetWorldRuntime = createWorldReset({
   updateResources, updateObjective,
 });
 function resetWorld(highlands?: boolean) {
+  horseRiding.reset();
   boatRuntime.reset();
   roverFleet.reset();
   bodyRuntime.reset();
   nightWanderers.reset();
   wandererView.update([]);
   communityRuntime.reset(); shelterGuests.reset(); wildlifeSession.reset(); npcHomeSession.reset(); resetWorldRuntime(highlands);
+  worldLife.restore();
 }
 
 const stationRuntime = createStationRuntime({
@@ -1227,12 +1283,12 @@ const toolModes = createToolModes({
   cancelBuild, gameplayBlocked, setToolHub, clearRemovalTarget: () => setRemovalTarget(null), toast,
 });
 function exitToolModes() { toolModes.exitToolModes(); }
-function enterTerrainTool() { if (!boatRuntime.mode) toolModes.enterTerrainTool(); }
-function enterRoadTool() { if (!boatRuntime.mode) toolModes.enterRoadTool(); }
-function enterPaintTool() { if (!boatRuntime.mode) toolModes.enterPaintTool(); }
+function enterTerrainTool() { if (!boatRuntime.mode && !horseRiding.animal) toolModes.enterTerrainTool(); }
+function enterRoadTool() { if (!boatRuntime.mode && !horseRiding.animal) toolModes.enterRoadTool(); }
+function enterPaintTool() { if (!boatRuntime.mode && !horseRiding.animal) toolModes.enterPaintTool(); }
 function updatePaintSelection() { toolModes.updatePaintSelection(); }
 function setPaintPalette(expanded: boolean) { toolModes.setPaintPalette(expanded); }
-function enterRemoveTool() { if (!boatRuntime.mode) toolModes.enterRemoveTool(); }
+function enterRemoveTool() { if (!boatRuntime.mode && !horseRiding.animal) toolModes.enterRemoveTool(); }
 
 function terrainPoint(clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
@@ -1339,8 +1395,8 @@ const buildControls = createBuildControls({
   gameplayBlocked, exitToolModes, setToolHub, closeResourceDetails, releasePointerLock, clearMovement,
   showCatalogPath, removeGhost, updateBuildTarget, toast,
 });
-function toggleBuild() { if (!boatRuntime.mode) buildControls.toggleBuild(); }
-function showBuildCatalog() { buildControls.showBuildCatalog(); }
+function toggleBuild() { if (!boatRuntime.mode && !horseRiding.animal) buildControls.toggleBuild(); }
+function showBuildCatalog() { if (!horseRiding.animal) buildControls.showBuildCatalog(); }
 function cancelBuild() { buildControls.cancelBuild(); }
 function rotateBuild() { buildControls.rotateBuild(); }
 function changeFloor(delta: number) { buildControls.changeFloor(delta); }
@@ -1427,13 +1483,14 @@ const buildAction = createBuildAction({
   updatePowerLines, toast, saveGame,
 });
 
-function placeBuilding() { buildAction.placeBuilding(); }
+function placeBuilding() { if (!horseRiding.animal) buildAction.placeBuilding(); }
 
 function updateWeaponControl() {
   toolHubController.updateWeaponControl();
 }
 
 function useWeapon() {
+  if (horseRiding.calm()) return;
   if (boatRuntime.mode) return;
   if (combat.selectedWeapon === 'stones') throwStone();
   else meleeAttack();
@@ -1547,6 +1604,12 @@ const roverFleet = createRoverFleet({
     if (!spawn) throw new Error('Cannot place reserve rovers without a world spawn');
     return findParkedRovers(worldState.seed, spawn, worldState.world);
   },
+  discoverSpots: (regionSeed, anchor) => findParkedRovers(worldState.seed ^ regionSeed, anchor, worldState.world).slice(0, 2),
+  blocked: pose => constructionState.structures.some(piece => planetDistanceMeters(piece, pose) < 5
+    && [0.6, 1.8].some(height => structuralPieceBlocks(piece, pose.x, pose.y + height, pose.z, 2.2)))
+    || constructionState.buildingRecords.some(building => pose.y < building.y + 2.4 && pose.y + 2 > building.y
+      && buildingBlocks(building, pose.x, pose.z, 2.2, pose.y + 0.6)),
+  toast,
   surfaceAt: roverSurfaceAt,
   activate({ x, y, z, yaw }) {
     vehicle.position.set(x, y, z);
@@ -1597,10 +1660,13 @@ const boatRuntime = createBoatRuntime({
     if (!spawn) throw new Error('Cannot place boats without a coast search origin');
     return findCoastalBoats(worldState.seed, spawn, (x, z) => worldState.world.heightAt(x, z));
   },
+  discoverBoats: (regionSeed, anchor) =>
+    findRegionalBoats(worldState.seed ^ regionSeed, anchor, (x, z) => worldState.world.heightAt(x, z)),
   ground: (x, z) => worldState.world.heightAt(x, z),
   wave: (x, z) => worldState.world.waveAt(x, z),
   blocked(x, y, z) {
-    return constructionState.structures.some(piece => structuralPieceBlocks(piece, x, y, z, 0.26))
+    return constructionState.structures.some(piece => planetDistanceMeters(piece, { x, z }) < 3
+      && structuralPieceBlocks(piece, x, y, z, 0.26))
       || constructionState.buildingRecords.some(building => y < building.y + 2.4 && y > building.y - 1.4
         && buildingBlocks(building, x, z, 0.24, y));
   },
@@ -1609,7 +1675,7 @@ const boatRuntime = createBoatRuntime({
     player.position.set(position.x, position.y, position.z);
     player.rotation.y = yaw;
     const geographic = planetPositionToGeographic(position.x, position.z, position.y);
-    cameraInput.cameraAngle = transportAngle(cameraInput.cameraAngle, actorState.playerGeographic, geographic);
+    cameraInput.cameraAngle = transportProjectedAngle(cameraInput.cameraAngle, actorState.playerGeographic, geographic, player.position);
     actorState.playerGeographic = geographic;
     playerMotion.playerVerticalVelocity = 0;
     playerMotion.pendingGroundJump = null;
@@ -1621,11 +1687,17 @@ const boatRuntime = createBoatRuntime({
   },
   changed() { clearMovement(); setJumpLabel(); void saveGame(false); },
   wake: (x, z) => waterEffects.emit(x, z, false),
+  followHeading(yaw, dt) {
+    if (cameraInput.cameraSettings.autoFollow && performance.now() > cameraInput.manualCameraUntil) {
+      cameraInput.cameraAngle = dampAngle(cameraInput.cameraAngle, yaw + Math.PI, 2.2, dt);
+    }
+  },
   toast,
 });
 
 const bodyRuntime = createBodyRuntime({
   scene,
+  corpseBudget,
   get player() { return actorState.player; },
   get structures() { return constructionState.structures; },
   get buildings() { return constructionState.buildingRecords; },
@@ -1650,6 +1722,32 @@ const bodyRuntime = createBodyRuntime({
   toast, changed: () => { void saveGame(false); },
 });
 registerEnemyCorpseHandler(scene, (actor, phase) => bodyRuntime.acceptEnemy(actor, phase === 'pending'));
+
+const horseRiding = createHorseRiding({
+  animals: () => worldState.wildlife,
+  player: () => ({ ...actorState.player.position, geographic: actorState.playerGeographic }),
+  heightAt: (x, z) => worldState.world.heightAt(x, z),
+  collision: wildlifeCollision,
+  ready: animal => Boolean(animalModels.get(animal.id)?.getObjectByName('authored-animal')
+    && actorState.player.getObjectByName('authored-character')),
+  canStart: () => canInteractWithBoat() && !boatRuntime.mode && !playerMotion.swimming && playerMotion.grounded
+    && !handledStones.hand && !torch.equipped && inventoryState.bucket.load === 'none'
+    && worldState.serviceStation?.part !== 'carried',
+  payFood: () => {
+    if (resources.food < 1) return false;
+    resources.food--; updateResources(); return true;
+  },
+  placePlayer: (point, heading, mounted) => {
+    actorState.player.position.set(point.x, point.y, point.z);
+    actorState.player.rotation.set(0, bearingToProjectedAngle(point, THREE.MathUtils.radToDeg(heading)), 0);
+    actorState.playerGeographic = { ...(point.geographic ?? planetPositionToGeographic(point.x, point.z)), altitude: point.y };
+    playerMotion.playerVerticalVelocity = 0;
+    playerMotion.grounded = !mounted;
+    playerMotion.pendingGroundJump = null;
+    playerMotion.playerRunning = false;
+  },
+  toast, changed: () => { void saveGame(false); },
+});
 
 const wandererView = createWandererView(scene, {
   project(point, altitude) {
@@ -1696,10 +1794,11 @@ const nightWanderers = createNightWanderers<StructuralPiece, BuildingRecord>({
 function canInteractWithBoat() {
   return gameSession.gameStarted && !gameplayBlocked() && constructionInput.toolMode === 'normal'
     && !constructionInput.buildMode && !vehicleMotion.driving && !bodyRuntime.carrying
-    && !playerMotion.prone && playerMotion.proneBlend < 0.05 && !playerMotion.climbing;
+    && !playerMotion.prone && playerMotion.proneBlend < 0.05 && !playerMotion.climbing && !horseRiding.animal;
 }
 
 function interact() {
+  if (horseRiding.interact()) { clearMovement(); setJumpLabel(); return; }
   if (canInteractWithBoat() && boatRuntime.interact()) {
     clearMovement();
     setJumpLabel();
@@ -1824,6 +1923,8 @@ function nearWaterAt({ x, z }: { x: number; z: number }) {
 const { updateAutonomousNpc } = createAutonomousNpcRuntime({
   homeBuilder: npcHomeSession.homeBuilder,
   shelterDestination: npcHomeSession.shelterDestination,
+  goalWaypoint: npcHomeSession.goalWaypoint,
+  get navigationRevision() { return constructionLifecycle.revision; },
   get world() { return worldState.world; },
   get player() { return actorState.player; },
   vehicle,
@@ -1868,6 +1969,7 @@ function toast(message: string) {
 
 const atlasPanel = installAtlasPanel({
   communities: communityRuntime,
+  worldLifeMarkers: () => worldLife.markers(),
   state: atlasState,
   get seed() { return worldState.seed; },
   get world() { return worldState.world; },
@@ -2032,6 +2134,11 @@ const gameContext: GameContext = {
 const gameSystems = new GameSystemRegistry(gameContext);
 gameSystems.register(roverFleet.system);
 gameSystems.register(boatRuntime.system);
+gameSystems.register({
+  id: 'corpse-budget', init() {},
+  update() { corpseBudget.beginStep(); },
+  onLoad() { corpseBudget.reset(); },
+});
 gameSystems.register(createSimulationSystem({
   cameraGlobalPosition, renderOrigin, waterLevel: WATER_LEVEL, sun, moon, effects, waterEffects,
   survival: survivalRuntime, utilities: buildingUtilities, construction: constructionRenderer,
@@ -2053,8 +2160,21 @@ gameSystems.register(createSimulationSystem({
   get updateInteractionHint() { return updateInteractionHint; },
   now: () => performance.now(), commitGroundJump, updateRuntimeFrame, rebaseWorld,
   projectWorldEntities, updatePhysicalStones, stationDistance, updateRoverVisual,
-  updateNpc, spawnPendingAdditionalWorkers, workerEntries, updateAutonomousNpc,
-  updateWorkerReplacements, updateWildlife, hurtWorkerByPredator: workerDamage.hurtWorkerByPredator, damagePlayer, updateAnimalModels, updateMelee,
+  updateNpc, spawnPendingAdditionalWorkers, workerEntries,
+  updateAutonomousNpc(dt, daylight, actor, state, runtime) {
+    if (isSettlerId(state.id) && planetDistanceMeters(actor.position, actorState.player.position) >= 80) {
+      actor.visible = false;
+      return;
+    }
+    if (isSettlerId(state.id) && state.homeBuild) {
+      Object.assign(state.homeBuild.site, nearestPlanetPosition(state.homeBuild.site.x, state.homeBuild.site.z,
+        actor.position.x, actor.position.z));
+    }
+    updateAutonomousNpc(dt, daylight, actor, state, runtime);
+  },
+  updateWorkerReplacements,
+  updateWildlife: (...args) => { args[14] = horseRiding.animal?.id; updateWildlife(...args); },
+  hurtWorkerByPredator: workerDamage.hurtWorkerByPredator, damagePlayer, updateAnimalModels, updateMelee,
   updateThrownStones, updateEnemyProjectiles, syncConstructionStages, aimRemoval,
 }));
 gameSystems.register(createLivestockBreedingSystem(constructionStages, wildlifeCollision, reportCollisionUnavailable));
@@ -2078,6 +2198,12 @@ gameSystems.register({
 });
 gameSystems.register(shelterGuests.system);
 gameSystems.register(wildlifeSession.system);
+gameSystems.register({
+  id: 'world-life', init() {},
+  update(ctx, dt) { if (ctx.session.gameStarted) worldLife.update(dt); },
+  onSave(_ctx, save) { save.worldLife = worldLife.snapshot(); },
+  onLoad(_ctx, save) { worldLife.restore(save.worldLife); },
+});
 gameSystems.register(communityRuntime.system);
 gameSystems.register(minimapSystem);
 gameSystems.register(autoSaveSystem);
@@ -2196,7 +2322,8 @@ function updateRoverVisual(dt: number, signedTravel: number, steeringTurn: numbe
 }
 
 function playerDetectionPoint() {
-  const center = playerMotion.prone ? movePlanetPosition(actorState.player.position, THREE.MathUtils.radToDeg(actorState.player.rotation.y), 1, actorState.playerGeographic) : actorState.player.position;
+  const center = playerMotion.prone ? movePlanetPosition(actorState.player.position,
+    projectedAngleToBearing(actorState.player.position, actorState.player.rotation.y), 1, actorState.playerGeographic) : actorState.player.position;
   return { x: center.x, y: actorState.player.position.y + (playerMotion.prone ? 0.3 + Math.tan(playerMotion.proneSlope) : 1.2), z: center.z };
 }
 
@@ -2250,11 +2377,12 @@ const updateMovement = createMovementRuntime({
   get roverSteeringYaw() { return vehicleMotion.roverSteeringYaw; },
   set roverSteeringYaw(value) { vehicleMotion.roverSteeringYaw = value; },
   gameplayBlocked, advanceLadder, proneSurface, enterProne, roverSurfaceAt,
-  updateBoatRider: (dt, x, z) => boatRuntime.updateRider(dt, x,
+  updateBoatRider: (dt, x, z) => horseRiding.update(dt, x, z) ?? boatRuntime.updateRider(dt, x,
     boatRuntime.mode === 'helm' && vehicleMotion.accelerateTouch && !gameplayBlocked() ? -1 : z),
   parkedRoverBlocks: (x, y, z) => roverFleet.nearby().some(point =>
     Math.abs(point.y - y) < 1.6 && planetDistanceMeters(point, { x, z }) < 2.5),
-  transportCameraAngle: transportAngle, transportCharacterYaw: transportAngle,
+  transportCameraAngle: (angle, start, destination) => transportProjectedAngle(angle, start, destination, actorState.player.position),
+  transportCharacterYaw: (angle, start, destination) => transportProjectedAngle(angle, start, destination, actorState.player.position),
   reportCollisionUnavailable, setJumpLabel, saveGame,
 });
 
@@ -2272,6 +2400,20 @@ const updateGroundInteractionHint = createInteractionHint({
   nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,
 });
 function updateInteractionHint(dt: number) {
+  const horseHint = horseRiding.hint();
+  if (horseHint) {
+    setJumpLabel();
+    const feedingHint = horseRiding.feedingHint();
+    actionA.querySelector('span')!.textContent = horseRiding.animal ? 'Calm' : feedingHint ? 'Feed · 1 food' : 'Gather';
+    actionA.setAttribute('aria-label', horseRiding.animal ? 'Calm horse' : feedingHint ?? 'Gather');
+    actionB.querySelector('span')!.textContent = horseRiding.animal ? 'Dismount'
+      : horseHint.startsWith('Horse eating') ? 'Eating…' : horseHint.startsWith('Feed') ? 'Feed · 1 food' : 'Ride horse';
+    actionB.setAttribute('aria-label', horseHint);
+    updateCameraHint(horseRiding.animal ? `${horseHint} · Space / A: calm · S: stop`
+      : feedingHint ? `${horseHint} · Space / A: feed 1 food` : `${horseHint} · V / Jump: mount after feeding`);
+    return;
+  }
+  if (actionB.getAttribute('aria-label') !== 'Interact') actionB.setAttribute('aria-label', 'Interact');
   const hint = !vehicleMotion.driving && !bodyRuntime.carrying && !constructionInput.buildMode
     && constructionInput.toolMode === 'normal' && !playerMotion.climbing && !playerMotion.prone ? boatRuntime.hint() : undefined;
   if (!hint) { updateGroundInteractionHint(dt); return; }
@@ -2300,7 +2442,13 @@ const updateCharacterPose = createPlayerPose({
     && !playerMotion.climbing, dt),
 });
 function updatePlayerPose(dt: number, movement: number) {
-  updateCharacterPose(dt, movement);
+  restoreHorseRider(actorState.player);
+  updateCharacterPose(dt, horseRiding.animal ? 0 : movement);
+  if (horseRiding.animal) {
+    const model = animalModels.get(horseRiding.animal.id);
+    if (model) poseHorseRider(actorState.player, model, horseRiding.mountingOrigin
+      ? { remaining: horseRiding.mounting, origin: horseRiding.mountingOrigin } : undefined);
+  }
   const grip = boatRuntime.helmGrip();
   if (grip) poseAuthoredRightHand(actorState.player, grip);
 }
@@ -2328,7 +2476,8 @@ window.addEventListener('pagehide', diveRecovery.capture);
 
 function captureCurrentSnapshot() {
   return captureSaveSnapshot({
-    playerMotion, player: actorState.player, vehicle, npc: actorState.npc, playerGeographic: actorState.playerGeographic, vehicleGeographic: actorState.vehicleGeographic, npcGeographic: actorState.npcGeographic,
+    playerMotion, player: actorState.player, savedPlayerPosition: horseRiding.savedPlayer(),
+    vehicle, npc: actorState.npc, playerGeographic: actorState.playerGeographic, vehicleGeographic: actorState.vehicleGeographic, npcGeographic: actorState.npcGeographic,
     seed: worldState.seed, highlandTerrain: worldState.world.highlandTerrain, outfit: characterProfile.outfit, appearance: characterProfile.appearance,
     characterName: characterProfile.characterName, npcAppearanceSeed: characterProfile.npcAppearanceSeed, wildlife: worldState.wildlife, world: worldState.world,
     autonomousNpcState: populationState.autonomousNpcState, secondSurvivorState: populationState.secondSurvivorState,

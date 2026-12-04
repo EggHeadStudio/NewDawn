@@ -3,7 +3,7 @@ import { isFloorPiece, type StructuralPiece } from '../../construction';
 import type { ConstructionStages } from '../../construction-animation';
 import { applyRemovalRefund, buildingRemovalProblem, planBuildingRemoval, planPieceRemoval, planRoadRemoval, type RemovableBuilding } from '../../construction-removal';
 import { paintBuilding } from '../../building-paint';
-import { buildingCosts, type Inventory } from '../../gameplay';
+import type { Inventory } from '../../gameplay';
 import { surfaceColor, type SurfacePaint } from '../../paint';
 import { roadSlots, type RoadSegment } from '../../roads';
 import type { RoofRequest } from '../../roof';
@@ -11,7 +11,7 @@ import type { World } from '../../world';
 import type { PaintHistoryEntry } from './paint-runtime';
 import type { RemovalTarget } from './removal-picker';
 import { roofKey } from './roof-runtime';
-import { strikeStructure } from './damage';
+import { buildingMaterial, strikeStructure } from './damage';
 
 interface DemolitionDependencies<T extends RemovableBuilding> {
   readonly structures: StructuralPiece[];
@@ -118,7 +118,7 @@ export function createDemolitionRuntime<T extends RemovableBuilding>(deps: Demol
     const recordIndex = deps.buildings.indexOf(model);
     const record = deps.buildingRecords[recordIndex];
     if (!record || !Number.isFinite(force) || force <= 0) return { status: 'missed' } as const;
-    const resistance = buildingCosts[record.kind].stone ? 3 : 1;
+    const resistance = buildingMaterial(record) === 'stone' ? 3 : 1;
     const damage = (record.damage ?? 0) + Math.max(1, Math.round(force / resistance));
     if (damage < 100) {
       record.damage = damage;

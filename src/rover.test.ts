@@ -142,16 +142,29 @@ describe('rover drive proposal', () => {
     const state = { speedMps: 2, steerYawRad: -0.2 };
     const proposal = proposeRoverDrive(state, { throttle: 1, steer: -1 }, 1 / 30);
     expect(state).toEqual({ speedMps: 2, steerYawRad: -0.2 });
-    expect(commitRoverDrive(proposal, true)).toEqual({ speedMps: 0, steerYawRad: proposal.steerYawRad });
+    expect(commitRoverDrive(proposal, true)).toEqual({ speedMps: 0, steerYawRad: proposal.steerYawRad, slipYawRad: 0 });
     expect(commitRoverDrive(proposal, false)).toEqual({
-      speedMps: proposal.speedMps, steerYawRad: proposal.steerYawRad,
+      speedMps: proposal.speedMps, steerYawRad: proposal.steerYawRad, slipYawRad: proposal.slipYawRad,
     });
     expect(proposeRoverDrive(state, { throttle: 1, steer: 1 }, 0)).toEqual({
-      ...state, turnRad: 0, signedMeters: 0,
+      ...state, slipYawRad: 0, turnRad: 0, signedMeters: 0,
     });
     expect(proposeRoverDrive(state, { throttle: 1, steer: 1 }, Number.NaN)).toEqual({
-      ...state, turnRad: 0, signedMeters: 0,
+      ...state, slipYawRad: 0, turnRad: 0, signedMeters: 0,
     });
+  });
+
+  it('lets the rear slide outside a fast turn and restores traction when steering straight', () => {
+    let state: RoverDriveState = { speedMps: 14, steerYawRad: 0 };
+    for (let frame = 0; frame < 60; frame++) {
+      state = commitRoverDrive(proposeRoverDrive(state, { throttle: 1, steer: 1 }, 1 / 30), false);
+    }
+    expect(state.slipYawRad).toBeGreaterThan(0.1);
+    expect(state.slipYawRad).toBeLessThan(0.3);
+    for (let frame = 0; frame < 90; frame++) {
+      state = commitRoverDrive(proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30), false);
+    }
+    expect(Math.abs(state.slipYawRad!)).toBeLessThan(0.002);
   });
 
   it('sweeps existing structures and samples water without trapping an initially overlapping rover', () => {

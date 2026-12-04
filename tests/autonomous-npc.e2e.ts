@@ -5,6 +5,8 @@ import type { StructuralPiece } from '../src/construction';
 import type { SaveData } from '../src/save';
 import { emptyStock, STORAGE_CAPACITY } from '../src/storage';
 import { walkTo } from './timber-helpers';
+import type { BodyDebugState } from '../src/systems/wildlife/bodies';
+import { nearbyLifeRegions } from '../src/systems/settlements/world-sites';
 
 async function readSave(page: Page): Promise<SaveData> {
   return page.evaluate(() => new Promise<SaveData>((resolve, reject) => {
@@ -161,7 +163,8 @@ test(`a ${variant ? 'healthy' : 'wounded'} survivor retreats from a visible ${va
   const saved = await readSave(page);
   const site = await page.evaluate(async data => {
     const { World } = await import('/NewDawn/src/world.ts');
-    const world = new World(data.seed);
+    const world = new World(data.seed, 1, false, data.highlandTerrain);
+    world.restore(data.terrain);
     for (let x = -60; x <= 60; x += 2) for (let z = -60; z <= 60; z += 2) {
       const y = world.heightAt(x, z);
       if (y < 1 || [-2, 0, 3, 9].some(dz => [-1, 0, 1].some(dx =>
@@ -186,6 +189,11 @@ test(`a ${variant ? 'healthy' : 'wounded'} survivor retreats from a visible ${va
   saved.secondSurvivor = { ...saved.secondSurvivor!, x: site.x + 30, z: site.z + 30, order: 'stay' };
   saved.calendar.minute = 720;
   saved.wildlife = [];
+  const localRegions = nearbyLifeRegions(saved.player, 192).map(region => `wildlife:${region.key}`);
+  saved.worldLife = { settlements: saved.worldLife?.settlements ?? [], encounters: [
+    ...(saved.worldLife?.encounters ?? []).filter(encounter => !localRegions.includes(encounter.id)),
+    ...localRegions.map(id => ({ id, animals: [] })),
+  ] };
   saved.buildings = [];
   saved.structures = shortWall ? [{ id: 'retreat-wall', kind: 'wall', x: site.x, z: site.z - 1,
     y: site.y, level: 0, rotation: 0, open: false }] : [];
@@ -205,13 +213,15 @@ test(`a ${variant ? 'healthy' : 'wounded'} survivor retreats from a visible ${va
   await expect.poll(async () => (await state()).autonomousNpc?.z, { timeout: 5000 }).toBeLessThan(site.z - 0.3);
   if (shortWall) {
     let escaped = false;
+    const observed = [];
     for (let i = 0; i < 80; i++) {
       await page.waitForTimeout(100);
       const npc = (await state()).autonomousNpc;
+      observed.push(npc);
       expect(Math.abs(npc.x - site.x) < 1.3 && Math.abs(npc.z - (site.z - 1)) < 0.3).toBe(false);
       if (npc.z < site.z - 1.4) { escaped = true; break; }
     }
-    expect(escaped).toBe(true);
+    expect(escaped, JSON.stringify(observed)).toBe(true);
   }
   expect((await state()).autonomousNpc).toMatchObject({ order: 'stay', carrying: 2 });
   if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('injured-survivor-retreat.png') });
@@ -367,8 +377,10 @@ for (const layout of [
       saved.expandedPopulation = true;
       saved.wildlife = [];
       saved.calendar.minute = 720;
-      saved.structures = [{ id: 'legacy-upper-floor', kind: 'floor', x: site.x, z: site.z,
-        y: site.y, level: 1, rotation: 0, open: false }];
+      saved.structures = [-2, 0, 2].flatMap(dx => [-2, 0, 2].map(dz => ({
+        id: `legacy-upper-floor:${dx}:${dz}`, kind: 'floor' as const, x: site.x + dx, z: site.z + dz,
+        y: site.y, level: 1, rotation: 0, open: false,
+      })));
       expect(await page.evaluate(async data => (await import('/NewDawn/src/save.ts')).isSaveData(data), saved)).toBe(true);
       await writeSave(page, saved);
       await page.reload();
@@ -376,9 +388,27 @@ for (const layout of [
       const worker = () => page.evaluate(() => (window as Window & { __newDawnState(): {
         autonomousNpc: { y: number; health: number; carrying: number };
       } }).__newDawnState().autonomousNpc);
+      const body = () => page.evaluate(id => (window as Window & { __newDawnState(): {
+        bodies: BodyDebugState[];
+      } }).__newDawnState().bodies.find(body => body.workerId === id), saved.autonomousNpc!.id);
+      const assertSupportedCorpse = async () => {
+        await expect.poll(async () => (await body())?.ragdoll?.sleeping, { timeout: 12000 }).toBe(true);
+        const corpse = (await body())!;
+        const radii = [0.17, 0.2, 0.09, 0.16, 0.1, 0.075, 0.09, 0.1, 0.075, 0.09, 0.12, 0.1, 0.13, 0.12, 0.1, 0.13];
+        const points = radii.map((radius, i) => ({ radius, x: corpse.x + corpse.ragdoll!.points[i * 3],
+          y: corpse.y + corpse.ragdoll!.points[i * 3 + 1], z: corpse.z + corpse.ragdoll!.points[i * 3 + 2] }));
+        const top = site.y + 0.18;
+        const aboveSlab = points.filter(point => saved.structures!.some(piece =>
+          Math.abs(point.x - piece.x) < 0.98 && Math.abs(point.z - piece.z) < 0.98));
+        expect(aboveSlab.length).toBeGreaterThan(4);
+        for (const point of aboveSlab) expect(point.y - point.radius).toBeGreaterThan(top - 0.08);
+        expect(aboveSlab.some(point => Math.abs(point.y - point.radius - top) < 0.07),
+          'The articulated corpse needs real upward support on the saved floor').toBe(true);
+        expect([...points].sort((a, b) => a.y - b.y)[8].y).toBeGreaterThan(top);
+        expect((await worker()).y).toBeCloseTo(corpse.y, 2);
+      };
       await expect.poll(async () => (await worker())?.health).toBe(0);
-      await page.waitForTimeout(600);
-      expect((await worker()).y).toBeCloseTo(site.y + 0.28, 1);
+      await assertSupportedCorpse();
       if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('upper-floor-corpse.png') });
       if (layout.touch) await press('#actionB'); else await page.keyboard.press('e');
       await expect(page.locator('#ainoStatus')).toHaveText('Aino has died');
@@ -388,11 +418,12 @@ for (const layout of [
       await press('#pauseButton');
       await press('#saveGame');
       await expect(page.locator('#panelNotification')).toHaveText('World saved');
-      expect((await readSave(page)).autonomousNpc?.y).toBeCloseTo(site.y + 0.28, 1);
+      const persisted = await readSave(page);
+      expect(persisted.bodies?.find(body => body.workerId === saved.autonomousNpc!.id)?.ragdoll).toBeDefined();
+      expect(persisted.autonomousNpc?.y).toBeCloseTo((await body())!.y, 2);
       await page.reload();
       await press('#continueGame');
-      await page.waitForTimeout(600);
-      expect((await worker()).y).toBeCloseTo(site.y + 0.28, 1);
+      await assertSupportedCorpse();
       expect(await worker()).toMatchObject({ health: 0, carrying: 0 });
     } finally { await context.close(); }
   });

@@ -10,11 +10,14 @@ import type { WildlifeEnvironment } from './systems/wildlife/environment';
 import { consumeCarcass, scavengingTarget } from './systems/wildlife/scavenging';
 import { MAX_WILDLIFE } from './systems/wildlife/breeding';
 import { animalBreedingSeconds, animalMaturitySeconds, supportsAnimalGrowth } from './systems/wildlife/life-cycle';
+import { validHorseTraining, type HorseTraining } from './systems/wildlife/riding';
+import { advanceWildlifeHunger, graze, mayGraze, validWildlifeNutrition, wildlifeNeedsFood, type WildlifeNutrition } from './systems/wildlife/nutrition';
+import { isAnimalCorpsePhysics, supportsQuadrupedCorpse, type AnimalCorpsePhysics } from './systems/wildlife/animal-corpse-state';
 
 export type Species = 'deer' | 'rabbit' | 'wolf' | 'bird' | 'bear' | 'snake' | 'squirrel' | 'reindeer' | 'moose' | 'cow' | 'sheep' | 'fox' | 'horse';
 export type AnimalBehavior = 'wander' | 'rest' | 'flee' | 'chase' | 'fly';
 type PredatorSpecies = Extract<Species, 'wolf' | 'fox' | 'bear'>;
-export interface AnimalState {
+export interface AnimalState extends HorseTraining, WildlifeNutrition {
   id: string;
   species: Species;
   x: number;
@@ -25,6 +28,7 @@ export interface AnimalState {
   heading: number;
   health: number;
   carcassAge?: number;
+  corpsePhysics?: AnimalCorpsePhysics;
   juvenileAge?: number;
   breedingProgress?: number;
   /** Optional, checked additions: old records remain valid. */
@@ -109,8 +113,9 @@ export function createWildlife(seed: number, spawn: { x: number; z: number }): A
         const angle = seededNoise(n + speciesOffset, 40, seed) * Math.PI * 2;
         const distance = 4 + seededNoise(n + speciesOffset, 50, seed) * 5;
         const grouped = leader && attempt < 128;
-        const x = Math.round(grouped ? leader.x + Math.sin(angle) * distance : (seededNoise(n + speciesOffset, 10, seed) - 0.5) * 80);
-        const z = Math.round(grouped ? leader.z + Math.cos(angle) * distance : (seededNoise(n + speciesOffset, 20, seed) - 0.5) * 80);
+        const point = grouped ? movePlanetPosition(leader, angle * 180 / Math.PI, distance)
+          : movePlanetPosition(spawn, angle * 180 / Math.PI, 6 + seededNoise(n + speciesOffset, 10, seed) * 50);
+        const { x, z } = point;
         if (terrainHeight(x, z, seed) < 0.6 || !inWildlifeHabitat(species, biomeAt(x, z, seed))) continue;
         if (planetDistanceMeters({ x, z }, spawn) < (species === 'wolf' ? 14 : 6)) continue;
         if ((grouped || species === 'horse') && animals.some(animal =>
@@ -133,9 +138,13 @@ export function isWildlifeState(value: unknown): value is AnimalState[] {
   const ids = new Set<string>();
   return value.every(item => {
     if (!record(item)) return false;
+    if (!validHorseTraining(item)) return false;
+    if (!validWildlifeNutrition(item)) return false;
+    if (item.corpsePhysics !== undefined && (item.health !== 0 || !supportsQuadrupedCorpse(String(item.species))
+      || !isAnimalCorpsePhysics(item.corpsePhysics))) return false;
     const { species, id, behavior, x, z, homeX, homeZ, heading, health, decisionTimer, attackTimer, decisions,
       juvenileAge, breedingProgress, carcassAge, activity, sex, birthSerial } = item;
-    if (!isWildlifeSpecies(species) || typeof id !== 'string' || !new RegExp(`^${species}-[0-9]+$`).test(id)
+    if (!isWildlifeSpecies(species) || typeof id !== 'string' || !new RegExp(`^${species}-[0-9]+(?:-site-[0-9]+:[0-9]+:[0-2])?$`).test(id)
       || !Number.isSafeInteger(Number(id.split('-')[1])) || ids.has(id)
       || typeof behavior !== 'string' || !['wander', 'rest', 'flee', 'chase', 'fly'].includes(behavior)) return false;
     ids.add(id);
@@ -187,12 +196,19 @@ export function updateWildlife(
   people: readonly WildlifePerson[] = [],
   environment?: WildlifeEnvironment,
   carcassTimeScale = 1,
+  controlledAnimalId?: string,
 ) {
   if (!Number.isFinite(dt) || dt < 0) return;
   const snapshot = animals.map(animal => ({ ...animal }));
   for (const animal of animals) {
     if (animal.health <= 0) continue;
+    advanceWildlifeHunger(animal, dt);
+    if (animal.species === 'horse' && animal.horseFeedCooldown !== undefined) {
+      animal.horseFeedCooldown = Math.max(0, animal.horseFeedCooldown - dt);
+    }
+    if (animal.id === controlledAnimalId) continue;
     const previousHeading = animal.heading;
+    const wasFeeding = animal.activity === 'feed';
     delete animal.activity;
     animal.geographic ??= planetPositionToGeographic(animal.x, animal.z);
     animal.attackTimer = Math.max(0, animal.attackTimer - dt);
@@ -242,7 +258,7 @@ export function updateWildlife(
         }
       } else {
         const carcass = distanceBetween(animal, { x: animal.homeX, z: animal.homeZ }) < 18
-          ? scavengingTarget(animal, animals, maxHealth[animal.species]) : undefined;
+          ? scavengingTarget(animal, animals, maxHealth[animal.species], wasFeeding) : undefined;
         if (carcass) {
           target = carcass;
           animal.behavior = 'chase';
@@ -266,8 +282,9 @@ export function updateWildlife(
       const members = groupMembers(animal, snapshot);
       const threat = snapshot.find(other => isPredator(other.species) && other.health > 0
         && (distanceBetween(other, animal) < 5 || members.some(member => distanceBetween(other, member) < 5)));
-      const startled = playerStartlesWildlife(playerDistance, playerMotion)
-        || members.some(member => playerStartlesWildlife(distanceBetween(player, member), playerMotion));
+      const familiarHorse = animal.species === 'horse' && (animal.horseTrust ?? 0) > 0;
+      const startled = !familiarHorse && (playerStartlesWildlife(playerDistance, playerMotion)
+        || members.some(member => playerStartlesWildlife(distanceBetween(player, member), playerMotion)));
       if (startled || threat) {
         target = startled ? player : threat;
         flee = true;
@@ -281,7 +298,13 @@ export function updateWildlife(
         // Continue along the accepted escape bearing before resuming cohesion,
         // seasonal feeding or home-directed sleep. No stale threat references.
         target = movePlanetPosition(animal, animal.heading * 180 / Math.PI, 1, animal.geographic);
-      } else if (!restPeriod) {
+      } else if ((!restPeriod || (animal.hunger ?? 0) >= 0.8) && (wildlifeNeedsFood(animal) || wasFeeding && (animal.hunger ?? 0) > 0.05)
+        && mayGraze(animal.species, biomeAt(animal.x, animal.z, seed), environment)
+        && heightAt(animal.x, animal.z) > 0.1) {
+        graze(animal, dt);
+        // Threat and close-group alarm handling above always takes priority.
+        // Remain in the herd's current habitat rather than teleporting to food.
+      } else if (!restPeriod && !(animal.species === 'horse' && (animal.horseFeedCooldown ?? 0) > 0)) {
         const groupTarget = groupMovement(animal, snapshot) ?? seasonalForageTarget(animal, snapshot, environment);
         if (groupTarget) {
           target = groupTarget;
@@ -291,7 +314,12 @@ export function updateWildlife(
         }
       }
     }
-    if (!target && restPeriod) {
+    if (!target && animal.activity === 'feed') {
+      // Keep the accepted graze while still allowing zero-step collision
+      // recovery below; do not let the generic rest clock overwrite feeding.
+    } else if (!target && animal.species === 'horse' && (animal.horseFeedCooldown ?? 0) > 0) {
+      animal.behavior = 'rest'; animal.activity = 'feed';
+    } else if (!target && restPeriod) {
       const home = { x: animal.homeX, z: animal.homeZ };
       const distance = distanceBetween(animal, home);
       if (distance > 0.7) {

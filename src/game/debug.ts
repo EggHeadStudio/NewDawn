@@ -11,6 +11,7 @@ import type { PlanetaryRuntimeFrame } from '../runtime-frame';
 import type { ServiceStation } from '../service-station';
 import type { AlienVariant } from '../systems/aliens/variants';
 import type { BodyDebugState } from '../systems/wildlife/bodies';
+import { cloneAnimalCorpse } from '../systems/wildlife/animal-corpse-state';
 import { removalTargetKey, visibleInScene, type RemovalTarget } from '../systems/construction/removal-picker';
 import type { BuildingRecord } from '../systems/construction/build-runtime';
 import type { createPhysicalStoneRuntime } from '../systems/interaction/physical-stones';
@@ -187,6 +188,8 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
           authoredAnimation: enemy.getObjectByName('authored-alien')?.userData.animation ?? null,
           breachWindup: enemy.userData.breach ? { damage: enemy.userData.breach.blocker.damage ?? null } : null })),
         wildlife: wildlife.map(animal => ({ id: animal.id, species: animal.species, x: animal.x, z: animal.z, health: animal.health,
+          corpsePhysics: animal.corpsePhysics ? cloneAnimalCorpse(animal.corpsePhysics) : null,
+          corpseStatus: animalModels.get(animal.id)?.userData.corpsePhysics ?? null,
           heading: animal.heading, visualHeading: animalModels.get(animal.id)?.rotation.y ?? null,
           behavior: animal.behavior, carcassAge: animal.carcassAge ?? null,
           activity: animal.activity ?? null, juvenileAge: animal.juvenileAge ?? null,

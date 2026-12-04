@@ -22,6 +22,7 @@ export type BuildingRecord = PowerNode & {
   paintColor?: string;
   damage?: number;
   owner?: StructureOwner;
+  storageShelves?: 1 | 2;
 };
 
 interface BuildActionDependencies {

@@ -1,6 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { findLivingSite, loadLivingFixture, saveLivingGame, startLivingFixture } from './living-world-fixture';
 import { captureScreenshots } from './screenshot-policy';
+import type { BodyDebugState } from '../src/systems/wildlife/bodies';
+
+const bodyDebug = (page: Page, id: string) => page.evaluate(bodyId => (window as unknown as {
+  __newDawnState(): { bodies: BodyDebugState[] };
+}).__newDawnState().bodies.find(body => body.id === bodyId), id);
+async function settledBody(page: Page, id: string) {
+  await expect.poll(async () => {
+    const body = await bodyDebug(page, id);
+    return !!body?.authored && body.articulated && body.visible && !body.falling && body.ragdoll?.sleeping;
+  }, { timeout: 12000 }).toBe(true);
+}
 
 for (const touch of [false, true]) {
   const layout = touch ? 'portrait' : 'desktop';
@@ -28,10 +39,12 @@ for (const touch of [false, true]) {
         const worker = kind === 'human' ? save.autonomousNpc : undefined;
         if (worker) Object.assign(worker, { x: x + 1.2, y, z, health: 0, inventory: { food: 1, water: 1 } });
         const id = worker ? `worker:${worker.id}` : 'body:1';
+        const bodyPose = () => bodyDebug(page, id);
         save.bodies = [{ id, kind, ...(worker ? { workerId: worker.id } : {}),
           ...(kind === 'alien' ? { variant: 'small' as const } : {}),
           x: x + 1.2, y, z, yaw: 0, age: 0 }];
         await loadLivingFixture(page, save);
+        await settledBody(page, id);
         await expect(page.locator('#actionB span')).toHaveText(worker ? 'Aino' : 'Carry body');
         await interact();
         if (worker) {
@@ -40,10 +53,7 @@ for (const touch of [false, true]) {
           else await page.locator('#workerCarryBody').click();
         }
         await expect(page.locator('#actionB span')).toHaveText('Drop body');
-        const bodyPose = () => page.evaluate(bodyId => (window as Window & { __newDawnState(): {
-          bodies: Array<{ id: string; falling: boolean; pose: { x: number; y: number; z: number; pitch: number } }>;
-        } }).__newDawnState().bodies.find(body => body.id === bodyId)!, id);
-        await expect.poll(async () => (await bodyPose()).pose.pitch).toBeGreaterThan(1.6);
+        await expect.poll(async () => (await bodyPose())?.pose?.pitch ?? 0).toBeGreaterThan(1.6);
         const carried = await saveLivingGame(page);
         expect(carried.bodies).toHaveLength(1);
         expect(carried.bodies![0]).toMatchObject({ id, kind, carried: true });
@@ -51,33 +61,51 @@ for (const touch of [false, true]) {
         await page.reload();
         await page.locator('#continueGame').click();
         await expect(page.locator('#actionB span')).toHaveText('Drop body');
+        await expect.poll(async () => (await bodyPose())?.authored, { timeout: 12000 }).toBe(true);
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await page.keyboard.down('w');
         await page.waitForTimeout(500);
         await page.keyboard.up('w');
-        const loadedPose = (await bodyPose()).pose;
+        const loadedPose = (await bodyPose())!.pose!;
         expect(loadedPose.pitch).toBeGreaterThan(1.6);
-        const carryingPlayer = await page.evaluate(() => (window as Window & { __newDawnState(): {
+        const carryingPlayer = await page.evaluate(() => (window as unknown as { __newDawnState(): {
           player: { x: number; y: number; z: number };
         } }).__newDawnState().player);
         expect(loadedPose.y - carryingPlayer.y).toBeGreaterThan(1.4);
         expect(Math.hypot(loadedPose.x - carryingPlayer.x, loadedPose.z - carryingPlayer.z)).toBeGreaterThan(0.35);
         if (captureScreenshots) await page.screenshot({ path: info.outputPath(`${kind}-carried.png`) });
         await interact();
-        await expect.poll(async () => (await bodyPose()).falling, { intervals: [20, 40] }).toBe(true);
+        await expect.poll(async () => (await bodyPose())?.falling, { intervals: [20, 40] }).toBe(true);
         await expect(page.locator('#toast')).toHaveText('Body dropped');
-        await expect.poll(async () => (await bodyPose()).falling).toBe(false);
+        await settledBody(page, id);
         const dropped = await saveLivingGame(page);
         expect(dropped.bodies).toHaveLength(1);
         expect(dropped.bodies![0].carried).toBeUndefined();
         expect(dropped.bodies![0].age).toBeGreaterThanOrEqual(carried.bodies![0].age);
-        expect(Math.hypot(dropped.bodies![0].x - dropped.player.x, dropped.bodies![0].z - dropped.player.z)).toBeGreaterThan(1);
+        const physical = dropped.bodies![0];
+        expect(physical.ragdoll?.sleeping).toBe(true);
+        expect(physical.ragdoll?.points).toHaveLength(48);
+        expect(physical.ragdoll!.lengths.every(length => length > 0)).toBe(true);
+        const clearance = await page.evaluate(async body => {
+          const { World } = await import('/NewDawn/src/world.ts');
+          const world = new World(body.seed);
+          try {
+            return Array.from({ length: 16 }, (_, index) => {
+              const points = body.remains.ragdoll!.points;
+              const x = body.remains.x + points[index * 3], z = body.remains.z + points[index * 3 + 2];
+              return body.remains.y + points[index * 3 + 1] - world.heightAt(x, z);
+            });
+          } finally { world.dispose(); }
+        }, { seed: dropped.seed, remains: physical });
+        expect(Math.min(...clearance)).toBeGreaterThan(-0.15);
         expect(dropped.terrain).toEqual(save.terrain);
         await page.reload();
         await page.locator('#continueGame').click();
+        await settledBody(page, id);
         const restored = await saveLivingGame(page);
         expect(restored.bodies![0]).toMatchObject({ id, kind });
         expect(restored.bodies![0].carried).toBeUndefined();
+        expect(restored.bodies![0].ragdoll?.points).toHaveLength(48);
         if (worker) expect(restored.autonomousNpc?.inventory).toEqual(worker.inventory);
       }
     } finally { await context.close(); }
@@ -102,18 +130,21 @@ test('fresh animal food is harvested once, while rotten carcasses give no food',
   await expect(page.locator('#toast')).toHaveText('Harvested 1 food');
   const harvested = await saveLivingGame(page);
   expect(harvested.resources.food).toBe(1);
-  expect(harvested.wildlife).toHaveLength(0);
+  expect(harvested.wildlife?.some(animal => animal.id === 'rabbit-99')).toBe(false);
   await page.reload();
   await page.locator('#continueGame').click();
   await interact(page);
-  expect((await saveLivingGame(page)).resources.food).toBe(1);
+  const continued = await saveLivingGame(page);
+  expect(continued.resources.food).toBe(1);
+  expect(continued.wildlife?.some(animal => animal.id === 'rabbit-99')).toBe(false);
   base.wildlife![0].carcassAge = 43201;
   await loadLivingFixture(page, base);
   await interact(page);
   await expect(page.locator('#toast')).toHaveText('Nothing to interact with');
   const rotten = await saveLivingGame(page);
   expect(rotten.resources.food).toBe(0);
-  expect(rotten.wildlife).toHaveLength(1);
+  expect(rotten.wildlife?.filter(animal => animal.id === 'rabbit-99')).toHaveLength(1);
+  expect(rotten.wildlife?.find(animal => animal.id === 'rabbit-99')?.carcassAge).toBeGreaterThanOrEqual(43201);
 });
 
 async function interact(page: Page) {
@@ -130,7 +161,7 @@ test('body stages and expiry persist across Continue', { tag: '@bodies' }, async
     x: x + 1.5 + index, y, z, yaw: 0, age,
   }));
   await loadLivingFixture(page, save);
-  const bodies = () => page.evaluate(() => (window as Window & { __newDawnState(): {
+  const bodies = () => page.evaluate(() => (window as unknown as { __newDawnState(): {
     bodies: Array<{ id: string; stage: string; visible: boolean; flies: boolean }>;
   } }).__newDawnState().bodies);
   await expect.poll(bodies).toEqual([

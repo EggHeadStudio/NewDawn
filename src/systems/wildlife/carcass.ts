@@ -1,4 +1,5 @@
 import type { AnimalState } from '../../wildlife';
+import { carcassFoodYield } from './nutrition';
 
 // Ages are game seconds, not wall-clock seconds. Old saves retain their age.
 export const CARCASS_FRESH_SECONDS = 12 * 60 * 60;
@@ -19,6 +20,7 @@ export function makeCarcass(animal: AnimalState) {
   }
   animal.health = 0;
   animal.carcassAge = 0;
+  animal.carcassFood = carcassFoodYield(animal.species);
   animal.behavior = 'rest';
   delete animal.activity;
   delete animal.breedingProgress;

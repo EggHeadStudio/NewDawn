@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { transportBearing } from '../../geography';
 import { movePlanetPosition, planetDistanceMeters, planetPositionToGeographic, PLANET_WIDTH, PLANET_HEIGHT } from '../../planet';
 import { PlanetaryRuntimeFrame } from '../../runtime-frame';
+import type { StructuralPiece } from '../../construction';
+import { strikeStructure } from '../construction/damage';
 import {
   createNightWanderers, createWandererFixture, createWandererView, isWandererSnapshot,
   wandererFootCycle, WANDERER_LIMITS, WANDERER_SPEC,
@@ -36,6 +38,30 @@ function contact(f: ReturnType<typeof fixture>, target: string, kind: 'building'
 }
 
 describe('bounded night mountain wanderers', () => {
+  it.each(['tall-tusked', 'broad-backed'] as const)('%s crushing contact damages and ultimately breaks every structural material', kind => {
+    const f = fixture();
+    restoreAt(f, kind);
+    f.sim.update(.1);
+    const hit = contact(f, 'template');
+    let pieces: StructuralPiece[] = (['wall', 'stoneWall', 'metalDoor'] as const).map(kind => ({
+      id: kind, kind, x: hit.x, y: hit.bottom, z: hit.z, level: 0, rotation: 0, open: false,
+    }));
+    f.contacts.push(...pieces.map(piece => ({ ...hit, id: piece.id, target: piece.id })));
+    vi.mocked(f.deps.damageStructure).mockImplementation((id, force) => {
+      const piece = pieces.find(piece => piece.id === id);
+      if (piece) strikeStructure(pieces, piece, force, () => hit.bottom);
+    });
+    for (let i = 0; i < 20; i++) f.sim.update(.1);
+    expect(pieces.map(piece => [piece.kind, piece.damage])).toEqual([['stoneWall', 40], ['metalDoor', 30]]);
+    // Reload both existing optional damage values and wanderer cadence. No
+    // special material bypass, new save field, salvage or combat hook needed.
+    pieces = JSON.parse(JSON.stringify(pieces)) as StructuralPiece[];
+    expect(f.sim.restore(f.sim.snapshot())).toBe(true);
+    for (let i = 0; i < 60; i++) f.sim.update(.1);
+    expect(pieces).toEqual([]);
+    expect(f.deps.damageStructure).toHaveBeenCalledWith('metalDoor', 120);
+  });
+
   it('is optional/legacy safe, spawns only at night, max two distinct original silhouettes', () => {
     const f = fixture();
     expect(f.sim.restore(undefined)).toBe(true);

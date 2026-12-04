@@ -1,6 +1,7 @@
 import { buildingCosts, isFireFixtureKind, type BuildingKind, type HandTool, type Inventory, type Tool } from './gameplay';
 import type { Outfit } from './assets';
 import type { NpcState } from './systems/npc/taru';
+import { isNavigationAnchor } from './systems/npc/travel-motion';
 import { safeSpawn } from './world';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
@@ -23,9 +24,10 @@ import { isResourceStock, type ResourceStock } from './storage';
 import { isHealingCredit, isNeeds, type Needs } from './survival';
 import { isServiceStation, type ServiceStation } from './service-station';
 import { isHandledStones, type HandledStones } from './handled-stones';
-import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isReplacementLineage, isSecondSurvivor, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './systems/npc/workers';
+import { isAdditionalPopulation, isAutonomousNpc, isPendingAdditionalWorkers, isReplacementLineage, isSecondSurvivor, isSettlerId, type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState, type SecondSurvivorState } from './systems/npc/workers';
 import { isDivingState, type DivingState } from './diving';
 import { isCommunityState, type CommunityState } from './systems/settlements/community';
+import { isWorldLifeState, type WorldLifeState } from './systems/settlements/world-life';
 import { isStorageOwnership } from './systems/storage/ownership';
 import { isBodyStateList, type BodyState } from './systems/wildlife/bodies';
 import { isWandererSnapshot, type ReadonlyWandererSnapshot } from './systems/aliens/wanderers';
@@ -44,9 +46,9 @@ export interface SaveData {
   bodies?: BodyState[];
   nightWanderers?: ReadonlyWandererSnapshot;
   player: { x: number; z: number; y?: number };
-  npc: { x: number; z: number };
+  npc: { x: number; z: number; y?: number };
   resources: Inventory;
-  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string; damage?: number; owner?: StructureOwner }>;
+  buildings: Array<{ kind: BuildingKind; x: number; z: number; y: number; rotation: number; charge?: number; smelting?: SmeltingJob; id?: string; lit?: boolean; contents?: ResourceStock; paintColor?: string; damage?: number; owner?: StructureOwner; storageShelves?: 1 | 2 }>;
   torch?: TorchState;
   bucket?: Exclude<BucketState['load'], 'none'>;
   structures?: StructuralPiece[];
@@ -59,6 +61,7 @@ export interface SaveData {
   paint?: SurfacePaint[];
   atlas?: AtlasState;
   communities?: CommunityState;
+  worldLife?: WorldLifeState;
   stones?: number;
   handledStones?: HandledStones;
   selectedWeapon?: HandTool;
@@ -117,6 +120,7 @@ function matchesProjectedPosition(value: GeographicPosition, position: unknown) 
 }
 
 export function isSaveData(value: unknown): value is SaveData {
+  if (isObject(value) && value.worldLife !== undefined && !isWorldLifeState(value.worldLife)) return false;
   if (value && typeof value === 'object' && 'nightWanderers' in value && value.nightWanderers !== undefined
     && (!isWandererSnapshot(value.nightWanderers) || !('seed' in value) || value.nightWanderers.seed !== value.seed)) return false;
   if (typeof value === 'object' && value !== null && 'bodies' in value
@@ -126,6 +130,7 @@ export function isSaveData(value: unknown): value is SaveData {
     || (value.highlandTerrain !== undefined && value.highlandTerrain !== true)
     || !isPosition(value.player, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
     || !isPosition(value.npc, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
+    || (value.npc.y !== undefined && (!isNumber(value.npc.y) || Math.abs(value.npc.y) > 10000))
     || !isPosition(value.vehicle, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
     || !isObject(value.resources) || !isObject(value.terrain) || !isObject(value.calendar)
     || !Array.isArray(value.buildings)) return false;
@@ -285,6 +290,15 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.autonomousNpc !== undefined && !isAutonomousNpc(value.autonomousNpc)) return false;
   if (value.secondSurvivor !== undefined && !isSecondSurvivor(value.secondSurvivor)) return false;
   if (value.additionalWorkers !== undefined && !isAdditionalPopulation(value.additionalWorkers)) return false;
+  const settlers = (value.additionalWorkers ?? []).filter(worker => isSettlerId(worker.id));
+  if (settlers.length && !value.worldLife) return false;
+  if (value.worldLife) {
+    const life = value.worldLife as WorldLifeState;
+    if (life.settlements.some(site => !settlers.some(worker => worker.id === `settler-${site.index}`))
+      || settlers.some(worker => !life.settlements.some(site => worker.id === `settler-${site.index}`))) return false;
+    if (Array.isArray(value.wildlife) && value.wildlife.some((animal: AnimalState) =>
+      animal.id.includes('-site-') && !life.encounters.some(e => e.animals.some(a => a.id === animal.id)))) return false;
+  }
   if (value.pendingAdditionalWorkers !== undefined && (!isAdditionalPopulation(value.additionalWorkers)
     || !isPendingAdditionalWorkers(value.pendingAdditionalWorkers, value.additionalWorkers))) return false;
   if (value.expandedPopulation !== undefined && (value.expandedPopulation !== true
@@ -301,6 +315,7 @@ export function isSaveData(value: unknown): value is SaveData {
     && (!Array.isArray(value.tools) || !value.tools.includes('pickaxe'))) return false;
   if (value.npcState !== undefined) {
     if (!isObject(value.npcState) || typeof value.npcState.recruited !== 'boolean'
+      || (value.npcState.navigationAnchor !== undefined && !isNavigationAnchor(value.npcState.navigationAnchor))
       || !['idle', 'wood', 'stone'].includes(String(value.npcState.job))
       || ![null, 'wood', 'stone'].includes(value.npcState.carrying as string | null)
       || (value.npcState.trust !== undefined && (!isNumber(value.npcState.trust)

@@ -1,8 +1,8 @@
 import { addPiece, isFloorPiece, pieceCosts, type StructuralPiece } from '../../construction';
 import { floorPlacementProblem } from '../construction/support';
 import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters } from '../../planet';
-import { NPC_BUILD_SECONDS, NPC_HOME_STAGES, NPC_MATERIAL_CAPACITY, type BuilderMaterial, type NpcHomeSite } from './home-state';
-import { matchesNpcHomePiece, npcHomePlan, npcHomeSupportPiece } from './home-plan';
+import { NPC_BUILD_SECONDS, NPC_MATERIAL_CAPACITY, type BuilderMaterial, type NpcHomeSite } from './home-state';
+import { matchesNpcHomePiece, npcHomePlan, npcHomeSupportPiece, npcHomeWorkPoint } from './home-plan';
 import { findNpcHomeSite, npcHomeSiteProblem, type NpcHomeSiteDependencies } from './home-sites';
 import type { WorkerState } from './workers';
 
@@ -77,13 +77,13 @@ export function createNpcHomeBuilder(deps: NpcHomeBuilderDependencies) {
     }
     const home = worker.homeBuild;
     if (!home) return null;
-    const plan = npcHomePlan(worker.id, home.site);
+    const plan = npcHomePlan(worker.id, home.site, home.version);
     // A real roof and every enclosing frame must still exist; persisted stage alone is not shelter.
-    if (!plan.slice(0, 7).every(piece => deps.structures.some(actual => matchesNpcHomePiece(actual, piece)))) return null;
+    if (!plan.filter(piece => piece.kind !== 'window').every(piece => deps.structures.some(actual => matchesNpcHomePiece(actual, piece)))) return null;
     const entry = { ...home.site, z: home.site.z + 2.2 };
     if (planetDistanceMeters(position, home.site) < 0.6) runtime.entering = true;
     if (planetDistanceMeters(position, entry) < 0.45) runtime.entering = true;
-    const door = deps.structures.find(piece => piece.id === plan[5].id);
+    const door = deps.structures.find(piece => piece.id === plan.find(piece => piece.kind === 'door' && piece.z > home.site.z)?.id);
     // Never open a closed door through a wall or remotely.
     if (!door?.open) {
       runtime.entering = false;
@@ -144,24 +144,24 @@ export function createNpcHomeBuilder(deps: NpcHomeBuilderDependencies) {
       const site = findNpcHomeSite(worker, deps, runtime.search++);
       if (!site) return defer(15);
       if (deps.canSettle && !deps.canSettle(worker.id, site)) return defer(15);
-      worker.homeBuild = { version: 1, site, stage: 0, workSeconds: 0 };
+      worker.homeBuild = { version: 2, site, stage: 0, workSeconds: 0 };
       deps.changed(worker, 'plan');
     }
     const home = worker.homeBuild;
-    const plan = npcHomePlan(worker.id, home.site);
+    const plan = npcHomePlan(worker.id, home.site, home.version);
     const existing = new Map(deps.structures.map(piece => [piece.id, piece]));
     if (plan.some(piece => existing.has(piece.id) && !matchesNpcHomePiece(existing.get(piece.id)!, piece))) {
       return defer();
     }
     // Demolished pieces are rebuilt at full cost; no stage can mint a missing paid piece.
     const missing = plan.findIndex(piece => !existing.has(piece.id));
-    const stage = missing < 0 ? NPC_HOME_STAGES : missing;
+    const stage = missing < 0 ? plan.length : missing;
     if (stage !== home.stage) {
       home.stage = stage;
       home.workSeconds = 0;
       deps.changed(worker, 'plan');
     }
-    if (stage === NPC_HOME_STAGES) return defer();
+    if (stage === plan.length) return defer();
     // Old saves may contain an automatically reserved but never funded site.
     // Keep that reservation, but do not divert ordinary stone into its pack.
     if (stage === 0 && !plan.some(piece => existing.has(piece.id)) && !canStart()) return defer();
@@ -213,8 +213,7 @@ export function createNpcHomeBuilder(deps: NpcHomeBuilderDependencies) {
     runtime.target = null;
     runtime.gatherSeconds = 0;
     // Glaze from outside its own wall, not diagonally through the narrow entrance.
-    const workPoint: NpcHomeSite = piece.kind === 'window'
-      ? { ...home.site, x: home.site.x + 2.2 } : { ...home.site, z: home.site.z + 2.2 };
+    const workPoint = npcHomeWorkPoint(piece, home.site, home.version);
     if (planetDistanceMeters(context.position, workPoint) > 0.4) return { activity: 'building', destination: workPoint };
     if (Math.abs(context.position.y - home.site.y) > 0.5
       || !deps.canInteract(worker, context.position, interactionFace(context.position, piece))) return defer();

@@ -92,6 +92,17 @@ describe('finite corpse gameplay', () => {
     expect(runtime.interact()).toBe(false);
     expect(live.addFood).toHaveBeenCalledTimes(1);
   });
+  it('harvests only the whole food left by scavengers and never refills an exhausted carcass', () => {
+    const { live, runtime } = fixture();
+    live.animals.push({ ...carcass(), carcassFood: 2.4 });
+    live.packRoom.mockReturnValue(2);
+    expect(runtime.interact()).toBe(true);
+    expect(live.addFood).toHaveBeenCalledExactlyOnceWith(2);
+    live.animals.push({ ...carcass(), carcassFood: 0 });
+    expect(runtime.hint()).toBeUndefined();
+    expect(runtime.interact()).toBe(false);
+    expect(live.addFood).toHaveBeenCalledTimes(1);
+  });
 
   it('transfers defeats out of combat exactly once and persists carrying through reload', () => {
     const { live, runtime } = fixture();
@@ -185,16 +196,18 @@ describe('finite corpse gameplay', () => {
     expect(runtime.inspect()[0].transitioning).toBe(false);
   });
 
-  it('places a giant outside the player footprint and retains it when dynamic clearance fails', () => {
+  it('releases at the shoulder without teleporting and retains a giant when landing clearance fails', () => {
     const f = fixture();
     const actor = enemy();
     actor.userData.alienVariant = 'giant';
     f.runtime.acceptEnemy(actor);
     f.runtime.interact();
+    const shoulderPose = f.runtime.inspect()[0].pose!;
     f.runtime.interact();
     const body = f.runtime.snapshot()[0];
     expect(body.carried).toBeUndefined();
-    expect(planetDistanceMeters(body, f.live.player.position)).toBeGreaterThan(1.7 + 0.35);
+    expect(body.x).toBeCloseTo(shoulderPose.x, 6);
+    expect(body.z).toBeCloseTo(shoulderPose.z, 6);
 
     const base = fixture();
     const dropClear = vi.fn(() => false);

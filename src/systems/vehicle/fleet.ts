@@ -3,21 +3,25 @@ import { nearestPlanetPosition, planetCoordinates, planetDistanceMeters, PLANET_
 import { createRoverVisual, roverWheelSamplePoints, type RoverVisual } from '../../rover';
 import type { World } from '../../world';
 import type { GameSystem } from '../../game/system';
+import { createVehicleDiscovery, validVehicleSite, VEHICLE_SAVE_LIMIT, vehicleRegion } from './discovery';
 
-export type ParkedRover = { x: number; y: number; z: number; yaw: number };
+export type ParkedRover = { x: number; y: number; z: number; yaw: number; site?: string };
 const LIMIT = 6;
 const VIEW_RANGE = 74;
 const SEPARATION = 64;
 
 export function isParkedRoverList(value: unknown): value is ParkedRover[] {
-  if (!Array.isArray(value) || value.length > LIMIT) return false;
+  if (!Array.isArray(value) || value.length > VEHICLE_SAVE_LIMIT) return false;
   const positions = new Set<string>();
+  const sites = new Set<string>();
   return value.every((entry: unknown) => {
     if (typeof entry !== 'object' || entry === null) return false;
-    const { x, y, z, yaw } = entry as Partial<ParkedRover>;
+    const { x, y, z, yaw, site } = entry as Partial<ParkedRover>;
     if (typeof x !== 'number' || typeof z !== 'number' || typeof y !== 'number' || typeof yaw !== 'number'
       || !Number.isFinite(yaw) || !Number.isFinite(y) || Math.abs(y) > 1024
       || !Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > PLANET_WIDTH || Math.abs(z) > PLANET_WIDTH) return false;
+    if (!validVehicleSite(site) || site !== undefined && sites.has(site)) return false;
+    if (site !== undefined) sites.add(site);
     const point = planetCoordinates(x, z);
     const key = `${point.x},${point.z}`;
     if (positions.has(key)) return false;
@@ -57,6 +61,9 @@ interface FleetDependencies {
   readonly rover: Group;
   readonly player: Group;
   initialSpots(): ParkedRover[];
+  discoverSpots?(seed: number, anchor: { x: number; z: number }): ParkedRover[];
+  blocked?(pose: ParkedRover): boolean;
+  toast?(message: string): void;
   surfaceAt(x: number, z: number, referenceY: number): number;
   activate(pose: ParkedRover): void;
 }
@@ -68,6 +75,8 @@ function storedPose(position: Vector3, yaw: number): ParkedRover {
 
 export function createRoverFleet(deps: FleetDependencies) {
   let parked: ParkedRover[] | undefined;
+  const discovery = createVehicleDiscovery();
+  let capacityNotice = false;
   const views = new Map<number, RoverVisual>();
   const wheelPoints = { frontLeft: { x: 0, z: 0 }, frontRight: { x: 0, z: 0 }, rearLeft: { x: 0, z: 0 }, rearRight: { x: 0, z: 0 } };
   const support = { frontLeft: 0, frontRight: 0, rearLeft: 0, rearRight: 0 };
@@ -77,8 +86,29 @@ export function createRoverFleet(deps: FleetDependencies) {
     for (const view of views.values()) view.dispose();
     views.clear();
     parked = undefined;
+    discovery.reset();
+    capacityNotice = false;
   }
   function refresh() {
+    const region = deps.discoverSpots && discovery.next(deps.player.position);
+    const list = getParked();
+    if (region) {
+      if (list.length >= VEHICLE_SAVE_LIMIT) {
+        if (!capacityNotice) deps.toast?.('Rover discovery storage is full; existing vehicles are preserved');
+        capacityNotice = true;
+      } else {
+        deps.discoverSpots!(region.seed, region.anchor).forEach((pose, slot) => {
+          const site = `${region.key}:${slot}`;
+          if (list.length >= VEHICLE_SAVE_LIMIT || vehicleRegion(pose).key !== region.key
+            || planetDistanceMeters(pose, deps.player.position) > 150
+            || deps.blocked?.(pose)
+            || list.some(other => other.site === site || planetDistanceMeters(other, pose) < SEPARATION)
+            || planetDistanceMeters(deps.rover.position, pose) < SEPARATION) return;
+          const point = planetCoordinates(pose.x, pose.z);
+          list.push({ ...pose, x: point.x, z: point.z, site, yaw: point.reflected ? Math.PI - pose.yaw : pose.yaw });
+        });
+      }
+    }
     getParked().forEach((saved, index) => {
       const player = deps.player.position;
       let view = views.get(index);
@@ -122,7 +152,7 @@ export function createRoverFleet(deps: FleetDependencies) {
     const { rover, index } = nearest();
     if (index === undefined) return false;
     const list = getParked();
-    list[index] = storedPose(deps.rover.position, deps.rover.rotation.y);
+    list[index] = { ...storedPose(deps.rover.position, deps.rover.rotation.y), site: list[index].site };
     deps.activate({ x: rover.position.x, y: rover.position.y, z: rover.position.z, yaw: rover.rotation.y });
     refresh();
     return true;

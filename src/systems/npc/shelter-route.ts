@@ -71,7 +71,12 @@ export function createNpcShelterRoutes(deps: NpcShelterRouteDependencies) {
       if (!inside) continue;
       candidates.push({ target, doorId: door.id, outside, passage, inside, phase: contains(property, position) ? 'close' : 'approach' });
     }
-    candidates.sort((a, b) => planetDistanceMeters(position, a.outside) - planetDistanceMeters(position, b.outside));
+    candidates.sort((a, b) => {
+      // Secure an already open entrance before opening yet another one.
+      const openPriority = leaving ? 0 : Number(Boolean(pieces.find(piece => piece.id === b.doorId)?.open))
+        - Number(Boolean(pieces.find(piece => piece.id === a.doorId)?.open));
+      return openPriority || planetDistanceMeters(position, a.outside) - planetDistanceMeters(position, b.outside);
+    });
     return candidates[0] ?? null;
   }
 
@@ -123,6 +128,14 @@ export function createNpcShelterRoutes(deps: NpcShelterRouteDependencies) {
     }
     // A changed/opened entrance suspends resting until it can be secured again.
     if (route.phase === 'rest' && door.open) { route.phase = 'close'; return route.inside; }
+    if (route.phase === 'rest' && !property.secure) {
+      const unsecured = start(worker, route.target, position);
+      if (unsecured && unsecured.doorId !== door.id
+        && deps.structures().find(piece => piece.id === unsecured.doorId)?.open) {
+        routes.set(worker.id, unsecured);
+        return destination(worker, proposed);
+      }
+    }
     return interior.waypoint(worker, property, position, route.target, 'rest') ?? route.target;
   }
 
@@ -171,8 +184,24 @@ export function createNpcShelterRoutes(deps: NpcShelterRouteDependencies) {
     interior.forget(worker.id);
     return null;
   }
+  /** Ordinary work/follow goals use the same permission and door protocol. */
+  function goalWaypoint(worker: WorkerState, target: NpcTaskPoint): NpcTaskPoint | null {
+    const position = deps.position(worker);
+    if (!position || (worker.health ?? 100) <= 0 || (worker.grudgeSeconds ?? 0) > 0) return null;
+    if (Math.abs(position.y - target.y) > 0.5) return null;
+    const targetProperty = inspect(worker, target);
+    if (targetProperty) {
+      // Door centreline positions intentionally are not room interiors. Keep
+      // the already authorized transition alive until its clearance phase.
+      if (contains(targetProperty, position) || interior.pending(worker.id)) {
+        return interior.waypoint(worker, targetProperty, position, target, 'rest');
+      }
+      return destination(worker, target);
+    }
+    return exit(worker, target);
+  }
   return {
-    destination, exit,
+    destination, exit, goalWaypoint,
     pending: (id: string) => {
       const route = routes.get(id);
       return !!route && (route.phase !== 'rest' || interior.pending(id));

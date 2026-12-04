@@ -138,7 +138,8 @@ export function authoredAnimalPlayback(species: AuthoredSpecies, name: string, s
   return nominal === undefined ? 1 : Math.max(0, speed) / nominal;
 }
 
-export function updateAuthoredAnimal(root: THREE.Group, dt: number, speed: number, behavior: AnimalBehavior, nearby: boolean) {
+export function updateAuthoredAnimal(root: THREE.Group, dt: number, speed: number, behavior: AnimalBehavior, nearby: boolean,
+  riding?: { rear: boolean }, activity?: 'home' | 'sleep' | 'feed') {
   const animal = instances.get(root);
   if (!animal || animal.disposed || !animal.mixer || !animal.visual) return false;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(speed) || speed < 0) return true;
@@ -149,7 +150,18 @@ export function updateAuthoredAnimal(root: THREE.Group, dt: number, speed: numbe
     entry.bone.quaternion.copy(entry.previous);
     delete entry.previous;
   }
-  const name = authoredAnimalAction(animal.species, speed, behavior, animal.rest);
+  // Feeding is a real simulation activity, not the instance's random idle
+  // variant. Previously half the hungry cows/horses kept their head upright,
+  // while sated resting animals could loop graze indefinitely.
+  const feeding = activity === 'feed';
+  // Birds/squirrels have no appetite simulation: keep their ambient authored
+  // rest variants without turning those visual actions into resource feeding.
+  const rest: RestAction = feeding && animal.actions.has('graze') ? 'graze'
+    : feeding && animal.species === 'bird' ? 'peck' : feeding && animal.species === 'squirrel' ? 'sniff'
+      : animal.species === 'bird' || animal.species === 'squirrel' ? animal.rest : 'idle';
+  const name = riding?.rear && animal.species === 'horse' ? 'rear'
+    : riding && animal.species === 'horse' && speed < 0.025 ? 'idle'
+      : authoredAnimalAction(animal.species, speed, behavior, rest);
   const action = animal.actions.get(name);
   if (!action) throw new Error(`Missing animal animation: ${name}`);
   const playback = authoredAnimalPlayback(animal.species, name, speed);
@@ -194,8 +206,12 @@ export function updateAuthoredAnimalPose(root: THREE.Group, activity: 'home' | '
       else if (/hind_cannon/.test(name)) angle = 0.7 * weight;
     }
     if (name === 'head') angle += 0.22 * weight;
-    if (activity === 'feed' && (name === 'neck' || name === 'neck1')) angle += 0.3;
-    if (activity === 'feed' && name === 'jaw') angle += 0.04 + Math.sin(time * 0.008) * 0.025;
+    // Authored grazers already key the complete neck/head/jaw chain. Adding
+    // the generic overlay on top doubled the neck bend and buried muzzles.
+    const feedingOverlay = activity === 'feed' && !animal.actions.has('graze') && quadruped;
+    if (feedingOverlay && (name === 'neck' || name === 'neck1' || name === 'neck2')) angle += 0.24;
+    if (feedingOverlay && name === 'head') angle += 0.2;
+    if (feedingOverlay && name === 'jaw') angle += 0.04 + Math.sin(time * 0.008) * 0.025;
     if (angle !== 0) {
       entry.previous = entry.bone.quaternion.clone();
       entry.bone.quaternion.multiply(hinge.setFromAxisAngle(hingeAxis, angle));

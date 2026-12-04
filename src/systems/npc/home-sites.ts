@@ -18,16 +18,17 @@ export interface NpcHomeSiteDependencies {
 
 export function npcHomeSiteProblem(site: NpcHomeSite, worker: WorkerState,
   deps: NpcHomeSiteDependencies, ownPieceIds: ReadonlySet<string> = new Set()): string | null {
-  for (const dx of [-2.25, -1.25, 0, 1.25, 2.25]) for (const dz of [-2.25, -1.25, 0, 1.25, 2.25]) {
+  const expanded = worker.homeBuild?.version !== 1;
+  for (const dx of (expanded ? [-2.25, -1.25, 0, 1.25, 2.25, 3.25, 4.25] : [-2.25, -1.25, 0, 1.25, 2.25])) for (const dz of [-2.25, -1.25, 0, 1.25, 2.25]) {
     const height = deps.heightAt(site.x + dx, site.z + dz);
     if (!Number.isFinite(height) || height <= 0.6 || Math.abs(height - site.y) > 0.2) return 'Unsuitable terrain';
   }
-  if (deps.structures.some(piece => !ownPieceIds.has(piece.id) && planetDistanceMeters(piece, site) < 4)) {
+  if (deps.structures.some(piece => !ownPieceIds.has(piece.id) && planetDistanceMeters(piece, site) < (expanded ? 6 : 4))) {
     return 'Existing property is protected';
   }
   if (deps.workers().some(other => other !== worker && other.id !== worker.id && other.homeBuild
     && ((other.health ?? 100) > 0 || other.homeBuild.stage > 0)
-    && planetDistanceMeters(other.homeBuild.site, site) < 6)) return 'Site reserved';
+    && planetDistanceMeters(other.homeBuild.site, site) < (expanded || other.homeBuild.version === 2 ? 10 : 6))) return 'Site reserved';
   return deps.siteClear(site, worker) ? null : 'Site obstructed or unavailable';
 }
 

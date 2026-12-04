@@ -1,11 +1,27 @@
 import { Group, Scene, Vector3 } from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { moveGeographic, transportBearing } from '../../geography';
-import { geographicToPlanetPosition, movePlanetPosition, PLANET_WIDTH, planetPositionToGeographic } from '../../planet';
+import { geographicToPlanetPosition, movePlanetPosition, PLANET_HEIGHT, PLANET_WIDTH, planetDistanceMeters,
+  planetPositionToGeographic, projectedAngleToBearing } from '../../planet';
 import { PlanetaryRuntimeFrame } from '../../runtime-frame';
-import { createWorldFrameRuntime, projectGeographicPosition, transportAngle } from './frame';
+import { createWorldFrameRuntime, projectGeographicPosition, transportAngle, transportProjectedAngle } from './frame';
 
 describe('world frame integration', () => {
+  it.each([
+    [-44.67192, -167.0278, false], [85, 40, false], [60, -179.99999, false], [70, 30, true],
+  ] as const)('preserves a projected heading and physical speed at %s, %s (reflected: %s)', (latitude, longitude, reflected) => {
+    const point = geographicToPlanetPosition(latitude, longitude);
+    if (reflected) { point.x -= PLANET_WIDTH / 2; point.z = PLANET_HEIGHT - point.z; }
+    const angle = 0.78;
+    const start = planetPositionToGeographic(point.x, point.z);
+    const moved = movePlanetPosition(point, projectedAngleToBearing(point, angle), 4);
+    const dx = moved.x - point.x, dz = moved.z - point.z;
+    expect(Math.abs(dx * Math.cos(angle) - dz * Math.sin(angle)) / Math.hypot(dx, dz)).toBeLessThan(0.00002);
+    expect(planetDistanceMeters(point, moved)).toBeCloseTo(4, 5);
+    const transported = transportProjectedAngle(angle, start, moved.geographic, moved);
+    expect(Math.abs(Math.atan2(Math.sin(transported - angle), Math.cos(transported - angle)))).toBeLessThan(0.00002);
+  });
+
   it('relocates only after the movement threshold and rebases nearby projectiles', () => {
     const frame = new PlanetaryRuntimeFrame({ x: 0, z: 0 });
     const player = new Group();

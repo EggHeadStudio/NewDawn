@@ -2,6 +2,7 @@ import { captureScreenshots } from './screenshot-policy';
 import { expect, test, type Page } from '@playwright/test';
 import { geographicDistanceMeters } from '../src/geography';
 import type { SaveData } from '../src/save';
+import { nearbyLifeRegions } from '../src/systems/settlements/world-sites';
 
 type Point = { latitude: number; longitude: number };
 
@@ -117,6 +118,105 @@ for (const layout of [
   { name: 'portrait', width: 390, height: 844, touch: true },
   { name: 'landscape', width: 844, height: 390, touch: true },
 ]) {
+  if (layout.name !== 'landscape') test(`far-island forward movement stays screen-aligned after Atlas travel and Continue: ${layout.name}`,
+    { tag: ['@atlas', '@save'] }, async ({ browser }, info) => {
+      test.setTimeout(120000);
+      const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },
+        hasTouch: layout.touch, isMobile: layout.touch });
+      const page = await context.newPage();
+      const press = async (selector: string) => layout.touch ? page.locator(selector).tap() : page.locator(selector).click();
+      try {
+        await page.goto('./');
+        await page.locator('#introductionChoice').selectOption('free');
+        await press('#newGame');
+        await press('#pauseButton');
+        await press('#saveGame');
+        await expect(page.locator('#panelNotification')).toHaveText('World saved');
+        const fixture = await page.evaluate(async data => {
+          const { World } = await import('/NewDawn/src/world.ts');
+          const { geographicToPlanetPosition } = await import('/NewDawn/src/planet.ts');
+          const point = geographicToPlanetPosition(-44.67192, -167.02780);
+          for (const seed of [data.seed, ...Array.from({ length: 64 }, (_, i) => i + 1)]) {
+            const world = new World(seed, 1, false, data.highlandTerrain);
+            try {
+              const height = world.heightAt(point.x, point.z);
+              if (height < 1 || [-12, 0, 12].some(dx => [-12, 0, 12].some(dz =>
+                Math.abs(world.heightAt(point.x + dx, point.z + dz) - height) > 0.4))) continue;
+              data.seed = seed;
+              data.calendar = { day: 15, minute: 720, speed: 0.5 };
+              data.buildings = []; data.structures = []; data.wildlife = [];
+              world.updateChunks(point.x, point.z, true);
+              data.depleted = [...new Set([...(data.depleted ?? []), ...world.group.children
+                .map(object => object.userData.resourceId).filter((id): id is string => typeof id === 'string')])];
+              Object.assign(data.atlas!, { centerLatitude: -44.67192, centerLongitude: -167.02780,
+                zoom: 12, detailZoom: 262144, level: 'local' });
+              return { save: data, point };
+            } finally { world.dispose(); }
+          }
+          throw new Error('No dry controlled seed at the reported island coordinate');
+        }, await readSave(page));
+        fixture.save.worldLife = { encounters: nearbyLifeRegions(fixture.point, 192).map(region =>
+          ({ id: `wildlife:${region.key}`, animals: [] })), settlements: [] };
+        await writeSave(page, fixture.save);
+        await page.reload();
+        await press('#continueGame');
+        await press('#pauseButton');
+        await page.locator('#legacyCamera').check();
+        await page.locator('#cameraFollow').uncheck();
+        await press('#resumeGame');
+        await press('#minimap');
+        const selected = await selectAtlasCenter(page, layout.touch);
+        expect(geographicDistanceMeters(selected, { latitude: -44.67192, longitude: -167.02780 })).toBeLessThan(0.1);
+        await confirmTeleport(page, '#atlasTeleport', layout.touch);
+        await expect(page.locator('#atlasPanel')).toBeHidden();
+        type State = { player: { x: number; y: number; z: number; yaw: number }; cameraAngle: number;
+          characterVisual: { authored: boolean } };
+        const state = () => page.evaluate(() => (window as typeof window & { __newDawnState(): State }).__newDawnState());
+        for (let reload = 0; reload < 2; reload++) {
+          await expect.poll(async () => (await state()).characterVisual.authored).toBe(true);
+          const before = await state();
+          if (layout.touch) {
+            const stick = (await page.locator('#joystick').boundingBox())!;
+            const touch = await context.newCDPSession(page);
+            const point = { id: 1, x: stick.x + stick.width / 2, y: stick.y + stick.height / 2,
+              radiusX: 6, radiusY: 6, force: 1 };
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y - 28 }] });
+            await page.waitForTimeout(1400);
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await touch.detach();
+          } else {
+            await page.keyboard.down('KeyW');
+            await page.waitForTimeout(1100);
+            await page.keyboard.up('KeyW');
+          }
+          const after = await state();
+          const dx = after.player.x - before.player.x, dz = after.player.z - before.player.z;
+          const distance = Math.hypot(dx, dz);
+          expect(distance).toBeGreaterThan(1.5);
+          const direction = { x: -Math.sin(before.cameraAngle), z: -Math.cos(before.cameraAngle) };
+          expect(Math.abs(dx * direction.z - dz * direction.x) / distance).toBeLessThan(0.015);
+          const onScreen = await page.evaluate(({ before, after }) => {
+            const project = (window as typeof window & {
+              __newDawnProject(point: { x: number; y: number; z: number }): { x: number; y: number };
+            }).__newDawnProject;
+            return { before: project({ ...before, y: after.y + 0.8 }), after: project({ ...after, y: after.y + 0.8 }) };
+          }, { before: before.player, after: after.player });
+          expect(Math.abs(onScreen.after.x - onScreen.before.x)
+            / Math.hypot(onScreen.after.x - onScreen.before.x, onScreen.after.y - onScreen.before.y)).toBeLessThan(0.02);
+          if (captureScreenshots) await page.screenshot({ path: info.outputPath(`far-island-forward-${reload}.png`) });
+          await press('#pauseButton');
+          await press('#saveGame');
+          await expect(page.locator('#panelNotification')).toHaveText('World saved');
+          const saved = await readSave(page);
+          expect(geographicDistanceMeters(saved.planetPositions!.player, { latitude: -44.67192, longitude: -167.02780 }))
+            .toBeLessThan(30);
+          await page.reload();
+          await press('#continueGame');
+        }
+      } finally { await context.close(); }
+    });
+
   test(`Atlas avoids an occupied destination: ${layout.name}`, { tag: ['@atlas'] }, async ({ browser }) => {
     test.setTimeout(120000);
     const context = await browser.newContext({ viewport: { width: layout.width, height: layout.height },

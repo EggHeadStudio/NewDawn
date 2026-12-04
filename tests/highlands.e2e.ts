@@ -3,6 +3,8 @@ import { findLivingSite, livingDatabase, loadLivingFixture, startLivingFixture }
 import { captureScreenshots } from './screenshot-policy';
 import { walkTo } from './timber-helpers';
 import { weatherForDay } from '../src/calendar';
+import { World } from '../src/world';
+import { STARTER_HIGHLAND, HIGHLAND_SNOW_LINE } from '../src/systems/terrain/highlands';
 
 test('climbs from dry foothills to the snowy summit and continues at the same elevation', { tag: ['@terrain'] }, async ({ page }, info) => {
   test.setTimeout(120000);
@@ -62,4 +64,29 @@ test('climbs from dry foothills to the snowy summit and continues at the same el
   await page.locator('#continueGame').click();
   await expect(page.locator('#pauseButton')).toBeVisible();
   await expect.poll(async () => (await player()).y).toBeCloseTo(route.summit.y, 0);
+});
+
+test('traverses the starting range and its blended snowline in portrait layout', { tag: ['@terrain'] }, async ({ browser }, info) => {
+  test.setTimeout(120000);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error' && /shader/i.test(message.text())) errors.push(message.text()); });
+  try {
+    const save = await startLivingFixture(page);
+    const world = new World(save.seed, 1, false, true);
+    const { x, z } = STARTER_HIGHLAND;
+    const route = [166, 120, 80, 40, 8].map(offset => ({ x: x + offset, z, y: world.heightAt(x + offset, z) }));
+    world.dispose();
+    expect(route[0].y).toBeLessThan(HIGHLAND_SNOW_LINE);
+    expect(route.at(-1)!.y).toBeGreaterThan(HIGHLAND_SNOW_LINE + 12);
+    save.player = route[0];
+    await loadLivingFixture(page, save);
+    for (const point of route.slice(1)) await walkTo(page, point);
+    const height = await page.evaluate(() => (window as Window & { __newDawnState(): { player: { y: number } } }).__newDawnState().player.y);
+    expect(height).toBeCloseTo(route.at(-1)!.y, 0);
+    if (captureScreenshots) await page.screenshot({ path: info.outputPath('starting-range-snowline.png') });
+    expect(errors).toEqual([]);
+  } finally { await context.close(); }
 });

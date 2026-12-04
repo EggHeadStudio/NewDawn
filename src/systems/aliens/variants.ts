@@ -4,6 +4,7 @@ import { enemyProfiles } from '../../enemies';
 import { rayIsObstructed, type SolidBuilding } from '../../physics';
 import { PlanetTangentFrame, planetDistanceMeters } from '../../planet';
 import type { AnimalState } from '../../wildlife';
+import { buildingMaterial, structuralMaterial } from '../construction/damage';
 
 export type AlienVariant = 'small' | 'stalker' | 'giant';
 
@@ -37,6 +38,12 @@ export function enemyBodySize(kind: unknown, variant: unknown): Readonly<{ radiu
 
 type Point = { x: number; y: number; z: number };
 export type BreachBlocker = StructuralPiece | SolidBuilding;
+
+/** Both combat hunters (including the 3.3m "giant") can breach wood only.
+ * Passive mountain wanderer weight/contact is a separate damage path. */
+export function ordinaryAlienCanBreach(blocker: BreachBlocker) {
+  return ('level' in blocker ? structuralMaterial(blocker) : buildingMaterial(blocker)) === 'wood';
+}
 
 export function breachTarget(
   from: Point, destination: { x: number; z: number }, reach: number, pieces: readonly StructuralPiece[],

@@ -1,4 +1,5 @@
 import type { Position } from '../../gameplay';
+import type { NpcTravelPoint } from './vertical-links';
 
 export type NpcJob = 'idle' | 'wood' | 'stone';
 export type NpcActivity = 'resting' | 'seeking storage' | 'gathering' | 'delivering' | 'taking cover';
@@ -8,6 +9,7 @@ export interface NpcState {
   carrying: 'wood' | 'stone' | null;
   carryingAmount?: number;
   trust?: number;
+  navigationAnchor?: NpcTravelPoint;
 }
 
 export function chooseNpcActivity(state: NpcState, hasStorage: boolean, enemyNearby: boolean): NpcActivity {

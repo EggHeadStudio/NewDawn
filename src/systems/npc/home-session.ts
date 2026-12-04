@@ -10,6 +10,8 @@ import { serviceStationWall } from '../../service-station-render';
 import type { AnimalState } from '../../wildlife';
 import type { WildlifeCollision } from '../../wildlife-collision';
 import type { World } from '../../world';
+import type { ResourceStock } from '../../storage';
+import type { StorageStockRecord } from '../storage/stock-use';
 import { gateClearance } from '../construction/gate-clearance';
 import { createPlacementSupportChecker } from '../construction/support';
 import { SHELTER_STAY_SECONDS } from '../ownership/guest-state';
@@ -34,7 +36,7 @@ export interface NpcHomeSessionActor {
 export interface NpcHomeSessionDependencies {
   world(): World;
   structures(): StructuralPiece[];
-  buildingRecords(): readonly SolidBuilding[];
+  buildingRecords(): readonly (SolidBuilding & StorageStockRecord & { contents?: ResourceStock })[];
   roads(): readonly RoadSegment[];
   workers(): readonly WorkerState[];
   /** All non-wildlife bodies, including workers, Taru and enemies. Player may also appear here. */
@@ -68,7 +70,14 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
     treeHarvestState: (...args) => deps.world().treeHarvestState(...args),
     workTree: (...args) => deps.world().workTree(...args),
     gatherNearest: (...args) => deps.world().gatherNearest(...args),
-  }, () => deps.supplies?.() ?? []);
+  }, () => [
+    ...(deps.supplies?.() ?? []),
+    // Only the owning worker may fund a home from this counted store.
+    // Passing the actual contents object makes collection a real stock debit.
+    ...deps.buildingRecords().flatMap((record, index): NpcBuilderSupply[] => record.kind === 'storage' && record.contents
+      && record.owner !== undefined && record.owner !== 'player' && record.owner !== 'vacant' && record.owner !== 'taru'
+      ? [{ ...record, id: `storage:${index}:${record.x}:${record.z}`, owner: record.owner, stock: record.contents }] : []),
+  ]);
   function actors() {
     return [...new Map([deps.player(), ...deps.actors()].map(actor => [actor.id, actor])).values()]
       .filter(actor => (actor.health ?? 100) > 0);
@@ -86,20 +95,21 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
     return result.complete && result.obstacles.length === 0;
   }
   function siteClear(site: NpcHomeSite, worker: WorkerState) {
-    if (!worldClear(site, 3)) return false;
+    const radius = worker.homeBuild?.version === 1 ? 3 : 5;
+    if (!worldClear(site, radius)) return false;
     const station = deps.station();
-    if (station && planetDistanceMeters(site, station) < STATION_RADIUS + 3) return false;
-    if (deps.roads().some(road => !Number.isFinite(road.width) || planetDistanceMeters(road, site) < 3 + Math.max(1, road.width / 2))) return false;
-    if (deps.buildingRecords().some(record => !finite(record) || planetDistanceMeters(record, site) < 3 + recordRadius(record))) return false;
+    if (station && planetDistanceMeters(site, station) < STATION_RADIUS + radius) return false;
+    if (deps.roads().some(road => !Number.isFinite(road.width) || planetDistanceMeters(road, site) < radius + Math.max(1, road.width / 2))) return false;
+    if (deps.buildingRecords().some(record => !finite(record) || planetDistanceMeters(record, site) < radius + recordRadius(record))) return false;
     if (actors().some(actor => !isWorker(actor, worker)
       && (!finite(actor.position) || !Number.isFinite(actor.radius) || !Number.isFinite(actor.height)
-        || planetDistanceMeters(actor.position, site) < 3 + actor.radius))) return false;
+        || planetDistanceMeters(actor.position, site) < radius + actor.radius))) return false;
     const vehicle = deps.vehicle();
-    if (vehicle && (!finite(vehicle.position) || planetDistanceMeters(vehicle.position, site) < 3 + (vehicle.radius ?? 2))) return false;
+    if (vehicle && (!finite(vehicle.position) || planetDistanceMeters(vehicle.position, site) < radius + (vehicle.radius ?? 2))) return false;
     return !deps.animals().some(animal => {
       if (animal.health <= 0) return false;
       const body = deps.collision().animalBody(animal);
-      return !Number.isFinite(body.pose.bottomY) || planetDistanceMeters(body.pose.position, site) < 3 + body.radius;
+      return !Number.isFinite(body.pose.bottomY) || planetDistanceMeters(body.pose.position, site) < radius + body.radius;
     });
   }
   function canInteract(_worker: WorkerState, from: NpcTaskPoint, target: NpcTaskPoint) {
@@ -131,7 +141,9 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
       bodies.push({ position: { ...body.pose.position, y: body.pose.bottomY }, radius: body.radius });
     }
     if (bodies.some(body => {
-      if (!finite(body.position)) return true;
+      if (!finite(body.position) || !Number.isFinite(body.radius)) return true;
+      // Distant streamed residents are not in this placement's tangent hemisphere.
+      if (planetDistanceMeters(body.position, piece) > 32 + body.radius) return false;
       const local = { ...frame.toLocal(body.position), y: body.position.y };
       return pieceBlocks(localPiece, local.x, local.y, local.z, body.radius)
         || hatchBlocksBody(localPiece, local.x, local.y, local.z)
@@ -243,7 +255,7 @@ export function createNpcHomeSession(deps: NpcHomeSessionDependencies) {
     return result;
   }
   return {
-    homeBuilder, shelterDestination, transferSupply, siteClear, placementProblem, canInteract,
+    homeBuilder, shelterDestination, goalWaypoint: routes.goalWaypoint, transferSupply, siteClear, placementProblem, canInteract,
     reset() { routes.reset(); support = createPlacementSupportChecker(); builder = makeBuilder(); },
   };
 }

@@ -89,7 +89,8 @@ for (const variant of ['stalker', 'giant'] as const) test(`a ${variant} hunts re
 for (const cover of ['stalker', 'giant', 'undead', 'giant-shelter'] as const) {
   const standalone = cover === 'giant-shelter';
   const variant = standalone ? 'giant' : cover;
-  test(`a ${variant} breaches ${standalone ? 'a standalone shelter' : 'cover'} after a visible windup`, { tag: ['@aliens', '@construction'] }, async ({ page }, info) => {
+  test(standalone ? 'a combat giant cannot breach a stone-cost standalone shelter'
+    : `a ${variant} breaches cover after a visible windup`, { tag: ['@aliens', '@construction'] }, async ({ page }, info) => {
     const save = await startLivingFixture(page);
     const { x, z, heights: [y], depleted } = await findLivingSite(page, save);
     save.player = { x, y, z };
@@ -141,6 +142,17 @@ for (const cover of ['stalker', 'giant', 'undead', 'giant-shelter'] as const) {
       await page.keyboard.up('Shift');
     }
 
+    if (standalone) {
+      await page.waitForTimeout(3600);
+      expect(await savedCover()).toMatchObject([{ id: 'target-shelter', damage: 56 }]);
+      if (captureScreenshots) await page.screenshot({ path: info.outputPath('durable-shelter.png') });
+      await page.reload();
+      await page.locator('#continueGame').click();
+      await expect(page.locator('#pauseButton')).toBeVisible();
+      expect(await savedCover()).toMatchObject([{ id: 'target-shelter', damage: 56 }]);
+      return;
+    }
+
     if (variant === 'undead') {
       await expect.poll(async () => (await livingDatabase(page)).structures?.[0]?.damage).toBe(18);
       expect((await state()).health).toBe(health);
@@ -167,3 +179,33 @@ for (const cover of ['stalker', 'giant', 'undead', 'giant-shelter'] as const) {
     expect(await savedCover()).toEqual([]);
   });
 }
+
+test('a stalker sees a still player through glazing without attacking through it', { tag: ['@aliens', '@construction'] },
+  async ({ page }, info) => {
+    const save = await startLivingFixture(page);
+    const { x, z, heights: [y], depleted } = await findLivingSite(page, save);
+    save.player = { x: x + 0.2, y, z };
+    save.depleted = depleted;
+    save.npc = { x: x + 80, z: z + 80 };
+    save.vehicle = { ...save.vehicle, x: x + 85, z: z + 85 };
+    [save.autonomousNpc, save.secondSurvivor, ...(save.additionalWorkers ?? [])].forEach((worker, i) => {
+      if (worker) Object.assign(worker, { x: x + 90 + i * 3, z: z + 90, order: 'stay' });
+    });
+    save.structures = (['windowframe', 'window'] as const).map((kind, i) => ({
+      id: `glazing-${i}`, kind, x, y, z: z - 1, rotation: 0, level: 0, open: false,
+    }));
+    await loadLivingFixture(page, save);
+    const state = () => page.evaluate(() => (window as Window & { __newDawnState(): {
+      health: number; enemies: Array<{ variant: string; awareness: { mode: string } }>;
+    } }).__newDawnState());
+    const health = (await state()).health;
+    await page.evaluate(({ x, z }) => (window as Window & {
+      __newDawnSpawnEnemy(kind: string, x: number, z: number, variant: string): void;
+    }).__newDawnSpawnEnemy('alien', x + 0.2, z - 1.8, 'stalker'), { x, z });
+    await expect.poll(async () => (await state()).enemies.find(enemy => enemy.variant === 'stalker')?.awareness.mode)
+      .toBe('chasing');
+    await page.waitForTimeout(1200);
+    expect((await state()).health).toBe(health);
+    expect((await livingDatabase(page)).structures).toEqual(save.structures);
+    if (captureScreenshots) await page.screenshot({ path: info.outputPath('glazing-detection.png') });
+  });

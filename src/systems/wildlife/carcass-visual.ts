@@ -27,6 +27,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
   const soilMaterial = new THREE.MeshStandardMaterial({ color: '#554735', roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
   const dummy = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
+  const boneStart = new THREE.Vector3(), boneEnd = new THREE.Vector3();
   let disposed = false;
 
   function skeletonProxy(model: THREE.Group) {
@@ -35,13 +36,14 @@ export function createCarcassVisuals(scene: THREE.Scene) {
       if (!skeleton && object instanceof THREE.SkinnedMesh) skeleton = object.skeleton;
     });
     const segments: Array<[THREE.Vector3, THREE.Vector3]> = [];
+    const joints: Array<[THREE.Object3D, THREE.Object3D]> = [];
     if (skeleton) {
       model.updateWorldMatrix(true, true);
       for (const bone of skeleton.bones) {
         if (!(bone.parent instanceof THREE.Bone)) continue;
         const a = model.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
         const b = model.worldToLocal(bone.parent.getWorldPosition(new THREE.Vector3()));
-        if (a.distanceTo(b) > 0.04) segments.push([a, b]);
+        if (a.distanceTo(b) > 0.04) { segments.push([a, b]); joints.push([bone, bone.parent]); }
         if (segments.length === 64) break;
       }
     } else {
@@ -53,6 +55,7 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     }
     const proxy = new THREE.InstancedMesh(boneGeometry, boneMaterial, segments.length);
     proxy.userData.animalShared = true;
+    proxy.userData.carcassJoints = joints;
     proxy.name = 'carcass-bones-proxy';
     segments.forEach(([a, b], index) => {
       dummy.position.copy(a).add(b).multiplyScalar(0.5);
@@ -63,6 +66,27 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     });
     model.add(proxy);
     return proxy;
+  }
+
+  /** Corpse physics owns the pose even after the skin has decayed away. */
+  function poseSkeleton(id: string, model: THREE.Group) {
+    const proxy = poses.get(id)?.bones;
+    if (!proxy?.visible) return;
+    const joints = proxy.userData.carcassJoints as Array<[THREE.Object3D, THREE.Object3D]>;
+    if (!joints?.length) return; // Procedural animal fallback remains a static proxy.
+    model.updateWorldMatrix(true, true);
+    for (let index = 0; index < joints.length; index++) {
+      const [a, b] = joints[index];
+      model.worldToLocal(a.getWorldPosition(boneStart));
+      model.worldToLocal(b.getWorldPosition(boneEnd));
+      dummy.position.copy(boneStart).add(boneEnd).multiplyScalar(0.5);
+      dummy.scale.set(1, boneStart.distanceTo(boneEnd), 1);
+      dummy.quaternion.setFromUnitVectors(up, boneEnd.sub(boneStart).normalize());
+      dummy.updateMatrix();
+      proxy.setMatrixAt(index, dummy.matrix);
+    }
+    proxy.instanceMatrix.needsUpdate = true;
+    proxy.frustumCulled = false;
   }
 
   function update(id: string, model: THREE.Group, age: number, ground: number, nearby: boolean, time: number, environment?: WildlifeEnvironment, suspended = false) {
@@ -153,5 +177,5 @@ export function createCarcassVisuals(scene: THREE.Scene) {
     geometry.dispose(); material.dispose(); boneGeometry.dispose(); boneMaterial.dispose();
     soilGeometry.dispose(); soilMaterial.dispose();
   }
-  return { update, remove, dispose };
+  return { update, poseSkeleton, remove, dispose };
 }

@@ -2,10 +2,11 @@ import type { Group } from 'three';
 import type { StructureOwner } from '../../../construction';
 import { planetDistanceMeters } from '../../../planet';
 import {
-  STORAGE_CAPACITY, carryingCapacity, depositAll, emptyStock, stockKeys, stockRoom, stockTotal,
+  STORAGE_CAPACITY, carryingCapacity, emptyStock, stockKeys, stockRoom, stockTotal,
   takeAll, transferStock, type ResourceStock, type StockKey,
 } from '../../../storage';
 import { refreshStorageVisual } from '../../storage/visual';
+import { reinforceStorage, storageCapacity, storageShelfCost } from '../../storage/stock-use';
 import { icon, type IconName } from '../icons';
 
 export function renderStoragePanel() {
@@ -15,6 +16,7 @@ export function renderStoragePanel() {
     <p><span id="storageOwner"></span> · <span>Shared supplies</span></p>
     <p id="storageCapacity"></p><progress id="storageFill" max="${STORAGE_CAPACITY}" value="0" aria-label="Storage capacity"></progress>
     <p id="storagePackCapacity"></p>
+    <button id="reinforceStorage" class="secondary"></button>
     <button id="depositAll" class="secondary">DEPOSIT ALL THAT FITS</button>
     <button id="takeAll" class="secondary">TAKE ALL THAT FITS</button>
     <p>Deposit → storage · Take → Pack · one unit per press</p>
@@ -28,6 +30,7 @@ interface StorageRecord {
   z: number;
   contents?: ResourceStock;
   owner?: StructureOwner;
+  storageShelves?: 1 | 2;
 }
 
 interface StoragePanelDependencies<T extends StorageRecord> {
@@ -73,8 +76,15 @@ export function installStoragePanel<T extends StorageRecord>(deps: StoragePanelD
       ? deps.ownerName?.(active.owner) ?? (active.owner === 'player' ? 'Player' : active.owner) : 'Unclaimed'}`;
     const pack = deps.currentPack();
     const stored = stockTotal(contents);
-    document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${STORAGE_CAPACITY} units`;
-    document.querySelector<HTMLProgressElement>('#storageFill')!.value = stored;
+    const storageLimit = storageCapacity(active);
+    document.querySelector('#storageCapacity')!.textContent = `Storage ${stored}/${storageLimit} units`;
+    const fill = document.querySelector<HTMLProgressElement>('#storageFill')!;
+    fill.max = storageLimit;
+    fill.value = stored;
+    const cost = storageShelfCost(active);
+    const reinforce = document.querySelector<HTMLButtonElement>('#reinforceStorage')!;
+    reinforce.textContent = cost ? `REINFORCE SHELVES · ${cost.wood} wood + ${cost.iron} iron · +1200 capacity` : 'SHELVES FULLY REINFORCED';
+    reinforce.disabled = !cost || (active.owner !== undefined && active.owner !== 'player') || pack.wood < cost.wood || pack.iron < cost.iron;
     const capacity = carryingCapacity(deps.backpackEquipped());
     document.querySelector('#storagePackCapacity')!.textContent = `Pack ${stockTotal(pack) + deps.stationPartLoad()}/${capacity} units`;
     const grid = document.querySelector('#storageItems')!;
@@ -90,10 +100,10 @@ export function installStoragePanel<T extends StorageRecord>(deps: StoragePanelD
     for (const key of stockKeys) {
       const row = grid.querySelector(`[data-stock="${key}"]`)!;
       row.querySelector('[data-count]')!.textContent = `Pack ${pack[key]} · Stored ${contents[key]}`;
-      row.querySelector<HTMLButtonElement>('[data-deposit]')!.disabled = pack[key] <= 0 || stockRoom(contents, STORAGE_CAPACITY) < Math.min(1, pack[key]);
+      row.querySelector<HTMLButtonElement>('[data-deposit]')!.disabled = pack[key] <= 0 || stockRoom(contents, storageLimit) < Math.min(1, pack[key]);
       row.querySelector<HTMLButtonElement>('[data-take]')!.disabled = contents[key] <= 0 || stockRoom(pack, capacity - deps.stationPartLoad()) < Math.min(1, contents[key]);
     }
-    document.querySelector<HTMLButtonElement>('#depositAll')!.disabled = stockTotal(pack) === 0 || stockRoom(contents, STORAGE_CAPACITY) === 0;
+    document.querySelector<HTMLButtonElement>('#depositAll')!.disabled = stockTotal(pack) === 0 || stockRoom(contents, storageLimit) === 0;
     document.querySelector<HTMLButtonElement>('#takeAll')!.disabled = stockTotal(contents) === 0 || stockRoom(pack, capacity - deps.stationPartLoad()) === 0;
   }
 
@@ -107,9 +117,9 @@ export function installStoragePanel<T extends StorageRecord>(deps: StoragePanelD
     const contents = active.contents ??= emptyStock();
     const pack = deps.currentPack();
     const capacity = carryingCapacity(deps.backpackEquipped()) - deps.stationPartLoad();
-    const amount = key === undefined ? take ? takeAll(contents, pack, capacity) : depositAll(pack, contents)
+    const amount = key === undefined ? take ? takeAll(contents, pack, capacity) : takeAll(pack, contents, storageCapacity(active))
       : take ? transferStock(contents, pack, key, 1, capacity)
-      : transferStock(pack, contents, key, 1, STORAGE_CAPACITY);
+      : transferStock(pack, contents, key, 1, storageCapacity(active));
     if (amount === 0) { deps.toast(take ? 'Pack full or no stored resources' : 'Storage full or nothing to deposit'); return; }
     deps.applyPack(pack);
     deps.updateResources();
@@ -120,6 +130,20 @@ export function installStoragePanel<T extends StorageRecord>(deps: StoragePanelD
   document.querySelector('#closeStorage')!.addEventListener('click', close);
   document.querySelector('#depositAll')!.addEventListener('click', () => transfer());
   document.querySelector('#takeAll')!.addEventListener('click', () => transfer(undefined, true));
+  document.querySelector('#reinforceStorage')!.addEventListener('click', () => {
+    if (!active || !deps.buildingRecords.includes(active) || planetDistanceMeters(active, deps.playerPosition()) >= 3.2) {
+      close();
+      deps.toast('Move closer to Storage');
+      return;
+    }
+    const pack = deps.currentPack();
+    if (!reinforceStorage(active, pack)) { deps.toast('Shelves need paid materials and your own or unclaimed Storage'); return; }
+    deps.applyPack(pack);
+    deps.updateResources();
+    refresh();
+    deps.toast(`Shelves reinforced · ${storageCapacity(active)} capacity`);
+    deps.save();
+  });
   document.querySelector('#storageItems')!.addEventListener('click', event => {
     const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
     const key = button?.dataset.deposit ?? button?.dataset.take;

@@ -74,13 +74,13 @@ function berrySite(world: World) {
   throw new Error('No suitable finite berry node in the real world');
 }
 
-function fixture() {
-  const worlds = [new World(1847, 1)];
+function fixture(highlandTerrain = false) {
+  const worlds = [new World(1847, 1, false, highlandTerrain)];
   const live: {
     world: World; player: THREE.Group; seed: number; gameMinutes: number;
-    driving: boolean; station: ServiceStation | null;
+    driving: boolean; station: ServiceStation | null; revision: number;
   } = {
-    world: worlds[0], player: new THREE.Group(), seed: 1847, gameMinutes: 720, driving: false, station: null,
+    world: worlds[0], player: new THREE.Group(), seed: 1847, gameMinutes: 720, driving: false, station: null, revision: 0,
   };
   const vehicle = new THREE.Group();
   vehicle.position.set(1000, 0, 1000);
@@ -116,6 +116,7 @@ function fixture() {
     vehicle,
     get seed() { return live.seed; },
     get gameMinutes() { return live.gameMinutes; },
+    get navigationRevision() { return live.revision; },
     get driving() { return live.driving; },
     get serviceStation() { return live.station; },
     buildingRecords: buildings,
@@ -270,9 +271,35 @@ describe('autonomous worker runtime transactions', () => {
         f.update(worker, 0.1);
         positions.push({ x: worker.state.x, z: worker.state.z });
       }
-      expect(positions.some(point => point.z < -2.5)).toBe(true);
+      expect(positions.some(point => point.z < -2.5), JSON.stringify({ position: worker.actor.position,
+        route: worker.runtime.route?.search.status, visited: worker.runtime.route?.search.visited,
+        goal: worker.runtime.navigationGoal, retry: worker.runtime.navigationRetry })).toBe(true);
       expect(positions.every(point => !pieceBlocks(f.structures[0], point.x, 2, point.z, 0.35))).toBe(true);
       expect(worker.state.order).toBe('stay');
+    } finally { f.dispose(); }
+  });
+
+  it.each([1 / 60, 1 / 30, 0.1])('retreats around the coastal wall on actual terrain with %s-second steps', dt => {
+    const f = fixture(true);
+    try {
+      const x = -14, z = 4;
+      f.live.world.updateChunks(x, z, true);
+      f.live.world.restoreDepleted(f.live.world.group.children.map(object => object.userData.resourceId)
+        .filter((id): id is string => typeof id === 'string'));
+      f.live.player.position.set(x, f.live.world.heightAt(x, z + 9), z + 9);
+      const worker = f.addWorker('aino', { x, z });
+      Object.assign(worker.state, { health: 20, order: 'stay' });
+      const enemy = new THREE.Group();
+      enemy.position.set(x, f.live.world.heightAt(x, z + 3), z + 3);
+      Object.assign(enemy.userData, { enemyKind: 'alien', health: 3 });
+      f.enemies.push(enemy);
+      f.structures.push({ id: 'wall', kind: 'wall', x, y: f.live.world.heightAt(x, z), z: z - 1,
+        level: 0, rotation: 0, open: false });
+      for (let time = 0; time < 8; time += dt) f.update(worker, dt);
+      expect(worker.state.z, JSON.stringify({ position: worker.actor.position, activity: worker.state.activity,
+        route: worker.runtime.route?.search.status, visited: worker.runtime.route?.search.visited,
+        goal: worker.runtime.navigationGoal, retry: worker.runtime.navigationRetry,
+        ground: [-5, -2, 0].map(dz => ({ dz, y: f.live.world.heightAt(x, z + dz) })) })).toBeLessThan(z - 1.4);
     } finally { f.dispose(); }
   });
 
@@ -462,7 +489,7 @@ describe('autonomous worker runtime transactions', () => {
     const f = fixture();
     try {
       vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
-      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: false, reason: 'unavailable' });
       f.live.player.position.set(0, 2, -3);
       const worker = f.addWorker('aino', { x: 0, z: 3 });
       worker.state.order = 'follow';
@@ -475,6 +502,57 @@ describe('autonomous worker runtime transactions', () => {
       expect(worker.runtime.navigationRetry).toBeGreaterThan(1.9);
       expect(worker.runtime.navigationRetry).toBeLessThan(2.1);
       expect(worker.state.order).toBe('follow');
+    } finally { f.dispose(); }
+  });
+
+  it('moves an actual follower through a multi-turn barrier route beyond two-leg detours', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(8, 2, 0);
+      const worker = f.addWorker('aino', { x: 0, z: 0 });
+      worker.state.order = 'follow';
+      for (const [x, zs] of [[2, [-5, -3, -1, 1]], [4, [-1, 1, 3, 5]], [6, [-5, -3, -1, 1]]] as const) {
+        for (const z of zs) f.structures.push({ id: `maze-${x}-${z}`, kind: 'wall', x, z, y: 2, rotation: 1, level: 0, open: false });
+      }
+      for (const z of [-4, 4]) for (const x of [-1, 1, 3, 5, 7, 9]) {
+        f.structures.push({ id: `bound-${x}-${z}`, kind: 'wall', x, z, y: 2, rotation: 0, level: 0, open: false });
+      }
+      for (const x of [-2, 10]) for (const z of [-3, -1, 1, 3]) {
+        f.structures.push({ id: `side-${x}-${z}`, kind: 'wall', x, z, y: 2, rotation: 1, level: 0, open: false });
+      }
+      let usedPlanner = false;
+      for (let i = 0; i < 1600 && planetDistanceMeters(worker.actor.position, f.live.player.position) > 2.3; i++) {
+        f.update(worker, 0.1);
+        usedPlanner ||= worker.runtime.route?.search.status === 'found';
+        expect(f.structures.some(piece => pieceBlocks(piece, worker.state.x, 2, worker.state.z, 0.349))).toBe(false);
+      }
+      expect(usedPlanner).toBe(true);
+      expect(planetDistanceMeters(worker.actor.position, f.live.player.position)).toBeLessThan(2.3);
+      expect(worker.state.order).toBe('follow');
+      expect(f.warnings).toEqual([]);
+    } finally { f.dispose(); }
+  });
+
+  it('discards cached probes on the shared construction revision and on task changes', () => {
+    const f = fixture();
+    try {
+      vi.spyOn(f.live.world, 'heightAt').mockReturnValue(2);
+      vi.spyOn(f.live.world, 'collisionObstacles').mockReturnValue({ complete: true, obstacles: [] });
+      f.live.player.position.set(0, 2, -4);
+      const worker = f.addWorker('aino', { x: 0, z: 3 });
+      worker.state.order = 'follow';
+      for (let i = -5; i <= 5; i++) f.structures.push({ id: `wall-${i}`, kind: 'wall', x: i * 2, z: 0, y: 2, rotation: 0, level: 0, open: false });
+      for (let i = 0; i < 100 && !worker.runtime.route; i++) f.update(worker, 0.1);
+      const search = worker.runtime.route!.search;
+      expect(search).toBeDefined();
+      f.live.revision++;
+      f.update(worker, 0.1);
+      expect(worker.runtime.route?.search).not.toBe(search);
+      worker.state.order = 'stay';
+      f.update(worker, 0.1);
+      expect(worker.runtime.route).toBeUndefined();
     } finally { f.dispose(); }
   });
 
@@ -536,6 +614,25 @@ describe('autonomous worker runtime transactions', () => {
       workers: [{ carrying: 2, hunger: 40 }] });
     expect(g.saves[1]).toMatchObject({ stock: [{ stone: STORAGE_CAPACITY, food: 0 }],
       workers: [{ carrying: 0, hunger: 40 }] });
+  });
+
+  it('delivers real counted cargo above legacy capacity only into reinforced Storage', () => {
+    const g = game();
+    const site = storageSite(g.live.world, false);
+    g.live.player.position.set(site.storage.x + 120, 0, site.storage.z + 120);
+    const storage = g.addStorage(site.storage, { ...emptyStock(), stone: STORAGE_CAPACITY });
+    const worker = g.addWorker('aino', site.first);
+    Object.assign(worker.state, { order: 'work', carrying: 2, hunger: 100, thirst: 100 });
+    g.update(worker);
+    expect(worker.state.carrying).toBe(2);
+    expect(storage.contents.stone).toBe(2400);
+    Object.assign(storage, { storageShelves: 1 });
+    g.update(worker);
+    expect(worker.state.carrying).toBe(0);
+    expect(storage.contents.stone).toBe(2402);
+    g.update(worker);
+    expect(storage.contents.stone).toBe(2402);
+    expect(g.saves).toHaveLength(1);
   });
 
   it('consumes personal food and water only once each, respecting the shared work timer', () => {

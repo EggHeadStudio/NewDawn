@@ -14,6 +14,10 @@ export function createWorkerSurface(deps: WorkerSurfaceDependencies) {
   }
 
   function placeWorkerOnSurface(actor: Group, state: WorkerState) {
+    if (state.navigationAnchor) {
+      Object.assign(state, state.navigationAnchor);
+      delete state.navigationAnchor;
+    }
     const ground = deps.world.heightAt(state.x, state.z);
     state.y = workerSurface(state.x, state.z, state.y ?? ground, ground);
     actor.position.set(state.x, state.y, state.z);

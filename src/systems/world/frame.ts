@@ -1,6 +1,6 @@
 import { MathUtils, type Object3D, type Vector3 } from 'three';
 import { geographicDistanceMeters, transportBearing, type GeographicPosition } from '../../geography';
-import { geographicToPlanetPosition, nearestPlanetPosition, planetDistanceMeters } from '../../planet';
+import { bearingToProjectedAngle, geographicToPlanetPosition, nearestPlanetPosition, planetDistanceMeters, projectedAngleToBearing } from '../../planet';
 import type { PlanetaryProjectile } from '../../planetary-projectile';
 import type { PlanetaryRuntimeFrame } from '../../runtime-frame';
 
@@ -31,6 +31,15 @@ export function worldDistance(a: Vector3, b: Vector3) {
 export function transportAngle(angle: number, start: GeographicPosition, destination: GeographicPosition) {
   const bearing = transportBearing(start, destination, MathUtils.radToDeg(angle));
   return MathUtils.degToRad(bearing);
+}
+
+export function transportProjectedAngle(angle: number, start: GeographicPosition, destination: GeographicPosition,
+  reference: { x: number; z: number } = geographicToPlanetPosition(start.latitude, start.longitude)) {
+  const from = geographicToPlanetPosition(start.latitude, start.longitude);
+  const origin = nearestPlanetPosition(from.x, from.z, reference.x, reference.z);
+  const to = geographicToPlanetPosition(destination.latitude, destination.longitude);
+  const endpoint = nearestPlanetPosition(to.x, to.z, origin.x, origin.z);
+  return bearingToProjectedAngle(endpoint, transportBearing(start, destination, projectedAngleToBearing(origin, angle)));
 }
 
 export function createWorldFrameRuntime(deps: WorldFrameDependencies) {

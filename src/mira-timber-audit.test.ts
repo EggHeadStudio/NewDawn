@@ -191,6 +191,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     saveQueue: null, residenceSaveBarrier: null,
     diveRecovery: null, sessionStorage: { getItem: () => null, removeItem: () => {} },
     openDatabase, backupLegacySave, captureSaveSnapshot, brushFire: { snapshot: () => [] }, bodyRuntime: { snapshot: () => [] },
+    horseRiding: { savedPlayer: () => undefined },
     gameSystems: { onSave() {}, onLoad() {} },
     readSaveRecord: async (key: string) => records.get(key),
     isSaveData, toolsFromSave, isWandererId, vacateDeadOwner, defaultAppearance, emptyMinerals, buildingRadius, floorSurface, pieceBlocks,

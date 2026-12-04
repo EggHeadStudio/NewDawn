@@ -7,9 +7,34 @@ import {
 } from './planet';
 import { geographicDistanceMeters } from './geography';
 import { requiresPickaxe, type DepositKind } from './economy';
-import { highlandCentres, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
+import { highlandCentres, highlandSnowCoverage, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
 
 describe('procedural world', () => {
+  it('blends the mountain snowline without changing traversable terrain or legacy saves', () => {
+    expect(highlandSnowCoverage(380, 120, HIGHLAND_SNOW_LINE - 5)).toBe(0);
+    expect(highlandSnowCoverage(380, 120, HIGHLAND_SNOW_LINE + 5)).toBe(1);
+    const patches = Array.from({ length: 48 }, (_, x) => highlandSnowCoverage(x, 0, HIGHLAND_SNOW_LINE));
+    expect(Math.max(...patches) - Math.min(...patches)).toBeGreaterThan(0.5);
+    expect(patches.every(coverage => coverage > 0 && coverage < 1)).toBe(true);
+    expect(highlandSnowCoverage(48.5, 4, 34)).toBeCloseTo(highlandSnowCoverage(0.5, 4, 34), 10);
+  });
+
+  it('keeps visible terrain and collision aligned on each highland approach and its snow band', () => {
+    const world = new World(1847, 1, false, true);
+    try {
+      for (const centre of highlandCentres(1847)) for (const [dx, dz] of [[-90.6, 0.7], [90.6, 0.7], [0.6, -70.3], [0.6, 70.7]]) {
+        const x = centre.x + dx, z = centre.z + dz;
+        world.updateChunks(x, z, true);
+        world.group.updateMatrixWorld(true);
+        const ray = new THREE.Raycaster(new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0));
+        expect(world.intersectTerrain(ray)?.y).toBeCloseTo(world.heightAt(x, z), 4);
+        const slope = Math.max(Math.abs(world.heightAt(x + 1, z) - world.heightAt(x, z)),
+          Math.abs(world.heightAt(x, z + 1) - world.heightAt(x, z)));
+        expect(slope).toBeLessThan(0.8);
+      }
+    } finally { world.dispose(); }
+  });
+
   it('streams real, snowy highland collision while leaving the same old-world terrain unchanged', () => {
     const seed = 1847;
     const world = new World(seed, 1, false, true);

@@ -121,6 +121,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     Object.assign(deps.ingots, { iron: save.version >= 8 ? save.ingots?.iron ?? 0 : 0,
       copper: save.version >= 8 ? save.ingots?.copper ?? 0 : 0, glass: save.version >= 9 ? save.ingots?.glass ?? 0 : 0 });
     deps.ironPickaxe = save.version >= 8 && Boolean(save.ironPickaxe);
+    delete deps.npcState.navigationAnchor;
     if (save.npcState) Object.assign(deps.npcState, save.npcState);
     if (deps.npcState.carrying && deps.npcState.carryingAmount === undefined) {
       deps.npcState.carryingAmount = deps.npcState.carrying === 'wood' ? 3 : 2;
@@ -176,6 +177,11 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
         ...(record.kind === 'storage' && record.contents ? { contents: { ...record.contents } } : {}) });
     });
     deps.structures.push(...(save.structures ?? []).map(piece => ({ ...piece })));
+    deps.npc.position.y = floorSurface(deps.structures, deps.npc.position.x, deps.npc.position.z,
+      save.npcState?.navigationAnchor?.y ?? save.npc.y ?? deps.npc.position.y,
+      deps.world.heightAt(deps.npc.position.x, deps.npc.position.z), 0.35);
+    delete deps.npcState.navigationAnchor;
+    deps.npcGeographic = { ...deps.npcGeographic, altitude: deps.npc.position.y };
     (0, deps.refreshDroppedStoneModels)();
     deps.structureCollisionDirty = true;
     deps.roads.splice(0, deps.roads.length, ...(save.roads ?? []).map(road => ({ ...road })));

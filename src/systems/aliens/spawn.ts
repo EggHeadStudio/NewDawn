@@ -72,9 +72,10 @@ export function createEnemySpawn(deps: EnemySpawnDependencies) {
         if (!alienNaturalSiteClear(candidate, radius)) return false;
         if (resolvePlanetActorMove(candidate.x, candidate.z, candidate.x, candidate.z, y, deps.structures, deps.buildingRecords, radius).blocked) return false;
         return !enemySightBlocked(origin, { ...candidate, y: y + eyeHeight }, deps.structures, deps.buildingRecords,
-          (px, pz) => deps.world.heightAt(px, pz));
+          (px, pz) => deps.world.heightAt(px, pz), undefined, { purpose: 'vision' });
       }, candidate => enemySightBlocked({ ...candidate, y: deps.world.heightAt(candidate.x, candidate.z) + eyeHeight },
-        point, deps.structures, deps.buildingRecords, (px, pz) => deps.world.heightAt(px, pz)));
+        point, deps.structures, deps.buildingRecords, (px, pz) => deps.world.heightAt(px, pz),
+        undefined, { purpose: 'vision' }));
       if (cover) enemy.userData.ambush = {
         phase: 'seeking', cover, watch: { x: deps.player.position.x, z: deps.player.position.z }, remaining: 8,
       } satisfies AlienAmbush;

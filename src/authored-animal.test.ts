@@ -50,7 +50,9 @@ it('articulates sleeping joints and feeding jaws without accumulating pose rotat
   expect(Math.abs(leg.rotation.x)).toBeLessThan(0.001);
   updateAuthoredAnimal(root, 1, 0, 'rest', true);
   updateAuthoredAnimalPose(root, 'feed', 1, 0);
-  expect(visual.getObjectByName('jaw')!.rotation.x).toBeCloseTo(0.04);
+  // This fixture has a real graze clip: the old generic overlay double-bent
+  // its authored jaw/neck rather than leaving those channels to the clip.
+  expect(visual.getObjectByName('jaw')!.rotation.x).toBeCloseTo(0);
   disposeAuthoredAnimal(root);
   expect(updateAuthoredAnimal(root, 1, 0, 'rest', true)).toBe(false);
 });
@@ -82,6 +84,30 @@ it('does not attach a late load after disposal', async () => {
   resolve({ scene: new THREE.Group(), animations: ['idle', 'hop'].map(name => new THREE.AnimationClip(name, 1, [])) });
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(root.getObjectByName('authored-animal')).toBeUndefined();
+});
+
+it('preserves ambient bird peck and squirrel sniff variants without a nutrition activity', async () => {
+  for (const [species, ambient, clips] of [
+    ['bird', 'peck', ['idle', 'peck', 'fly']],
+    ['squirrel', 'sniff', ['idle', 'sniff', 'walk', 'run']],
+  ] as const) {
+    loader.load.mockResolvedValue({ scene: new THREE.Group(),
+      animations: clips.map(name => new THREE.AnimationClip(name, 1, [])) });
+    for (const variant of [0, 1]) {
+      const root = new THREE.Group();
+      attachAuthoredAnimal(root, species, variant);
+      try {
+        await vi.waitFor(() => expect(root.getObjectByName('authored-animal')).toBeDefined());
+        const visual = root.getObjectByName('authored-animal')!;
+        updateAuthoredAnimal(root, 0.1, 0, 'rest', true);
+        expect(visual.userData.animation).toBe(variant ? ambient : 'idle');
+        updateAuthoredAnimal(root, 0.1, 0, 'flee', true);
+        expect(visual.userData.animation).toBe('idle');
+        updateAuthoredAnimal(root, 0.1, 0, 'rest', true);
+        expect(visual.userData.animation).toBe(variant ? ambient : 'idle');
+      } finally { disposeAuthoredAnimal(root); }
+    }
+  }
 });
 
 it('disposes cache-busted loader actors through the canonical path during failure, retry and cached late attachment', async () => {

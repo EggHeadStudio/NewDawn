@@ -3,7 +3,7 @@ import { floorSurface, type StructuralPiece } from '../../construction';
 import type { HandTool, Inventory, Tool } from '../../gameplay';
 import { availableStoneHand, MAX_DROPPED_STONES, type HandledStones } from '../../handled-stones';
 import type { OnboardingState } from '../../onboarding';
-import { movePlanetPosition, nearestPlanetPosition, planetCoordinates, planetDistanceMeters } from '../../planet';
+import { movePlanetPosition, nearestPlanetPosition, planetCoordinates, planetDistanceMeters, projectedAngleToBearing } from '../../planet';
 import type { World } from '../../world';
 import type { TorchState } from '../fire/torch';
 
@@ -231,7 +231,7 @@ export function createPhysicalStoneRuntime(deps: PhysicalStoneDependencies) {
     if (!stoneActionAvailable()) return;
     if (!deps.handledStones.hand) { deps.toast('Pick up a stone first'); return; }
     if (deps.handledStones.dropped.length >= MAX_DROPPED_STONES) { deps.toast('Too many dropped stones; pick some up first'); return; }
-    const point = movePlanetPosition(deps.player.position, THREE.MathUtils.radToDeg(deps.player.rotation.y), 0.8);
+    const point = movePlanetPosition(deps.player.position, projectedAngleToBearing(deps.player.position, deps.player.rotation.y), 0.8);
     const canonical = planetCoordinates(point.x, point.z);
     const height = floorSurface(deps.structures, point.x, point.z, deps.player.position.y, deps.world.heightAt(point.x, point.z));
     deps.handledStones.dropped.push({ id: deps.newPieceId(), x: canonical.x, y: height, z: canonical.z });

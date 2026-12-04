@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { authoredRightShoulder } from '../../authored-character';
+import { corpseJoint } from './body-rig';
 
 const shoulder = new THREE.Vector3();
 const anchor = new THREE.Vector3();
@@ -69,7 +70,7 @@ export function poseLimpBody(model: THREE.Group) {
     const rigs = visual?.name === 'authored-character' ? visual.children : [visual ?? model];
     for (const rig of rigs) for (const names of limbs) {
       for (const [upper, lower] of names) {
-        const joint = rig.getObjectByName(upper), child = joint?.getObjectByName(lower);
+        const joint = corpseJoint(rig, upper), child = joint && corpseJoint(joint, lower);
         if (!joint || !child) continue;
         rest.joints.push({ joint, child, rest: joint.quaternion.clone() });
         break;

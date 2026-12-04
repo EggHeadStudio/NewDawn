@@ -18,6 +18,7 @@ import { createWorldRestore } from './restore-world';
 import type { BuildingRecord } from '../construction/build-runtime';
 import { createStorage, disposeStorageVisual } from '../storage/model';
 import { STORAGE_LAYOUT } from '../storage/layout';
+import type { StructuralPiece } from '../../construction';
 
 const worlds: World[] = [];
 
@@ -63,6 +64,7 @@ function restoreFixture(source: SaveSnapshotDependencies) {
   const noop = () => {};
   const deps = {
     ...source, world, player: new Group(), npc: new Group(), vehicle: new Group(), scene: new Scene(),
+    structures: [] as StructuralPiece[],
     structureCollisionDirty: false, buildings: [] as Group[], buildingRecords: [] as BuildingRecord[],
     resources: { ...source.resources }, tools: [...source.tools],
     combat: createCombatState(), roofState: createRoofState(), gameSession: createGameSessionState(),
@@ -85,6 +87,74 @@ afterEach(() => {
 });
 
 describe('save snapshot', () => {
+  it('deep-copies animal corpse pose arrays instead of sharing the running simulation state', () => {
+    const f = fixture();
+    // A v1 quadruped topology: 22 landmarks, three torso joints/four sockets,
+    // hence 21 tree links plus 15 independent rigid-torso distances.
+    const rig = ['hips', 'spine', 'chest', 'neck1', 'neck2', 'head',
+      ...['front', 'hind'].flatMap(end => ['l', 'r'].flatMap(side =>
+        ['upper', 'lower', 'cannon', 'hoof'].map(part => `${end}_${part}_${side}`)))].join('|');
+    f.deps.wildlife = [{ id: 'cow-0', species: 'cow', x: 0, z: 0, homeX: 0, homeZ: 0, heading: 0,
+      health: 0, carcassAge: 0, carcassFood: 1, behavior: 'rest', decisionTimer: 1, attackTimer: 0, decisions: 0,
+      corpsePhysics: { version: 1, y: 3, rig, pose: { points: Array(66).fill(0.1), lengths: Array(36).fill(0.2), sleeping: true } } }];
+    const saved = captureSaveSnapshot(f.deps);
+    expect(isSaveData(saved)).toBe(true);
+    const original = f.deps.wildlife[0].corpsePhysics!, copied = saved.wildlife![0].corpsePhysics!;
+    expect(copied).not.toBe(original);
+    expect(copied.pose.points).not.toBe(original.pose.points);
+    expect(copied.pose.lengths).not.toBe(original.pose.lengths);
+    original.pose.points[0] = 9; original.pose.lengths[0] = 1; original.y = 5;
+    expect(copied.pose.points[0]).toBe(0.1);
+    expect(copied.pose.lengths[0]).toBe(0.2);
+    expect(copied.y).toBe(3);
+  });
+  it('preserves Taru on an upper landing and restores an interrupted climb to its supported anchor with the same cargo', () => {
+    const f = fixture();
+    const { x, z } = f.deps.npc.position;
+    const y = Math.ceil(f.deps.world.heightAt(x, z)) + 2.4;
+    f.deps.structures.push({ id: 'taru-upper', kind: 'floor', x, y, z, rotation: 0, level: 1, open: false, owner: 'taru' });
+    f.deps.npc.position.y = y + 0.18;
+    f.deps.npcGeographic = planetPositionToGeographic(x, z, y + 0.18);
+    Object.assign(f.deps.npcState, { recruited: true, job: 'stone', carrying: 'stone', carryingAmount: 2 });
+    const upper = JSON.parse(JSON.stringify(captureSaveSnapshot(f.deps))) as SaveData;
+    expect(isSaveData(upper)).toBe(true);
+    expect(upper.npc.y).toBeCloseTo(y + 0.18);
+    const target = restoreFixture(f.deps);
+    try {
+      target.restore(upper);
+      expect(target.deps.npc.position.y).toBeCloseTo(y + 0.18);
+      expect(target.deps.npcState).toMatchObject({ carrying: 'stone', carryingAmount: 2, job: 'stone' });
+    } finally { target.deps.buildings.forEach(disposeStorageVisual); }
+    f.deps.npcState.navigationAnchor = { x, y: y + 0.18, z };
+    f.deps.npc.position.set(x, y - 1.1, z - 1.5);
+    const climbing = JSON.parse(JSON.stringify(captureSaveSnapshot(f.deps))) as SaveData;
+    expect(isSaveData(climbing)).toBe(true);
+    expect(climbing.npc).toEqual({ x, y: y + 0.18, z });
+    const resumed = restoreFixture(f.deps);
+    try {
+      resumed.restore(climbing);
+      expect(resumed.deps.npc.position.toArray()).toEqual([x, y + 0.18, z]);
+      expect(resumed.deps.npcState.navigationAnchor).toBeUndefined();
+      expect(resumed.deps.npcState).toMatchObject({ carrying: 'stone', carryingAmount: 2, job: 'stone' });
+      expect(isSaveData({ ...climbing, npc: { ...climbing.npc, y: NaN } })).toBe(false);
+      expect(isSaveData({ ...climbing, npcState: { ...climbing.npcState, navigationAnchor: { x, y: NaN, z } } })).toBe(false);
+    } finally { resumed.deps.buildings.forEach(disposeStorageVisual); }
+  });
+  it('saves an active rider at the checked exit and deep-copies paid horse ownership', () => {
+    const f = fixture();
+    f.deps.savedPlayerPosition = { x: 2.1, y: f.deps.world.heightAt(2.1, 0), z: 0 };
+    f.deps.player.position.y += 0.65;
+    f.deps.wildlife = [{ id: 'horse-0', species: 'horse', x: 0, z: 0, homeX: 0, homeZ: 0,
+      heading: 0, health: 5, behavior: 'rest', decisionTimer: 4, attackTimer: 0, decisions: 0,
+      horseTrust: 1, horseOwner: 'local-player', horseFeedCooldown: 7 }];
+    const saved = captureSaveSnapshot(f.deps);
+    expect(saved.player).toEqual(f.deps.savedPlayerPosition);
+    expect(saved.planetPositions!.player.latitude).toBeCloseTo(planetPositionToGeographic(2.1, 0).latitude);
+    expect(isSaveData(saved)).toBe(true);
+    f.deps.wildlife[0].horseFeedCooldown = 0;
+    expect(saved.wildlife![0]).toMatchObject({ horseOwner: 'local-player', horseTrust: 1, horseFeedCooldown: 7 });
+    expect(saved).not.toHaveProperty('mounted');
+  });
   it.each([[0, 0], [60, 179], [-60, 179], [85, 179], [-85, 179], [90, 179], [-90, 179], [0, 180]])(
     'restores owned Storage, visible stock and rooftop contact at latitude %s longitude %s', (latitude, longitude) => {
       const f = fixture();
@@ -120,6 +190,24 @@ describe('save snapshot', () => {
         target.deps.buildings.forEach(disposeStorageVisual);
       }
     });
+
+  it('restores reinforced Storage and stock above legacy capacity without duplicating paid goods', () => {
+    const f = fixture();
+    Object.assign(f.deps.buildingRecords[0], { owner: 'player', storageShelves: 2 });
+    f.deps.buildingRecords[0].contents!.stone = 4700;
+    const paid = JSON.parse(JSON.stringify(captureSaveSnapshot(f.deps))) as SaveData;
+    expect(isSaveData(paid)).toBe(true);
+    const target = restoreFixture(f.deps);
+    try {
+      target.restore(paid);
+      const restored = captureSaveSnapshot(target.deps);
+      expect(restored.buildings[0]).toMatchObject({ owner: 'player', storageShelves: 2, contents: { stone: 4700 } });
+      expect(restored.resources).toEqual(paid.resources);
+      expect(restored.ingots).toEqual(paid.ingots);
+      expect(restored.buildings[0].contents).not.toBe(paid.buildings[0].contents);
+      expect(isSaveData({ ...paid, buildings: [{ ...paid.buildings[0], storageShelves: 3 }] })).toBe(false);
+    } finally { target.deps.buildings.forEach(disposeStorageVisual); }
+  });
 
   it('restores v12 Storage without inventing ownership or stock', () => {
     const f = fixture();

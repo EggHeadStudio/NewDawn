@@ -7,6 +7,7 @@ import { PlanetaryRuntimeFrame } from '../src/runtime-frame';
 import type { RoadSegment } from '../src/roads';
 import { createStructureCollisionQuery, createWildlifeCollision } from '../src/wildlife-collision';
 import type { World } from '../src/world';
+import { emptyStock } from '../src/storage';
 import { createShelterGuestRuntime, inviteShelterGuest } from '../src/systems/ownership/guest-stays';
 import { transferNpcBuilderSupply } from '../src/systems/npc/builder-transfer';
 import { createNpcHomeSession, type NpcHomeSessionDependencies } from '../src/systems/npc/home-session';
@@ -38,6 +39,7 @@ function fixture(home = false) {
     expect(inviteShelterGuest(structures, { x: 0, y: 3.18, z: 0 }, state).status).toBe('invited');
   }
   const roads: RoadSegment[] = [];
+  const buildings: Array<ReturnType<NpcHomeSessionDependencies['buildingRecords']>[number]> = [];
   const world = {
     heightAt: vi.fn(() => 3), findNearest: vi.fn(() => undefined),
     resourcePosition: vi.fn(() => new Vector3()), resourceDistance: vi.fn(() => 0),
@@ -57,13 +59,13 @@ function fixture(home = false) {
     })),
     player: () => ({ body: { id: 'player', pose: { position: player.position, bottomY: player.position.y }, radius: 0.35, height: 1.8 }, driving: false }),
     rover: () => null, groundY: () => 3,
-    obstacles: query => createStructureCollisionQuery(structures, [])(query),
+    obstacles: query => createStructureCollisionQuery(structures, buildings)(query),
   });
   const playerStock = { resources: { wood: 30, stone: 30, food: 1, water: 1 }, ingots: { iron: 10, glass: 5 }, tools: [] as ('axe' | 'pickaxe' | 'saw')[] };
   const doorStates: boolean[] = [];
   const save = vi.fn(async () => true);
   const deps: NpcHomeSessionDependencies = {
-    world: () => liveWorld, structures: () => structures, buildingRecords: () => [], roads: () => roads,
+    world: () => liveWorld, structures: () => structures, buildingRecords: () => buildings, roads: () => roads,
     workers: () => [state], actors: () => [workerBody(), ...otherBodies], player: playerBody, vehicle: () => vehicle,
     station: () => station, animals: () => [], collision: () => collision, constructionRevision: () => revision,
     playerStock: () => playerStock, saveGame: save,
@@ -84,9 +86,10 @@ function fixture(home = false) {
   const clock = { minute: home ? 30 : 720 };
   const runtime = createAutonomousNpcRuntime({
     get world() { return liveWorld; }, player, vehicle: parkedVehicle, seed: 19, get gameMinutes() { return clock.minute; }, driving: false,
-    serviceStation: null, buildingRecords: [], structures, enemies: [], wildlife: [], scene,
+    serviceStation: null, buildingRecords: buildings, structures, enemies: [], wildlife: [], scene,
     effects: { burst: vi.fn() }, runtimeFrame: new PlanetaryRuntimeFrame({ x: 0, z: 0 }), wildlifeCollision: collision,
     homeBuilder: session.homeBuilder, shelterDestination: session.shelterDestination, nearWaterAt: () => false,
+    goalWaypoint: session.goalWaypoint, get navigationRevision() { return revision; },
     worldDistance: (a, b) => planetDistanceMeters(a, b),
     workerSurface: (x, z, y) => floorSurface(structures, x, z, y, 3, 0.35),
     reportCollisionUnavailable: vi.fn(), damagePlayer: vi.fn(), saveGame: save, animateCharacter: vi.fn(),
@@ -99,13 +102,93 @@ function fixture(home = false) {
     path.push(actor.position.clone());
   }
   return {
-    actor, player, state, structures, roads, world, playerStock, session, deps, guests, save, doorStates, otherBodies, tick, path, clock,
+    actor, player, state, structures, buildings, roads, world, playerStock, session, deps, guests, save, doorStates, otherBodies, tick, path, clock,
     replaceWorld(next: World) { liveWorld = next; },
     vehicle(value: typeof vehicle) { vehicle = value; }, station(value: typeof station) { station = value; },
   };
 }
 
 describe('NPC home live session adapter', () => {
+  it('withdraws actual owned Storage building stock only through physical access and stops when ownership changes', () => {
+    const f = fixture();
+    f.state.homeBuild = { version: 2, site: { x: 0, y: 3, z: 0 }, stage: 0, workSeconds: 0 };
+    const store: (typeof f.buildings)[number] = { kind: 'storage', x: 0, y: 3, z: 7, rotation: 0, owner: 'aino',
+      contents: { ...emptyStock(), stone: 16, wood: 40, glass: 2 } };
+    f.buildings.push(store);
+    for (let i = 0; i < 1600 && store.contents!.stone === 16; i++) f.tick();
+    expect(store.contents!.stone, JSON.stringify({ position: f.actor.position, state: f.state })).toBe(13);
+    expect(f.state.inventory?.stone).toBe(3);
+    expect(planetDistanceMeters(f.actor.position, store)).toBeLessThan(1.35);
+    store.owner = 'player';
+    const before = structuredClone(store.contents);
+    for (let i = 0; i < 250; i++) f.tick();
+    expect(store.contents).toEqual(before);
+    expect(f.state.inventory?.stone).toBe(3);
+    expect(f.state.homeBuild.stage).toBe(0);
+    expect(f.save).toHaveBeenCalled();
+  });
+
+  it('routes an ordinary owned-room goal through a real door, recloses it and resumes after reset', () => {
+    const f = fixture();
+    f.structures.push(...npcHomePlan('aino', { x: 0, y: 3, z: 0 }, 2));
+    for (const piece of f.structures) if (piece.kind === 'door') piece.open = false;
+    f.actor.position.set(0, 3.18, 0);
+    Object.assign(f.state, { x: 0, y: 3.18, z: 0 });
+    const job = vi.spyOn(f.session.homeBuilder, 'update').mockReturnValue({ activity: 'building', destination: { x: 2, y: 3.18, z: 0 } });
+    const internal = () => f.structures.find(piece => piece.kind === 'door' && piece.x === 1)!;
+    for (let i = 0; i < 400 && (f.actor.position.x < 1.8 || internal().open); i++) f.tick();
+    expect(f.actor.position.x, JSON.stringify({ position: f.actor.position, doors: f.doorStates,
+      waypoint: f.session.goalWaypoint(f.state, { x: 2, y: 3.18, z: 0 }) })).toBeGreaterThan(1.8);
+    expect(internal().open).toBe(false);
+    expect(f.doorStates).toEqual([true, false]);
+    expect(f.path.every(point => f.structures.filter(piece => piece.kind === 'wall').every(piece =>
+      !pieceBlocks(piece, point.x, point.y, point.z, 0.35)))).toBe(true);
+
+    f.structures.splice(0, f.structures.length, ...structuredClone(f.structures));
+    f.session.reset();
+    f.deps.refreshConstruction();
+    job.mockReturnValue({ activity: 'building', destination: { x: 0, y: 3.18, z: 0 } });
+    for (let i = 0; i < 400 && (f.actor.position.x > 0.2 || internal().open); i++) f.tick();
+    expect(f.actor.position.x).toBeLessThan(0.2);
+    expect(internal().open).toBe(false);
+  });
+
+  it('does not turn a proposed ordinary job goal into permission to enter another owner’s rooms', () => {
+    const f = fixture();
+    f.structures.push(...npcHomePlan('leena', { x: 0, y: 3, z: 0 }, 2));
+    for (const piece of f.structures) if (piece.kind === 'door') piece.open = false;
+    f.actor.position.set(0, 3.18, 0);
+    vi.spyOn(f.session.homeBuilder, 'update').mockReturnValue({ activity: 'building', destination: { x: 2, y: 3.18, z: 0 } });
+    for (let i = 0; i < 250; i++) f.tick();
+    expect(f.doorStates).toEqual([]);
+    expect(f.actor.position.x).toBeLessThan(1);
+    expect(f.structures.filter(piece => piece.kind === 'door').every(piece => !piece.open)).toBe(true);
+  });
+
+  it('physically builds two owned rooms from a finite pack source with support and body collision enabled', () => {
+    const f = fixture();
+    f.state.homeBuild = { version: 2, site: { x: 0, y: 3, z: 0 }, stage: 0, workSeconds: 0 };
+    const supply = { id: 'paid-home-pack', owner: 'aino' as const, x: 0, y: 3, z: 7,
+      stock: { wood: 40, stone: 16, glass: 2 } };
+    f.deps.supplies = () => [supply];
+    for (let i = 0; i < 12000 && f.state.homeBuild.stage < 15; i++) f.tick();
+    expect(f.state.homeBuild.stage, JSON.stringify({ state: f.state, position: f.actor.position })).toBe(15);
+    expect(f.structures).toHaveLength(15);
+    expect(f.structures.filter(piece => piece.owner === 'aino')).toHaveLength(2);
+    expect(f.structures.filter(piece => piece.kind === 'door')).toHaveLength(3);
+    expect(f.structures.filter(piece => piece.kind === 'roof')).toHaveLength(2);
+    // The full path was moved by the real shared collision query, not assigned.
+    for (let i = 1; i < f.path.length; i++) expect(planetDistanceMeters(f.path[i - 1], f.path[i])).toBeLessThan(0.15);
+    expect(supply.stock.wood).toBeLessThan(40);
+    expect(supply.stock.stone + (f.state.inventory?.stone ?? 0)).toBe(8);
+    expect(supply.stock.glass + (f.state.inventory?.glass ?? 0)).toBe(1);
+    expect(f.save).toHaveBeenCalled();
+    f.clock.minute = 30;
+    for (let i = 0; i < 1200 && f.structures.some(piece => piece.kind === 'door' && piece.open); i++) f.tick();
+    expect(f.structures.filter(piece => piece.kind === 'door').every(piece => !piece.open)).toBe(true);
+    expect(f.actor.position.z).toBeLessThan(0.7);
+  });
+
   it('finishes every paid stage from normal player resource transfers through the executable adapter', () => {
     const f = fixture();
     f.state.homeBuild = { version: 1, site: { x: 0, y: 3, z: 0 }, stage: 0, workSeconds: 0 };

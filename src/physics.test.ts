@@ -7,6 +7,26 @@ const wall: StructuralPiece = { id: 'wall', kind: 'wall', x: 0, z: 2, y: 1, leve
 const door: StructuralPiece = { id: 'door', kind: 'door', x: 0, z: 2, y: 1, level: 0, rotation: 0, open: false };
 
 describe('unified collision', () => {
+  it('transmits only vision through glazed apertures, never physical rays or opaque surrounds', () => {
+    const frame: StructuralPiece = { ...wall, kind: 'windowframe' };
+    const pane: StructuralPiece = { ...wall, id: 'pane', kind: 'window' };
+    const ray = (x: number, y: number, pieces: StructuralPiece[], vision = false) =>
+      rayIsObstructed(x, y, 0, x, y, 4, pieces, [], { purpose: vision ? 'vision' : 'physical' });
+    expect(ray(0.2, 2.3, [frame, pane], true)).toBe(false);
+    expect(ray(0.2, 2.3, [frame, pane])).toBe(true);
+    for (const [x, y] of [[0.8, 2.3], [0.2, 1.5], [0.2, 3.1]]) {
+      expect(ray(x, y, [frame, pane], true)).toBe(true);
+    }
+    const reinforced: StructuralPiece = { ...pane, kind: 'reinforcedWindow' };
+    expect(ray(0.2, 2.3, [frame, reinforced], true)).toBe(false);
+    expect(ray(0, 2.3, [frame, reinforced], true)).toBe(true);
+    expect(ray(0.2, 2.43, [frame, reinforced], true)).toBe(true);
+    expect(ray(0.2, 2.3, [frame, reinforced])).toBe(true);
+    for (const kind of ['wall', 'stoneWall', 'metalDoor'] as const) {
+      expect(ray(0.2, 2.3, [{ ...wall, kind }], true)).toBe(true);
+      expect(ray(0.2, 2.3, [frame, pane, { ...wall, kind, z: 3 }], true)).toBe(true);
+    }
+  });
   it.each(['woodGate', 'metalGate'] as const)('blocks living bodies and sight at the actual %s leaf position', kind => {
     const gate = { ...wall, kind };
     expect(structuralPieceBlocks(gate, 0, 1, 2)).toBe(true);

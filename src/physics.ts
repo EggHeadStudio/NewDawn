@@ -131,10 +131,14 @@ function segmentIntersectsHatch(from: [number, number, number], to: [number, num
     : [[-0.98, 0.98], [piece.y, piece.y + 0.18], [-0.98, 0.98]]);
 }
 
+/** Physical is the default for projectiles, melee and existing callers. */
+export type RayObstructionOptions = { purpose?: 'vision' | 'physical' };
+
 export function rayIsObstructed(
   fromX: number, fromY: number, fromZ: number,
   toX: number, toY: number, toZ: number,
   pieces: readonly StructuralPiece[], buildings: readonly SolidBuilding[],
+  options: RayObstructionOptions = {},
 ) {
   for (const original of pieces) {
     const piece = original.open && isGate(original.kind) ? gateOpenLeaf(original)
@@ -158,6 +162,21 @@ export function rayIsObstructed(
     if (!isEdgePiece(piece.kind) && piece.kind !== 'roof') continue;
     if (piece.kind === 'roof' && Math.min(fromY, toY) >= piece.y + 0.25) continue;
     if (Math.max(fromY, toY) < piece.y - 0.1 || Math.min(fromY, toY) > piece.y + obstructionHeight(piece)) continue;
+    if (options.purpose === 'vision'
+      && (piece.kind === 'windowframe' || piece.kind === 'window' || piece.kind === 'reinforcedWindow')) {
+      const a = pieceLocal(piece, fromX, fromZ), b = pieceLocal(piece, toX, toZ);
+      const delta = b.z - a.z;
+      if (Math.abs(delta) > 1e-9) {
+        const t = -a.z / delta;
+        const x = a.x + (b.x - a.x) * t;
+        const y = fromY + (toY - fromY) * t - piece.y;
+        // Conservative shared aperture: exclude the sill, lintel and jambs.
+        // Reinforcement bars remain opaque; only their glazed gaps transmit.
+        const bar = piece.kind === 'reinforcedWindow'
+          && ([-0.4, 0, 0.4].some(barX => Math.abs(x - barX) <= 0.03) || Math.abs(y - 1.43) <= 0.03);
+        if (t >= 0 && t <= 1 && Math.abs(x) < 0.62 && y > 0.92 && y < 1.82 && !bar) continue;
+      }
+    }
     const along = piece.rotation === 0 ? piece.x : piece.z;
     const across = piece.rotation === 0 ? piece.z : piece.x;
     const spans = piece.kind === 'doorframe'

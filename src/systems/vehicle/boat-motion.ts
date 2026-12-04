@@ -1,8 +1,45 @@
-import { planetCoordinates, planetDistanceMeters, PLANET_WIDTH } from '../../planet';
+import { movePlanetPosition, planetBearingDegrees, planetCoordinates, planetDistanceMeters, PLANET_WIDTH } from '../../planet';
 import { SEA_LEVEL } from '../terrain/sea-surface';
+import { validVehicleSite, VEHICLE_SAVE_LIMIT } from './discovery';
+import { MathUtils } from 'three';
+import { advanceSideslip } from './handling';
 
 type Point = { x: number; z: number };
-export type BoatRecord = Point & { yaw: number; shore: Point };
+export type BoatRecord = Point & { yaw: number; shore: Point; site?: string; capsized?: boolean };
+export type BoatMotion = { speed: number; yawRate: number; slipYaw: number; bank: number; bankVelocity: number; capsized: boolean };
+export function createBoatMotion(capsized = false): BoatMotion {
+  return { speed: 0, yawRate: 0, slipYaw: 0, bank: capsized ? Math.PI : 0, bankVelocity: 0, capsized };
+}
+
+export function advanceBoatMotion(state: BoatMotion, input: {
+  throttle: number; steer: number; powered: boolean; pitch: number; waveRoll: number; driftSpeed: number;
+}, dt: number): BoatMotion & { turn: number } {
+  const throttle = MathUtils.clamp(input.throttle, -1, 1);
+  const powered = input.powered && !state.capsized;
+  const resistance = MathUtils.clamp(1 + input.pitch * Math.sign(throttle) * 1.4, 0.72, 1.08);
+  const targetSpeed = powered ? throttle * (throttle < 0 ? 2.2 : 8) * resistance
+    : input.driftSpeed * (state.capsized ? 0.35 : 1);
+  const speed = MathUtils.damp(state.speed, targetSpeed, powered ? throttle === 0 ? 1.65 : 0.85 : 0.32, dt);
+  // Both hull and rider face +Z: Three.js right turns therefore have negative yaw.
+  const targetYaw = powered ? -MathUtils.clamp(input.steer, -1, 1)
+    * Math.min(1.05, Math.abs(speed) * 0.34) * Math.sign(speed) : 0;
+  const yawRate = MathUtils.damp(state.yawRate, targetYaw, 4.5, dt);
+  const turn = yawRate * dt;
+  const slipYaw = advanceSideslip(state.slipYaw, turn, speed, 1.45, dt);
+  if (state.capsized) {
+    const bankVelocity = state.bankVelocity
+      + ((Math.sign(state.bank || 1) * Math.PI - state.bank) * 9 - state.bankVelocity * 6) * dt;
+    return { speed, yawRate: 0, slipYaw: 0, bank: state.bank + bankVelocity * dt,
+      bankVelocity, capsized: true, turn: 0 };
+  }
+  const targetBank = powered ? -yawRate * speed * 0.07 : 0;
+  const bankVelocity = state.bankVelocity + ((targetBank - state.bank) * 14 - state.bankVelocity * 1.4) * dt;
+  const bank = state.bank + bankVelocity * dt;
+  const capsized = Math.abs(bank + input.waveRoll) > 1.32 && Math.abs(speed) > 4;
+  return capsized
+    ? { speed: speed * 0.25, yawRate: 0, slipYaw: 0, bank, bankVelocity, capsized, turn: 0 }
+    : { speed, yawRate, slipYaw, bank, bankVelocity, capsized, turn };
+}
 export type BoatDeck = { slot: number; side: number; along: number };
 export const BOAT_LIMIT = 4;
 export const DECK_Y = 0.24;
@@ -19,14 +56,22 @@ function planetPoint(value: unknown): value is Point {
     && bounded(value.x, PLANET_WIDTH) && bounded(value.z, PLANET_WIDTH);
 }
 export function isBoatFleet(value: unknown): value is BoatRecord[] {
-  return Array.isArray(value) && value.length <= BOAT_LIMIT && value.every((record: unknown) =>
-    planetPoint(record) && 'yaw' in record && bounded(record.yaw, Math.PI * 2)
-    && 'shore' in record && planetPoint(record.shore));
+  const sites = new Set<string>();
+  return Array.isArray(value) && value.length <= VEHICLE_SAVE_LIMIT && value.every((record: unknown) => {
+    if (!planetPoint(record) || !('yaw' in record) || !bounded(record.yaw, Math.PI * 2)
+      || !('shore' in record) || !planetPoint(record.shore)) return false;
+    if ('capsized' in record && record.capsized !== undefined && typeof record.capsized !== 'boolean') return false;
+    if (!('site' in record) || record.site === undefined) return true;
+    if (!validVehicleSite(record.site) || sites.has(record.site)) return false;
+    sites.add(record.site);
+    return true;
+  });
 }
 export function isBoatDeck(value: unknown, fleet: readonly BoatRecord[]): value is BoatDeck {
   if (!value || typeof value !== 'object') return false;
   const { slot, side, along } = value as Partial<BoatDeck>;
   return typeof slot === 'number' && Number.isInteger(slot) && slot >= 0 && slot < fleet.length
+    && !fleet[slot].capsized
     && bounded(side, DECK_SIDE) && bounded(along, -DECK_STERN) && along <= DECK_BOW;
 }
 
@@ -81,6 +126,36 @@ export function findCoastalBoats(seed: number, spawn: Point, ground: (x: number,
     }
   }
   return result;
+}
+
+export function findRegionalBoats(seed: number, anchor: Point, ground: (x: number, z: number) => number): BoatRecord[] {
+  const bearing = (seed >>> 0) % 360;
+  const position = movePlanetPosition(anchor, bearing, 60 + (seed >>> 8) % 100);
+  const yaw = bearing * Math.PI / 180;
+  if (!hullFits(position, yaw, ground)) return [];
+  // Continental height gradients can put a usable shore kilometres from navigable water.
+  for (let distance = 128; distance <= PLANET_WIDTH * 0.48; distance *= 2) {
+    for (let direction = 0; direction < 12; direction++) {
+      const heading = (bearing + direction * 30) % 360;
+      const land = movePlanetPosition(position, heading, distance);
+      if (ground(land.x, land.z) < SEA_LEVEL + 0.05) continue;
+      let wet = 0, dry = distance;
+      for (let step = 0; step < 20; step++) {
+        const mid = (wet + dry) / 2;
+        const point = movePlanetPosition(position, heading, mid);
+        if (ground(point.x, point.z) >= SEA_LEVEL + 0.05) dry = mid;
+        else wet = mid;
+      }
+      const shore = movePlanetPosition(position, heading, dry);
+      const canonical = planetCoordinates(position.x, position.z);
+      const dock = planetCoordinates(shore.x, shore.z);
+      const headingYaw = planetBearingDegrees(position, shore) * Math.PI / 180;
+      if (!hullFits(position, headingYaw, ground)) return [];
+      return [{ x: canonical.x, z: canonical.z, yaw: Math.atan2(Math.sin(headingYaw), Math.cos(headingYaw)),
+        shore: { x: dock.x, z: dock.z } }];
+    }
+  }
+  return [];
 }
 
 export function hullWavePose(point: Point, yaw: number, wave: (x: number, z: number) => number) {

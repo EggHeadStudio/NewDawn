@@ -3,16 +3,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StructuralPiece } from '../../construction';
 import { newEnemyAwareness } from '../../enemy-awareness';
 import { enemyProfiles } from '../../enemies';
-import { planetPositionToGeographic } from '../../planet';
+import { movePlanetPosition, planetBearingDegrees, planetDistanceMeters, planetPositionToGeographic } from '../../planet';
 import { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import type { ServiceStation } from '../../service-station';
-import { createWildlifeCollision, type CollisionMoveRequest, type CollisionMoveResult } from '../../wildlife-collision';
+import { createStructureCollisionQuery, createWildlifeCollision, type CollisionMoveRequest, type CollisionMoveResult } from '../../wildlife-collision';
 import { newWorkerRuntime } from '../npc/runtime';
 import { newAutonomousNpc } from '../npc/workers';
 import { createEnemyRuntime, type EnemyRuntimeDependencies } from './runtime';
 import type { AnimalState } from '../../wildlife';
 import * as authoredAlien from '../../authored-alien';
 import { ALIEN_DEATH_TIME, defeatEnemy, registerEnemyCorpseHandler } from './defeat';
+import { strikeStructure } from '../construction/damage';
 
 function fixture() {
   const player = new THREE.Group();
@@ -71,6 +72,209 @@ function alienAt(x: number, z: number, attackTarget = 'player') {
 }
 
 describe('enemy update runtime', () => {
+  it('detects a player through glazing without dealing melee damage through it', () => {
+    const f = fixture();
+    f.live.player.position.set(20.2, 2, 20);
+    const enemy = alienAt(20.2, 18.5);
+    Object.assign(enemy.userData, { alienVariant: 'stalker', senseTimer: 0, attackTimer: 0, attackAnimation: 0 });
+    f.live.enemies.push(enemy);
+    f.live.structures.push({ id: 'pane', kind: 'window', x: 20, y: 2, z: 19.3,
+      rotation: 0, level: 0, open: false });
+    f.updateEnemies(.01, 0, { daylight: 1 }, 0, false);
+    expect(enemy.userData.awareness.mode).toBe('chasing');
+    expect(enemy.userData.awareness.target).toMatchObject({ x: 20.2, z: 20 });
+    // Even an attack already in flight must recheck physical cover at impact.
+    enemy.userData.attackAnimation = .85;
+    enemy.userData.attackTarget = 'player';
+    f.updateEnemies(.45, 0, { daylight: 1 }, 0, false);
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+  });
+
+  it('rushes and breaches a full-strength wood door, then pursues around an L-shaped two-room interior', () => {
+    const f = fixture();
+    f.live.player.position.set(0, 2, 2);
+    const enemy = alienAt(0, -4);
+    Object.assign(enemy.userData, { alienVariant: 'stalker', senseTimer: 0, attackTimer: 0, attackAnimation: 0,
+      awareness: { mode: 'investigating', target: { x: 0, z: 2 }, remaining: 10 } });
+    f.live.enemies.push(enemy);
+    let serial = 0;
+    const edge = (kind: StructuralPiece['kind'], x: number, z: number, rotation: 0 | 1 = 0, open = false) => {
+      const piece: StructuralPiece = { id: `edge-${serial++}`, kind, x, y: 2, z, rotation, level: 0, open };
+      f.live.structures.push(piece);
+      return piece;
+    };
+    // Room A: [-1,3] x [0,8]; room B: [3,9] x [4,8].
+    // Their internal doorway at (3,7) requires travelling away from the prey
+    // before turning twice. All walls and the entry door have full durability.
+    const frame = edge('doorframe', 0, 0);
+    const entry = edge('door', 0, 0);
+    edge('wall', 2, 0);
+    for (const z of [1, 3, 5, 7]) edge('wall', -1, z, 1);
+    for (const z of [1, 3, 5]) edge('wall', 3, z, 1);
+    edge('doorframe', 3, 7, 1);
+    edge('door', 3, 7, 1, true);
+    for (const x of [0, 2, 4, 6, 8]) edge('wall', x, 8);
+    for (const x of [4, 6, 8]) edge('wall', x, 4);
+    for (const z of [5, 7]) edge('wall', 9, z, 1);
+    const collision = createWildlifeCollision({
+      animals: () => [], actors: () => [],
+      player: () => ({ body: { id: 'player', pose: { position: f.live.player.position, bottomY: 2 },
+        radius: .35, height: 1.8 }, driving: false }),
+      rover: () => null, groundY: () => 2,
+      obstacles: query => createStructureCollisionQuery(f.live.structures, f.live.buildingRecords)(query),
+    });
+    f.live.wildlifeCollision.moveBody.mockImplementation(request => collision.moveBody(request));
+    f.live.damageStructure.mockImplementation((piece, force) => {
+      strikeStructure(f.live.structures, piece, force, () => 2);
+    });
+    const step = () => f.updateEnemies(.1, 0, { daylight: 1 }, 1, true);
+    for (let i = 0; i < 10; i++) step();
+    expect(enemy.position.z).toBeGreaterThan(-2); // Full-speed approach after a known sound cue.
+    let entryTicks = 10;
+    while (f.live.structures.includes(entry) && entryTicks++ < 100) step();
+    expect(f.live.structures).not.toContain(entry);
+    expect(entryTicks).toBeLessThan(80);
+    expect(f.live.structures).toContain(frame);
+    f.live.player.position.set(7, 2, 6);
+    // Isolate the pre-existing local perpendicular detour: it stalls at this
+    // concave corner instead of finding the offset internal doorway.
+    let localOnly = { x: enemy.position.x, z: enemy.position.z };
+    for (let i = 0; i < 160; i++) {
+      const to = movePlanetPosition(localOnly, planetBearingDegrees(localOnly, f.live.player.position), .215);
+      const result = collision.moveBody({
+        body: { id: `enemy:${enemy.id}`, pose: { position: localOnly, bottomY: 2 }, radius: .48, height: 1.65 },
+        to: { position: to, bottomY: 2 }, dt: .1, detour: true,
+      });
+      localOnly = { ...result.pose.position };
+    }
+    expect(planetDistanceMeters(localOnly, f.live.player.position)).toBeGreaterThan(2);
+    let passedDoor = false;
+    for (let i = 0; i < 240 && !f.live.damagePlayer.mock.calls.length; i++) {
+      step();
+      if (enemy.position.x > 3 && enemy.position.z > 6) passedDoor = true;
+    }
+    expect(passedDoor, `stalled at ${enemy.position.x},${enemy.position.z}`).toBe(true);
+    expect(planetDistanceMeters(enemy.position, f.live.player.position)).toBeLessThan(1.7);
+    expect(f.live.damagePlayer).toHaveBeenCalled();
+    // The local route uses the internal opening, not demolition shortcuts.
+    expect(f.live.structures.filter(piece => piece.kind === 'wall')).toHaveLength(18);
+    expect(f.live.reportCollisionUnavailable).not.toHaveBeenCalled();
+  });
+
+  it('fails closed and retries bounded pursuit probes when collision data is unavailable', () => {
+    const f = fixture();
+    const enemy = alienAt(20, 17);
+    Object.assign(enemy.userData, { alienVariant: 'stalker', senseTimer: 5, attackTimer: 0, attackAnimation: 0,
+      awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 } });
+    f.live.enemies.push(enemy);
+    f.live.structures.push({ id: 'durable', kind: 'stoneWall', x: 20, y: 2, z: 19,
+      rotation: 0, level: 0, open: false });
+    f.live.wildlifeCollision.moveBody.mockImplementation(request => ({
+      status: 'incomplete', reason: 'unavailable', pose: request.body.pose, travelledM: 0,
+    }));
+    for (let i = 0; i < 50; i++) {
+      const count = f.live.wildlifeCollision.moveBody.mock.calls.length;
+      f.updateEnemies(.1, 0, { daylight: 1 }, 0, false);
+      // At most 12 eight-neighbour expansions plus physical movement/recheck.
+      expect(f.live.wildlifeCollision.moveBody.mock.calls.length - count).toBeLessThanOrEqual(100);
+    }
+    expect(enemy.position.toArray()).toEqual([20, 2, 17]);
+    expect(f.live.reportCollisionUnavailable).toHaveBeenCalledWith('unavailable');
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+  });
+
+  it.each(['stalker', 'giant'] as const)('finishes an in-reach %s wood breach instead of replacing it with a detour', variant => {
+    const f = fixture();
+    const enemy = alienAt(20, 17.57);
+    Object.assign(enemy.userData, { alienVariant: variant, attackTimer: 0, attackAnimation: 0,
+      awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 } });
+    const wall: StructuralPiece = { id: 'target', kind: 'wall', x: 20, y: 2, z: 19, rotation: 0, level: 0, open: false };
+    f.live.enemies.push(enemy);
+    f.live.structures.push(wall);
+    const collision = createWildlifeCollision({
+      animals: () => [], actors: () => [],
+      player: () => ({ body: { id: 'player', pose: { position: f.live.player.position, bottomY: 2 },
+        radius: .35, height: 1.8 }, driving: false }),
+      rover: () => null, groundY: () => 2,
+      obstacles: query => createStructureCollisionQuery(f.live.structures, f.live.buildingRecords)(query),
+    });
+    f.live.wildlifeCollision.moveBody.mockImplementation(request => collision.moveBody(request));
+    f.live.damageStructure.mockImplementation((piece, force) => {
+      strikeStructure(f.live.structures, piece, force, () => 2);
+    });
+    for (let i = 0; i < 80 && f.live.structures.includes(wall); i++) f.updateEnemies(.1, 0, { daylight: 1 }, 0, false);
+    expect(f.live.damageStructure.mock.calls.length).toBeGreaterThan(1);
+    expect(f.live.structures).not.toContain(wall);
+  });
+
+  it.each(['stalker', 'giant'] as const)('restricts %s breaches to wood, not worn stone/metal/glass', variant => {
+    for (const kind of ['wall', 'door', 'woodGate', 'stoneWall', 'stoneBarrier', 'metalDoor', 'metalGate', 'metalFence', 'reinforcedWindow', 'window'] as const) {
+      const f = fixture();
+      const enemy = alienAt(20, 18.5);
+      Object.assign(enemy.userData, {
+        alienVariant: variant, attackTimer: 0, attackAnimation: 0,
+        awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 },
+      });
+      const piece: StructuralPiece = { id: kind, kind, x: 20, y: 2, z: 19.65,
+        level: 0, rotation: 0, open: false, damage: 90 };
+      f.live.enemies.push(enemy);
+      f.live.structures.push(piece);
+      f.live.damageStructure.mockImplementation((target, force) => {
+        strikeStructure(f.live.structures, target, force, () => 2);
+      });
+      f.updateEnemies(0.01, 0, { daylight: 1 }, 0, false);
+      f.updateEnemies(0.81, 0, { daylight: 1 }, 0, false);
+      const wood = kind === 'wall' || kind === 'door' || kind === 'woodGate';
+      expect(f.live.damageStructure.mock.calls.length, `${variant}/${kind}`).toBe(wood ? 1 : 0);
+      expect(f.live.structures.includes(piece), `${variant}/${kind}`).toBe(!wood);
+      expect(piece.damage).toBe(90);
+      expect(f.live.damagePlayer).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['stalker', 'giant'] as const)('does not let %s select wood behind durable cover or hit a reinforced windup target', variant => {
+    const f = fixture();
+    const enemy = alienAt(20, 18.5);
+    Object.assign(enemy.userData, {
+      alienVariant: variant, attackTimer: 0, attackAnimation: 0,
+      awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 },
+    });
+    const front: StructuralPiece = { id: 'front', kind: 'stoneWall', x: 20, y: 2, z: 19.3,
+      level: 0, rotation: 0, open: false };
+    const back: StructuralPiece = { ...front, id: 'back', kind: 'door', z: 19.8 };
+    f.live.enemies.push(enemy);
+    f.live.structures.push(back, front);
+    f.updateEnemies(0.01, 0, { daylight: 1 }, 0, false);
+    expect(enemy.userData.breach).toBeUndefined();
+    front.kind = 'door';
+    f.updateEnemies(0.01, 0, { daylight: 1 }, 0, false);
+    expect(enemy.userData.breach?.blocker).toBe(front);
+    front.kind = 'metalDoor';
+    f.updateEnemies(0.81, 0, { daylight: 1 }, 0, false);
+    expect(f.live.damageStructure).not.toHaveBeenCalled();
+    expect(f.live.damagePlayer).not.toHaveBeenCalled();
+  });
+
+  it.each(['stalker', 'giant'] as const)('allows %s standalone wood but denies masonry and unknown material', variant => {
+    for (const kind of ['torchpost', 'shelter', 'generator', 'unknown-solid']) {
+      const f = fixture();
+      const enemy = alienAt(20, 17.6);
+      Object.assign(enemy.userData, {
+        alienVariant: variant, attackTimer: 0, attackAnimation: 0,
+        awareness: { mode: 'investigating', target: { x: 20, z: 20 }, remaining: 10 },
+      });
+      f.live.enemies.push(enemy);
+      const building = { kind, x: 20, y: 2, z: kind === 'torchpost' ? 18.9 : 20 };
+      f.live.buildingRecords.push(building);
+      f.updateEnemies(0.01, 0, { daylight: 1 }, 0, false);
+      f.updateEnemies(0.81, 0, { daylight: 1 }, 0, false);
+      expect(f.live.damageBuilding.mock.calls.length, `${variant}/${kind}`).toBe(kind === 'torchpost' ? 1 : 0);
+      expect(f.live.damagePlayer).not.toHaveBeenCalled();
+    }
+  });
+
   it.each(['stalker', 'giant'] as const)('finishes the grounded %s death clip before transferring persistent ownership', variant => {
     const f = fixture();
     const actor = alienAt(20, 19);

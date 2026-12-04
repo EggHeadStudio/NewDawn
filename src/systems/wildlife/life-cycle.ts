@@ -52,7 +52,7 @@ export function updateWildlifeReproduction(animals: AnimalState[], dt: number, h
   if (animals.length >= MAX_WILDLIFE) return false;
   const origin = (animal: AnimalState) => animal.geographic ?? planetPositionToGeographic(animal.x, animal.z);
   const calm = (animal: AnimalState) => animal.health >= wildlifeMaxHealth(animal.species) * 0.75 && animal.juvenileAge === undefined
-    && animal.behavior !== 'flee' && animal.behavior !== 'chase' && animal.activity !== 'home';
+    && (animal.hunger ?? 0) < 0.7 && animal.behavior !== 'flee' && animal.behavior !== 'chase' && animal.activity !== 'home';
   for (const mother of original.slice().sort((a, b) => a.id.localeCompare(b.id))) {
     if (!wildBreeders.includes(mother.species) || !calm(mother) || livestockSex(mother) !== 'female') continue;
     if (animals.filter(other => other.species === mother.species).length >= 8) continue;

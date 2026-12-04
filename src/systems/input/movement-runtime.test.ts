@@ -2,7 +2,8 @@ import { Group, Vector2 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DivingState } from '../../diving';
 import { createPlayerMotionState } from '../../game/player-motion';
-import { planetPositionToGeographic } from '../../planet';
+import { geographicToPlanetPosition, planetPositionToGeographic } from '../../planet';
+import { cameraRelativeMovement } from '../../camera';
 import { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import type { CollisionMoveRequest, CollisionMoveResult } from '../../wildlife-collision';
 import { createMovementRuntime, type MovementRuntimeDependencies } from './movement-runtime';
@@ -99,6 +100,40 @@ afterEach(() => {
 });
 
 describe('movement runtime', () => {
+  it('keeps a distant rover aligned with its rendered bow while measuring physical wheel travel', () => {
+    const f = fixture(), point = geographicToPlanetPosition(-44.67192, -167.02780);
+    f.state.driving = true;
+    f.state.vehicle.position.set(point.x, 10, point.z);
+    f.state.vehicle.rotation.y = -0.78;
+    f.state.vehicleGeographic = planetPositionToGeographic(point.x, point.z);
+    f.deps.runtimeFrame.relocate(point);
+    f.state.vehicleSpeed = 4;
+    const before = f.state.vehicle.position.clone();
+    const update = f.update(0.05);
+    const delta = f.state.vehicle.position.clone().sub(before);
+    const expected = { x: Math.cos(-0.78), z: -Math.sin(-0.78) };
+    expect(Math.abs(delta.x * expected.z - delta.z * expected.x) / Math.hypot(delta.x, delta.z)).toBeLessThan(0.00002);
+    expect(update.roverTravel).toBeCloseTo(f.state.vehicleSpeed * 0.05, 5);
+  });
+
+  it.each([[-44.67192, -167.02780], [85, 40], [60, 179.99999]])(
+    'keeps forward input aligned with the rendered camera after travel to %s, %s', (latitude, longitude) => {
+      const f = fixture(), point = geographicToPlanetPosition(latitude, longitude);
+      f.state.player.position.set(point.x, 10, point.z);
+      f.state.playerGeographic = planetPositionToGeographic(point.x, point.z, 10);
+      f.deps.runtimeFrame.relocate(point);
+      f.state.cameraAngle = f.state.movementBasis = 0.78;
+      f.motion.grounded = true;
+      f.deps.keys.add('KeyW');
+      const before = f.state.player.position.clone();
+      for (let frame = 0; frame < 90; frame++) f.update(1 / 60);
+      const delta = f.state.player.position.clone().sub(before);
+      const expected = cameraRelativeMovement(0, -1, 0.78);
+      const crossTrack = Math.abs(delta.x * expected.y - delta.z * expected.x) / Math.hypot(delta.x, delta.z);
+      expect(crossTrack).toBeLessThan(0.002);
+      expect(delta.x * expected.x + delta.z * expected.y).toBeGreaterThan(5);
+    });
+
   it('lets real player input enter Storage through its doorway and stops at its back wall', () => {
     const f = fixture();
     f.deps.buildingRecords = [{ kind: 'storage', x: 0, y: 10, z: 0, rotation: 0 }];
@@ -200,5 +235,27 @@ describe('movement runtime', () => {
     expect(f.state.player.position.x).toBe(f.state.vehicle.position.x);
     expect(f.state.player.position.y).toBe(f.state.vehicle.position.y + 1);
     expect(f.indicator.textContent).toMatch(/^SPEED /);
+  });
+
+  it('applies sideslip to real rover travel, not just wheel or body visuals', () => {
+    const f = fixture();
+    f.state.driving = true;
+    f.state.vehicleSpeed = 14;
+    f.deps.keys.add('KeyW');
+    f.deps.keys.add('KeyD');
+    for (let frame = 0; frame < 60; frame++) f.update(1 / 30);
+    const before = f.state.vehicle.position.clone();
+    f.update(1 / 30);
+    const travel = f.state.vehicle.position.clone().sub(before);
+    const yaw = f.state.vehicle.rotation.y;
+    expect(yaw).toBeLessThan(0);
+    expect(travel.x * Math.sin(yaw) + travel.z * Math.cos(yaw)).toBeLessThan(-0.02);
+    f.deps.keys.delete('KeyD');
+    for (let frame = 0; frame < 120; frame++) f.update(1 / 30);
+    before.copy(f.state.vehicle.position);
+    f.update(1 / 30);
+    travel.copy(f.state.vehicle.position).sub(before);
+    const straightYaw = f.state.vehicle.rotation.y;
+    expect(Math.abs(travel.x * Math.sin(straightYaw) + travel.z * Math.cos(straightYaw))).toBeLessThan(0.002);
   });
 });

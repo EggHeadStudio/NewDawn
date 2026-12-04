@@ -1,5 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import type { SaveData } from '../src/save';
+import { planetPositionToGeographic } from '../src/planet';
+
+export function canonicalPositions(save: SaveData) {
+  save.planetPositions = {
+    player: planetPositionToGeographic(save.player.x, save.player.z, save.player.y ?? 0),
+    vehicle: planetPositionToGeographic(save.vehicle.x, save.vehicle.z),
+    npc: planetPositionToGeographic(save.npc.x, save.npc.z),
+  };
+}
 
 export async function livingDatabase(page: Page, save?: SaveData): Promise<SaveData> {
   return page.evaluate(data => new Promise<SaveData>((resolve, reject) => {

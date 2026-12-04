@@ -5,7 +5,7 @@ import { FLOOR_HEIGHT, floorBlocksMove, floorCeiling, floorSurface, hatchBlocksB
 import { constrainSwimHeight, type DivingState } from '../../diving';
 import type { BuildingPosition } from '../../gameplay';
 import { geographicBearing, transportBearing, type GeographicPosition } from '../../geography';
-import { movePlanetPosition, nearestPlanetPosition, planetDistanceMeters, planetPositionToGeographic } from '../../planet';
+import { bearingToProjectedAngle, movePlanetPosition, nearestPlanetPosition, planetDistanceMeters, planetPositionToGeographic, projectedAngleToBearing } from '../../planet';
 import { commitRoverDrive, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked } from '../../rover';
 import type { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import type { ServiceStation } from '../../service-station';
@@ -62,6 +62,7 @@ export interface MovementRuntimeDependencies {
 }
 
 export function createMovementRuntime(deps: MovementRuntimeDependencies) {
+  let roverSlipYaw = 0;
   function storageSupportAt(x: number, z: number, fromY: number, ground: number) {
     let surface = ground;
     for (const building of deps.buildingRecords) {
@@ -73,6 +74,7 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
     return storageSupportAt(x, z, fromY, floorSurface(deps.structures, x, z, fromY, ground));
   }
   return function updateMovement(dt: number) {
+    if (!deps.driving || Math.abs(deps.vehicleSpeed) < 0.05) roverSlipYaw = 0;
     let actualMovement = 0;
     let roverTravel = 0;
     let roverTurn = 0;
@@ -100,43 +102,46 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
       deps.previousInput.set(0, 0);
     } else if (deps.driving) {
       const throttle = !deps.gameplayBlocked() && deps.brakeTouch ? -1 : !deps.gameplayBlocked() && deps.accelerateTouch ? 1 : -inputZ;
-      const proposal = proposeRoverDrive({ speedMps: deps.vehicleSpeed, steerYawRad: deps.roverSteeringYaw },
+      const proposal = proposeRoverDrive({ speedMps: deps.vehicleSpeed, steerYawRad: deps.roverSteeringYaw, slipYawRad: roverSlipYaw },
         { throttle, steer: inputX }, dt);
       const proposedYaw = deps.vehicle.rotation.y + proposal.turnRad;
       const dx = Math.cos(proposedYaw);
       const dz = -Math.sin(proposedYaw);
-      const headingBearing = Math.atan2(dx, dz) * 180 / Math.PI;
-      let transportedHeading = headingBearing;
-      const travelBearing = headingBearing + (proposal.signedMeters < 0 ? 180 : 0);
+      const headingAngle = Math.atan2(dx, dz);
+      const headingBearing = projectedAngleToBearing(deps.vehicle.position, headingAngle);
+      let transportedHeading = headingAngle;
+      const travelBearing = projectedAngleToBearing(deps.vehicle.position, headingAngle + proposal.slipYawRad)
+        + (proposal.signedMeters < 0 ? 180 : 0);
       const oldVehicleGeographic = deps.vehicleGeographic;
       const nextPosition = deps.runtimeFrame.move(deps.vehicle.position, oldVehicleGeographic, travelBearing, Math.abs(proposal.signedMeters));
       const nextGeographic = nextPosition.geographic;
       const nextX = nextPosition.x;
       const nextZ = nextPosition.z;
       const nextY = deps.roverSurfaceAt(nextX, nextZ, deps.vehicle.position.y);
-      transportedHeading = transportBearing(oldVehicleGeographic, nextGeographic, headingBearing);
+      transportedHeading = bearingToProjectedAngle(nextPosition, transportBearing(oldVehicleGeographic, nextGeographic, headingBearing));
       const stationCenter = deps.serviceStation && nearestPlanetPosition(deps.serviceStation.x, deps.serviceStation.z, deps.vehicle.position.x, deps.vehicle.position.z);
       const blocked = roverPathBlocked(deps.vehicle.position, nextPosition, (x, z) => deps.world.heightAt(x, z) <= -0.5
         || Boolean(stationCenter && serviceStationWall(x, z, stationCenter, 1))
         || deps.parkedRoverBlocks?.(x, nextY, z) === true)
         || roverHitsExistingObjects(deps.vehicle.position, nextPosition, deps.vehicle.position.y, deps.buildingRecords, deps.structures);
       if (!blocked) {
-        roverTravel = Math.hypot(nextX - deps.vehicle.position.x, nextZ - deps.vehicle.position.z) * Math.sign(proposal.signedMeters);
+        roverTravel = planetDistanceMeters(deps.vehicle.position, nextPosition) * Math.sign(proposal.signedMeters);
         roverTurn = proposal.turnRad;
         deps.vehicle.position.x = nextX;
         deps.vehicle.position.z = nextZ;
         deps.vehicle.position.y = nextY;
         deps.vehicleGeographic = { ...nextGeographic, altitude: deps.vehicle.position.y };
-        deps.vehicle.rotation.y = THREE.MathUtils.degToRad(transportedHeading) - Math.PI / 2;
+        deps.vehicle.rotation.y = transportedHeading - Math.PI / 2;
         deps.cameraAngle = deps.transportCameraAngle(deps.cameraAngle, oldVehicleGeographic, nextGeographic);
         deps.movementBasis = deps.transportCameraAngle(deps.movementBasis, oldVehicleGeographic, nextGeographic);
       }
       const committed = commitRoverDrive(proposal, blocked);
       deps.vehicleSpeed = committed.speedMps;
       deps.roverSteeringYaw = committed.steerYawRad;
+      roverSlipYaw = committed.slipYawRad ?? 0;
       document.querySelector('#vehicleIndicator')!.textContent = `SPEED ${Math.abs(deps.vehicleSpeed).toFixed(1)}`;
       if (deps.cameraSettings.autoFollow && Math.abs(deps.vehicleSpeed) > 0.15 && performance.now() > deps.manualCameraUntil) {
-        deps.cameraAngle = dampAngle(deps.cameraAngle, THREE.MathUtils.degToRad(transportedHeading) + Math.PI, 2.2, dt);
+        deps.cameraAngle = dampAngle(deps.cameraAngle, transportedHeading + Math.PI, 2.2, dt);
       }
       deps.previousInput.set(0, 0);
     } else if (deps.playerMotion.prone && deps.playerMotion.proneBlend > 0.95 && length > 0.08) {
@@ -148,26 +153,29 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
         deps.previousInput.copy(inputDirection);
       }
       const direction = cameraRelativeMovement(inputX, inputZ, deps.movementBasis);
-      const bearing = Math.atan2(direction.x, direction.y) * 180 / Math.PI;
+      const angle = Math.atan2(direction.x, direction.y);
+      const bearing = projectedAngleToBearing(deps.player.position, angle);
       const next = deps.runtimeFrame.move(deps.player.position, deps.playerGeographic, bearing, speed * Math.min(1, length) * dt);
       const nextY = surfaceAt(next.x, next.z, deps.player.position.y, deps.world.heightAt(next.x, next.z));
-      const backward = Math.cos(THREE.MathUtils.degToRad(bearing) - deps.player.rotation.y) < -0.5;
-      const yaw = backward ? deps.player.rotation.y : dampAngle(deps.player.rotation.y, THREE.MathUtils.degToRad(bearing), 10, dt);
-      const oldCenter = movePlanetPosition(deps.player.position, THREE.MathUtils.radToDeg(deps.player.rotation.y), 1);
-      const newCenter = movePlanetPosition(next, THREE.MathUtils.radToDeg(yaw), 1);
+      const backward = Math.cos(angle - deps.player.rotation.y) < -0.5;
+      const yaw = backward ? deps.player.rotation.y : dampAngle(deps.player.rotation.y, angle, 10, dt);
+      const oldBearing = projectedAngleToBearing(deps.player.position, deps.player.rotation.y);
+      const nextBearing = projectedAngleToBearing(next, yaw);
+      const oldCenter = movePlanetPosition(deps.player.position, oldBearing, 1);
+      const newCenter = movePlanetPosition(next, nextBearing, 1);
       const slope = deps.proneSurface({ x: next.x, y: nextY, z: next.z }, THREE.MathUtils.radToDeg(yaw));
       deps.playerMotion.crawlBlock = slope === undefined ? 'surface' : null;
       if (slope !== undefined) {
         const result = deps.wildlifeCollision.moveBody({
           body: { id: 'player', pose: { position: oldCenter, bottomY: deps.player.position.y,
-            bearingDegrees: THREE.MathUtils.radToDeg(deps.player.rotation.y) }, radius: 0.3, height: 0.5,
+            bearingDegrees: oldBearing }, radius: 0.3, height: 0.5,
             capsule: { halfLength: 0.75 } },
-          to: { position: newCenter, bottomY: nextY, bearingDegrees: THREE.MathUtils.radToDeg(yaw) }, dt,
+          to: { position: newCenter, bottomY: nextY, bearingDegrees: nextBearing }, dt,
         });
         if (result.status === 'incomplete') deps.reportCollisionUnavailable(result.reason ?? 'unavailable');
         const clear = result.status === 'clear' || (result.status === 'separating'
           && planetDistanceMeters(result.pose.position, newCenter) < 0.001
-          && Math.abs(THREE.MathUtils.degToRad(result.pose.bearingDegrees ?? 0) - yaw) < 0.001);
+          && Math.abs(THREE.MathUtils.degToRad((result.pose.bearingDegrees ?? 0) - nextBearing)) < 0.001);
         if (!clear) deps.playerMotion.crawlBlock = `${result.status}:${result.blocker ?? result.reason ?? ''}`;
         if (clear) {
           const oldGeographic = deps.playerGeographic;
@@ -192,7 +200,7 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
       const dx = direction.x;
       const dz = direction.y;
       const target = deps.player;
-      const moveBearing = Math.atan2(dx, dz) * 180 / Math.PI;
+      const moveBearing = projectedAngleToBearing(target.position, Math.atan2(dx, dz));
       const nextPosition = deps.runtimeFrame.move(target.position, deps.playerGeographic, moveBearing, speed * Math.min(1, length) * dt);
       const nextX = nextPosition.x;
       const nextZ = nextPosition.z;
@@ -227,17 +235,17 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
           const oldGeographic = deps.playerGeographic;
           const resolvedGeographic = position.geographic ?? planetPositionToGeographic(position.x, position.z);
           const resolvedBearing = result.status === 'slid' ? geographicBearing(oldGeographic, resolvedGeographic) : moveBearing;
-          const transportedMoveBearing = transportBearing(oldGeographic, resolvedGeographic, resolvedBearing);
+          const transportedMoveAngle = bearingToProjectedAngle(position, transportBearing(oldGeographic, resolvedGeographic, resolvedBearing));
           target.position.x = position.x;
           target.position.z = position.z;
           deps.cameraAngle = deps.transportCameraAngle(deps.cameraAngle, oldGeographic, resolvedGeographic);
           deps.movementBasis = deps.transportCameraAngle(deps.movementBasis, oldGeographic, resolvedGeographic);
           target.rotation.y = dampAngle(deps.transportCharacterYaw(target.rotation.y, oldGeographic, resolvedGeographic),
-            THREE.MathUtils.degToRad(transportedMoveBearing), 10, dt);
+            transportedMoveAngle, 10, dt);
           deps.playerGeographic = { ...resolvedGeographic, altitude: deps.world.heightAt(position.x, position.z) };
           actualMovement = length;
           if (!deps.buildMode && document.pointerLockElement !== deps.canvas && deps.cameraSettings.autoFollow && performance.now() > deps.manualCameraUntil) {
-            deps.cameraAngle = dampAngle(deps.cameraAngle, THREE.MathUtils.degToRad(transportedMoveBearing) + Math.PI, 2.2, dt);
+            deps.cameraAngle = dampAngle(deps.cameraAngle, transportedMoveAngle + Math.PI, 2.2, dt);
           }
         }
       }

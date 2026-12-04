@@ -11,7 +11,7 @@ import type { World } from '../../world';
 import { newWorkerRuntime } from './runtime';
 import type { PopulationState, WorkerEntry } from './population-state';
 import {
-  EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, isWandererId, newAdditionalWorker,
+  EXTRA_WORKERS, MAX_WANDERERS, advanceReplacementDelay, isWandererId, isSettlerId, newAdditionalWorker,
   newAutonomousNpc, newSecondSurvivor, newWanderer, pendingFounders, workerIdentity,
   type AdditionalWorkerId, type AdditionalWorkerState, type AutonomousNpcState,
   type SecondSurvivorState, type WorkerState,
@@ -145,6 +145,7 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
     let countdownChanged = false;
     let reachedReady = false;
     for (const { state } of deps.workerEntries()) {
+      if (isSettlerId(state.id)) continue;
       if ((state.health ?? 100) > 0 || state.replacement?.successor) continue;
       const previous = state.replacement?.remaining;
       if (advanceReplacementDelay(state, dt)) {
@@ -164,7 +165,8 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
     deps.state.replacementRetry = 15;
     const highest = Math.max(0, ...deps.workerEntries().map(({ state }) =>
       isWandererId(state.id) ? Number(state.id.slice(9)) : 0));
-    if (highest >= MAX_WANDERERS) {
+    if (highest >= MAX_WANDERERS || deps.workerEntries().filter(e => e.state.id !== 'aino' && e.state.id !== 'leena').length
+      + deps.state.pendingAdditionalWorkers.length >= EXTRA_WORKERS.length + MAX_WANDERERS) {
       console.warn('Wanderer population limit reached; deceased survivors remain in the world');
       return;
     }
@@ -182,6 +184,6 @@ export function createPopulationRuntime(deps: PopulationDependencies) {
 
   return {
     initializeAutonomousNpc, initializeSecondSurvivor, initializeAdditionalWorkers,
-    spawnPendingAdditionalWorkers, updateWorkerReplacements,
+    spawnPendingAdditionalWorkers, updateWorkerReplacements, installAdditionalWorker,
   };
 }

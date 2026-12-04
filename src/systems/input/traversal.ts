@@ -7,7 +7,7 @@ import type { GeographicPosition } from '../../geography';
 import type { HandledStones } from '../../handled-stones';
 import { LADDER_LANE, LADDER_SPEED, LADDER_TOP_EXIT, ladderPassageProblem, ladderPoint, ladderPointBlocked, type LadderPoint } from '../../ladder';
 import { resolvePlanetActorMove, type SolidBuilding } from '../../physics';
-import { movePlanetPosition, nearestPlanetPosition, planetPositionToGeographic } from '../../planet';
+import { movePlanetPosition, nearestPlanetPosition, planetPositionToGeographic, projectedAngleToBearing } from '../../planet';
 import type { ServiceStation } from '../../service-station';
 import { serviceStationWall } from '../../service-station-render';
 import type { World } from '../../world';
@@ -234,6 +234,7 @@ export function createTraversal(deps: TraversalDependencies) {
   }
 
   function proneSurface(position: { x: number; y: number; z: number }, bearing: number) {
+    bearing = projectedAngleToBearing(position, THREE.MathUtils.degToRad(bearing));
     const end = movePlanetPosition(position, bearing, 2.1);
     const endGround = deps.world.heightAt(end.x, end.z);
     const endFloor = floorSurface(deps.structures, end.x, end.z, position.y, endGround);

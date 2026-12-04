@@ -57,6 +57,9 @@ export function createNpcInteriorRoutes(deps: NpcShelterRouteDependencies) {
     const { rooms } = property;
     const goal = roomAt(rooms, target);
     if (goal < 0) { transitions.delete(worker.id); return null; }
+    // Let the shared spatial planner select explicit ascent links. Returning
+    // the actor's current position here used to turn upstairs goals into rest.
+    if (Math.abs(position.y - target.y) > 0.5) { transitions.delete(worker.id); return null; }
     let transition = transitions.get(worker.id);
     const pieces = deps.structures();
     if (transition && (transition.goal !== rooms[goal].anchorId || transition.purpose !== purpose

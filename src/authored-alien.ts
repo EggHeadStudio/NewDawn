@@ -75,9 +75,11 @@ export function attachAuthoredAlien(root: THREE.Group, variant: AlienVariant = '
 }
 
 export function updateAuthoredAlien(root: THREE.Group, dt: number, moving: boolean, attacking: boolean,
-  timing?: { variant: AlienVariant; duration: number; attack: number; hurt: number; deathProgress?: number; stalking?: boolean; concealed?: boolean }) {
+  timing?: { variant: AlienVariant; duration: number; attack: number; hurt: number; deathProgress?: number;
+    stalking?: boolean; concealed?: boolean; locomotionScale?: number }) {
   const state = root.userData.authoredAlien as AlienVisual | undefined;
   if (!state?.mixer || !state.visual || state.disposed) return false;
+  if (!Number.isFinite(dt) || dt < 0) return true;
   const timed = timing && timing.variant !== 'small' ? timing : undefined;
   const name = timed?.deathProgress !== undefined ? 'death'
     : attacking ? 'attack' : timed && timed.hurt > 0 ? 'hurt'
@@ -104,7 +106,14 @@ export function updateAuthoredAlien(root: THREE.Group, dt: number, moving: boole
     const clip = action.getClip();
     const start = clip.tracks[0].times[0];
     const progress = timed.deathProgress ?? (name === 'attack' ? 1 - timed.attack / timed.duration : 1 - timed.hurt / 0.35);
-    action.time = start + (clip.duration - start) * progress;
+    action.time = start + (clip.duration - start) * THREE.MathUtils.clamp(Number.isFinite(progress) ? progress : 0, 0, 1);
+  }
+  // Collision may accept only part of an intended step. Previously even a
+  // millimetre of sliding played a full-speed stride, visibly skating at cover.
+  // Re-evaluate without resetting the action when the accepted speed changes.
+  if (name === 'run' || name === 'stalk') {
+    const scale = timing?.locomotionScale ?? 1;
+    action.setEffectiveTimeScale(Number.isFinite(scale) ? THREE.MathUtils.clamp(scale, 0, 1.5) : 0);
   }
   state.mixer.update(dt);
   return true;

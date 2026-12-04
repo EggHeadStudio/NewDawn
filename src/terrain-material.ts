@@ -59,16 +59,19 @@ export function createTerrainMaterial(textures: TerrainTextures, origin: THREE.V
         attribute float terrainScorch;
         varying vec2 terrainCoordinate;
         varying float terrainAsh;
+        varying float terrainIncline;
         varying vec4 terrainWeights;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         terrainCoordinate = position.xz * vec2(1.0, terrainDirection) + terrainOrigin;
         terrainAsh = terrainScorch;
+        terrainIncline = 1.0 - normal.y;
         terrainWeights = vec4(terrainBlend.xy, terrainBlend.z,
           max(terrainBlend.w, smoothstep(0.35, 0.72, 1.0 - normal.y)));`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec2 terrainCoordinate;
         varying float terrainAsh;
+        varying float terrainIncline;
         varying vec4 terrainWeights;
         uniform sampler2D terrainColorAtlas;
         uniform sampler2D terrainSurfaceAtlas;
@@ -83,7 +86,7 @@ export function createTerrainMaterial(textures: TerrainTextures, origin: THREE.V
         float rock = clamp(terrainWeights.w, 0.0, 1.0);
         float sand = clamp(terrainWeights.y, 0.0, 1.0) * (1.0 - rock);
         float forest = clamp(terrainWeights.x, 0.0, 1.0) * (1.0 - rock - sand);
-        float snow = clamp(terrainWeights.z, 0.0, 1.0) * (1.0 - rock * 0.45);
+        float snow = clamp(terrainWeights.z, 0.0, 1.0) * (1.0 - smoothstep(0.18, 0.55, terrainIncline) * 0.85);
         float pattern = sin(terrainCoordinate.x * 0.130899694) * cos(terrainCoordinate.y * 0.130899694);
         float dirt = smoothstep(0.25, 0.8, pattern) * 0.3 * (1.0 - rock - sand - forest) * (1.0 - snow);
         vec4 weights = vec4(1.0 - rock - sand - forest, forest, sand, rock) * (1.0 - snow);
@@ -95,6 +98,9 @@ export function createTerrainMaterial(textures: TerrainTextures, origin: THREE.V
           + terrainSample(terrainColorAtlas, terrainUv, vec2(0, 1)) * weights.w
           + terrainSample(terrainColorAtlas, terrainUv, vec2(1, 1)) * dirt
           + terrainSample(terrainColorAtlas, terrainUv, vec2(2, 1)) * snow;
+        float strata = 0.94 + 0.06 * sin(terrainCoordinate.x * 0.392699082 + terrainCoordinate.y * 0.261799388
+          + sin(terrainCoordinate.y * 0.130899694) * 1.4);
+        groundColor *= mix(1.0, strata, rock * (1.0 - snow));
         diffuseColor.rgb *= groundColor * mix(vec3(1.0), vColor, 0.25) * mix(vec3(1.0), vec3(0.31, 0.27, 0.24), terrainAsh);`)
       .replace('#include <roughnessmap_fragment>', `
         vec3 surface0 = terrainSample(terrainSurfaceAtlas, terrainUv, vec2(0, 0));

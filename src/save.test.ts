@@ -35,7 +35,7 @@ describe('saved worlds', () => {
     expect(isSaveData({ ...oldSave(), parkedRovers: [rover] })).toBe(true);
     expect(isSaveData({ ...oldSave(), parkedRovers: [rover, { ...rover, x: rover.x + PLANET_WIDTH }] })).toBe(false);
     expect(isSaveData({ ...oldSave(), parkedRovers: [{ ...rover, y: Infinity }] })).toBe(false);
-    expect(isSaveData({ ...oldSave(), parkedRovers: Array.from({ length: 7 }, (_, z) => ({ ...rover, z })) })).toBe(false);
+    expect(isSaveData({ ...oldSave(), parkedRovers: Array.from({ length: 1025 }, (_, z) => ({ ...rover, z })) })).toBe(false);
   });
 
   it('distinguishes an active grass fire from previously burnt ground', () => {

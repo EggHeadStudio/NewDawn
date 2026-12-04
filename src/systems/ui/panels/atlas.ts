@@ -32,6 +32,7 @@ export function renderAtlasPanel() {
           <label><input id="atlasLivingBorders" type="checkbox" checked>New World: living settlements</label>
           <label><input id="atlasHistoricalBorders" type="checkbox">Old World: historical reference</label>
           <p>Green: living influence, not private ownership. Dashed brown: fixed pre-collapse borders and places (Natural Earth 5.1.2), not current settlements or terrain.</p>
+          <p>Hamlet markers are seeded land-checked outposts, not territorial claims. Before an encounter, construction advances from finite founding supplies; residents and owned pieces become physical on approach. Encountered homes then use ordinary local NPC building.</p>
         </div>
         <details><summary>SETTLEMENTS AND VOTES</summary><p>Owned enclosed homes and living owners determine growth. Limits affect new admissions, never evict existing residents. NPC ballots use trust and housing pressure.</p><p>Limits apply to new homes and follow orders inside the influence area. Overlapping areas use the nearest proportional center, never reassign private property.</p><div id="atlasCommunities"></div></details>
         <label>Marker name <input id="atlasMarkerName" maxlength="32" value="Camp"></label>
@@ -54,6 +55,7 @@ export function renderAtlasPanel() {
 }
 
 export interface AtlasPanelDependencies {
+  worldLifeMarkers?(): MapMarker[];
   readonly communities?: CommunityControls;
   readonly state: AtlasState;
   readonly seed: number;
@@ -227,10 +229,12 @@ export function installAtlasPanel(deps: AtlasPanelDependencies) {
   }
 
   function visibleAtlasMarkers(): MapMarker[] {
-    if (!deps.serviceStation?.discovered) return atlasState.markers;
+    const markers = [...atlasState.markers,
+      ...(document.querySelector<HTMLInputElement>('#atlasLivingBorders')!.checked ? deps.worldLifeMarkers?.() ?? [] : [])];
+    if (!deps.serviceStation?.discovered) return markers;
     const position = planetPositionToGeographic(deps.serviceStation.x, deps.serviceStation.z);
     const name = document.documentElement.lang === 'fi' ? 'Vanha huoltopiste' : 'Old service station';
-    return [...atlasState.markers, { id: 'service-station', name, ...position, kind: 'landmark' }];
+    return [...markers, { id: 'service-station', name, ...position, kind: 'landmark' }];
   }
 
   function closeAtlas() {
