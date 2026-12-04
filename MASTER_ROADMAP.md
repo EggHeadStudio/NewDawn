@@ -2,6 +2,8 @@
 
 This is the durable vision, not a claim that the features exist. See [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md), [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [TEST_REPORT.md](TEST_REPORT.md) for current evidence and limitations.
 
+**Authorized boat checkpoint, 2026-12-04:** deliver discoverable wooden outboards, shore/swim boarding, separate deck and helm, shoreward drift, and weather/depth-driven hull behavior on existing `main`. Preserve expanded maritime distribution, ecology, terrain, and NPC/physics goals as separate work.
+
 **Authorized continuation, 2026-12-04:** continue the remaining gameplay work on existing `main` and publish verified slices. The reserve rover, bounded grass-fire and same-floor NPC shelter checkpoints do not replace the longer-term transportation, ecology, terrain, NPC or physics requirements. See the tracker for what remains.
 
 **Authorized follow-up, 2026-12-04:** prioritize shoulder carry and responsive ocean visuals for the next in-place delivery. Preserve the larger scope: NPC behavior/building and multi-room routes, expanded homes/Storage, final alien/wildlife art and ecology, taming/riding, grass fires, wider mountains, more discoverable rovers, and outboard boats with drift, boarding, driving and wave response. The carry and water slice does not complete those requirements.

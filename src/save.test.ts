@@ -18,6 +18,17 @@ function oldSave() {
 }
 
 describe('saved worlds', () => {
+  it('restores a rider only on an existing, bounded boat deck', () => {
+    const boat = { x: 87, z: -65, yaw: Math.PI / 2, shore: { x: 108, z: -55 } };
+    const deck = { slot: 0, side: 0.39, along: -1.3 };
+    const save = { ...oldSave(), outboardBoats: [boat], boatDeck: deck };
+    expect(isSaveData(JSON.parse(JSON.stringify(save)))).toBe(true);
+    expect(isSaveData({ ...save, outboardBoats: [] })).toBe(false);
+    expect(isSaveData({ ...save, boatDeck: { ...deck, side: 1.4 } })).toBe(false);
+    expect(isSaveData({ ...save, boatDeck: { ...deck, along: -3 } })).toBe(false);
+    expect(isSaveData({ ...save, outboardBoats: [{ ...boat, shore: { x: Infinity, z: 0 } }] })).toBe(false);
+  });
+
   it('accepts a bounded spare rover fleet without changing legacy saves', () => {
     const rover = { x: 97, y: 1.8, z: -13, yaw: Math.PI / 2 };
     expect(isSaveData(oldSave())).toBe(true);

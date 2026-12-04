@@ -1,5 +1,11 @@
 # Development status
 
+## Wooden outboards and physical hull waves, 2026-12-04
+
+Explore the starting shore and nearby water for up to four wooden outboards. E / Interact boards a reachable boat or takes/releases its helm. V / Jump can hop aboard from shore or jump off as a passenger; swimming uses the animated climb and passengers can also walk off. Steer and throttle with movement controls; mobile also has a hold-to-throttle button. Releasing the helm leaves the player aboard, and Continue preserves the fleet and passenger deck position with the motor controls released.
+
+The same weather/depth surface used by rendering now tilts, raises and lowers the hull and its rider, with slope-sensitive propulsion and gentle near-player shoreward drift. This does not simulate capsize, flooding, unloaded oceans or wave-driven swimming. See the latest test report for verified cases and devices.
+
 ## Reserve rovers, grass fire and connected shelters, 2026-12-04
 
 Sparse reserve rovers can be encountered around the starting region. Each drives with the current controls; exchanging the active rover parks the previous one at its existing location, and Continue preserves the set. This is not planet-wide vehicle distribution or a new vehicle technology tree.

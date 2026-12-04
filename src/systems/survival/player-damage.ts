@@ -28,10 +28,12 @@ interface PlayerDamageDependencies {
   toast(message: string): void;
   updateResources(): void;
   saveGame(notify: boolean): Promise<boolean>;
+  releaseBoat?(): void;
 }
 
 export function createPlayerDamage(deps: PlayerDamageDependencies) {
   function rescuePlayer() {
+    deps.releaseBoat?.();
     deps.playerMotion.climbing = null;
     deps.playerMotion.prone = false;
     deps.playerMotion.pronePending = false;

@@ -30,6 +30,7 @@ import { isStorageOwnership } from './systems/storage/ownership';
 import { isBodyStateList, type BodyState } from './systems/wildlife/bodies';
 import { isWandererSnapshot, type ReadonlyWandererSnapshot } from './systems/aliens/wanderers';
 import { isParkedRoverList, type ParkedRover } from './systems/vehicle/fleet';
+import { isBoatDeck, isBoatFleet, type BoatDeck, type BoatRecord } from './systems/vehicle/boat-motion';
 
 export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
@@ -88,6 +89,8 @@ export interface SaveData {
   calendar: { minute: number; day: number; speed?: number };
   vehicle: { x: number; z: number; yaw?: number };
   parkedRovers?: ParkedRover[];
+  outboardBoats?: BoatRecord[];
+  boatDeck?: BoatDeck;
   planetPositions?: { player: GeographicPosition; vehicle: GeographicPosition; npc?: GeographicPosition };
 }
 
@@ -128,6 +131,9 @@ export function isSaveData(value: unknown): value is SaveData {
     || !Array.isArray(value.buildings)) return false;
   if (value.vehicle.yaw !== undefined && !isNumber(value.vehicle.yaw)) return false;
   if (value.parkedRovers !== undefined && !isParkedRoverList(value.parkedRovers)) return false;
+  const fleet = value.outboardBoats;
+  if (fleet !== undefined && !isBoatFleet(fleet)) return false;
+  if (value.boatDeck !== undefined && !isBoatDeck(value.boatDeck, fleet ?? [])) return false;
   if (value.planetPositions !== undefined) {
     const positions = value.planetPositions;
     if (!isObject(positions) || !isGeographicPosition(positions.player) || !isGeographicPosition(positions.vehicle)

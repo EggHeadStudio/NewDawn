@@ -1,10 +1,12 @@
 import { MeshPhysicalMaterial, Vector2 } from 'three';
 import type { Weather } from '../../calendar';
+import { COASTAL_REPEAT_METERS, COAST_WAVE, OFFSHORE_DEPTH, OCEAN_SWELL } from './sea-surface';
 
 type ScalarUniform = { value: number };
 
-export const COASTAL_REPEAT_METERS = 384;
 const spatialFrequency = (cycles: number) => (cycles * 2 * Math.PI / COASTAL_REPEAT_METERS).toFixed(10);
+const [a, b] = COAST_WAVE.map(value => value.toFixed(10));
+const [u, v, s, t] = OCEAN_SWELL.map(value => value.toFixed(10));
 
 export function seaWeatherEnergy(weather: Weather) {
   return weather === 'Storm' ? 1 : weather === 'Rain' ? 0.68 : weather === 'Cloudy' || weather === 'Snow' ? 0.12 : 0;
@@ -26,15 +28,15 @@ export function createCoastalWaterMaterial(origin: Vector2, time: ScalarUniform,
       varying vec2 waterCoordinate;
       varying float shoreDepth;
       vec2 coastalPhase(vec2 p) {
-        return vec2(dot(p, vec2(0.392699082, 0.261799388)) - waterTime,
-                    dot(p, vec2(-0.261799388, 0.392699082)) - waterTime * 0.65);
+        return vec2(dot(p, vec2(${a}, ${b})) - waterTime,
+                    dot(p, vec2(-${b}, ${a})) - waterTime * 0.65);
       }
       vec2 oceanPhase(vec2 p) {
-        return vec2(dot(p, vec2(${spatialFrequency(15)}, ${spatialFrequency(7)})) - waterTime * 0.7,
-                    dot(p, vec2(${spatialFrequency(-9)}, ${spatialFrequency(18)})) - waterTime * 0.95);
+        return vec2(dot(p, vec2(${u}, ${v})) - waterTime * 0.7,
+                    dot(p, vec2(${s}, ${t})) - waterTime * 0.95);
       }
       float offshoreEnergy(float depth) {
-        return smoothstep(0.7, 9.0, depth) * waterStorm;
+        return smoothstep(${OFFSHORE_DEPTH[0]}, ${OFFSHORE_DEPTH[1]}, depth) * waterStorm;
       }
       float surfaceHeight(vec2 p, float depth) {
         vec2 coast = coastalPhase(p);

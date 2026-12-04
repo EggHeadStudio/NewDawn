@@ -1,5 +1,13 @@
 # Test report
 
+## Wooden outboards and physical hull waves — 2026-12-04
+
+- **1402/1402 Vitest tests** and production build passed. Coverage includes real-seed coast placement, hull sampling under calm and storm conditions, and optional boat/deck save validation. The existing bundle-size warning remains.
+- **13/13 serial Chrome checks** (`outboard-release`): three boat journeys, five diving/swimming journeys, the reserve rover and Continue, water splash, and three branding/production-offline checks. At 1280×720 and 390×844 touch emulation, the offshore boat drifted toward shore, accepted an animated swim climb, steered under reverse power, released the helm without ejection, restored the occupied deck on Continue, and allowed a jump into the water. Desktop also verified jumping from a natural dry shore and walking off the deck. Inspected shore, powered and climb captures at gameplay distance.
+- A 3.8-second sample measured **3.6 cm clear vs 45.0 cm storm hull height range** and **1.0° clear vs 15.7° storm pitch range**; rider height ranged **3.9 cm vs 69.1 cm**. These were separate weather fixtures on desktop and portrait emulation, not a physical-device or FPS benchmark.
+- Initial spawn check **0/2** found too few boats on the default seed; bounded coast scouting then passed **2/2**. The first expanded run was canceled after a compile error; the corrected build passed, but the next browser run failed **0/2** because the shore test was registered inside the offshore test body. Registering it at module scope yielded the final results above without weakening assertions.
+- No new full Chrome gate or physical-device checks. Drift is local, swimming remains on its existing plane, and the hull is not simulated for capsize or flooding.
+
 ## Reserve rovers, grass fire and connected shelters — 2026-12-04
 
 - **1399/1399 Vitest tests** and production build passed on the completed source, including the three-room door sequence and bounded rover/fire save inputs. Vite still warns about the existing large bundle.

@@ -22,6 +22,7 @@ import type { GameContext } from './context';
 export interface DebugDependencies {
   readonly context: GameContext;
   wandererSnapshot?(): unknown;
+  boatSnapshot?(): unknown;
   readonly runtimeFrame: PlanetaryRuntimeFrame;
   readonly npc: THREE.Group;
   readonly handTorch: { group: THREE.Group };
@@ -77,6 +78,7 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
       } = deps;
       return {
         bodies: deps.bodySnapshot?.() ?? [],
+        boats: deps.boatSnapshot?.(),
         nightWanderers: deps.wandererSnapshot?.(),
         player: { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y },
         vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,

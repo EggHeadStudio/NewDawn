@@ -18,6 +18,7 @@ interface SurfaceEffectsDependencies {
   readonly footprints: Pick<Footprints, 'update'>;
   readonly waterEffects: Pick<WaterEffects, 'emit'>;
   readonly waterLevel: number;
+  onBoat?(): boolean;
   gameplayBlocked(): boolean;
 }
 
@@ -26,9 +27,10 @@ export function createSurfaceEffects(deps: SurfaceEffectsDependencies) {
     const { playerMotion, vehicleMotion, structures, footprints, waterEffects, waterLevel } = deps;
     const waterFloor = floorSurface(structures, deps.player.position.x, deps.player.position.z, deps.player.position.y,
       deps.world.heightAt(deps.player.position.x, deps.player.position.z));
-    const touchingWater = !vehicleMotion.driving && deps.player.position.y <= 0.65 && deps.player.position.y > waterLevel - 1
+    const onBoat = deps.onBoat?.() ?? false;
+    const touchingWater = !onBoat && !vehicleMotion.driving && deps.player.position.y <= 0.65 && deps.player.position.y > waterLevel - 1
       && waterFloor < waterLevel;
-    footprints.update(dt, deps.player.position, !vehicleMotion.driving && playerMotion.grounded && !touchingWater && !(0, deps.gameplayBlocked)(), (x, z) => {
+    footprints.update(dt, deps.player.position, !onBoat && !vehicleMotion.driving && playerMotion.grounded && !touchingWater && !(0, deps.gameplayBlocked)(), (x, z) => {
       const height = deps.world.heightAt(x, z);
       if (floorSurface(structures, x, z, deps.player.position.y, height) > height + 0.05) return undefined;
       return footprintSurface(height >= HIGHLAND_SNOW_LINE ? 'snow' : biomeAt(x, z, deps.seed), season, weather, height);

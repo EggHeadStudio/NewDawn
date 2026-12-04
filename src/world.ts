@@ -16,7 +16,8 @@ import { aridShrub } from './systems/vegetation/arid-shrub';
 import { palmFanGeometry } from './systems/vegetation/palm';
 import { acaciaGeometry } from './systems/vegetation/acacia';
 import { editedTerrainAt } from './systems/vegetation/terrain-cover';
-import { COASTAL_REPEAT_METERS, createCoastalWaterMaterial, seaWeatherEnergy } from './systems/terrain/coastal-water';
+import { createCoastalWaterMaterial, seaWeatherEnergy } from './systems/terrain/coastal-water';
+import { COASTAL_REPEAT_METERS, SEA_LEVEL, seaDisplacement } from './systems/terrain/sea-surface';
 import type { VegetationFirePoint } from './systems/fire/brush';
 import { BURNT_GRASS_LIMIT, grassCell, grassId } from './systems/fire/grass';
 import { highlandCentres, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
@@ -522,12 +523,12 @@ export class World {
     const waterGeometry = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE);
     waterGeometry.setIndex(geometry.getIndex()!.clone());
     const waterDepth = new Float32Array(pos.count);
-    for (let i = 0; i < pos.count; i++) waterDepth[i] = -0.08 - pos.getY(i);
+    for (let i = 0; i < pos.count; i++) waterDepth[i] = SEA_LEVEL - pos.getY(i);
     waterGeometry.setAttribute('waterDepth', new THREE.BufferAttribute(waterDepth, 1));
     waterGeometry.setAttribute('waterOffset', new THREE.BufferAttribute(terrainCoordinates, 2));
     const water = new THREE.Mesh(waterGeometry, waterMaterial);
     water.rotation.x = -Math.PI / 2;
-    water.position.set(x0 + CHUNK_SIZE / 2, -0.08, z0 + CHUNK_SIZE / 2);
+    water.position.set(x0 + CHUNK_SIZE / 2, SEA_LEVEL, z0 + CHUNK_SIZE / 2);
     water.name = 'water';
     water.receiveShadow = true;
     const chunk: Chunk = { x: cx, z: cz, objects: [terrain, water], terrain, water, terrainCoordinates,
@@ -1776,6 +1777,11 @@ export class World {
     plant.userData.vegetationFamily = 'cactus';
     plant.add(this.cactusAssets.create(Math.floor(seededNoise(seedX, seedZ, this.seed + 17) * 3)));
     return plant;
+  }
+
+  waveAt(x: number, z: number) {
+    return SEA_LEVEL + seaDisplacement(x, z, SEA_LEVEL - this.heightAt(x, z),
+      this.waterTime.value, this.waterWind.value, this.waterStorm.value);
   }
 
   animate(time: number, wind: number, dt: number, weather: Weather = 'Clear') {

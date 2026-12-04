@@ -51,7 +51,8 @@ interface TouchActionDependencies {
 export function createTouchActions(deps: TouchActionDependencies) {
   const resetters: Array<() => void> = [];
 
-  function setupAction(button: HTMLButtonElement, action: () => void, setDrivingInput?: (pressed: boolean) => void) {
+  function setupAction(button: HTMLButtonElement, action: () => void, setDrivingInput?: (pressed: boolean) => void,
+    drivingInputActive: () => boolean = deps.driving) {
     let touch: { id: number; x: number; y: number } | null = null;
     let touchTap: boolean | null = null;
     let touchActionHandled = false;
@@ -60,7 +61,7 @@ export function createTouchActions(deps: TouchActionDependencies) {
       if (deps.gameplayBlocked()) return;
       if (touch || drivingPointer !== null) return;
       touchTap = event.pointerType === 'touch' ? false : null;
-      if (deps.driving() && setDrivingInput) {
+      if (drivingInputActive() && setDrivingInput) {
         drivingPointer = event.pointerId;
         setDrivingInput(true);
         button.setPointerCapture(event.pointerId);

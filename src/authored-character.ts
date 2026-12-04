@@ -397,6 +397,13 @@ export function authoredRightShoulder(root: THREE.Group) {
   return avatar?.disposed ? undefined : avatar?.sawRig?.upper;
 }
 
+export function poseAuthoredRightHand(root: THREE.Group, target: THREE.Vector3) {
+  const avatar = root.userData.authoredAvatar as Avatar | undefined;
+  if (!avatar?.sawRig || avatar.disposed) return;
+  const { upper, lower, hand } = avatar.sawRig;
+  poseClimbLimb(upper, lower, hand, target);
+}
+
 export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement: number, running: boolean, action: Action, carrying: boolean, attackTool: HeldTool | null = null, sawTarget?: THREE.Vector3, prone = false, proneBlend = 0, swimming = false, climbing = false, shoulderCarry = false) {
   const avatar = root.userData.authoredAvatar as Avatar | undefined;
   if (!avatar || avatar.disposed || !avatar.mixers.length) return false;
@@ -406,6 +413,7 @@ export function updateAuthoredCharacter(root: THREE.Group, dt: number, movement:
     limb.upper.quaternion.copy(limb.upperRest);
     limb.lower.quaternion.copy(limb.lowerRest);
   }
+
   avatar.wasSwimming = swimming;
   avatar.wasCrawling = crawling;
   if (avatar.wasClimbing && !climbing) for (const limb of avatar.climbLimbs ?? []) {

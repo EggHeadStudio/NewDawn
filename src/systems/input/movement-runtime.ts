@@ -52,6 +52,7 @@ export interface MovementRuntimeDependencies {
   proneSurface(position: { x: number; y: number; z: number }, bearing: number): number | undefined;
   enterProne(): void;
   roverSurfaceAt(x: number, z: number, referenceY: number): number;
+  updateBoatRider?(dt: number, inputX: number, inputZ: number): number | undefined;
   parkedRoverBlocks?(x: number, y: number, z: number): boolean;
   transportCameraAngle(angle: number, start: GeographicPosition, destination: GeographicPosition): number;
   transportCharacterYaw(yaw: number, start: GeographicPosition, destination: GeographicPosition): number;
@@ -84,6 +85,12 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
       if (deps.keys.has('KeyS') || deps.keys.has('ArrowDown')) inputZ += 1;
     }
     const length = Math.hypot(inputX, inputZ);
+    const boatMovement = deps.updateBoatRider?.(dt, inputX, inputZ);
+    if (boatMovement !== undefined) {
+      deps.playerMotion.playerRunning = false;
+      deps.previousInput.set(0, 0);
+      return { actualMovement: boatMovement, roverTravel, roverTurn, length };
+    }
     deps.playerMotion.playerRunning = !deps.gameplayBlocked() && (deps.keys.has('ShiftLeft') || deps.keys.has('ShiftRight')
       || deps.joystick.active && deps.move.length() >= 0.85);
     if (deps.playerMotion.prone) deps.playerMotion.playerRunning = false;

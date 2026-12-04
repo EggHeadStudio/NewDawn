@@ -8,6 +8,12 @@
 
 ## Current architecture
 
+### Outboard boats and waves
+
+`systems/vehicle/boat-motion.ts` scouts a bounded, seed-deterministic starter fleet from real shore and depth samples without loading chunks. `boat-runtime.ts` streams disposable procedural wooden hulls, moves them with inertia and hull-clearance probes, and holds riders in deck-local coordinates through boarding, walking, helming and jumping off. It stores optional boat records and occupied deck coordinates in the normal save lifecycle; Continue restores the deck with the helm released. Idle craft drift toward an assigned shore while nearby, not across the entire unloaded planet.
+
+`systems/terrain/sea-surface.ts` shares spatial frequencies and depth thresholds with the water shader. Hull samples at bow, stern and both sides drive heave, pitch, roll, grip position and the rider's support; waves also influence thrust and drift. The depth threshold reflects the current procedural seabed, which bottoms out at approximately 2.5 m. This is sampled hull dynamics, not a general fluid solver, and it does not change the swimming/dive plane.
+
 ### Corpse lifecycle
 
 `systems/wildlife/carcass.ts` uses game-second ages: fresh before 12 h, rotting with climate-limited flies at 12–24 h, skeleton at 24–48 h, then removal. The simulation passes calendar speed into wildlife aging. `systems/wildlife/bodies.ts` owns optional validated `SaveData.bodies`, carried state, bounded presentation and collision-checked drops; dead workers retain their original identity/inventory and expired-body tombstones. A scene-scoped `defeat.ts` callback reserves and saves one body at defeat, then transfers rendering ownership after the larger alien's 1.15s collapse. Mid-collapse saves restore one settled body. `main.ts` registers update/load/reset and snapshot wiring. E/mobile Interact harvests fresh animal remains into capacity-checked Pack food or carries/drops human/alien remains. Kill hits no longer mint animal food. The budget reserves 72 worker records and keeps at most 88 enemy remains, reclaiming the oldest non-carried enemy at saturation.

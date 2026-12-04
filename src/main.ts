@@ -84,6 +84,9 @@ import { createPlayerDamage } from './systems/survival/player-damage';
 import { createTerrainRuntime } from './systems/terrain/runtime';
 import { createRoverInteraction } from './systems/vehicle/interaction';
 import { createRoverFleet, findParkedRovers } from './systems/vehicle/fleet';
+import { createBoatRuntime } from './systems/vehicle/boat-runtime';
+import { findCoastalBoats } from './systems/vehicle/boat-motion';
+import { SEA_LEVEL } from './systems/terrain/sea-surface';
 import { createRoverVisualRuntime, sampleRoverSurface } from './systems/vehicle/visual-runtime';
 import { createWildlifePresentation } from './systems/wildlife/presentation';
 import { createLivestockBreedingSystem } from './systems/wildlife/breeding-system';
@@ -143,7 +146,7 @@ import { Effects, Precipitation } from './effects';
 import { updateWildlife } from './wildlife';
 import { installLanguageSelection } from './language';
 import { disposeCharacter } from './characters';
-import { setAuthoredBackpackVisible } from './authored-character';
+import { poseAuthoredRightHand, setAuthoredBackpackVisible } from './authored-character';
 import { ResidentialMarkers } from './systems/ownership/residential-markers';
 import { createResidenceMarkerRuntime } from './systems/ownership/marker-runtime';
 import { createResidenceRuntime } from './systems/ownership/runtime';
@@ -153,7 +156,7 @@ import type { RoadSegment } from './roads';
 import type { SurfacePaint } from './paint';
 import { paintBuilding } from './building-paint';
 import type { AtlasState, GeographicPosition } from './geography';
-import { rayIsObstructed, structuralPieceBlocks } from './physics';
+import { buildingBlocks, rayIsObstructed, structuralPieceBlocks } from './physics';
 import { PlanetaryRuntimeFrame } from './runtime-frame';
 import { isFloorPiece, type StructuralPiece } from './construction';
 import type { RoofRequest } from './roof';
@@ -395,7 +398,7 @@ const buildTarget = new THREE.Vector3();
 const placementRay = new THREE.Raycaster();
 type RemovalTarget = RemovalTargetOf<BuildingRecord>;
 const playerMotion = createPlayerMotionState();
-const WATER_LEVEL = -0.08;
+const WATER_LEVEL = SEA_LEVEL;
 const SURFACE_SWIM_Y = WATER_LEVEL - 0.18;
 const animateCharacter = createCharacterAnimator({
   get player() { return actorState.player; },
@@ -403,7 +406,7 @@ const animateCharacter = createCharacterAnimator({
   get prone() { return playerMotion.prone; },
   get proneBlend() { return playerMotion.proneBlend; },
   get swimming() { return playerMotion.swimming; },
-  get climbing() { return Boolean(playerMotion.climbing); },
+  get climbing() { return Boolean(playerMotion.climbing) || boatRuntime.mode === 'boarding'; },
   get carryingBody() { return bodyRuntime.carrying; },
   get animationActionTime() { return combat.animationActionTime; },
 });
@@ -640,7 +643,7 @@ const keys = new Set<string>();
 const ladderHeldKeys = new Set<string>();
 const move = new THREE.Vector2();
 const cameraInput = createCameraInputState(canvas);
-const { startJump, commitGroundJump, setJumpLabel, advanceLadder, proneSurface, enterProne } = createTraversal({
+const { startJump: startGroundJump, commitGroundJump, setJumpLabel: setGroundJumpLabel, advanceLadder, proneSurface, enterProne } = createTraversal({
   get player() { return actorState.player; },
   get npc() { return actorState.npc; },
   get world() { return worldState.world; },
@@ -730,7 +733,7 @@ const keyboardInput = createKeyboardInput({
   gameplayBlocked, togglePause, closeAtlas, setToolHub, cancelBuild,
   closeSmelter: () => smelterPanel.close(),
   closeStorage, closeStation: () => stationPanel.close(),
-  exitToolModes, selectWeapon, toggleBuild, interact, placeBuilding, gather: () => gather(),
+  exitToolModes, selectWeapon, toggleBuild, interact, placeBuilding, gather: () => { if (!boatRuntime.mode) gather(); },
   rotateBuild, changeFloor, showMap, startJump, throwStone,
   pickUpStone, swapStoneHand, transferHeldStone, dropHeldStone,
 });
@@ -774,6 +777,25 @@ const joystick = installJoystick(stickArea, stick, move, gameplayBlocked);
 
 const actionA = document.querySelector<HTMLButtonElement>('#actionA')!;
 const actionB = document.querySelector<HTMLButtonElement>('#actionB')!;
+const jumpButton = document.querySelector<HTMLButtonElement>('#jumpButton')!;
+function startJump() {
+  if (!gameSession.gameStarted || gameplayBlocked()) return;
+  if (boatRuntime.mode) { boatRuntime.disembark(); return; }
+  if (boatRuntime.hint() === 'Board boat' && canInteractWithBoat()) {
+    interact();
+    return;
+  }
+  startGroundJump();
+}
+function setJumpLabel(nearShoreBoat = false) {
+  if (!boatRuntime.mode && !nearShoreBoat) { setGroundJumpLabel(); return; }
+  const label = nearShoreBoat ? 'Jump aboard' : boatRuntime.mode === 'deck' ? 'Jump overboard'
+    : boatRuntime.mode === 'helm' ? 'Release helm first' : boatRuntime.mode === 'leaving' ? 'Leaving boat' : 'Boarding';
+  if (jumpButton.dataset.jumpState === label) return;
+  jumpButton.dataset.jumpState = label;
+  jumpButton.setAttribute('aria-label', label);
+  jumpButton.querySelector('span')!.textContent = label;
+}
 const suppressUiTouchClick = installUiTouchGuard({
   canvas, pointerInput, constructionInput, clearRemovalTarget: () => setRemovalTarget(null),
 });
@@ -787,7 +809,10 @@ const touchActions = createTouchActions({
   driving: () => vehicleMotion.driving,
   suppressClick: suppressUiTouchClick,
 });
-touchActions.setupAction(actionA, () => constructionInput.buildMode ? placeBuilding() : gather(false), pressed => { vehicleMotion.accelerateTouch = pressed; });
+touchActions.setupAction(actionA, () => {
+  if (boatRuntime.mode === 'deck') startJump();
+  else if (!boatRuntime.mode) constructionInput.buildMode ? placeBuilding() : gather(false);
+}, pressed => { vehicleMotion.accelerateTouch = pressed; }, () => vehicleMotion.driving || boatRuntime.mode === 'helm');
 touchActions.setupAction(actionB, () => constructionInput.buildMode ? cancelBuild() : constructionInput.toolMode === 'remove' ? exitToolModes() : interact(), pressed => { vehicleMotion.brakeTouch = pressed; });
 touchActions.setupAction(document.querySelector<HTMLButtonElement>('#jumpButton')!, startJump);
 touchActions.setupAction(document.querySelector<HTMLButtonElement>('#weaponButton')!, useWeapon);
@@ -1133,6 +1158,7 @@ const resetWorldRuntime = createWorldReset({
   updateResources, updateObjective,
 });
 function resetWorld(highlands?: boolean) {
+  boatRuntime.reset();
   roverFleet.reset();
   bodyRuntime.reset();
   nightWanderers.reset();
@@ -1201,12 +1227,12 @@ const toolModes = createToolModes({
   cancelBuild, gameplayBlocked, setToolHub, clearRemovalTarget: () => setRemovalTarget(null), toast,
 });
 function exitToolModes() { toolModes.exitToolModes(); }
-function enterTerrainTool() { toolModes.enterTerrainTool(); }
-function enterRoadTool() { toolModes.enterRoadTool(); }
-function enterPaintTool() { toolModes.enterPaintTool(); }
+function enterTerrainTool() { if (!boatRuntime.mode) toolModes.enterTerrainTool(); }
+function enterRoadTool() { if (!boatRuntime.mode) toolModes.enterRoadTool(); }
+function enterPaintTool() { if (!boatRuntime.mode) toolModes.enterPaintTool(); }
 function updatePaintSelection() { toolModes.updatePaintSelection(); }
 function setPaintPalette(expanded: boolean) { toolModes.setPaintPalette(expanded); }
-function enterRemoveTool() { toolModes.enterRemoveTool(); }
+function enterRemoveTool() { if (!boatRuntime.mode) toolModes.enterRemoveTool(); }
 
 function terrainPoint(clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
@@ -1313,7 +1339,7 @@ const buildControls = createBuildControls({
   gameplayBlocked, exitToolModes, setToolHub, closeResourceDetails, releasePointerLock, clearMovement,
   showCatalogPath, removeGhost, updateBuildTarget, toast,
 });
-function toggleBuild() { buildControls.toggleBuild(); }
+function toggleBuild() { if (!boatRuntime.mode) buildControls.toggleBuild(); }
 function showBuildCatalog() { buildControls.showBuildCatalog(); }
 function cancelBuild() { buildControls.cancelBuild(); }
 function rotateBuild() { buildControls.rotateBuild(); }
@@ -1408,6 +1434,7 @@ function updateWeaponControl() {
 }
 
 function useWeapon() {
+  if (boatRuntime.mode) return;
   if (combat.selectedWeapon === 'stones') throwStone();
   else meleeAttack();
 }
@@ -1559,6 +1586,44 @@ const roverInteraction = {
   },
 };
 
+const boatRuntime = createBoatRuntime({
+  scene,
+  get player() { return actorState.player; },
+  get cameraAngle() { return cameraInput.cameraAngle; },
+  get swimming() { return playerMotion.swimming; },
+  get diving() { return divingState.diving; },
+  initialBoats() {
+    const spawn = safeSpawn(worldState.seed);
+    if (!spawn) throw new Error('Cannot place boats without a coast search origin');
+    return findCoastalBoats(worldState.seed, spawn, (x, z) => worldState.world.heightAt(x, z));
+  },
+  ground: (x, z) => worldState.world.heightAt(x, z),
+  wave: (x, z) => worldState.world.waveAt(x, z),
+  blocked(x, y, z) {
+    return constructionState.structures.some(piece => structuralPieceBlocks(piece, x, y, z, 0.26))
+      || constructionState.buildingRecords.some(building => y < building.y + 2.4 && y > building.y - 1.4
+        && buildingBlocks(building, x, z, 0.24, y));
+  },
+  placePlayer(position, yaw, aboard, swimming = false) {
+    const player = actorState.player;
+    player.position.set(position.x, position.y, position.z);
+    player.rotation.y = yaw;
+    const geographic = planetPositionToGeographic(position.x, position.z, position.y);
+    cameraInput.cameraAngle = transportAngle(cameraInput.cameraAngle, actorState.playerGeographic, geographic);
+    actorState.playerGeographic = geographic;
+    playerMotion.playerVerticalVelocity = 0;
+    playerMotion.pendingGroundJump = null;
+    playerMotion.lastJumpPress = -Infinity;
+    playerMotion.swimming = swimming;
+    if (aboard) playerMotion.swimmingBlend = 0;
+    playerMotion.grounded = aboard && (boatRuntime.mode === 'deck' || boatRuntime.mode === 'helm');
+    playerMotion.pronePending = false;
+  },
+  changed() { clearMovement(); setJumpLabel(); void saveGame(false); },
+  wake: (x, z) => waterEffects.emit(x, z, false),
+  toast,
+});
+
 const bodyRuntime = createBodyRuntime({
   scene,
   get player() { return actorState.player; },
@@ -1628,7 +1693,18 @@ const nightWanderers = createNightWanderers<StructuralPiece, BuildingRecord>({
   onTerrainFailure: (id, reason) => console.warn(`Night wanderer ${id} refused unavailable ${reason} terrain`),
 });
 
+function canInteractWithBoat() {
+  return gameSession.gameStarted && !gameplayBlocked() && constructionInput.toolMode === 'normal'
+    && !constructionInput.buildMode && !vehicleMotion.driving && !bodyRuntime.carrying
+    && !playerMotion.prone && playerMotion.proneBlend < 0.05 && !playerMotion.climbing;
+}
+
 function interact() {
+  if (canInteractWithBoat() && boatRuntime.interact()) {
+    clearMovement();
+    setJumpLabel();
+    return;
+  }
   runInteract({
     get gameStarted() { return gameSession.gameStarted; },
     get gameplayBlocked() { return gameplayBlocked; },
@@ -1810,7 +1886,10 @@ const atlasPanel = installAtlasPanel({
   releasePointerLock,
   saveGame,
   toast,
-  travelFromAtlas: () => { void travelFromAtlas(); },
+  travelFromAtlas: () => {
+    if (boatRuntime.mode) toast('Leave the boat before map travel');
+    else void travelFromAtlas();
+  },
 });
 
 function showMap() { atlasPanel.showMap(); }
@@ -1952,6 +2031,7 @@ const gameContext: GameContext = {
 };
 const gameSystems = new GameSystemRegistry(gameContext);
 gameSystems.register(roverFleet.system);
+gameSystems.register(boatRuntime.system);
 gameSystems.register(createSimulationSystem({
   cameraGlobalPosition, renderOrigin, waterLevel: WATER_LEVEL, sun, moon, effects, waterEffects,
   survival: survivalRuntime, utilities: buildingUtilities, construction: constructionRenderer,
@@ -2011,7 +2091,7 @@ const playerDamage = createPlayerDamage({
   get seed() { return worldState.seed; },
   get playerGeographic() { return actorState.playerGeographic; },
   set playerGeographic(value) { actorState.playerGeographic = value; },
-  safeSpawn, setJumpLabel, clearMovement, toast, updateResources, saveGame,
+  safeSpawn, setJumpLabel, clearMovement, toast, updateResources, saveGame, releaseBoat: boatRuntime.release,
 });
 function rescuePlayer() { playerDamage.rescuePlayer(); }
 function damagePlayer(damage: number, message: string) { playerDamage.damagePlayer(damage, message); }
@@ -2170,13 +2250,15 @@ const updateMovement = createMovementRuntime({
   get roverSteeringYaw() { return vehicleMotion.roverSteeringYaw; },
   set roverSteeringYaw(value) { vehicleMotion.roverSteeringYaw = value; },
   gameplayBlocked, advanceLadder, proneSurface, enterProne, roverSurfaceAt,
+  updateBoatRider: (dt, x, z) => boatRuntime.updateRider(dt, x,
+    boatRuntime.mode === 'helm' && vehicleMotion.accelerateTouch && !gameplayBlocked() ? -1 : z),
   parkedRoverBlocks: (x, y, z) => roverFleet.nearby().some(point =>
     Math.abs(point.y - y) < 1.6 && planetDistanceMeters(point, { x, z }) < 2.5),
   transportCameraAngle: transportAngle, transportCharacterYaw: transportAngle,
   reportCollisionUnavailable, setJumpLabel, saveGame,
 });
 
-const updateInteractionHint = createInteractionHint({
+const updateGroundInteractionHint = createInteractionHint({
   get carryingBody() { return bodyRuntime.carrying; },
   bodyHint: bodyRuntime.hint,
   get driving() { return vehicleMotion.driving; },
@@ -2189,19 +2271,39 @@ const updateInteractionHint = createInteractionHint({
   get npc() { return actorState.npc; },
   nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,
 });
+function updateInteractionHint(dt: number) {
+  const hint = !vehicleMotion.driving && !bodyRuntime.carrying && !constructionInput.buildMode
+    && constructionInput.toolMode === 'normal' && !playerMotion.climbing && !playerMotion.prone ? boatRuntime.hint() : undefined;
+  if (!hint) { updateGroundInteractionHint(dt); return; }
+  setJumpLabel(hint === 'Board boat');
+  if (!boatRuntime.mode) updateGatherHint(dt);
+  else {
+    const label = boatRuntime.mode === 'helm' ? 'Throttle' : boatRuntime.mode === 'deck' ? 'Jump overboard' : 'Wait';
+    actionA.querySelector('span')!.textContent = label;
+    actionA.setAttribute('aria-label', label);
+  }
+  actionB.querySelector('span')!.textContent = hint;
+  updateCameraHint(boatRuntime.mode === 'helm' ? 'Release helm - steer and throttle with movement' : hint);
+}
 
 const updateSurfaceEffects = createSurfaceEffects({
   get player() { return actorState.player; }, get world() { return worldState.world; }, get seed() { return worldState.seed; },
   structures: constructionState.structures, playerMotion, vehicleMotion, footprints, waterEffects, waterLevel: WATER_LEVEL, gameplayBlocked,
+  onBoat: () => Boolean(boatRuntime.mode),
 });
 
-const updatePlayerPose = createPlayerPose({
+const updateCharacterPose = createPlayerPose({
   get player() { return actorState.player; }, get handTorch() { return actorState.handTorch; },
   playerMotion, combat, animateCharacter, updateHeldStoneVisual,
   updateBucketVisual: dt => bucketVisual.update(actorState.player, inventoryState.bucket.load,
     !inventoryState.torch.equipped && !vehicleMotion.driving && !playerMotion.swimming && !playerMotion.prone
     && !playerMotion.climbing, dt),
 });
+function updatePlayerPose(dt: number, movement: number) {
+  updateCharacterPose(dt, movement);
+  const grip = boatRuntime.helmGrip();
+  if (grip) poseAuthoredRightHand(actorState.player, grip);
+}
 
 function updateGame(dt: number) {
   gameSystems.update(dt);
@@ -2310,6 +2412,7 @@ if (import.meta.env.DEV) {
     get serviceStation() { return worldState.serviceStation; }, get removalTarget() { return removalSelection.selectedTarget; },
     stoneHandlingSnapshot, workerEntries, atlasPosition, spawnEnemy,
     bodySnapshot: bodyRuntime.inspect,
+    boatSnapshot: boatRuntime.debug,
     wandererSnapshot: () => ({ ...nightWanderers.debug(), visuals: wandererView.debug() }),
   });
 }
