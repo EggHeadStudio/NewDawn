@@ -25,8 +25,9 @@ import { createRoverLanding } from './systems/atlas/rover-landing';
 import { createEnemySpawn } from './systems/aliens/spawn';
 import { createEnemyRuntime } from './systems/aliens/runtime';
 import { makeCarcass } from './systems/wildlife/carcass';
-import { bodyDropSiteClear, createBodyRuntime } from './systems/wildlife/bodies';
+import { createBodyRuntime } from './systems/wildlife/bodies';
 import { bodyWorldContact } from './systems/wildlife/body-contact';
+import { serviceStationWall } from './service-station-render';
 import { createCorpseBudget } from './systems/wildlife/corpse-budget';
 import { registerEnemyCorpseHandler } from './systems/aliens/defeat';
 import { enemyBodySize } from './systems/aliens/variants';
@@ -392,7 +393,7 @@ const { animalModels, resetWildlife, updateAnimalModels } = createWildlifePresen
   corpseBudget,
   corpseContacts: origin => bodyWorldContact(origin, constructionState.structures, constructionState.buildingRecords,
     (x, z) => worldState.world.heightAt(x, z),
-    (x, _y, z) => alienNaturalSiteClear({ x, z }, 0.2) && stationDistance({ x, z }) > 5,
+    corpseSiteClear,
     [
       { ...actorState.player.position, radius: 0.35, height: 1.8 },
       ...workerEntries().filter(entry => (entry.state.health ?? 100) > 0)
@@ -1252,6 +1253,19 @@ const stationRuntime = createStationRuntime({
 function initializeServiceStation(saved?: ServiceStation) { stationRuntime.initializeServiceStation(saved); }
 function projectServiceStation() { stationRuntime.projectServiceStation(); }
 function stationDistance(position: { x: number; z: number }) { return stationRuntime.stationDistance(position); }
+function corpseSiteClear(x: number, y: number, z: number, radius: number) {
+  const point = { x, z }, station = worldState.serviceStation;
+  if (station) {
+    const center = nearestPlanetPosition(station.x, station.z, x, z);
+    if (serviceStationWall(x, z, center, radius)) {
+      const base = worldState.world.heightAt(center.x, center.z);
+      if (y + radius > base && y - radius < base + 2.6) return false;
+    }
+  }
+  const result = worldState.world.collisionObstacles({ from: point, to: point, radius, limit: 64 });
+  if (!result.complete) { reportCollisionUnavailable(result.reason); return false; }
+  return result.obstacles.every(obstacle => y + radius <= obstacle.bottomY || y - radius >= obstacle.topY);
+}
 
 const followCamera = createFollowCamera({
   camera, cameraGlobalPosition, cameraSettings: cameraInput.cameraSettings, runtimeFrame,
@@ -1726,9 +1740,7 @@ const bodyRuntime = createBodyRuntime({
     document.querySelector('#ainoPanel')!.classList.remove('hidden');
     document.querySelector<HTMLButtonElement>('#closeAino')!.focus();
   },
-  siteClear: (x, _y, z) => alienNaturalSiteClear({ x, z }, 0.8)
-    && stationDistance({ x, z }) > 5,
-  dropClear: (point, radius, height) => bodyDropSiteClear(wildlifeCollision, point, radius, height, vehicle.position),
+  siteClear: corpseSiteClear,
   packRoom, addFood: amount => { resources.food += amount; updateResources(); },
   handsAvailable: () => !handledStones.hand && !torch.equipped && inventoryState.bucket.load === 'none'
     && worldState.serviceStation?.part !== 'carried',

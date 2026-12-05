@@ -2,6 +2,7 @@ import { captureScreenshots } from './screenshot-policy';
 import { test, expect } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 let preview: ChildProcess;
@@ -34,10 +35,11 @@ test.afterAll(async () => {
   }
 });
 
-test('the offline production shell serves larger alien and wanderer rigs on first use', { tag: '@aliens' }, async ({ browser }) => {
+test('the offline production shell serves larger alien and wanderer rigs on first use', { tag: '@aliens' }, async ({ browser }, info) => {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
+    const started = Date.now();
     await page.goto(productionURL);
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
@@ -45,6 +47,7 @@ test('the offline production shell serves larger alien and wanderer rigs on firs
         await new Promise<void>(resolve => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
       }
     });
+    const readyMs = Date.now() - started;
     await context.setOffline(true);
     await page.reload();
     const creatures = {
@@ -52,19 +55,32 @@ test('the offline production shell serves larger alien and wanderer rigs on firs
       animals: ['sheep', 'mountain-hare', 'dairy-cow', 'hooded-crow', 'red-squirrel', 'gray-wolf', 'red-fox',
         'roe-deer', 'moose', 'grizzly-bear', 'reindeer', 'bay-horse', 'reed-snake'],
     };
+    const packs = JSON.parse(readFileSync('art-source/creature-release/lod-report.json', 'utf8')) as
+      Array<{ output: string; bytes: number; sha256: string }>;
+    let totalBytes = 0;
     for (const [directory, models] of Object.entries(creatures)) for (const model of models) {
       const path = `./assets/${directory}/${model}-lod.glb`;
-      const [response, magic] = await Promise.all([
+      const expected = packs.find(pack => pack.output === `public/${path.slice(2)}`);
+      expect(expected, path).toBeDefined();
+      const [response, actual] = await Promise.all([
         page.waitForResponse(response => response.url().endsWith(path.slice(1))),
         page.evaluate(async path => {
           const response = await fetch(path);
           if (!response.ok) throw new Error(`Alien rig: ${response.status}`);
-          return new TextDecoder().decode((await response.arrayBuffer()).slice(0, 4));
+          const buffer = await response.arrayBuffer();
+          const digest = await crypto.subtle.digest('SHA-256', buffer);
+          return {
+            magic: new TextDecoder().decode(buffer.slice(0, 4)),
+            bytes: buffer.byteLength,
+            sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''),
+          };
         }, path),
       ]);
       expect(response.fromServiceWorker()).toBe(true);
-      expect(magic).toBe('glTF');
+      expect(actual).toEqual({ magic: 'glTF', bytes: expected!.bytes, sha256: expected!.sha256 });
+      totalBytes += actual.bytes;
     }
+    await info.attach('offline-creature-pack', { body: JSON.stringify({ readyMs, totalBytes }), contentType: 'application/json' });
   } finally {
     await context.close();
   }

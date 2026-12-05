@@ -199,10 +199,10 @@
     "sha256": "30ed693c4930e64c411a2b8518c8fcf17705545c596769cc892b0b5d1b108698"
   },
   {
-    "input": "public/assets/animals/grizzly-bear.glb",
+    "input": "art-source/creature-release/grizzly-mantle.glb",
     "output": "public/assets/animals/grizzly-bear-lod.glb",
-    "sourceBytes": 847884,
-    "bytes": 899796,
+    "sourceBytes": 846072,
+    "bytes": 897980,
     "triangles": [
       11748,
       5690,
@@ -220,7 +220,7 @@
       "sit",
       "roar"
     ],
-    "sha256": "7d44ceba28759fc8f3088469ddb21ddf2f8c52d21d86d3a2c36d775bb5227865"
+    "sha256": "d42b868771d4437cbb568f8a07d3b1f6721f18a3b598be8df2ac8a2965a085ae"
   },
   {
     "input": "public/assets/animals/reindeer.glb",
@@ -269,16 +269,16 @@
     "sha256": "cc87b827b6f1b300125563a3b2857a520b7aee9e89ed5f8aae67ba8f5849c677"
   },
   {
-    "input": "art-source/creature-release/reclaimed-small.glb",
+    "input": "art-source/creature-release/briar-scout.glb",
     "output": "public/assets/aliens/reclaimed-small-lod.glb",
-    "sourceBytes": 579744,
-    "bytes": 614472,
+    "sourceBytes": 2051168,
+    "bytes": 2079892,
     "triangles": [
-      11892,
-      5420,
-      1916
+      11000,
+      4950,
+      1760
     ],
-    "draws": 4,
+    "draws": 1,
     "joints": [
       28
     ],
@@ -288,19 +288,19 @@
       "run",
       "attack"
     ],
-    "sha256": "714c2125c2b2023d29ce18642c6e5e885b1b526b2b28087a689a1021ab56c88c"
+    "sha256": "a33037e7f37421eb86985d51feaca883e77939786d4698f03d6440d41cf9cf24"
   },
   {
-    "input": "art-source/creature-release/reclaimed-stalker.glb",
+    "input": "art-source/creature-release/scree-stalker.glb",
     "output": "public/assets/aliens/reclaimed-stalker-lod.glb",
-    "sourceBytes": 543728,
-    "bytes": 558120,
+    "sourceBytes": 2384396,
+    "bytes": 2404036,
     "triangles": [
-      8614,
-      3942,
-      1394
+      10798,
+      4858,
+      1726
     ],
-    "draws": 4,
+    "draws": 1,
     "joints": [
       28
     ],
@@ -313,19 +313,19 @@
       "hurt",
       "death"
     ],
-    "sha256": "de18f5359eeee11ee79ca58f86cfe533763ddff5013a8aed00f4e16c1186e72b"
+    "sha256": "f6b4b1d3408d95412df5677a0bf70898ddb0fef2395db76a1b312ea53cabe6cf"
   },
   {
-    "input": "art-source/creature-release/reclaimed-giant.glb",
+    "input": "art-source/creature-release/cairn-brute.glb",
     "output": "public/assets/aliens/reclaimed-giant-lod.glb",
-    "sourceBytes": 488588,
-    "bytes": 508140,
+    "sourceBytes": 2097848,
+    "bytes": 2123476,
     "triangles": [
-      8702,
-      3912,
-      1396
+      11000,
+      4950,
+      1760
     ],
-    "draws": 4,
+    "draws": 1,
     "joints": [
       28
     ],
@@ -336,45 +336,45 @@
       "hurt",
       "death"
     ],
-    "sha256": "db448f70708120df7a351bb7298ed25944704888a82386629bffd8d02851b061"
+    "sha256": "bece905f6b91702f526c907fbe5d943ea328d4adfc8d8c709a259d6d6656487b"
   },
   {
-    "input": "art-source/creature-release/wanderer-tall-tusked.glb",
+    "input": "art-source/creature-release/tall-mantle.glb",
     "output": "public/assets/aliens/wanderer-tall-tusked-lod.glb",
-    "sourceBytes": 515920,
-    "bytes": 564644,
+    "sourceBytes": 2471244,
+    "bytes": 2525516,
     "triangles": [
-      13691,
-      6158,
-      2186
+      15350,
+      6906,
+      2456
     ],
-    "draws": 3,
+    "draws": 1,
     "joints": [
       21
     ],
     "clips": [
       "wander"
     ],
-    "sha256": "4eb918679fab7bf3dcf97a6566d226af82b356cd0bf0df5ade55225ff3f82052"
+    "sha256": "b31683c0d43e49cc456c4ec3e5b3885798b698232849f8d0393e395306a792f5"
   },
   {
-    "input": "art-source/creature-release/wanderer-broad-backed.glb",
+    "input": "art-source/creature-release/layered-mantle.glb",
     "output": "public/assets/aliens/wanderer-broad-backed-lod.glb",
-    "sourceBytes": 521868,
-    "bytes": 571612,
+    "sourceBytes": 2641724,
+    "bytes": 2696292,
     "triangles": [
-      13880,
-      6244,
-      2218
+      15350,
+      6906,
+      2456
     ],
-    "draws": 3,
+    "draws": 1,
     "joints": [
       21
     ],
     "clips": [
       "wander"
     ],
-    "sha256": "663d988fbce5432287d70f7753bdfa5b60b938de69981f3a0a42f2a14c1217bc"
+    "sha256": "9a9eb3808efdeed01bae4049496297f51bd7f5f05d8f600398dc3ea0b20c5939"
   },
   {
     "input": "art-source/creature-release/reed-snake.glb",

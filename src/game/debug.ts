@@ -259,6 +259,25 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
       return { x: rect.left + (point.x + 1) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2, depth: point.z };
     },
   });
+  Object.defineProperty(target, '__newDawnAnimalFooting', {
+    value: (id: string) => {
+      const model = deps.animalModels.get(id), visual = model?.getObjectByName('authored-animal');
+      if (!model || !visual) return null;
+      const vertex = new THREE.Vector3();
+      let clearance = Infinity;
+      model.updateMatrixWorld(true);
+      visual.traverse(object => {
+        if (!(object instanceof THREE.SkinnedMesh) || !visibleInScene(object)) return;
+        const positions = object.geometry.getAttribute('position');
+        for (let index = 0; index < positions.count; index++) {
+          object.localToWorld(object.getVertexPosition(index, vertex));
+          if (model.parent) model.parent.worldToLocal(vertex);
+          clearance = Math.min(clearance, vertex.y - deps.context.world.heightAt(vertex.x, vertex.z));
+        }
+      });
+      return { clearance, pitch: model.rotation.x, roll: model.rotation.z };
+    },
+  });
   Object.defineProperty(target, '__newDawnProtectedRay', {
     value: (x: number, y: number) => {
       const { scene, camera, world } = deps.context;

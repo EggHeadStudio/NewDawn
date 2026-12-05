@@ -396,13 +396,18 @@ export function createWandererView(parent: THREE.Object3D, projection: WandererP
   let latest: readonly WandererPose[] = [];
   function disposeAsset(gltf: GLTF) {
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), skeletons = new Set<THREE.Skeleton>();
+    const textures = new Set<THREE.Texture>();
     creatureLODGeometries(gltf.scene).forEach(g => geometries.add(g));
     releaseCreatureLOD(gltf.scene);
     gltf.scene.traverse(o => {
       if (o instanceof THREE.Mesh) { geometries.add(o.geometry); (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => materials.add(m)); }
       if (o instanceof THREE.SkinnedMesh) skeletons.add(o.skeleton);
     });
-    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); skeletons.forEach(s => s.dispose());
+    for (const material of materials) {
+      for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
+      material.dispose();
+    }
+    geometries.forEach(g => g.dispose()); textures.forEach(t => t.dispose()); skeletons.forEach(s => s.dispose());
   }
   async function load(kind: WandererKind) {
     if (disposed || pending.has(kind) || entries.has(kind) || failed.has(kind)) return;
@@ -420,15 +425,24 @@ export function createWandererView(parent: THREE.Object3D, projection: WandererP
       visual.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
         o.castShadow = false; o.receiveShadow = true; o.frustumCulled = false;
-        // Elevated silhouettes need a longer atmospheric falloff than ground
-        // clutter; ordinary terrain/nature retains its existing fog and LOD.
         const materials: THREE.Material[] = Array.isArray(o.material) ? o.material : [o.material];
         for (const material of materials) {
           material.onBeforeCompile = shader => {
+            // The upper silhouette extends beyond ground fog; the soles
+            // still merge into it where the terrain is too far to render.
+            shader.vertexShader = 'varying float dawnWandererHeight;\n' + shader.vertexShader.replace(
+              '#include <project_vertex>', '#include <project_vertex>\ndawnWandererHeight = transformed.y;');
+            shader.fragmentShader = 'varying float dawnWandererHeight;\n' + shader.fragmentShader;
             shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
-              THREE.ShaderChunk.fog_fragment.replaceAll('vFogDepth', '( vFogDepth * 0.25 )'));
+              `#if defined( USE_FOG ) && !defined( FOG_EXP2 )
+                float heightHaze = mix( 1.0, 0.055, smoothstep( 2.0, 22.0, dawnWandererHeight ) );
+                float depth = vFogDepth * ( fogNear <= 2.01 && fogFar <= 28.01 ? 1.0 : heightHaze );
+                gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, smoothstep( fogNear, fogFar, depth ) );
+              #else
+                #include <fog_fragment>
+              #endif`);
           };
-          material.customProgramCacheKey = () => 'night-wanderer-fog-v1';
+          material.customProgramCacheKey = () => 'night-wanderer-fog-v3';
         }
       });
       visual.visible = false;

@@ -1,8 +1,8 @@
 # Asset catalog
 
-## Creature articulation / index LOD continuation — not final alien art
+## Reference-directed creature replacements and index LOD
 
-Runtime now selects `*-lod.glb` packs for 13 wildlife species, three combat aliens and two passive wanderers. Original public assets and their notices remain. Existing wildlife retains its CC0 or CC BY 4.0 provenance; the derivative index-LOD notices do not relicense it. The original project snake has a continuous 16-joint skinned body, original idle/slither loops and embedded 512-square color/roughness/normal maps. Alien hands gain six genuinely weighted two-joint digits per model; wanderers gain a weighted two-joint tail. These are articulation improvements to existing **unapproved alien prototypes**, not reference-art approval.
+Runtime selects `*-lod.glb` packs for 13 wildlife species, three combat aliens and two passive wanderers. Briar is a gaunt scout with a branching sensory crest; Scree has a low four-contact gait, blade head and long articulated digits; Cairn is a heavy biped with a recessed feeding cavity. Tall Mantle carries most of its mass on long legs and a high thorax; Layered Mantle has a wider, lower folded mantle and tucked sensory wedge. Both enormous variants retain their noncombatant gait. Grizzly Mantle builds up the shoulder and ruff and adds directional guard fur while preserving the original CC BY 4.0 attribution, original paws and six animation clips. All retained originals and notices remain available. The 16-joint snake is unchanged.
 
 | Runtime stem | Bytes | Triangles LOD0 / LOD1 / LOD2 | Material draws | Joints |
 |---|---:|---|---:|---:|
@@ -15,33 +15,44 @@ Runtime now selects `*-lod.glb` packs for 13 wildlife species, three combat alie
 | red-fox-lod | 424380 | 4500 / 2024 / 1130 | 1 | 32 |
 | roe-deer-lod | 377956 | 4500 / 2024 / 954 | 1 | 29 |
 | moose-lod | 459032 | 7000 / 3146 / 1268 | 1 | 29 |
-| grizzly-bear-lod | 899796 | 11748 / 5690 / 2359 | 6 | 29 |
+| grizzly-bear-lod | 897980 | 11748 / 5690 / 2359 | 6 | 29 |
 | reindeer-lod | 498652 | 7000 / 3142 / 1616 | 1 | 29 |
 | bay-horse-lod | 1431508 | 14986 / 7251 / 3816 | 8 | 32 |
-| reclaimed-small-lod | 614472 | 11892 / 5420 / 1916 | 4 | 28 |
-| reclaimed-stalker-lod | 558120 | 8614 / 3942 / 1394 | 4 | 28 |
-| reclaimed-giant-lod | 508140 | 8702 / 3912 / 1396 | 4 | 28 |
-| wanderer-tall-tusked-lod | 564644 | 13691 / 6158 / 2186 | 3 | 21 |
-| wanderer-broad-backed-lod | 571612 | 13880 / 6244 / 2218 | 3 | 21 |
+| reclaimed-small-lod | 2079892 | 11000 / 4950 / 1760 | 1 | 28 |
+| reclaimed-stalker-lod | 2404036 | 10798 / 4858 / 1726 | 1 | 28 |
+| reclaimed-giant-lod | 2123476 | 11000 / 4950 / 1760 | 1 | 28 |
+| wanderer-tall-tusked-lod | 2525516 | 15350 / 6906 / 2456 | 1 | 21 |
+| wanderer-broad-backed-lod | 2696292 | 15350 / 6906 / 2456 | 1 | 21 |
 | reed-snake-lod | 700244 | 896 / 424 / 176 | 2 | 16 |
 
-Mandatory creature payload changes from 10,377,288 to **11,974,336 bytes**, plus 1,677 bytes of new notices. The snake replaces a much cheaper unrigged procedural form; this is not a universal asset-size improvement. Its optimized authored body is 856 triangles plus 40 eye triangles at LOD0, retaining the existing sub-1,000-triangle body budget rather than raising the assertion. Geometry reduction preserves every vertex attribute/weight/UV/material/texture and changes only indices. Draws, skinning, source vertex allocation and texture memory do not fall with LOD. Existing wolf/horse/bear/squirrel materials remain comparatively expensive. Snake maps cost approximately 4 MiB including mipmaps as RGBA8; no physical-device GPU acceptance is implied.
+Mandatory creature packs total **20,984,744 bytes** excluding notices, up **9,010,408 bytes** from the prior 18-pack release. Each alien replacement uses one material draw instead of the previous 3–4. Each has one 1024-square normal map; Scree and the two wanderers also have a 512-square base-color map. Approximate added decoded map allocation is **30.67 MiB** with RGBA8 mipmaps if all five are live simultaneously, not a measured GPU budget. Geometry LOD changes indices only; draws, bone work and allocated vertex/texture memory do not fall with LOD. The snake stays at 856 body triangles plus 40 eye triangles at LOD0 and about 4 MiB of maps.
 
 High-quality physical-distance transitions: wildlife 22/55 m, small alien 12/28 m, stalker 22/52 m, combat giant 45/110 m, tall wanderer 340/800 m, broad wanderer 280/680 m. Medium scales by 0.9, Low by 0.75; 12% hysteresis suppresses chattering. LOD2 suppresses actor shadows and restores their prior policy on return.
 
-Editable sources in `art-source/creature-release/` contain six `.blend`, six source GLB and three snake maps (7,607,938 bytes combined before metadata). Rebuild articulation with Blender `--background --factory-startup --python-exit-code 1 --python tools/blender/prepare_creature_articulations.py`, then similarly `tools/blender/author_reed_snake.py`. Review source hashes in `lod-sources.json`, run `node scripts/prepare-creature-lods.mjs`, then `node scripts/verify-creature-lods.mjs /absolute/artifact/directory`. Do not blindly repin changed sources. Articulation rebuilds reproduced bytes; snake rebuilds reproduced attributes, oriented triangles, maps, joints and clips, but equivalent eye-triangle ordering can change binary bytes.
+Editable `.blend` files and the pinned, un-packed GLBs are in `art-source/creature-release/`. Use Blender 4.3 `--background --factory-startup --python-exit-code 1 --python tools/blender/<script>` from the checkout with these arguments:
+
+| Script | Arguments after `--` |
+|---|---|
+| `author_riven_mantle.py` | `--tall-mantle --output /absolute/new-scratch` or `--layered-mantle --output /absolute/new-scratch` |
+| `author_scree_stalker.py` | `--repo "$PWD" --out /absolute/new-scratch --correct --finish` |
+| `author_biped_hides.py` | `small /absolute/new-scratch` or `giant /absolute/new-scratch` |
+| `author_grizzly_mantle.py` | `/absolute/existing-empty-scratch` (uses the locked Sharp dependency and original bear GLB) |
+
+Rebuild the retained rigs with `prepare_creature_articulations.py` and the snake with `author_reed_snake.py`. Review any changed source before pinning its digest. Run `node scripts/prepare-creature-lods.mjs` and `node scripts/verify-creature-lods.mjs /absolute/artifact/directory`. Packing must preserve the exact authored motion. For Scree's intentional reanimation, verification additionally compares every original channel identity and time domain, with unchanged rest joints. Other replacement variants retain their full original animation curves.
 
 One further front/side/three-quarter hulking study materially changed the elephant silhouette, but retained soft, regular folds, bake blemishes and a nonmanifold edge. It remains in session artifacts (`reference-creature-release/hulking-study`), **uninstalled and unapproved**. No rejected candidate is a runtime dependency. Final reference-directed horror anatomy, irregular surface detail, deformation and behavior-weight acceptance remain unfinished.
 
 ## Alien visual references — 2026-12-04
 
-Six user-supplied conversation images clarify the original-creature target: distinct organic stalking, multi-limbed, heavy bipedal and gaunt silhouettes rather than one rescaled humanoid. The final broad-shouldered, hunched, weight-bearing design is the primary reference direction for the almost mountain-sized nocturnal wanderer. See `VISUAL_ART_BIBLE.md` for the six silhouette directions and acceptance requirements. These images are guidance only; they are not bundled runtime assets and no redistribution/license claim is made. Existing breach and wanderer GLBs remain explicitly unapproved prototypes.
+Six user-supplied conversation images clarify the original-creature target: distinct organic stalking, multi-limbed, heavy bipedal and gaunt silhouettes rather than one rescaled humanoid. The final broad-shouldered, hunched, weight-bearing design is the primary reference direction for the almost mountain-sized nocturnal wanderer. See `VISUAL_ART_BIBLE.md` for the six directions and acceptance requirements. Images are guidance only, not runtime assets. Replacing the five current alien slots does not complete the separate hooked-tail and pale crouching designs or finish the entire wildlife roster.
 
 A bounded organic stalker/broad-backed-wanderer study was rendered and structurally checked, but rejected for runtime installation: the stalker remained a smooth humanoid and the wanderer had conspicuous anatomical seams. Candidate sources, GLBs and views are preserved in session artifact `organic-alien-candidates`; they are not release assets or final-art approval.
 
+The original Riven Mantle study for the broad-backed wanderer also remains outside runtime. v5 retains the 21-joint/24-second rig and three index LODs, with improved packed texture detail, but the profile and hide still missed the reference target. The editable source, candidate and comparison are saved in session artifact `reference-creature-release/riven-mantle-v5`; no runtime asset, wildlife stance landmark or asset budget changed.
+
 ## Prompt #13 — passive nocturnal mountain wanderers
 
-Original NewDawn quadrupeds, rebuilt with `tools/blender/night_wanderers.py` and editable in `art-source/night-wanderer-{tall-tusked,broad-backed}.blend`. Runtime files are `public/assets/aliens/wanderer-{tall-tusked,broad-backed}.glb`, with the local provenance notice `night-wanderers-LICENSE.txt`. Tall-tusked: **511,128 bytes / 13,691 triangles / ~159m high**. Broad-backed: **517,072 bytes / 13,880 triangles / ~94m high**. Each has 19 joints, three material draws, a 24-second gait and no textures. Both are in the mandatory offline shell and use grounded foot IK. Actual desktop and portrait-emulated gameplay shows distinct looming silhouettes; the low-poly skin/face and anatomy remain prototypes, not approved final horror art.
+The retained original NewDawn quadrupeds were built with `tools/blender/night_wanderers.py` and are editable in `art-source/night-wanderer-{tall-tusked,broad-backed}.blend`; the original public non-LOD GLBs each have 19 joints, three draws, a 24-second gait and no textures. The current offline `*-lod.glb` packs replace their skin and use the articulated 21-joint contact rigs. The Tall Mantle skin is about 146.5 m and Layered Mantle about 103.8 m in neutral Blender pose; their saved kind IDs and gameplay contact envelopes are unchanged.
 
 ## Prompt #13 — procedural acacia
 

@@ -3,8 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AnimalState } from '../../wildlife';
 import { newAutonomousNpc, type WorkerState } from '../npc/workers';
 import { defeatEnemy, registerEnemyCorpseHandler } from '../aliens/defeat';
-import { bodyDropSiteClear, createBodyRuntime, isBodyStateList, MAX_BODIES, type BodyState } from './bodies';
-import { createWildlifeCollision, type CollisionBody } from '../../wildlife-collision';
+import { createBodyRuntime, isBodyStateList, MAX_BODIES, type BodyState } from './bodies';
 import { planetDistanceMeters } from '../../planet';
 import { advanceBodyDrop, placeShoulderedBody } from './body-motion';
 import { advanceCarcasses, CARCASS_FRESH_SECONDS, CARCASS_BONES_SECONDS, CARCASS_LIFETIME_SECONDS, carcassStage } from './carcass';
@@ -196,52 +195,35 @@ describe('finite corpse gameplay', () => {
     expect(runtime.inspect()[0].transitioning).toBe(false);
   });
 
-  it('releases at the shoulder without teleporting and retains a giant when landing clearance fails', () => {
+  it('releases a giant from its shoulder position over a steep fall without searching for flat ground', () => {
     const f = fixture();
     const actor = enemy();
     actor.userData.alienVariant = 'giant';
     f.runtime.acceptEnemy(actor);
-    f.runtime.interact();
+    expect(f.runtime.interact()).toBe(true);
+    f.live.player.position.y = 3;
+    f.runtime.sync(0, 0.32);
     const shoulderPose = f.runtime.inspect()[0].pose!;
-    f.runtime.interact();
+    expect(f.runtime.interact()).toBe(true);
     const body = f.runtime.snapshot()[0];
     expect(body.carried).toBeUndefined();
     expect(body.x).toBeCloseTo(shoulderPose.x, 6);
     expect(body.z).toBeCloseTo(shoulderPose.z, 6);
-
-    const base = fixture();
-    const dropClear = vi.fn(() => false);
-    const runtime = createBodyRuntime({ ...base.live, dropClear });
-    runtime.acceptEnemy(enemy());
-    runtime.interact();
-    runtime.interact();
-    expect(dropClear).toHaveBeenCalled();
-    expect(runtime.carrying).toBe(true);
+    expect(f.runtime.inspect()[0].pose?.y).toBeCloseTo(shoulderPose.y, 6);
+    expect(f.runtime.inspect()[0].falling).toBe(true);
   });
 
-  it('uses real collision clearance against the player, living NPCs, wildlife and vehicle', () => {
-    const point = { x: 5, y: 0, z: 5 };
-    const far = { x: 50, y: 0, z: 50 };
-    const actors: CollisionBody[] = [];
-    const animals: AnimalState[] = [];
-    let player: CollisionBody = { id: 'player', pose: { position: far, bottomY: 0 }, radius: 0.35, height: 1.8 };
-    const collision = createWildlifeCollision({
-      animals: () => animals, actors: () => actors, player: () => ({ body: player, driving: false }),
-      rover: () => null, groundY: () => 0, obstacles: () => ({ complete: true, obstacles: [] }),
-    });
-    const clear = () => bodyDropSiteClear(collision, point, 0.85, 0.5, far);
-    expect(clear()).toBe(true);
-    actors.push({ id: 'worker:aino', pose: { position: point, bottomY: 0 }, radius: 0.35, height: 1.8 });
-    expect(clear()).toBe(false);
-    actors.length = 0;
-    animals.push({ ...carcass(), x: point.x, z: point.z, health: 3, carcassAge: undefined });
-    expect(clear()).toBe(false);
-    animals.length = 0;
-    player = { ...player, pose: { position: point, bottomY: 0 } };
-    expect(clear()).toBe(false);
-    player = { ...player, pose: { position: far, bottomY: 0 } };
-    expect(bodyDropSiteClear(collision, point, 0.85, 0.5, point)).toBe(false);
-    expect(bodyDropSiteClear(collision, { ...point, y: 4 }, 0.85, 0.5, point)).toBe(true);
+  it('retains a carried body if its actual release point is inside a wall', () => {
+    const f = fixture();
+    const structures: NonNullable<Parameters<typeof createBodyRuntime>[0]['structures']>[number][] = [];
+    const runtime = createBodyRuntime({ ...f.live, structures });
+    runtime.acceptEnemy(enemy());
+    runtime.interact();
+    runtime.sync(0, 0.32);
+    structures.push({ id: 'wall', kind: 'wall', x: 0.275, z: 0, y: 0, level: 0, rotation: 1, open: false });
+    expect(runtime.interact()).toBe(true);
+    expect(runtime.carrying).toBe(true);
+    expect(f.live.toast).toHaveBeenLastCalledWith('Body release blocked');
   });
 
   it('bounds enemy remains without deleting the carried body', () => {

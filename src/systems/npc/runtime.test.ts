@@ -199,6 +199,39 @@ afterEach(() => {
 });
 
 describe('autonomous worker runtime transactions', () => {
+  it('regrounds a stationary worker after actual terrain edits and undo without selecting an overhead floor', () => {
+    const f = fixture();
+    const point = { x: 0, z: 0 }, worker = f.addWorker('aino', point);
+    worker.state.order = 'stay';
+    const initial = worker.actor.position.y;
+    f.live.player.position.set(0, initial, -4);
+    f.structures.push({ ...point, id: 'overhead', kind: 'floor', y: initial + 2.4, level: 1, rotation: 0, open: false });
+    const changes = f.live.world.editTerrain(0, 0, 2, 'flatten', initial + 0.9);
+    f.update(worker, 1 / 30);
+    expect(worker.actor.position.toArray()).toEqual([0, f.live.world.heightAt(0, 0), 0]);
+    expect(worker.state.y).toBeCloseTo(initial + 0.9);
+    f.live.world.undoTerrain(changes);
+    f.update(worker, 1 / 30);
+    expect(worker.actor.position.y).toBeCloseTo(initial);
+    expect(worker.state.y).toBeCloseTo(initial);
+    worker.actor.position.y = worker.state.y = initial + 2.58;
+    f.update(worker, 1 / 30);
+    expect(worker.state.y).toBeCloseTo(initial + 2.58);
+  });
+
+  it('leaves a dead worker transform and visibility to the remains runtime', () => {
+    const f = fixture(), worker = f.addWorker('aino', { x: 0, z: 0 });
+    worker.state.health = 0;
+    worker.actor.position.y += 2;
+    worker.actor.rotation.set(0.64, -0.42, 0.17);
+    worker.actor.visible = false;
+    const position = worker.actor.position.clone(), rotation = worker.actor.quaternion.clone();
+    f.update(worker, 1 / 30);
+    expect(worker.actor.position.equals(position)).toBe(true);
+    expect(worker.actor.quaternion.equals(rotation)).toBe(true);
+    expect(worker.actor.visible).toBe(false);
+  });
+
   it.each(['alien', 'raider'] as const)('lets an injured worker flee a detected %s, remembers it briefly, and resumes the order', kind => {
     const f = fixture();
     try {

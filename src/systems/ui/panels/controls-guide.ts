@@ -12,7 +12,7 @@ export function renderControlsGuide() {
       <p>To heal, stay still in a roofed room you built. Rest consumes 1 food and 1 water from Pack per meal; movement or damage interrupts it.</p>
       <h3>Actions and items</h3>
       <p>Space or A gathers; E or B interacts. Space attacks nearby threats. On touch, use the weapon button to attack.</p>
-      <p>E or B harvests fresh animal carcasses into real Pack food. Bodies stay fresh for 12 game hours, rot with flies until 24 hours, then remain as skeletons until 48 hours. E or B picks up human or alien remains with empty hands; press again to drop them on safe ground. Carrying and decay persist through Continue.</p>
+      <p>E or B harvests fresh animal carcasses into real Pack food. Bodies stay fresh for 12 game hours, rot with flies until 24 hours, then remain as skeletons until 48 hours. E or B picks up human or alien remains with empty hands; press again to release them from your shoulder. Carrying and decay persist through Continue.</p>
       <p>Inspect a survivor with E or B to see their health, fullness, hydration and carried supplies. Give water from your Pack for them to carry and drink. Hungry survivors can gather and eat nearby berry bushes. Thirsty survivors can drink water from Storage or station supplies; they use real water. At the shore they can distil water using Storage wood.</p>
       <p>Newly generated survivors have individual names, looks and needs priorities. Existing survivors keep their saved identities.</p>
       <p>Independent survivors following you can step onto low wood or stone floors through open doors. Closed doors block them; routes may still stall.</p>

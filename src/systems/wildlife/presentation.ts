@@ -111,14 +111,11 @@ export function createWildlifePresentation(deps: WildlifePresentationDependencie
       const bob = animal.activity === 'sleep' ? 0 : Math.sin(time * 0.002) * 0.3 * Math.min(1, flightHeight / 2.5);
       model.position.set(animal.x, deps.world.heightAt(animal.x, animal.z) + flightHeight + bob, animal.z);
       model.rotation.y = dampAngle(model.rotation.y, bearingToProjectedAngle(animal, THREE.MathUtils.radToDeg(animal.heading)), 8, dt);
-      if (animal.species === 'cow' || animal.species === 'horse') {
-        const current = animal.geographic ?? planetPositionToGeographic(animal.x, animal.z);
-        updateQuadrupedTerrainPose(model, animal.species, (x, z) => deps.world.heightAt(x, z), dt,
-          animal.activity !== 'sleep' && geographicDistanceMeters(deps.playerGeographic, current) < 50, livestockScale(animal));
-      }
-      let authored = false;
       const riding = deps.riding?.();
       const ridden = riding?.id === animal.id ? riding : undefined;
+      updateQuadrupedTerrainPose(model, animal.species, (x, z) => deps.world.heightAt(x, z), dt,
+        !ridden?.rear && animal.activity !== 'sleep' && playerDistance < 50, livestockScale(animal));
+      let authored = false;
       if (model.userData.authoredAnimal) {
         const current = animal.geographic ?? planetPositionToGeographic(animal.x, animal.z);
         const previous = previousAnimalPositions.get(animal.id);

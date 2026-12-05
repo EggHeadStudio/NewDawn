@@ -416,6 +416,10 @@ describe('original offline Blender assets and projected renderer', () => {
     const meshes: THREE.Mesh[] = [];
     asset.scene.traverse(o => { if (o instanceof THREE.Mesh) meshes.push(o); });
     const dispose = vi.spyOn(meshes[0].geometry, 'dispose');
+    const texture = new THREE.Texture();
+    const disposeTexture = vi.spyOn(texture, 'dispose');
+    const material = new THREE.MeshStandardMaterial({ map: texture, normalMap: texture });
+    meshes[0].material = material;
     let finish!: (value: typeof asset) => void;
     const spy = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockReturnValue(new Promise(resolve => { finish = resolve; }));
     const f = fixture();
@@ -428,6 +432,7 @@ describe('original offline Blender assets and projected renderer', () => {
       view.dispose();
       finish(asset);
       await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+      expect(disposeTexture).toHaveBeenCalledOnce();
       expect(group.children).toHaveLength(0);
       expect(view.debug().every(d => !d.authoredModelLoaded)).toBe(true);
     } finally { view.dispose(); spy.mockRestore(); dispose.mockRestore(); }

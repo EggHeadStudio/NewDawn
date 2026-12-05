@@ -20,6 +20,7 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS), report = [];
 const channels = root => root.listAnimations().flatMap(a => a.listChannels().map(c => ({
   key: `${a.getName()}/${c.getTargetNode().getName()}/${c.getTargetPath()}`,
   input: [...c.getSampler().getInput().getArray()], output: [...c.getSampler().getOutput().getArray()],
+  interpolation: c.getSampler().getInterpolation(),
 })));
 function close(a, b, label, epsilon = 1e-5) {
   assert.equal(a.length, b.length, label);
@@ -40,12 +41,28 @@ for (const spec of sources) {
       assert.equal(joint.getParentNode()?.getName(), old.getParentNode()?.getName(), 'Primary parent unchanged');
     }
   }
-  const originalChannels = channels(baseline), preparedChannels = channels(root);
+  const originalChannels = channels(baseline), authoredChannels = channels(source), preparedChannels = channels(root);
+  const byChannel = new Map(preparedChannels.map(c => [c.key, c]));
+  assert.equal(byChannel.size, authoredChannels.length, 'One output channel per authored channel');
+  for (const channel of authoredChannels) {
+    const current = byChannel.get(channel.key);
+    assert.deepEqual(current, channel, `Pack preserves authored channel ${channel.key}`);
+  }
+  if (spec.reanimated) {
+    assert.ok(spec.baseline && spec.baseline !== spec.input, 'A new animation needs its original reference rig');
+    assert.deepEqual(root.listAnimations().map(a => a.getName()).sort(),
+      baseline.listAnimations().map(a => a.getName()).sort(), 'Original clip names remain available');
+  }
   for (const channel of originalChannels) {
-    const current = preparedChannels.find(c => c.key === channel.key);
+    const current = byChannel.get(channel.key);
     assert.ok(current, `Missing clip channel ${channel.key}`);
-    close(current.input, channel.input, `${channel.key} timing`);
-    close(current.output, channel.output, `${channel.key} values`);
+    if (spec.reanimated) {
+      close([current.input[0], current.input.at(-1)], [channel.input[0], channel.input.at(-1)],
+        `${channel.key} behavior clip boundaries`);
+    } else {
+      close(current.input, channel.input, `${channel.key} timing`);
+      close(current.output, channel.output, `${channel.key} values`);
+    }
   }
   assert.equal(root.listTextures().length, source.listTextures().length, 'No texture inflation');
   root.listTextures().forEach((texture, i) => {

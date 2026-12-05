@@ -1,10 +1,19 @@
 import * as THREE from 'three';
-import { movePlanetPosition } from '../../planet';
 import type { Species } from '../../wildlife';
 
-const footprints = {
+// Neutral stance landmarks in metres from the shipped hoof/paw rigs.
+const footprints: Partial<Record<Species, { halfWidth: number; front: number; rear: number }>> = {
   cow: { halfWidth: 0.20, front: 0.65, rear: -0.68 },
   horse: { halfWidth: 0.21, front: 0.408, rear: -0.717 },
+  sheep: { halfWidth: 0.09, front: 0.245, rear: -0.34 },
+  deer: { halfWidth: 0.08, front: 0.275, rear: -0.35 },
+  reindeer: { halfWidth: 0.143, front: 0.333, rear: -0.443 },
+  moose: { halfWidth: 0.238, front: 0.59, rear: -0.77 },
+  bear: { halfWidth: 0.161, front: 0.409, rear: -0.702 },
+  wolf: { halfWidth: 0.078, front: 0.259, rear: -0.497 },
+  fox: { halfWidth: 0.054, front: 0.172, rear: -0.252 },
+  rabbit: { halfWidth: 0.046, front: 0.118, rear: 0.012 },
+  squirrel: { halfWidth: 0.017, front: 0.031, rear: -0.062 },
 };
 const MAX_TILT = 0.25;
 const point = new THREE.Vector3();
@@ -13,14 +22,14 @@ const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 /**
  * Place the real metre-scale quadruped on its four-foot support plane.
- * The old centre-only height left cows upright with floating/buried downhill legs.
+ * The old centre-only height left many animals upright with floating/buried downhill legs.
  * This is bounded body posture, not foot IK, a topology change or final art acceptance.
  */
 export function updateQuadrupedTerrainPose(model: THREE.Group, species: Species,
   heightAt: (x: number, z: number) => number, dt: number, enabled = true, growthScale = 1) {
-  if ((species !== 'cow' && species !== 'horse') || !Number.isFinite(dt) || dt < 0) return false;
-  if (!Number.isFinite(growthScale) || growthScale <= 0 || growthScale > 1) return false;
   const footprint = footprints[species];
+  if (!footprint || !Number.isFinite(dt) || dt < 0) return false;
+  if (!Number.isFinite(growthScale) || growthScale <= 0 || growthScale > 1) return false;
   model.rotation.order = 'YXZ';
   const yaw = model.rotation.y;
   if (!enabled) {
@@ -28,12 +37,11 @@ export function updateQuadrupedTerrainPose(model: THREE.Group, species: Species,
     model.rotation.z = THREE.MathUtils.damp(model.rotation.z, 0, 8, dt);
     return false;
   }
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
   const samples = [-1, 1].flatMap(side => [footprint.rear, footprint.front].map(longitudinal => {
     const z = longitudinal * growthScale;
     const x = side * footprint.halfWidth * growthScale;
-    const position = movePlanetPosition({ x: model.position.x, z: model.position.z },
-      yaw * 180 / Math.PI + Math.atan2(x, z) * 180 / Math.PI, Math.hypot(x, z));
-    return { x, z, height: heightAt(position.x, position.z) };
+    return { x, z, height: heightAt(model.position.x + cos * x + sin * z, model.position.z - sin * x + cos * z) };
   }));
   if (samples.some(sample => !Number.isFinite(sample.height))) return false;
   const [leftRear, leftFront, rightRear, rightFront] = samples;

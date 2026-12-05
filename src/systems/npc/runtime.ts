@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { dampAngle } from '../../camera';
 import { disposeCharacter } from '../../characters';
 import { defeatEnemy } from '../aliens/defeat';
-import { floorSurface, workerFloorBlocksMove, type StructuralPiece } from '../../construction';
+import { workerFloorBlocksMove, type StructuralPiece } from '../../construction';
 import type { Effects } from '../../effects';
 import { canDetectPlayer, enemySightBlocked } from '../../enemy-awareness';
 import {
@@ -30,7 +30,6 @@ import { stockTotal } from '../../storage';
 import { npcBuilderCargo, type createNpcHomeBuilder, type NpcShelterDestination } from './home-builder';
 
 export type WorkerRuntime = { workTimer: number; blockedTime: number; attackCooldown: number; grudgeSaveTimer: number;
-  corpseSupportTimer: number;
   senseTimer: number; threatMemory: number; threat: { actor: THREE.Group; lastSeen: THREE.Vector3 } | null;
   predatorThreat: { animal: AnimalState; lastSeen: THREE.Vector3 } | null; predatorMemory: number;
   navigationGoal: THREE.Vector3 | null; navigationActivity: AutonomousActivity | null;
@@ -45,7 +44,7 @@ function isGiantThreat(enemy: THREE.Group) {
 }
 
 export function newWorkerRuntime(): WorkerRuntime {
-  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, corpseSupportTimer: 0, senseTimer: 0, threatMemory: 0, threat: null,
+  return { workTimer: 0, blockedTime: 0, attackCooldown: 0, grudgeSaveTimer: 0, senseTimer: 0, threatMemory: 0, threat: null,
     predatorThreat: null, predatorMemory: 0, navigationGoal: null, navigationActivity: null,
     navigationDistance: 0, navigationTimer: 0, navigationRetry: 0,
     scoutTarget: null, scoutSequence: 0 };
@@ -168,6 +167,8 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
   }
 
   function updateAutonomousNpc(dt: number, daylight: number, actor: THREE.Group, state: WorkerState, runtime: WorkerRuntime) {
+    // The remains runtime exclusively owns a dead worker's pose and visibility.
+    if ((state.health ?? 100) <= 0) return;
     // Also supports a deliberately frozen calendar: a repeated actor starts
     // the next simulation sweep rather than permanently starving searches.
     if (searchTick !== deps.gameMinutes || searchActors.has(state.id)) {
@@ -195,22 +196,17 @@ export function createAutonomousNpcRuntime(deps: AutonomousNpcRuntimeDependencie
         actor.add(parcel);
       } else if (!state.carrying && !npcBuilderCargo(state) && !(state.production && stockTotal(state.production.cargo)) && cargo) { actor.remove(cargo); disposeCharacter(cargo); }
     }
-    if ((state.health ?? 100) <= 0) {
-      if (!active) return;
-      actor.rotation.order = 'YXZ';
-      actor.rotation.x = -Math.PI / 2;
-      runtime.corpseSupportTimer = Math.max(0, runtime.corpseSupportTimer - dt);
-      if (runtime.corpseSupportTimer > 0) return;
-      runtime.corpseSupportTimer = 0.5;
-      const dx = Math.sin(actor.rotation.y), dz = Math.cos(actor.rotation.y);
-      actor.position.y = Math.max(...[0, 0.6, 1.2, 1.8].map(distance => {
-        const x = actor.position.x + dx * distance, z = actor.position.z + dz * distance;
-        return floorSurface(deps.structures, x, z, actor.position.y, deps.world.heightAt(x, z));
-      })) + 0.1;
-      state.y = actor.position.y;
-      return;
-    }
+    if ((state.health ?? 100) <= 0) return;
     if (runtime.transit) { if (active) updateTransit(dt, actor, state, runtime); return; }
+    if (active) {
+      const surface = deps.workerSurface(actor.position.x, actor.position.z, actor.position.y);
+      if (!Number.isFinite(surface)) { deps.reportCollisionUnavailable('unavailable'); return; }
+      if (Math.abs(surface - actor.position.y) > 1e-5) {
+        // A stationary sweep cannot repair its own stale terrain altitude.
+        actor.position.y = state.y = surface;
+        runtime.route = undefined; runtime.navigationGoal = null; runtime.blockedTime = 0;
+      }
+    }
     runtime.workTimer = Math.max(0, runtime.workTimer - dt);
     runtime.attackCooldown = Math.max(0, runtime.attackCooldown - dt);
     if (!active && (state.grudgeSeconds ?? 0) > 0) {

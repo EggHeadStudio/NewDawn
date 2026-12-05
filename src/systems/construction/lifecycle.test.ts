@@ -37,7 +37,7 @@ function fixture() {
     },
     refreshResidenceMarkers: () => { calls.push('markers'); },
   });
-  return { stages, calls, lifecycle, road };
+  return { stages, calls, lifecycle, road, worker };
 }
 
 describe('construction lifecycle', () => {
@@ -49,6 +49,13 @@ describe('construction lifecycle', () => {
     expect(f.calls).toEqual(['collision', 'hidden:floor', 'stones:true', 'render', 'worker', 'markers']);
     f.lifecycle.refreshConstruction();
     expect(f.lifecycle.revision).toBe(2);
+  });
+
+  it('leaves dead workers to the body solver when supporting construction changes', () => {
+    const f = fixture();
+    f.worker.state.health = 0;
+    f.lifecycle.refreshConstruction();
+    expect(f.calls).toEqual(['collision', 'hidden:', 'stones:true', 'render', 'markers']);
   });
 
   it('refreshes only changed piece stages and restores road visibility when stages finish', () => {

@@ -136,7 +136,7 @@ describe('horse profile through the actual shared collision solver', () => {
 });
 
 describe('normal cow/horse visual posture and cow coat', () => {
-  it.each(['cow', 'horse'] as const)('conforms the %s silhouette to a bounded real support plane without moving canonical x/z', species => {
+  it.each(['cow', 'horse', 'wolf', 'moose', 'rabbit'] as const)('conforms the %s silhouette to a bounded real support plane without moving canonical x/z', species => {
     const model = new THREE.Group();
     model.position.set(0, 3, 0);
     const ground = (x: number, z: number) => 3 + x * 0.1 + z * 0.2;

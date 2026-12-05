@@ -38,7 +38,9 @@ export function createConstructionLifecycle(deps: ConstructionLifecycleDependenc
     constructionRenderer.setHiddenPieceIds(hiddenConstructionPieces);
     refreshDroppedStoneModels(true);
     constructionRenderer.refresh(structures, surfacePaint);
-    for (const { actor, state } of workerEntries()) placeWorkerOnSurface(actor, state);
+    for (const { actor, state } of workerEntries()) {
+      if ((state.health ?? 100) > 0) placeWorkerOnSurface(actor, state);
+    }
     refreshResidenceMarkers();
   }
 

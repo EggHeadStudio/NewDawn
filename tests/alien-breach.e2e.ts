@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { findLivingSite, livingDatabase, loadLivingFixture, startLivingFixture } from './living-world-fixture';
+import { findLivingSite, livingDatabase, loadLivingFixture, saveLivingGame, startLivingFixture } from './living-world-fixture';
 import { captureScreenshots } from './screenshot-policy';
+import type { BodyDebugState } from '../src/systems/wildlife/bodies';
+
+const stalkerCandidate = process.env.NEWDAWN_STALKER_REVIEW;
+if (stalkerCandidate) test.beforeEach(async ({ page }) => {
+  await page.route('**/assets/aliens/reclaimed-stalker-lod.glb', route =>
+    route.fulfill({ path: stalkerCandidate, contentType: 'model/gltf-binary' }));
+});
 
 for (const variant of ['stalker', 'giant'] as const) test(`a defeated ${variant} collapses before leaving the scene`, { tag: '@aliens' }, async ({ page }, info) => {
   const save = await startLivingFixture(page);
@@ -16,7 +23,7 @@ for (const variant of ['stalker', 'giant'] as const) test(`a defeated ${variant}
   });
   await loadLivingFixture(page, save);
   const state = () => page.evaluate(() => (window as Window & { __newDawnState(): {
-    health: number; attackCooldown: number;
+    health: number; attackCooldown: number; bodies: BodyDebugState[];
     enemies: Array<{ variant: string; health: number; authoredAnimation: string }>;
   } }).__newDawnState());
   const enemy = async () => (await state()).enemies.find(entry => entry.variant === variant);
@@ -48,6 +55,18 @@ for (const variant of ['stalker', 'giant'] as const) test(`a defeated ${variant}
   await expect.poll(async () => (await livingDatabase(page)).bodies?.some(body => body.kind === 'alien' && body.variant === variant))
     .toBe(true);
   expect((await state()).health).toBe(healthOnDefeat);
+  const remains = (await livingDatabase(page)).bodies!.find(body => body.kind === 'alien' && body.variant === variant)!;
+  const settled = async () => (await state()).bodies.find(body => body.id === remains.id);
+  await expect.poll(settled, { timeout: 12000 }).toMatchObject({
+    authored: true, articulated: true, visible: true, falling: false, ragdoll: { sleeping: true },
+  });
+  if (captureScreenshots) await page.screenshot({ path: info.outputPath(`${variant}-settled.png`) });
+  expect((await saveLivingGame(page)).bodies?.find(body => body.id === remains.id)?.ragdoll?.sleeping).toBe(true);
+  await page.reload();
+  await page.locator('#continueGame').click();
+  await expect.poll(settled, { timeout: 12000 }).toMatchObject({
+    authored: true, articulated: true, visible: true, falling: false, ragdoll: { sleeping: true },
+  });
 });
 
 for (const variant of ['stalker', 'giant'] as const) test(`a ${variant} hunts resting wildlife and leaves a persisted carcass`, { tag: ['@aliens'] }, async ({ page }, info) => {

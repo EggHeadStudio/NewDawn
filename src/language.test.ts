@@ -5,7 +5,7 @@ it('translates corpse actions, safety feedback and finite food without changing 
   const expected: Record<string, string> = {
     'Drop body': 'Laske ruumis', 'Carry body': 'Kanna ruumista', 'Harvest carcass': 'Ota lihaa',
     'Body dropped': 'Ruumis laskettu maahan',
-    'No safe place to drop the body': 'Ruumiille ei löydy turvallista laskupaikkaa',
+    'Body release blocked': 'Ruumiin laskeminen estyi',
     'Empty your hands first': 'Tyhjennä ensin kätesi',
     'Carrying body — interact again to drop': 'Kannat ruumista — laske se toimintopainikkeella',
     'Drop the body first': 'Laske ensin ruumis maahan', 'Pack is full': 'Reppu on täynnä',

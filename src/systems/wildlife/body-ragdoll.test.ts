@@ -52,6 +52,21 @@ function fixture() {
 }
 
 describe('articulated corpse physics', () => {
+  it('does not launch a settled-velocity limb when an interior contact moves both endpoints', () => {
+    const physics = createRagdoll([new THREE.Vector3(-0.5, 3, 0), new THREE.Vector3(0.5, 3, 0),
+      new THREE.Vector3(2, 3, 0)], undefined,
+    { count: 3, links: [[0, 1]], segments: [[0, 1]], bends: [], radii: [0.1, 0.1, 0.1], weights: [1, 1, 0] });
+    let obstacle = true;
+    const collide = (_from: THREE.Vector3, to: THREE.Vector3) => {
+      if (obstacle && Math.abs(to.x) < 0.05 && to.z < 0.15) to.z = 0.15;
+    };
+    physics.step(1 / 120, collide);
+    expect(physics.points.slice(0, 2).map(point => point.z)).toEqual([0.15, 0.15]);
+    obstacle = false;
+    physics.step(1 / 30, collide);
+    for (const point of physics.points.slice(0, 2)) expect(point.z).toBeCloseTo(0.15, 6);
+  });
+
   it('limits independent axial spin and rejects sideways hinge flexion, rather than only limiting endpoint distance', () => {
     const points = [0, 1, 2, 3].map(y => new THREE.Vector3(0, y, 0));
     const rotations = createRagdollRotations(points, [0, 0, 1, 1], [[0, 1], [1, 2], [2, 3]],
@@ -290,6 +305,14 @@ describe('articulated corpse physics', () => {
     expect(landing.y).toBeGreaterThanOrEqual(0.28);
     expect(landing.x).toBeCloseTo(0.4);
     expect(landing.z).toBeCloseTo(0.3);
+  });
+
+  it('lets a limb keep falling when its horizontal movement meets a natural obstacle', () => {
+    const contact = bodyWorldContact(new THREE.Vector3(), [], [], x => x > 0.3 ? 2 : 0,
+      (x, _y, _z, radius) => x + radius <= 0.5);
+    const from = new THREE.Vector3(0, 2, 0), to = new THREE.Vector3(0.48, 1.7, 0);
+    contact(from, to, 0.1);
+    expect(to.toArray()).toEqual([0, 1.7, 0]);
   });
 
   it('does not equate quiet contact-damped motion with verified load-bearing support', async () => {

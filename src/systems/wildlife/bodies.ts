@@ -3,8 +3,8 @@ import { createCharacter, disposeCharacter } from '../../characters';
 import { createEnemy } from '../../enemies';
 import { attachAuthoredAlien } from '../../authored-alien';
 import { floorSurface, type StructuralPiece } from '../../construction';
-import { buildingBlocks, rayIsObstructed, structuralPieceBlocks, type SolidBuilding } from '../../physics';
-import { movePlanetPosition, nearestPlanetPosition, planetDistanceMeters, PLANET_WIDTH, projectedAngleToBearing } from '../../planet';
+import { rayIsObstructed, type SolidBuilding } from '../../physics';
+import { nearestPlanetPosition, planetDistanceMeters, PLANET_WIDTH } from '../../planet';
 import type { AnimalState } from '../../wildlife';
 import type { WorkerState } from '../npc/workers';
 import { isWorkerId, workerDisplayName } from '../npc/workers';
@@ -13,7 +13,6 @@ import { createCarcassVisuals } from './carcass-visual';
 import { carcassStage, CARCASS_FRESH_SECONDS, CARCASS_LIFETIME_SECONDS, type CarcassStage } from './carcass';
 import { harvestableCarcassFood } from './nutrition';
 import type { WildlifeEnvironment } from './environment';
-import type { WildlifeCollision } from '../../wildlife-collision';
 import { advanceBodyDrop, placeShoulderedBody, poseLimpBody, releaseLimpBody, type BodyDrop } from './body-motion';
 import { cloneRagdollSave, createRagdoll, isRagdollSave, MAX_ACTIVE_RAGDOLLS, MAX_VISIBLE_BODIES,
   upgradeHumanoidPose, ragdollContactSignature, type Ragdoll, type RagdollSave } from './body-ragdoll';
@@ -46,16 +45,6 @@ export interface BodyDebugState extends BodyState {
   stage: CarcassStage;
   flies: boolean;
   ragdoll: RagdollSave | undefined;
-}
-
-/** Stationary, fail-closed query includes living actors and animals, not just nature. */
-export function bodyDropSiteClear(collision: Pick<WildlifeCollision, 'moveBody'>,
-  point: { x: number; y: number; z: number }, radius: number, height: number,
-  vehicle: { x: number; y: number; z: number }) {
-  if (point.y < vehicle.y + 1.6 && point.y + height > vehicle.y
-    && planetDistanceMeters(point, vehicle) < radius + 2) return false;
-  const pose = { position: { x: point.x, z: point.z }, bottomY: point.y };
-  return collision.moveBody({ body: { id: 'corpse-drop', pose, radius, height }, to: pose, dt: 0 }).status === 'clear';
 }
 
 export function isBodyStateList(value: unknown): value is BodyState[] {
@@ -91,8 +80,7 @@ interface BodyDependencies {
   openWorkerLoot?(id: WorkerState['id']): void;
   heightAt(x: number, z: number): number;
   /** Includes station/natural collision and fails closed on unavailable terrain. */
-  siteClear(x: number, y: number, z: number): boolean;
-  dropClear?(point: { x: number; y: number; z: number }, radius: number, height: number): boolean;
+  siteClear(x: number, y: number, z: number, radius: number): boolean;
   packRoom(): number;
   addFood(amount: number): void;
   handsAvailable(): boolean;
@@ -241,36 +229,27 @@ export function createBodyRuntime(deps: BodyDependencies) {
   function interact() {
     const carried = bodies.find(body => body.carried);
     if (carried) {
-      const player = deps.player.position;
-      const bearing = projectedAngleToBearing(player, deps.player.rotation.y);
-      const extent = carried.variant === 'giant' ? 1.7 : 0.85;
-      for (const offset of [0, 45, -45, 90, -90, 180]) {
-        const point = movePlanetPosition(player, bearing + offset, Math.max(1.6, extent + 0.8));
-        const y = support(point.x, point.z, player.y);
-        const footprint = [point, ...[0, 90, 180, 270].map(angle => movePlanetPosition(point, angle, extent))];
-        if (!Number.isFinite(y) || Math.abs(y - player.y) > 0.65
-          || planetDistanceMeters(point, player) < extent + 0.45
-          || deps.dropClear?.({ ...point, y }, extent, carried.variant === 'giant' ? 1.2 : 0.5) === false
-          || footprint.some(sample =>
-          Math.abs(support(sample.x, sample.z, y) - y) > 0.45
-          || !deps.siteClear(sample.x, y, sample.z) || !accessible({ ...sample, y })
-          || deps.structures.some(piece => structuralPieceBlocks(piece, sample.x, y, sample.z, 0.35))
-          || deps.buildings.some(building => buildingBlocks(building, sample.x, sample.z, 0.35, y, 0.5)))) continue;
-        const model = models.get(carried.id);
-        // Release at the ACTUAL shoulder pose, never at the probed landing site.
-        // The probe authorizes space to put the body down, not a teleport.
-        if (model) {
-          point.x = model.position.x; point.z = model.position.z;
-        }
-        const height = THREE.MathUtils.clamp((model?.position.y ?? player.y + 1.4) - y, 0.35, 2.4);
-        drops.set(carried.id, { height, velocity: -0.5, pitch: model?.rotation.x ?? 1.82, roll: model?.rotation.z ?? 0 });
-        Object.assign(carried, { x: point.x, y, z: point.z, yaw: deps.player.rotation.y });
-        delete carried.carried;
-        if (model) startRagdoll(carried, model);
-        sync(0);
-        deps.toast('Body dropped'); deps.changed(); return true;
+      const model = models.get(carried.id);
+      const size = carried.kind === 'alien' ? alienVariants[carried.variant ?? 'small'].height / 1.8 : 1;
+      if (!model) { deps.toast('Body release blocked'); return true; }
+      const { x, z } = model.position;
+      const y = support(x, z, deps.player.position.y);
+      // Validate the actual shoulder, not a hypothetical flat landing area.
+      const torso = new THREE.Vector3(0, 1.02 * size, 0).applyEuler(model.rotation).add(model.position);
+      const contact = bodyWorldContact(torso, deps.structures, deps.buildings, deps.heightAt, deps.siteClear);
+      const start = new THREE.Vector3(), probe = new THREE.Vector3(0, -0.001, 0);
+      contact(start, probe, 0.12);
+      if (!Number.isFinite(y) || !Number.isFinite(deps.heightAt(torso.x, torso.z))
+        || !deps.siteClear(torso.x, torso.y, torso.z, 0.12) || probe.lengthSq() > 0.06 ** 2) {
+        deps.toast('Body release blocked'); return true;
       }
-      deps.toast('No safe place to drop the body'); return true;
+      const height = Math.max(0, model.position.y - y);
+      drops.set(carried.id, { height, velocity: -0.5, pitch: model.rotation.x, roll: model.rotation.z });
+      Object.assign(carried, { x, y, z, yaw: deps.player.rotation.y });
+      delete carried.carried;
+      startRagdoll(carried, model);
+      sync(0);
+      deps.toast('Body dropped'); deps.changed(); return true;
     }
     const nearest = target();
     if (!nearest) return false;

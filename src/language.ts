@@ -150,13 +150,13 @@ const text: Record<string, string> = {
   'Nothing to interact with': 'Ei toimintokohdetta',
   'Drop body': 'Laske ruumis', 'Carry body': 'Kanna ruumista', 'CARRY BODY': 'KANNA RUUMISTA', 'Harvest carcass': 'Ota lihaa',
   'Body dropped': 'Ruumis laskettu maahan',
-  'No safe place to drop the body': 'Ruumiille ei löydy turvallista laskupaikkaa',
+  'Body release blocked': 'Ruumiin laskeminen estyi',
   'Empty your hands first': 'Tyhjennä ensin kätesi',
   'Carrying body — interact again to drop': 'Kannat ruumista — laske se toimintopainikkeella',
   'Drop the body first': 'Laske ensin ruumis maahan',
   'Pack is full': 'Reppu on täynnä',
-  'E or B harvests fresh animal carcasses into real Pack food. Bodies stay fresh for 12 game hours, rot with flies until 24 hours, then remain as skeletons until 48 hours. E or B picks up human or alien remains with empty hands; press again to drop them on safe ground. Carrying and decay persist through Continue.':
-    'E tai B ottaa tuoreesta eläimen ruhosta ruokaa reppuun. Ruumiit pysyvät tuoreina 12 pelituntia, mätänevät kärpästen kanssa 24 tuntiin asti ja säilyvät luurankoina 48 tuntiin asti. E tai B nostaa ihmisen tai alienin jäänteet tyhjin käsin; paina uudelleen laskeaksesi ne turvalliseen paikkaan. Kantaminen ja maatuminen säilyvät tallennuksessa.',
+  'E or B harvests fresh animal carcasses into real Pack food. Bodies stay fresh for 12 game hours, rot with flies until 24 hours, then remain as skeletons until 48 hours. E or B picks up human or alien remains with empty hands; press again to release them from your shoulder. Carrying and decay persist through Continue.':
+    'E tai B ottaa tuoreesta eläimen ruhosta ruokaa reppuun. Ruumiit pysyvät tuoreina 12 pelituntia, mätänevät kärpästen kanssa 24 tuntiin asti ja säilyvät luurankoina 48 tuntiin asti. E tai B nostaa ihmisen tai alienin jäänteet tyhjin käsin; paina uudelleen pudottaaksesi ne olkapäältä. Kantaminen ja maatuminen säilyvät tallennuksessa.',
   'Storage is unavailable': 'Varasto ei ole käytettävissä',
   Air: 'Ilma', Breath: 'Hengitys', Surface: 'Pintaan',
   'Resting: 1 food and 1 water per meal': 'Lepo: ateria kuluttaa 1 ruoan ja 1 veden',

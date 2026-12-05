@@ -8,7 +8,7 @@ import { createEntityProjection } from './entity-projection';
 function fixture() {
   const live = { player: new Group(), npc: new Group(), world: { heightAt: (_x: number, _z: number) => 3 }, driving: false };
   const vehicle = new Group();
-  const workers: Array<{ actor: Group; state: { x: number; y?: number; z: number } }> = [];
+  const workers: Array<{ actor: Group; state: { x: number; y?: number; z: number; health?: number } }> = [];
   const buildings: Group[] = [];
   const buildingRecords: Array<{ x: number; y: number; z: number; rotation: number }> = [];
   const structures: StructuralPiece[] = [];
@@ -83,6 +83,18 @@ describe('world entity projection', () => {
     expect(roadModel.position.toArray()).toEqual([0, 4.035, PLANET_HEIGHT / 2 + 5]);
     expect(roadModel.rotation.y).toBe(road.rotation);
     expect(f.calls).toEqual(['station', 'power', 'construction', 'collision']);
+  });
+
+  it('does not reproject a dead worker ahead of its carried or articulated body', () => {
+    const f = fixture(), actor = new Group();
+    const x = -PLANET_WIDTH / 2 + 5;
+    f.live.player.position.x = x + PLANET_WIDTH;
+    actor.position.set(x, 7, 0);
+    const state = { x, y: 7, z: 0, health: 0 };
+    f.workers.push({ actor, state });
+    f.project();
+    expect(actor.position.toArray()).toEqual([x, 7, 0]);
+    expect(state.x).toBe(x);
   });
 
   it('reports a missing road model when a road must be reprojected', () => {

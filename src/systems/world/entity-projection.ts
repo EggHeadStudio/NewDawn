@@ -15,7 +15,7 @@ interface EntityProjectionDependencies {
   structures: StructuralPiece[];
   roads: RoadSegment[];
   roadModels: ReadonlyMap<string, Group>;
-  workerEntries(): Array<{ actor: Object3D; state: { x: number; y?: number; z: number } }>;
+  workerEntries(): Array<{ actor: Object3D; state: { x: number; y?: number; z: number; health?: number } }>;
   projectServiceStation(): void;
   updatePowerLines(): void;
   refreshConstruction(): void;
@@ -38,6 +38,7 @@ export function createEntityProjection(deps: EntityProjectionDependencies) {
     };
     project(deps.npc);
     for (const { actor, state } of deps.workerEntries()) {
+      if ((state.health ?? 100) <= 0) continue; // The remains runtime reprojects its own anchors.
       project(actor, true);
       state.x = actor.position.x;
       state.y = actor.position.y;

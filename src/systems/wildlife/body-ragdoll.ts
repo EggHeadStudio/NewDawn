@@ -167,6 +167,7 @@ export function createRagdoll(seed: readonly Vector3[], saved?: RagdollSave, spe
   const lengths = saved?.lengths.slice() ?? links.map(([a, b]) => points[a].distanceTo(points[b]));
   if (saved && !isConfiguredRagdollSave(saved, points.length, links.length)) throw new Error('Invalid corpse constraints');
   const delta = new Vector3(), mid = new Vector3(), before = new Vector3(), correction = new Vector3();
+  const endpoint = new Vector3(), contactNormal = new Vector3();
   const scale = Math.max(0.35, Math.min(3, points[0].distanceTo(points[2]) / 0.65));
   const radii = specification ? [...specification.radii] : [0.17, 0.2, 0.09, 0.16, 0.1, 0.075, 0.09, 0.1, 0.075, 0.09, 0.12, 0.1, 0.13, 0.12, 0.1, 0.13].map(r => r * scale);
   if (links.length > 128 || mass.length !== points.length || radii.length !== points.length
@@ -242,6 +243,14 @@ export function createRagdoll(seed: readonly Vector3[], saved?: RagdollSave, spe
     }
     return false;
   }
+  function dampContact(i: number, normal: Vector3) {
+    const friction = normal.y > 0.5 ? 0.35 : 0.98;
+    angularFriction[i] = Math.min(angularFriction[i], friction);
+    for (const [a, b] of capsules) if (b === i) angularFriction[a] = Math.min(angularFriction[a], friction);
+    delta.subVectors(points[i], previous[i]);
+    delta.addScaledVector(normal, -delta.dot(normal));
+    previous[i].copy(points[i]).addScaledVector(delta, -friction);
+  }
   function step(dt: number, contact: BodyContact) {
     if (sleeping && attachments.every(attachment => attachment.physics.sleeping)) return false;
     accumulator = Math.min(1 / 30, accumulator + Math.max(0, dt));
@@ -273,13 +282,7 @@ export function createRagdoll(seed: readonly Vector3[], saved?: RagdollSave, spe
           if (correctionLength > 1e-6) {
             // Kill normal impact velocity, not gravity along a vertical wall.
             // Strong ground friction, light side friction; both remain inelastic.
-            correction.multiplyScalar(1 / correctionLength);
-            const friction = correction.y > 0.5 ? 0.35 : 0.98;
-            angularFriction[i] = Math.min(angularFriction[i], friction);
-            for (const [a, b] of capsules) if (b === i) angularFriction[a] = Math.min(angularFriction[a], friction);
-            delta.subVectors(points[i], previous[i]);
-            delta.addScaledVector(correction, -delta.dot(correction));
-            previous[i].copy(points[i]).addScaledVector(delta, correction.y > 0.5 ? -0.35 : -0.98);
+            dampContact(i, correction.multiplyScalar(1 / correctionLength));
           }
         }
       }
@@ -293,8 +296,18 @@ export function createRagdoll(seed: readonly Vector3[], saved?: RagdollSave, spe
           correction.copy(mid);
           contact(before, mid, radius);
           correction.subVectors(mid, correction);
-          if (mass[a] > 0) points[a].add(correction);
-          if (mass[b] > 0) points[b].add(correction);
+          if (correction.lengthSq() <= 1e-12) continue;
+          contactNormal.copy(correction).normalize();
+          for (const i of [a, b]) {
+            if (mass[i] === 0) continue;
+            endpoint.copy(points[i]);
+            points[i].add(correction);
+            contact(endpoint, points[i], radii[i]);
+            // Depenetration is not displacement from velocity. Carry the
+            // actual endpoint correction into its Verlet history too.
+            previous[i].add(delta.subVectors(points[i], endpoint));
+            dampContact(i, contactNormal);
+          }
         }
       }
       rotations.finish(h);

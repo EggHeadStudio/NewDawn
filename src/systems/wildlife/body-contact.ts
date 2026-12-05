@@ -11,7 +11,7 @@ export type BodyCollider = { x: number; y: number; z: number; radius: number; he
  * (the ordinary actor collision helper assumes a 1.45 m tall body).
  */
 export function bodyWorldContact(origin: Vector3, structures: readonly StructuralPiece[], buildings: readonly SolidBuilding[],
-  heightAt: (x: number, z: number) => number, siteClear: (x: number, y: number, z: number) => boolean,
+  heightAt: (x: number, z: number) => number, siteClear: (x: number, y: number, z: number, radius: number) => boolean,
   actors: readonly BodyCollider[] = []): BodyContact {
   const boxes: Box[] = [];
   const roofs: StructuralPiece[] = [];
@@ -115,15 +115,20 @@ export function bodyWorldContact(origin: Vector3, structures: readonly Structura
     }
   }
   return (from, to, radius) => {
-    const ground = heightAt(origin.x + to.x, origin.z + to.z);
+    const desiredY = to.y;
+    let ground = heightAt(origin.x + to.x, origin.z + to.z);
     if (!Number.isFinite(ground)) { to.copy(from); return; }
     to.y = Math.max(to.y, ground + radius - origin.y);
     resolveStatic(from, to, radius);
-    // The existing natural-site adapter exposes occupancy, not a trunk/rock
-    // surface normal. Fail closed rather than inventing a walkable rock roof.
-    if (!siteClear(origin.x + to.x, origin.y + to.y, origin.z + to.z)) {
-      to.copy(from);
-    } else if (storages.some(b => buildingBlocks(b, origin.x + to.x, origin.z + to.z, radius,
+    // A horizontal obstacle need not arrest falling when the old column is clear.
+    if (!siteClear(origin.x + to.x, origin.y + to.y, origin.z + to.z, radius)) {
+      ground = heightAt(origin.x + from.x, origin.z + from.z);
+      if (!Number.isFinite(ground)) { to.copy(from); return; }
+      to.set(from.x, Math.max(desiredY, ground + radius - origin.y), from.z);
+      resolveStatic(from, to, radius);
+      if (!siteClear(origin.x + to.x, origin.y + to.y, origin.z + to.z, radius)) to.copy(from);
+    }
+    if (storages.some(b => buildingBlocks(b, origin.x + to.x, origin.z + to.z, radius,
       origin.y + to.y - radius, radius * 2))) {
       to.x = from.x; to.z = from.z;
       // Vertical building sweeps fail closed too (not a ghost fall through a roof).

@@ -1,5 +1,19 @@
 # Development status
 
+## Reference-directed creature replacements, 2026-12-05 — partial release scope
+
+The three existing combat aliens and both nocturnal wanderers now have original, anatomically distinct Blender skins, baked detail and three index LODs. The stalker has a new low gait, concealment, strike, recoil and collapse poses; the scout, brute and two mountain wanderers retain their established animation timings and rigs. The grizzly has a fuller ruff and shoulder profile and new directional fur detail without a bigger pack. The bodies, behavior IDs, save schema and offline model URLs remain compatible with the previous release.
+
+The new assets replace the earlier blocky versions. The exact installed packs passed focused desktop and touch-emulated gameplay, body persistence and offline verification. This is not completion of every supplied silhouette or of wider wildlife art: distinct hooked-tail/multi-limb and pale crouched designs, species-by-species wildlife polish, physical-device performance and the full browser regression remain open. The original Riven Mantle v5 and the rejected experiments are not runtime inputs.
+
+## Creature contact repair, 2026-12-05 — final creature art still open
+
+Human/alien remains release from their actual shoulder pose without requiring a wide, flat landing. Solid overlap and unavailable terrain can still prevent release. Limb-interior contact no longer injects rebound velocity through Verlet history, natural collision respects vertical bounds and the station wall footprint, and dead worker transforms are owned by the remains runtime rather than living NPC updates and construction refreshes.
+
+Active stationary workers follow terrain edits without needing to walk or snapping onto unrelated overhead floors. Nearby living quadrupeds fit a bounded support plane from their shipped hoof/paw stances; this is not full foot IK or final art. Real gameplay and reload evidence is in `TEST_REPORT.md`. Existing save fields and deferred roadmap items are unchanged.
+
+The original Riven Mantle broad-backed wanderer study and its v5 revision improved the silhouette away from the elephant prototype and put visible relief into the packed skin. The revised profile still read as a rounded slab over the forelimb and the grain as stone, not layered dry hide. A valid rig and flat-ground foot contacts did not satisfy the visual gate. Neither of those studies was installed; the replacement above uses the later Layered Mantle sculpt.
+
 ## Three-area continuation, 2026-12-05 — functional delivery; final creature art remains open
 
 The integrated functional slice adds saved angular/joint-limited corpses, real finger/tail chains, authored bird/snake remains and actual three-stage creature LODs, together with closed-door/inter-floor NPC journeys and finite household production/storage. Supported corpse sleep, authored rest frames and reference spans survive Continue; support removal wakes the body, while harvesting waits for real support validation. Humans, combat aliens and all 13 wildlife species have authored corpse adapters. Passive nocturnal wanderers remain non-killable, without a remains lifecycle. The bounded capsule/link solver retains its supported eight-second sleep deadline; it is not whole-mesh collision, exhaustive self-collision or continuously simulated shoulder-carry contact.
