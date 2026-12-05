@@ -1,11 +1,12 @@
 import type { Group, Scene, Vector3 } from 'three';
 import { nearestPlanetPosition, planetCoordinates, planetDistanceMeters, PLANET_WIDTH } from '../../planet';
-import { createRoverVisual, roverWheelSamplePoints, type RoverVisual } from '../../rover';
+import { createRoverVisual, getRoverVariant, roverWheelSamplePoints, type RoverVisual } from '../../rover';
 import type { World } from '../../world';
 import type { GameSystem } from '../../game/system';
 import { createVehicleDiscovery, validVehicleSite, VEHICLE_SAVE_LIMIT, vehicleRegion } from './discovery';
+import { isRoverVariant, roverVariantAt, type RoverVariant } from './rover-variants';
 
-export type ParkedRover = { x: number; y: number; z: number; yaw: number; site?: string };
+export type ParkedRover = { x: number; y: number; z: number; yaw: number; site?: string; variant?: RoverVariant };
 const LIMIT = 6;
 const VIEW_RANGE = 74;
 const SEPARATION = 64;
@@ -16,11 +17,12 @@ export function isParkedRoverList(value: unknown): value is ParkedRover[] {
   const sites = new Set<string>();
   return value.every((entry: unknown) => {
     if (typeof entry !== 'object' || entry === null) return false;
-    const { x, y, z, yaw, site } = entry as Partial<ParkedRover>;
+    const { x, y, z, yaw, site, variant } = entry as Partial<ParkedRover>;
     if (typeof x !== 'number' || typeof z !== 'number' || typeof y !== 'number' || typeof yaw !== 'number'
       || !Number.isFinite(yaw) || !Number.isFinite(y) || Math.abs(y) > 1024
       || !Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > PLANET_WIDTH || Math.abs(z) > PLANET_WIDTH) return false;
-    if (!validVehicleSite(site) || site !== undefined && sites.has(site)) return false;
+    if (!validVehicleSite(site) || site !== undefined && sites.has(site)
+      || variant !== undefined && !isRoverVariant(variant)) return false;
     if (site !== undefined) sites.add(site);
     const point = planetCoordinates(x, z);
     const key = `${point.x},${point.z}`;
@@ -81,7 +83,8 @@ export function createRoverFleet(deps: FleetDependencies) {
   const wheelPoints = { frontLeft: { x: 0, z: 0 }, frontRight: { x: 0, z: 0 }, rearLeft: { x: 0, z: 0 }, rearRight: { x: 0, z: 0 } };
   const support = { frontLeft: 0, frontRight: 0, rearLeft: 0, rearRight: 0 };
   const wheelKeys = ['frontLeft', 'frontRight', 'rearLeft', 'rearRight'] as const;
-  const getParked = () => parked ??= deps.initialSpots();
+  const getParked = () => parked ??= deps.initialSpots().map((pose, slot) =>
+    slot === 0 ? pose : { ...pose, variant: roverVariantAt(slot) });
   function reset() {
     for (const view of views.values()) view.dispose();
     views.clear();
@@ -100,12 +103,13 @@ export function createRoverFleet(deps: FleetDependencies) {
         deps.discoverSpots!(region.seed, region.anchor).forEach((pose, slot) => {
           const site = `${region.key}:${slot}`;
           if (list.length >= VEHICLE_SAVE_LIMIT || vehicleRegion(pose).key !== region.key
-            || planetDistanceMeters(pose, deps.player.position) > 150
+            || planetDistanceMeters(pose, deps.player.position) > 220
             || deps.blocked?.(pose)
             || list.some(other => other.site === site || planetDistanceMeters(other, pose) < SEPARATION)
             || planetDistanceMeters(deps.rover.position, pose) < SEPARATION) return;
           const point = planetCoordinates(pose.x, pose.z);
-          list.push({ ...pose, x: point.x, z: point.z, site, yaw: point.reflected ? Math.PI - pose.yaw : pose.yaw });
+          list.push({ ...pose, x: point.x, z: point.z, site, yaw: point.reflected ? Math.PI - pose.yaw : pose.yaw,
+            variant: roverVariantAt(region.seed + slot) });
         });
       }
     }
@@ -121,10 +125,11 @@ export function createRoverFleet(deps: FleetDependencies) {
         ? Math.PI - saved.yaw : saved.yaw;
       const pose = { ...point, y: deps.surfaceAt(point.x, point.z, saved.y), yaw };
       if (!view) {
-        view = createRoverVisual();
+        view = createRoverVisual(saved.variant);
         views.set(index, view);
         deps.scene.add(view.root);
       }
+      view.setVariant(saved.variant ?? 'rover');
       roverWheelSamplePoints(pose, wheelPoints);
       for (const wheel of wheelKeys) {
         const p = wheelPoints[wheel];
@@ -152,8 +157,11 @@ export function createRoverFleet(deps: FleetDependencies) {
     const { rover, index } = nearest();
     if (index === undefined) return false;
     const list = getParked();
-    list[index] = { ...storedPose(deps.rover.position, deps.rover.rotation.y), site: list[index].site };
-    deps.activate({ x: rover.position.x, y: rover.position.y, z: rover.position.z, yaw: rover.rotation.y });
+    const variant = list[index].variant;
+    const priorKind = getRoverVariant(deps.rover);
+    list[index] = { ...storedPose(deps.rover.position, deps.rover.rotation.y), site: list[index].site,
+      ...(priorKind === 'rover' ? {} : { variant: priorKind }) };
+    deps.activate({ x: rover.position.x, y: rover.position.y, z: rover.position.z, yaw: rover.rotation.y, variant });
     refresh();
     return true;
   }

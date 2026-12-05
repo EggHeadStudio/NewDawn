@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { doorOpenLeaf, gateOpenLeaf, isDoor, isEdgePiece, isGate, pieceBlocks, type StructuralPiece } from './construction';
 import type { BuildingPosition } from './gameplay';
 import { advanceSideslip } from './systems/vehicle/handling';
+import { ROVER_PROFILES, type RoverVariant } from './systems/vehicle/rover-variants';
 
 /**
  * Dimensions are in the current projected gameplay frame. The root is at the
@@ -46,15 +47,15 @@ export interface RoverVisualFrame {
 
 export interface RoverVisual {
   readonly root: THREE.Group;
+  readonly variant: RoverVariant;
+  setVariant(variant: RoverVariant): void;
   update(frame: RoverVisualFrame): void;
   reset(pose: RoverPose, wheelGroundY: Readonly<RoverFour<number>>): void;
   dispose(): void;
 }
 
 const MAX_STEER = 0.55;
-const MAX_FORWARD_SPEED_MPS = 14;
 const MAX_REVERSE_SPEED_MPS = 2.5;
-const DRIVE_ACCELERATION = 5;
 const BRAKE_DECELERATION = 9;
 const MAX_LATERAL_ACCELERATION = 5;
 const MAX_PITCH = 0.5;
@@ -85,13 +86,15 @@ export function proposeRoverDrive(
   state: RoverDriveState,
   input: RoverDriveInput,
   dt: number,
+  variant: RoverVariant = 'rover',
 ): RoverDriveProposal {
   if (!Number.isFinite(dt) || dt <= 0) return { ...state, slipYawRad: state.slipYawRad ?? 0, turnRad: 0, signedMeters: 0 };
   const throttle = THREE.MathUtils.clamp(input.throttle, -1, 1);
   const braking = state.speedMps * throttle < 0;
-  const acceleration = braking ? BRAKE_DECELERATION : DRIVE_ACCELERATION;
+  const profile = ROVER_PROFILES[variant];
+  const acceleration = braking ? BRAKE_DECELERATION : profile.acceleration;
   let speedMps = THREE.MathUtils.clamp(
-    state.speedMps + throttle * acceleration * dt, -MAX_REVERSE_SPEED_MPS, MAX_FORWARD_SPEED_MPS,
+    state.speedMps + throttle * acceleration * dt, -MAX_REVERSE_SPEED_MPS, profile.speed,
   );
   // Do not skip the stopped state when a held pedal changes direction.
   if (braking && speedMps * state.speedMps < 0) speedMps = 0;
@@ -305,28 +308,77 @@ function fenderArch(x: number, side: number): THREE.BufferGeometry {
   return geometry;
 }
 
-function makeBodyParts(): BodyParts {
-  const parts: BodyParts = { paint: [], trim: [], glass: [], metal: [], headlights: [], taillights: [] };
-  parts.paint.push(bodyShell(), hood());
-  parts.glass.push(cabinGlass());
+const ROAD_CABINS = {
+  hatchback: { back: -1.60, front: 0.81, topBack: -1.25, topFront: 0.20, height: 1.65, windows: [-1.12, -0.48, 0.10] },
+  sedan: { back: -1.08, front: 0.86, topBack: -0.62, topFront: 0.28, height: 1.52, windows: [-0.56, 0.15] },
+  pickup: { back: -0.48, front: 0.80, topBack: -0.41, topFront: 0.31, height: 1.67, windows: [-0.06, 0.34] },
+  bus: { back: -1.73, front: 1.70, topBack: -1.62, topFront: 1.46, height: 2.26, windows: [-1.22, -0.53, 0.16, 0.88, 1.41] },
+  camper: { back: -1.73, front: 1.44, topBack: -1.64, topFront: 1.26, height: 2.20, windows: [-1.19, 0.93] },
+} as const;
 
-  // Roof and framed, dark windows give the cabin an actual vehicle silhouette.
-  box(parts.paint, 1.52, 0.10, 1.25, -0.54, 1.74, 0);
+function roadCabin(parts: BodyParts, variant: Exclude<RoverVariant, 'rover'>) {
+  const { back, front, topBack, topFront, height, windows } = ROAD_CABINS[variant];
+  const tall = variant === 'bus' || variant === 'camper';
+  const base = 1.14;
+  const shape = new THREE.Shape();
+  shape.moveTo(back, base); shape.lineTo(front, base);
+  shape.lineTo(topFront, height); shape.lineTo(topBack, height);
+  shape.closePath();
+  parts.paint.push(extrudedProfile(shape, 1.33));
+  const glassLow = tall ? 1.47 : 1.25;
+  const glassHigh = height - 0.10;
+  const frontAt = (y: number) => THREE.MathUtils.lerp(front, topFront, (y - base) / (height - base));
+  const windscreen = new THREE.Shape();
+  windscreen.moveTo(frontAt(glassLow) + 0.012, glassLow);
+  windscreen.lineTo(frontAt(glassHigh) + 0.012, glassHigh);
+  windscreen.lineTo(frontAt(glassHigh) - 0.022, glassHigh);
+  windscreen.lineTo(frontAt(glassLow) - 0.022, glassLow);
+  windscreen.closePath();
+  parts.glass.push(extrudedProfile(windscreen, 1.19));
   for (const side of [-1, 1]) {
-    const z = side * 0.60;
-    beam(parts.paint, 0.52, 1.15, 0.13, 1.70, z, 0.085, 0.075);
-    beam(parts.paint, -1.49, 1.15, -1.19, 1.70, z, 0.085, 0.075);
-    beam(parts.paint, -0.54, 1.15, -0.56, 1.70, z, 0.070, 0.075);
-    box(parts.trim, 1.94, 0.045, 0.045, -0.48, 1.16, z);
-
-    // Doors, handles, side steps and small mirrors sit inside the wheel track.
-    box(parts.trim, 0.025, 0.42, 0.025, -0.53, 0.90, side * 0.688);
-    box(parts.trim, 1.42, 0.08, 0.13, -0.20, 0.50, side * 0.72);
-    for (const x of [-1.12, -0.15]) {
-      box(parts.metal, 0.14, 0.035, 0.025, x, 1.08, side * 0.697);
+    for (const x of windows) {
+      const rearEdge = THREE.MathUtils.lerp(back, topBack, (glassHigh - base) / (height - base));
+      const width = Math.min(tall ? 0.57 : 0.48, 2 * (x - rearEdge - 0.055), 2 * (frontAt(glassHigh) - x - 0.045));
+      if (width > 0) box(parts.glass, width, glassHigh - glassLow, 0.024, x, (glassHigh + glassLow) / 2, side * 0.67);
     }
-    box(parts.trim, 0.10, 0.04, 0.15, 0.43, 1.38, side * 0.69);
-    box(parts.trim, 0.19, 0.12, 0.14, 0.44, 1.40, side * 0.82);
+    box(parts.trim, front - back - 0.12, 0.055, 0.025, (front + back) / 2, glassLow - 0.065, side * 0.673);
+    box(parts.metal, 0.13, 0.032, 0.027, topFront - 0.22, 1.04, side * 0.683);
+    box(parts.trim, 0.17, 0.075, 0.16, frontAt(glassLow) - 0.02, glassLow - 0.03, side * 0.74);
+    if (variant === 'pickup') box(parts.paint, 1.21, 0.15, 0.10, -1.10, 1.22, side * 0.60);
+    if (variant === 'bus') box(parts.trim, 0.033, 0.93, 0.027, 1.16, 1.38, side * 0.674);
+  }
+  if (variant === 'pickup') {
+    box(parts.paint, 0.09, 0.15, 1.28, -1.70, 1.22, 0);
+    box(parts.trim, 1.20, 0.035, 1.12, -1.08, 1.165, 0);
+  }
+  if (variant === 'camper') {
+    box(parts.trim, 0.33, 0.11, 0.52, -0.77, height + 0.04, 0);
+    box(parts.metal, 0.82, 0.07, 0.67, 0.20, height + 0.023, 0);
+  }
+}
+
+function makeBodyParts(variant: RoverVariant): BodyParts {
+  const parts: BodyParts = { paint: [], trim: [], glass: [], metal: [], headlights: [], taillights: [] };
+  parts.paint.push(bodyShell());
+  if (variant === 'rover') {
+    parts.paint.push(hood());
+    parts.glass.push(cabinGlass());
+    box(parts.paint, 1.52, 0.10, 1.25, -0.54, 1.74, 0);
+  } else roadCabin(parts, variant);
+
+  for (const side of [-1, 1]) {
+    if (variant === 'rover') {
+      const z = side * 0.60;
+      beam(parts.paint, 0.52, 1.15, 0.13, 1.70, z, 0.085, 0.075);
+      beam(parts.paint, -1.49, 1.15, -1.19, 1.70, z, 0.085, 0.075);
+      beam(parts.paint, -0.54, 1.15, -0.56, 1.70, z, 0.070, 0.075);
+      box(parts.trim, 1.94, 0.045, 0.045, -0.48, 1.16, z);
+      box(parts.trim, 0.025, 0.42, 0.025, -0.53, 0.90, side * 0.688);
+      box(parts.trim, 1.42, 0.08, 0.13, -0.20, 0.50, side * 0.72);
+      for (const x of [-1.12, -0.15]) box(parts.metal, 0.14, 0.035, 0.025, x, 1.08, side * 0.697);
+      box(parts.trim, 0.10, 0.04, 0.15, 0.43, 1.38, side * 0.69);
+      box(parts.trim, 0.19, 0.12, 0.14, 0.44, 1.40, side * 0.82);
+    }
     parts.trim.push(fenderArch(-ROVER_DIMENSIONS.wheelbase / 2, side));
     parts.trim.push(fenderArch(ROVER_DIMENSIONS.wheelbase / 2, side));
 
@@ -344,15 +396,10 @@ function makeBodyParts(): BodyParts {
   for (const y of [0.72, 0.77, 0.82, 0.87]) {
     box(parts.metal, 0.02, 0.012, 0.50, 1.795, y, 0);
   }
-  for (const z of [-0.47, 0.47]) {
-    box(parts.trim, 1.42, 0.045, 0.045, -0.55, 1.83, z);
-  }
-  for (const x of [-1.05, -0.05]) {
-    box(parts.metal, 0.055, 0.035, 0.98, x, 1.86, 0);
-  }
-  // Windscreen wipers and a rear plate are opaque, not transparent overlays.
-  for (const z of [-0.25, 0.25]) {
-    box(parts.trim, 0.025, 0.025, 0.37, 0.475, 1.22, z);
+  if (variant === 'rover') {
+    for (const z of [-0.47, 0.47]) box(parts.trim, 1.42, 0.045, 0.045, -0.55, 1.83, z);
+    for (const x of [-1.05, -0.05]) box(parts.metal, 0.055, 0.035, 0.98, x, 1.86, 0);
+    for (const z of [-0.25, 0.25]) box(parts.trim, 0.025, 0.025, 0.37, 0.475, 1.22, z);
   }
   box(parts.metal, 0.025, 0.09, 0.31, -1.795, 0.67, 0);
   return parts;
@@ -446,7 +493,9 @@ export function getRoverVisual(root: THREE.Group): RoverVisual | undefined {
   return visualByRoot.get(root);
 }
 
-export function createRoverVisual(): RoverVisual {
+export const getRoverVariant = (root: THREE.Group): RoverVariant => getRoverVisual(root)?.variant ?? 'rover';
+
+export function createRoverVisual(initialVariant: RoverVariant = 'rover'): RoverVisual {
   const root = new THREE.Group();
   root.name = 'rover';
   root.userData.vehicle = true;
@@ -468,16 +517,27 @@ export function createRoverVisual(): RoverVisual {
     tire: new THREE.MeshStandardMaterial({ color: '#242a29', roughness: 0.95 }),
   };
   const geometries = new Set<THREE.BufferGeometry>();
-  const parts = makeBodyParts();
-  for (const key of Object.keys(parts) as BodyPart[]) {
-    const geometry = mergeParts(parts[key]);
-    geometries.add(geometry);
-    const mesh = new THREE.Mesh(geometry, materials[key]);
-    mesh.name = `rover-${key}`;
-    mesh.castShadow = key === 'paint' || key === 'trim' || key === 'glass';
-    mesh.receiveShadow = true;
-    body.add(mesh);
+  let variant = initialVariant;
+  let bodyGeometries: THREE.BufferGeometry[] = [];
+  function disposeBody() {
+    body.clear();
+    bodyGeometries.forEach(geometry => geometry.dispose());
+    bodyGeometries = [];
   }
+  function buildBody() {
+    materials.paint.color.set(ROVER_PROFILES[variant].color);
+    const parts = makeBodyParts(variant);
+    for (const key of Object.keys(parts) as BodyPart[]) {
+      const geometry = mergeParts(parts[key]);
+      bodyGeometries.push(geometry);
+      const mesh = new THREE.Mesh(geometry, materials[key]);
+      mesh.name = `rover-${key}`;
+      mesh.castShadow = key === 'paint' || key === 'trim' || key === 'glass';
+      mesh.receiveShadow = true;
+      body.add(mesh);
+    }
+  }
+  buildBody();
   const tire = tireGeometry();
   const rim = rimGeometry();
   geometries.add(tire);
@@ -569,6 +629,13 @@ export function createRoverVisual(): RoverVisual {
 
   const visual: RoverVisual = {
     root,
+    get variant() { return variant; },
+    setVariant(next) {
+      if (disposed || next === variant) return;
+      disposeBody();
+      variant = next;
+      buildBody();
+    },
     reset(pose, ground) {
       if (disposed) return;
       applyPose(pose);
@@ -622,6 +689,7 @@ export function createRoverVisual(): RoverVisual {
       visualByRoot.delete(root);
       root.removeFromParent();
       suspension.dispose();
+      disposeBody();
       geometries.forEach(geometry => geometry.dispose());
       Object.values(materials).forEach(material => material.dispose());
     },

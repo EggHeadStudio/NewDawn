@@ -16,7 +16,7 @@ describe('planet-wide vehicle discovery', () => {
       expect(new Set(regions.map(region => region.key)).size).toBe(regions.length);
       expect(vehicleRegion({ x: position.x + PLANET_WIDTH, z: position.z }).key).toBe(vehicleRegion(position).key);
       expect(discovery.next(position)).toBeUndefined();
-      const withinRegion = movePlanetPosition(regions[0].anchor, 0, 130);
+      const withinRegion = movePlanetPosition(regions[0].anchor, 0, 72);
       discovery.reset();
       for (let scan = 0; scan < 10; scan++) discovery.next(regions[0].anchor);
       expect(vehicleRegion(withinRegion).key).toBe(regions[0].key);
@@ -39,6 +39,15 @@ describe('planet-wide vehicle discovery', () => {
     expect(findRegionalBoats(123, position, ground)).toEqual(boats);
     expect(findRegionalBoats(123, position, () => 1)).toEqual([]);
     expect(findRegionalBoats(123, position, () => -2)).toEqual([]);
+  });
+
+  it('tries a coastal cell edge when the original center candidate is on land', () => {
+    const anchor = geographicToPlanetPosition(30, 80);
+    const ground = (x: number, z: number) => planetDistanceMeters(anchor, { x, z }) > 220 ? -2 : 1;
+    const [boat] = findRegionalBoats(123, anchor, ground);
+    expect(boat).toBeDefined();
+    expect(hullFits(boat, boat.yaw, ground)).toBe(true);
+    expect(ground(boat.shore.x, boat.shore.z)).toBeGreaterThan(SEA_LEVEL);
   });
 
   it('generates real remote terrain vehicles without streaming a second world into memory', () => {
@@ -72,6 +81,8 @@ describe('planet-wide vehicle discovery', () => {
     expect(isParkedRoverList(Array.from({ length: 12 }, (_, slot) => ({ ...rover, x: point.x + slot * 90, site: `125:821:${slot}` })))).toBe(true);
     expect(isBoatFleet(Array.from({ length: 12 }, (_, slot) => ({ ...boat, x: point.x + slot * 90, site: `126:821:${slot}` })))).toBe(true);
     expect(isParkedRoverList([rover, { ...rover, x: rover.x + 3 }])).toBe(false);
+    expect(isParkedRoverList([{ ...rover, variant: 'pickup' }])).toBe(true);
+    expect(isParkedRoverList([{ ...rover, variant: 'prototype' }])).toBe(false);
     expect(isBoatFleet([boat, { ...boat, x: boat.x + 3 }])).toBe(false);
     expect(isBoatFleet([{ ...boat, site: '../../other' }])).toBe(false);
   });

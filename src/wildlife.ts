@@ -147,7 +147,7 @@ export function isWildlifeState(value: unknown): value is AnimalState[] {
         : item.corpsePhysics.version !== 1))) return false;
     const { species, id, behavior, x, z, homeX, homeZ, heading, health, decisionTimer, attackTimer, decisions,
       juvenileAge, breedingProgress, carcassAge, activity, sex, birthSerial } = item;
-    if (!isWildlifeSpecies(species) || typeof id !== 'string' || !new RegExp(`^${species}-[0-9]+(?:-site-[0-9]+:[0-9]+:[0-2])?$`).test(id)
+    if (!isWildlifeSpecies(species) || typeof id !== 'string' || !new RegExp(`^${species}-[0-9]+(?:-site-[0-9]+:[0-9]+:[0-4])?$`).test(id)
       || !Number.isSafeInteger(Number(id.split('-')[1])) || ids.has(id)
       || typeof behavior !== 'string' || !['wander', 'rest', 'flee', 'chase', 'fly'].includes(behavior)) return false;
     ids.add(id);

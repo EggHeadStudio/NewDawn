@@ -16,6 +16,7 @@ import type { SurfacePaint } from '../../paint';
 import { planetPositionToGeographic } from '../../planet';
 import type { RoadSegment } from '../../roads';
 import { toolsFromSave, type SaveData } from '../../save';
+import { getRoverVisual } from '../../rover';
 import { initialNeeds } from '../../survival';
 import type { World } from '../../world';
 import { restoreAtlasState } from '../atlas/state';
@@ -161,6 +162,7 @@ export function createWorldRestore(deps: RestoreWorldDependencies) {
     deps.npc.position.set(savedNpcPosition.x, deps.world.heightAt(savedNpcPosition.x, savedNpcPosition.z), savedNpcPosition.z);
     deps.vehicle.position.set(savedVehiclePosition.x, deps.world.heightAt(savedVehiclePosition.x, savedVehiclePosition.z), savedVehiclePosition.z);
     deps.vehicle.rotation.y = THREE.MathUtils.euclideanModulo((save.vehicle.yaw ?? 0) + Math.PI, Math.PI * 2) - Math.PI;
+    getRoverVisual(deps.vehicle)?.setVariant(save.vehicle.variant ?? 'rover');
     deps.gameSession.gameMinutes = save.calendar.minute;
     deps.gameSession.day = save.calendar.day;
     deps.gameSession.gameSpeed = save.calendar.speed ?? 2.2;

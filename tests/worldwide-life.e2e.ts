@@ -146,6 +146,7 @@ test.describe('worldwide life acceptance', () => {
             });
             expect(sample.measuredIntervals).toBe(180);
             expect(sample.rendererEnd.calls).toBeGreaterThan(0);
+            expect(sample.nearbyLivingWildlife80m).toBeGreaterThan(0);
             console.log('WORLDWIDE_LIFE_FRAME_SAMPLE', JSON.stringify(sample));
             await info.attach('worldwide-life-frame-sample', { body: JSON.stringify(sample, null, 2), contentType: 'application/json' });
           }

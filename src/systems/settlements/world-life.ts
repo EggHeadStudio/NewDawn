@@ -1,16 +1,33 @@
 import { pieceCosts, type StructuralPiece } from '../../construction';
 import type { MapMarker } from '../../geography';
-import { movePlanetPosition, PLANET_WIDTH, planetDistanceMeters, planetPositionToGeographic } from '../../planet';
+import { movePlanetPosition, PLANET_HEIGHT, PLANET_WIDTH, planetDistanceMeters, planetPositionToGeographic } from '../../planet';
 import { inWildlifeHabitat, isWildlifeSpecies, isWildlifeState, wildlifeMaxHealth, type AnimalState, type Species } from '../../wildlife';
-import { biomeAt, seededNoise } from '../../world';
+import { biomeAt, seededNoise, type Biome } from '../../world';
 import { npcHomePlan } from '../npc/home-plan';
 import type { AdditionalWorkerState } from '../npc/workers';
+import { MAX_WILDLIFE } from '../wildlife/breeding';
 import { atlasSettlementSites, lifeRegion, nearbyLifeRegions, settlementSite, SETTLEMENT_CELL_METERS,
   type LifePoint, type LifeRegion, type SettlementSite } from './world-sites';
 
 export const MAX_LIFE_ENCOUNTERS = 256;
 export const MAX_WORLD_SETTLEMENTS = 16;
 const WILDLIFE_CELL_METERS = 192;
+const WILDLIFE_COHORT = 5;
+const POLAR_COHORT = 3;
+const REGIONAL_SPECIES: Record<Biome, readonly Species[]> = {
+  grass: ['rabbit', 'deer', 'bird', 'sheep', 'horse', 'cow', 'snake'],
+  forest: ['deer', 'squirrel', 'rabbit', 'bird', 'moose', 'fox'],
+  rock: ['fox', 'fox', 'wolf'],
+  desert: ['snake'],
+  snow: ['reindeer'],
+  beach: ['bird', 'snake'],
+  ocean: [],
+};
+const REGIONAL_PREDATORS: Partial<Record<Biome, readonly Species[]>> = {
+  forest: ['wolf', 'bear'],
+  grass: ['wolf', 'fox'],
+  rock: ['bear', 'wolf'],
+};
 interface Encounter { id: string; animals: AnimalState[] }
 export interface WorldLifeState {
   encounters: Encounter[];
@@ -56,21 +73,28 @@ export function abstractSettlement(seed: number, site: SettlementSite, day: numb
   return { worker, pieces: plan.slice(0, stage), stage, remainingWood };
 }
 export function regionalWildlife(seed: number, region: LifeRegion, heightAt: (x: number, z: number) => number,
-  canOccupy: (animal: AnimalState) => boolean = () => true) {
+  canOccupy: (animal: AnimalState) => boolean = () => true,
+  { available = WILDLIFE_COHORT, approach }: { available?: number; approach?: LifePoint } = {}) {
   const animals: AnimalState[] = [];
-  const species: Species[] = ['deer', 'rabbit', 'bird', 'reindeer', 'snake', 'fox', 'squirrel', 'sheep'];
-  for (let slot = 0; slot < 3; slot++) {
+  const predator = seededNoise(region.index, 913, seed) < 0.26;
+  const polar = Math.abs(region.anchor.z) >= PLANET_HEIGHT * 0.36;
+  const cohort = polar ? POLAR_COHORT : WILDLIFE_COHORT;
+  const local = !polar && approach && lifeRegion(approach, WILDLIFE_CELL_METERS).key === region.key ? approach : undefined;
+  for (let slot = 0; slot < cohort && animals.length < available; slot++) {
     for (let attempt = 0; attempt < 16; attempt++) {
-      const point = movePlanetPosition(region.anchor, seededNoise(region.index + slot, attempt, seed) * 360, 12 + attempt * 4);
+      const bearing = seededNoise(region.index + slot, attempt, seed) * 360;
+      const focus = local && attempt % 2 === 0;
+      const point = focus ? movePlanetPosition(local, bearing, 25 + attempt * 2)
+        : movePlanetPosition(region.anchor, bearing, 12 + attempt * 4);
+      if (focus && lifeRegion(point, WILDLIFE_CELL_METERS).key !== region.key) continue;
       const height = heightAt(point.x, point.z);
-      const biome = biomeAt(point.x, point.z, seed);
-      // Spend the bounded spatial search on species that can actually live here.
-      // Cycling unsuitable species used almost every snow-region attempt before
-      // collision was even checked, leaving only two reindeer probes per slot.
-      const kind = Array.from({ length: species.length }, (_, i) =>
-        species[(region.index + slot + attempt + i) % species.length]).find(s => inWildlifeHabitat(s, biome));
-      if (!kind || !Number.isFinite(height) || height <= 0.6
+      if (!Number.isFinite(height) || height <= 0.6
         || animals.some(a => planetDistanceMeters(a, point) < 3)) continue;
+      const biome = biomeAt(point.x, point.z, seed);
+      const pool = (slot === WILDLIFE_COHORT - 1 && predator ? REGIONAL_PREDATORS[biome] : undefined)
+        ?? REGIONAL_SPECIES[biome];
+      const kind = pool[Math.floor(seededNoise(region.index + slot, attempt + 1201, seed) * pool.length)];
+      if (!kind || !inWildlifeHabitat(kind, biome)) continue;
       const animal: AnimalState = { id: `${kind}-${region.index % 10000}-site-${region.key}:${slot}`, species: kind,
         x: point.x, z: point.z, homeX: point.x, homeZ: point.z,
         geographic: planetPositionToGeographic(point.x, point.z, height),
@@ -150,20 +174,28 @@ export function createWorldLife(deps: Dependencies) {
       wildlifeQueue = nearbyLifeRegions(player, WILDLIFE_CELL_METERS);
       settlementQueue = nearbyLifeRegions(player, SETTLEMENT_CELL_METERS);
     }
-    const region = wildlifeQueue[0];
-    if (region && animals.length <= 37) {
-      wildlifeQueue.shift();
+    const region = animals.length < MAX_WILDLIFE ? wildlifeQueue.shift() : undefined;
+    if (region) {
       const id = `wildlife:${region.key}`;
       if (!active.has(id)) {
         let encounter = encounterAt(id);
-        if (!encounter && state.encounters.length < MAX_LIFE_ENCOUNTERS) {
-          encounter = { id, animals: regionalWildlife(deps.seed(), region, deps.heightAt, a =>
-            planetDistanceMeters(a, player) > 6 && deps.canOccupy(a)) };
-          state.encounters.push(encounter); changed = true;
-        } else if (!encounter) limit();
+        if (!encounter) {
+          if (state.encounters.length >= MAX_LIFE_ENCOUNTERS) limit();
+          else {
+            const candidates = regionalWildlife(deps.seed(), region, deps.heightAt, a =>
+              planetDistanceMeters(a, player) > (a.species === 'bear' || a.species === 'wolf' ? 24 : 9) && deps.canOccupy(a),
+            { available: MAX_WILDLIFE - animals.length, approach: player });
+            // Unusable ocean/obstructed cells are not extinct populations.
+            if (candidates.length) {
+              encounter = { id, animals: candidates };
+              state.encounters.push(encounter);
+              changed = true;
+            }
+          }
+        }
         if (encounter) {
           const restored = structuredClone(encounter.animals).filter(a => !animals.some(b => b.id === a.id));
-          if (animals.length + restored.length <= 40) {
+          if (animals.length + restored.length <= MAX_WILDLIFE) {
             for (const animal of restored) {
               const serial = state.birthSerials?.[animal.species];
               if (serial !== undefined) animal.birthSerial = Math.max(animal.birthSerial ?? 0, serial);

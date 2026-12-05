@@ -59,7 +59,7 @@ describe('worldwide life sites and ownership', () => {
       const animals = regionalWildlife(seed, region, heightAt);
       expect(animals).toEqual(regionalWildlife(seed, region, heightAt));
       expect(isWildlifeState(animals)).toBe(true);
-      expect(animals.length).toBeLessThanOrEqual(3);
+      expect(animals.length).toBeLessThanOrEqual(5);
       for (const animal of animals) {
         encounters++;
         expect(planetDistanceMeters(animal, point)).toBeLessThan(400);
@@ -71,6 +71,27 @@ describe('worldwide life sites and ownership', () => {
     // Frozen poles/ocean may correctly have no current suitable land species.
     if (Math.abs(latitude) <= 60) expect(encounters).toBeGreaterThan(0);
   });
+  it('fills temperate sites with more than three animals and reserves desert for snakes', () => {
+    const species = new Set<string>();
+    let desertAnimals = 0;
+    for (const latitude of [-48, -12, 0, 12, 48]) {
+      for (let longitude = -180; longitude < 180; longitude += 12) {
+        const region = lifeRegion(geographicToPlanetPosition(latitude, longitude), 192);
+        for (const animal of regionalWildlife(seed, region, heightAt)) {
+          species.add(animal.species);
+          if (biomeAt(animal.x, animal.z, seed) !== 'desert') continue;
+          desertAnimals++;
+          expect(animal.species).toBe('snake');
+        }
+      }
+    }
+    expect(desertAnimals).toBeGreaterThan(0);
+    for (const kind of ['horse', 'cow', 'moose', 'wolf', 'bear']) expect(species).toContain(kind);
+    const region = lifeRegion(sites[0], 192);
+    const cohort = regionalWildlife(seed, region, heightAt);
+    expect(cohort).toHaveLength(5);
+    expect(regionalWildlife(seed, region, heightAt, () => true, { available: 2 })).toEqual(cohort.slice(0, 2));
+  });
   it('retries obstructed candidates inside the bounded spatial search instead of discarding the cohort afterward', () => {
     const region = lifeRegion(sites[0], 192);
     const search = () => {
@@ -80,8 +101,8 @@ describe('worldwide life sites and ownership', () => {
     };
     const result = search();
     expect(result.probes).toBeGreaterThan(3);
-    expect(result.probes).toBeLessThanOrEqual(48);
-    expect(result.animals.length).toBeGreaterThan(0);
+    expect(result.probes).toBeLessThanOrEqual(80);
+    expect(result.animals.length).toBeGreaterThan(3);
     expect(result).toEqual(search());
     expect(isWildlifeState(result.animals)).toBe(true);
     expect(regionalWildlife(seed, region, heightAt, () => false)).toEqual([]);
@@ -199,6 +220,16 @@ describe('worldwide life sites and ownership', () => {
     continued.move(sites.find(s => planetDistanceMeters(s, sites[0]) > 1_000_000)!); continued.tick();
     continued.move(sites[0]); continued.tick();
     expect(continued.animals.some(a => a.id === id)).toBe(false);
+  });
+  it('does not spend persistent encounter slots when no candidate can occupy a cell', () => {
+    const f = fixture(sites[0]);
+    f.canOccupy.mockReturnValue(false);
+    f.tick();
+    expect(f.canOccupy).toHaveBeenCalled();
+    expect(f.runtime.snapshot().encounters).toEqual([]);
+    f.canOccupy.mockReturnValue(true);
+    f.move(movePlanetPosition(sites[0], 180, 90)); f.tick();
+    expect(f.runtime.snapshot().encounters.some(e => e.animals.length > 3)).toBe(true);
   });
   it('streams distant animals out, keeps offspring with their source and does no dormant catch-up', () => {
     const f = fixture(sites[0]); f.tick();

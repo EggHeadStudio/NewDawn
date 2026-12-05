@@ -18,6 +18,7 @@ export interface InteractionHintDependencies {
   readonly player: Actor;
   readonly vehicle: Actor;
   readonly parkedRoverNear?: boolean;
+  readonly roverName?: string;
   readonly npc: Actor;
   nearestPost(): { record: { kind?: string; lit: boolean }; distance: number } | undefined;
   stationDistance(position: { x: number; z: number }): number;
@@ -74,7 +75,7 @@ export function createInteractionHint(deps: InteractionHintDependencies) {
       const fireName = post?.record.kind === 'campfire' ? 'campfire' : 'torch';
       const hint = deps.playerMotion.climbing ? 'Climbing' : nearby ? `${post.record.lit ? 'Extinguish' : 'Light'} ${fireName}` : storageNearby ? 'Storage'
         : stationNearby ? 'Service station' : hatchNearby ? (nearestDoor.piece.open ? 'Close hatch' : 'Open hatch')
-          : gateNearby ? (nearestDoor.piece.open ? 'Close gate' : 'Open gate') : roverNearby ? 'Drive rover' : workerHint ? workerDisplayName(workerNearby.state) : bodyHint ?? 'Interact';
+          : gateNearby ? (nearestDoor.piece.open ? 'Close gate' : 'Open gate') : roverNearby ? `Drive ${deps.roverName ?? 'rover'}` : workerHint ? workerDisplayName(workerNearby.state) : bodyHint ?? 'Interact';
       document.querySelector('#actionB span')!.textContent = hint;
       (0, deps.updateCameraHint)(deps.playerMotion.climbing || nearby || storageNearby || stationNearby || hatchNearby || gateNearby || roverNearby || workerHint || bodyHint ? hint : undefined);
     }

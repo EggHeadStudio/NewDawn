@@ -1,5 +1,9 @@
 # Asset catalog
 
+## Procedural land vehicles
+
+The rover, hatchback, pickup, camper, sedan and compact minibus use the same animated chassis and bounded per-material geometry batches. Body profiles, windshields, passenger windows and trim are authored in `src/rover.ts`; they require no external assets, textures or network fetches. The shared physics footprint is unchanged. Forward caps: rover 14, hatchback 17, pickup 15, camper 11, sedan 20 and minibus 9 m/s.
+
 ## Reference-directed creature replacements and index LOD
 
 Runtime selects `*-lod.glb` packs for 13 wildlife species, three combat aliens and two passive wanderers. Briar is a gaunt scout with a branching sensory crest; Scree has a low four-contact gait, blade head and long articulated digits; Cairn is a heavy biped with a recessed feeding cavity. Tall Mantle carries most of its mass on long legs and a high thorax; Layered Mantle has a wider, lower folded mantle and tucked sensory wedge. Both enormous variants retain their noncombatant gait. Grizzly Mantle builds up the shoulder and ruff and adds directional guard fur while preserving the original CC BY 4.0 attribution, original paws and six animation clips. All retained originals and notices remain available. The 16-joint snake is unchanged.

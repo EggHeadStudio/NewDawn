@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getRoverVisual } from '../../rover';
 import { createCharacter } from '../../assets';
 import { disposeCharacter } from '../../characters';
 import type { ConstructionStages } from '../../construction-animation';
@@ -188,6 +189,7 @@ export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldRese
     deps.npcGeographic = planetPositionToGeographic(deps.npc.position.x, deps.npc.position.z, deps.npc.position.y);
     vehicle.position.set(spawn.x + 8, deps.world.heightAt(spawn.x + 8, spawn.z - 1), spawn.z - 1);
     vehicle.rotation.y = 0;
+    getRoverVisual(vehicle)?.setVariant('rover');
     deps.vehicleGeographic = planetPositionToGeographic(vehicle.position.x, vehicle.position.z, vehicle.position.y);
     resetPlayerMotionForWorld(playerMotion, survivalState.diving);
     (0, deps.resetAir)();

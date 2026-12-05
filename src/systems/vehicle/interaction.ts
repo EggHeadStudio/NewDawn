@@ -1,7 +1,8 @@
 import type { Group, Scene, Vector3 } from 'three';
 import { moveGeographic, type GeographicPosition } from '../../geography';
-import { canExitRover } from '../../rover';
+import { canExitRover, getRoverVariant } from '../../rover';
 import type { World } from '../../world';
+import { ROVER_PROFILES } from './rover-variants';
 
 interface RoverInteractionDependencies {
   readonly scene: Scene;
@@ -24,10 +25,11 @@ interface RoverInteractionDependencies {
 }
 
 export function createRoverInteraction(deps: RoverInteractionDependencies) {
+  const name = () => ROVER_PROFILES[getRoverVariant(deps.vehicle)].name;
   return {
     exit() {
       if (!canExitRover(deps.vehicleSpeed)) {
-        deps.toast('⛔ Stop the rover before exiting');
+        deps.toast(`⛔ Stop the ${name()} before exiting`);
         return;
       }
       deps.clearMovement();
@@ -64,7 +66,7 @@ export function createRoverInteraction(deps: RoverInteractionDependencies) {
       deps.gatherHintTimer = 0;
       document.querySelector('#actionB span')!.textContent = 'Brake';
       deps.actionB.setAttribute('aria-label', 'Brake or reverse');
-      deps.toast('Driving rover');
+      deps.toast(`Driving ${name()}`);
     },
   };
 }

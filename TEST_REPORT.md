@@ -1,5 +1,11 @@
 # Test report
 
+## Regional wildlife and road vehicles — 2026-12-05
+
+- Final Vitest **1662/1662** in 214 files (11.46 s) and `/NewDawn/` production build passed. The first combined run timed out on two ±85° collision probes while Chrome was running (1660/1662); the polar band now keeps the original maximum 48 probes and three animals per cell. Main JS is 1,604.98 kB / 480.59 kB gzip; the existing chunk warning remains.
+- Initial focused Chrome run **4/4**. Release batch **35/36** in 8.3 min (`regional-life-release-browser.json`): all four worldwide-life/vehicle journeys passed, including equator, both hemispheres, safe polar refusal, original rover, distant hatchback type and boat deck on Continue. One desktop alien smoke test sampled its initial position after its attack (the first capture already showed `alien hit you`). Sampling at spawn preserves the same movement, animation and damage assertions; focused desktop movement and attack-timing retest **2/2** in 17.0 s (`regional-life-smoke-fix.json`). This is not a clean 36-case run or a full regression.
+- Actual 1280x720 Chrome gameplay captures show the remote hatchback and boardable outboard. The closer-encounter check counted one animal within 80 m at the sampled hamlet (zero before approach bias). In that scene, 180 rAF intervals measured **54.3 FPS / 33.3 ms p95**, with one interval over 50 ms; this is not a controlled comparison or physical-mobile performance. The smoke subset includes portrait and landscape touch emulation.
+
 ## Reference creature replacements — 2026-12-05
 
 - Grizzly, tall candidate and shipped broad-backed comparison: **6/6** serial Chrome in 1.2 min (`creature-forge-gameplay.json`). The refined bear chased, attacked and survived Continue in 1280x720 desktop, 390x844 portrait and 844x390 landscape; independent animation/disposal passed. The original bear rig's 29 joints, six clips and support landmarks were retained. The 897,980-byte pack is 1,816 bytes smaller.

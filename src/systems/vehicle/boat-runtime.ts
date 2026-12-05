@@ -268,7 +268,7 @@ export function createBoatRuntime(deps: BoatDependencies) {
             deps.discoverBoats!(region.seed, region.anchor).forEach((record, slot) => {
               const site = `${region.key}:${slot}`;
               if (list.length >= VEHICLE_SAVE_LIMIT || vehicleRegion(record).key !== region.key
-                || planetDistanceMeters(record, deps.player.position) > 200
+                || planetDistanceMeters(record, deps.player.position) > 250
                 || !hullFits(record, record.yaw, deps.ground, (x, z) => deps.blocked(x, SEA_LEVEL - 0.28, z))
                 || list.some(other => other.site === site || planetDistanceMeters(other, record) < 24)) return;
               list.push(restoreBoat({ ...record, site }));

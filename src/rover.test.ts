@@ -41,6 +41,35 @@ const pivot = (root: THREE.Object3D, key: RoverWheel) => named(root, `rover-${ke
 const body = (root: THREE.Object3D) => named(root, 'rover-body');
 
 describe('rover drive proposal', () => {
+  it('drives the same chassis with distinct acceleration and settled top speeds', () => {
+    const speeds = (['bus', 'camper', 'rover', 'pickup', 'hatchback', 'sedan'] as const).map(variant => {
+      let state: RoverDriveState = { speedMps: 0, steerYawRad: 0 };
+      for (let frame = 0; frame < 180; frame++) {
+        state = proposeRoverDrive(state, { throttle: 1, steer: 0 }, 1 / 30, variant);
+      }
+      return state.speedMps;
+    });
+    expect(speeds).toEqual([9, 11, 14, 15, 17, 20]);
+    expect(proposeRoverDrive({ speedMps: 0, steerYawRad: 0 }, { throttle: 1, steer: 0 }, 1 / 30, 'sedan').speedMps)
+      .toBeGreaterThan(proposeRoverDrive({ speedMps: 0, steerYawRad: 0 }, { throttle: 1, steer: 0 }, 1 / 30, 'bus').speedMps);
+  });
+
+  it('swaps the roof profile while retaining the same steered wheels and freeing the old shell', () => {
+    const visual = createRoverVisual('sedan');
+    try {
+      const front = wheel(visual.root, 'frontLeft');
+      const oldShell = named(visual.root, 'rover-paint') as THREE.Mesh;
+      const release = vi.spyOn(oldShell.geometry, 'dispose');
+      const sedanHeight = new THREE.Box3().setFromObject(body(visual.root)).max.y;
+      visual.setVariant('bus');
+      expect(new THREE.Box3().setFromObject(body(visual.root)).max.y - sedanHeight).toBeGreaterThan(0.65);
+      expect(wheel(visual.root, 'frontLeft')).toBe(front);
+      expect(release).toHaveBeenCalledTimes(1);
+      visual.update(frame({ steeringYawRad: -0.32, signedProjectedTravel: 1.1 }));
+      expect(pivot(visual.root, 'frontLeft').rotation.y).toBeCloseTo(-0.32);
+    } finally { visual.dispose(); }
+  });
+
   it('only permits exiting at low speed in either direction', () => {
     expect([0, 0.3, -0.3].every(canExitRover)).toBe(true);
     expect([0.31, -0.31, Number.NaN, Infinity].some(canExitRover)).toBe(false);

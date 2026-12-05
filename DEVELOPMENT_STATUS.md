@@ -1,5 +1,11 @@
 # Development status
 
+## Regional wildlife and road vehicles — 2026-12-05
+
+Newly explored dry regions produce up to five animals per encounter (three in the polar band), with distinct desert, snow, grass, forest and rocky populations. The player's own nonpolar cell prefers nearby safe terrain, while wolves and bears are sparse and keep greater clearance. Blocked sites and ocean cells do not consume new encounter records. Saved populations and extinction records are preserved, with the existing 40-active / 256-record bounds.
+
+The shared rover chassis now has hatchback, pickup, camper, sedan and compact minibus shells, each with its own acceleration and forward cap. They can be found near the starter area and on remote land. Regional vehicles are scanned more often; coastal boat discovery tries additional navigable candidates if the original site is too shallow or dry. Active and parked vehicles preserve their types on Continue, with older records still loading as rovers. No separate interiors, passenger mechanics or offscreen fleet simulation were added. Final creature art remains a separate open gate; this change adds no alien or animal meshes.
+
 ## Reference-directed creature replacements, 2026-12-05 — partial release scope
 
 The three existing combat aliens and both nocturnal wanderers now have original, anatomically distinct Blender skins, baked detail and three index LODs. The stalker has a new low gait, concealment, strike, recoil and collapse poses; the scout, brute and two mountain wanderers retain their established animation timings and rigs. The grizzly has a fuller ruff and shoulder profile and new directional fur detail without a bigger pack. The bodies, behavior IDs, save schema and offline model URLs remain compatible with the previous release.

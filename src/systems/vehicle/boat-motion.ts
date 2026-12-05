@@ -129,10 +129,23 @@ export function findCoastalBoats(seed: number, spawn: Point, ground: (x: number,
 }
 
 export function findRegionalBoats(seed: number, anchor: Point, ground: (x: number, z: number) => number): BoatRecord[] {
-  const bearing = (seed >>> 0) % 360;
-  const position = movePlanetPosition(anchor, bearing, 60 + (seed >>> 8) % 100);
-  const yaw = bearing * Math.PI / 180;
-  if (!hullFits(position, yaw, ground)) return [];
+  const initialBearing = (seed >>> 0) % 360;
+  const candidates = [
+    { bearing: initialBearing, distance: 60 + (seed >>> 8) % 100 },
+    ...Array.from({ length: 8 }, (_, i) => ({ bearing: (initialBearing + i * 45) % 360, distance: 275 })),
+  ];
+  for (const { bearing, distance: offset } of candidates) {
+    const position = movePlanetPosition(anchor, bearing, offset);
+    if (!hullFits(position, bearing * Math.PI / 180, ground)) continue;
+    const boat = findBoatShore(position, bearing, ground);
+    if (boat) return [boat];
+    // A compatible ocean without a reachable shore is not a new spawning site.
+    return [];
+  }
+  return [];
+}
+
+function findBoatShore(position: Point, bearing: number, ground: (x: number, z: number) => number): BoatRecord | undefined {
   // Continental height gradients can put a usable shore kilometres from navigable water.
   for (let distance = 128; distance <= PLANET_WIDTH * 0.48; distance *= 2) {
     for (let direction = 0; direction < 12; direction++) {
@@ -150,12 +163,11 @@ export function findRegionalBoats(seed: number, anchor: Point, ground: (x: numbe
       const canonical = planetCoordinates(position.x, position.z);
       const dock = planetCoordinates(shore.x, shore.z);
       const headingYaw = planetBearingDegrees(position, shore) * Math.PI / 180;
-      if (!hullFits(position, headingYaw, ground)) return [];
-      return [{ x: canonical.x, z: canonical.z, yaw: Math.atan2(Math.sin(headingYaw), Math.cos(headingYaw)),
-        shore: { x: dock.x, z: dock.z } }];
+      if (!hullFits(position, headingYaw, ground)) continue;
+      return { x: canonical.x, z: canonical.z, yaw: Math.atan2(Math.sin(headingYaw), Math.cos(headingYaw)),
+        shore: { x: dock.x, z: dock.z } };
     }
   }
-  return [];
 }
 
 export function hullWavePose(point: Point, yaw: number, wave: (x: number, z: number) => number) {

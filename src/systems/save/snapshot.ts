@@ -1,6 +1,7 @@
 import type { Group } from 'three';
 import type { PlayerMotionState } from '../../game/player-motion';
 import { planetPositionToGeographic } from '../../planet';
+import { getRoverVariant } from '../../rover';
 import type { SaveData } from '../../save';
 import type { AdditionalWorkerState, WorkerState } from '../npc/workers';
 import type { World } from '../../world';
@@ -78,6 +79,7 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
   const savedNpc = npcState.navigationAnchor ?? npc.position;
   const savedNpcGeographic = npcState.navigationAnchor ? planetPositionToGeographic(savedNpc.x, savedNpc.z, savedNpc.y) : npcGeographic;
   const savedGeographic = deps.savedPlayerPosition || playerMotion.climbing ? planetPositionToGeographic(savedPlayer.x, savedPlayer.z, savedPlayer.y) : playerGeographic;
+  const variant = getRoverVariant(vehicle);
   return structuredClone({
     version: 13,
     ...(deps.highlandTerrain ? { highlandTerrain: true as const } : {}),
@@ -148,6 +150,7 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
     ...(brushFires?.length ? { brushFires } : {}),
     ...(burntGrass?.length ? { burntGrass } : {}),
     calendar: { minute: gameMinutes, day, speed: gameSpeed },
-    vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y },
+    vehicle: { x: vehicle.position.x, z: vehicle.position.z, yaw: vehicle.rotation.y,
+      ...(variant === 'rover' ? {} : { variant }) },
   });
 }

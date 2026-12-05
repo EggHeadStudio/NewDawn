@@ -28,7 +28,7 @@ export function createVehicleDiscovery() {
     reset() { current = ''; scanned = undefined; pending = []; },
     next(position: Point) {
       const region = vehicleRegion(position);
-      if (region.key !== current || !scanned || planetDistanceMeters(scanned, position) > 96) {
+      if (region.key !== current || !scanned || planetDistanceMeters(scanned, position) > 64) {
         current = region.key;
         scanned = { x: position.x, z: position.z };
         const nearby = [region, ...Array.from({ length: 8 }, (_, i) =>

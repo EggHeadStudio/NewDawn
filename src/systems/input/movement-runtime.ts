@@ -6,7 +6,7 @@ import { constrainSwimHeight, type DivingState } from '../../diving';
 import type { BuildingPosition } from '../../gameplay';
 import { geographicBearing, transportBearing, type GeographicPosition } from '../../geography';
 import { bearingToProjectedAngle, movePlanetPosition, nearestPlanetPosition, planetDistanceMeters, planetPositionToGeographic, projectedAngleToBearing } from '../../planet';
-import { commitRoverDrive, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked } from '../../rover';
+import { commitRoverDrive, getRoverVariant, proposeRoverDrive, roverHitsExistingObjects, roverPathBlocked } from '../../rover';
 import type { PlanetaryRuntimeFrame } from '../../runtime-frame';
 import type { ServiceStation } from '../../service-station';
 import { serviceStationWall } from '../../service-station-render';
@@ -103,7 +103,7 @@ export function createMovementRuntime(deps: MovementRuntimeDependencies) {
     } else if (deps.driving) {
       const throttle = !deps.gameplayBlocked() && deps.brakeTouch ? -1 : !deps.gameplayBlocked() && deps.accelerateTouch ? 1 : -inputZ;
       const proposal = proposeRoverDrive({ speedMps: deps.vehicleSpeed, steerYawRad: deps.roverSteeringYaw, slipYawRad: roverSlipYaw },
-        { throttle, steer: inputX }, dt);
+        { throttle, steer: inputX }, dt, getRoverVariant(deps.vehicle));
       const proposedYaw = deps.vehicle.rotation.y + proposal.turnRad;
       const dx = Math.cos(proposedYaw);
       const dz = -Math.sin(proposedYaw);

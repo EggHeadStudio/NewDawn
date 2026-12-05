@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getRoverVariant } from '../rover';
 import type { AlienAmbush, AlienTarget } from '../alien';
 import type { ConstructionStages } from '../construction-animation';
 import type { Effects } from '../effects';
@@ -92,7 +93,7 @@ export function installGameDebug(target: object, deps: DebugDependencies) {
         nightWanderers: deps.wandererSnapshot?.(),
         player: { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y },
         vehicle: { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z,
-          yaw: vehicle.rotation.y, speed: vehicleMotion.vehicleSpeed, driving: vehicleMotion.driving },
+          yaw: vehicle.rotation.y, speed: vehicleMotion.vehicleSpeed, driving: vehicleMotion.driving, variant: getRoverVariant(vehicle) },
         runtimeFrame: { latitude: runtimeFrame.tangent.origin.latitude, longitude: runtimeFrame.tangent.origin.longitude },
         cameraAngle: cameraInput.cameraAngle, grounded: playerMotion.grounded, prone: playerMotion.prone, pronePending: playerMotion.pronePending, proneBlend: playerMotion.proneBlend, proneSlope: playerMotion.proneSlope, crawlBlock: playerMotion.crawlBlock, stones: combat.stones, selectedWeapon: combat.selectedWeapon, animationAction: combat.animationAction, animationActionTime: combat.animationActionTime, attackCooldown: combat.attackCooldown, lastStoneImpact: combat.lastStoneImpact,
         climbing: playerMotion.climbing ? { ...playerMotion.climbing } : null,

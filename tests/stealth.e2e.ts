@@ -235,9 +235,11 @@ test('a small alien can attack and its movement is visible in gameplay', { tag: 
   await prepareLevelGround(page, 'ranged');
   const { player, health } = await state(page);
   const point = movePlanetPosition(player, player.yaw * 180 / Math.PI, 4);
-  await page.evaluate(({ x, z }) => {
-    (window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void })
-      .__newDawnSpawnEnemy('alien', x, z);
+  const initial = await page.evaluate(({ x, z }) => {
+    const game = window as Window & { __newDawnSpawnEnemy: (kind: string, x: number, z: number) => void;
+      __newDawnState(): State };
+    game.__newDawnSpawnEnemy('alien', x, z);
+    return game.__newDawnState().enemies[0];
   }, point);
   await expect.poll(async () => (await state(page)).enemies[0]?.kind).toBe('alien');
   await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation, { timeout: 5000 }).toBe('run');
@@ -246,8 +248,7 @@ test('a small alien can attack and its movement is visible in gameplay', { tag: 
   await expect.poll(() => page.evaluate(() => document.pointerLockElement === document.querySelector('#game'))).toBe(true);
   await page.mouse.move(1180, 500, { steps: 4 });
   await expect.poll(async () => Math.abs((await state(page)).cameraAngle - angle)).toBeGreaterThan(0.3);
-  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-before-attack.png') });
-  const initial = (await state(page)).enemies[0];
+  if (captureScreenshots) await page.screenshot({ path: testInfo.outputPath('alien-camera.png') });
   await expect.poll(async () => planetDistanceMeters(initial, (await state(page)).enemies[0]), { timeout: 5000 }).toBeGreaterThan(0.5);
   await expect.poll(async () => (await state(page)).health, { timeout: 10000 }).toBeLessThan(health);
   await expect.poll(async () => (await state(page)).enemies[0]?.authoredAnimation).toBe('attack');

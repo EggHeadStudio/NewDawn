@@ -177,7 +177,8 @@ import type { ServiceStation } from './service-station';
 import { Sky } from './sky';
 import { WaterEffects } from './water-effects';
 import { Footprints } from './footprints';
-import { getRoverVisual } from './rover';
+import { getRoverVariant, getRoverVisual } from './rover';
+import { ROVER_PROFILES } from './systems/vehicle/rover-variants';
 import { createWildlifeCollision } from './wildlife-collision';
 import { attachHandTorch, createHandTorch, createStructureFlame, FireSparks } from './systems/fire/renderer';
 import { createStructureFire, STRUCTURE_FLAME_LIMIT } from './systems/fire/spread';
@@ -1632,14 +1633,15 @@ const roverFleet = createRoverFleet({
     if (!spawn) throw new Error('Cannot place reserve rovers without a world spawn');
     return findParkedRovers(worldState.seed, spawn, worldState.world);
   },
-  discoverSpots: (regionSeed, anchor) => findParkedRovers(worldState.seed ^ regionSeed, anchor, worldState.world).slice(0, 2),
+  discoverSpots: (regionSeed, anchor) => findParkedRovers(worldState.seed ^ regionSeed, anchor, worldState.world).slice(0, 4),
   blocked: pose => constructionState.structures.some(piece => planetDistanceMeters(piece, pose) < 5
     && [0.6, 1.8].some(height => structuralPieceBlocks(piece, pose.x, pose.y + height, pose.z, 2.2)))
     || constructionState.buildingRecords.some(building => pose.y < building.y + 2.4 && pose.y + 2 > building.y
       && buildingBlocks(building, pose.x, pose.z, 2.2, pose.y + 0.6)),
   toast,
   surfaceAt: roverSurfaceAt,
-  activate({ x, y, z, yaw }) {
+  activate({ x, y, z, yaw, variant }) {
+    roverVisual.setVariant(variant ?? 'rover');
     vehicle.position.set(x, y, z);
     vehicle.rotation.y = yaw;
     actorState.vehicleGeographic = planetPositionToGeographic(x, z, y);
@@ -2426,7 +2428,8 @@ const updateGroundInteractionHint = createInteractionHint({
   get toolMode() { return constructionInput.toolMode; },
   playerMotion, structures: constructionState.structures, buildingRecords: constructionState.buildingRecords,
   get vehicle() { return roverFleet.nearest().rover; },
-  get parkedRoverNear() { return roverFleet.nearest().index !== undefined; },
+  get parkedRoverNear() { return roverFleet.nearest().index !== undefined || roverVisual.variant !== 'rover'; },
+  get roverName() { return ROVER_PROFILES[getRoverVariant(roverFleet.nearest().rover)].name; },
   get player() { return actorState.player; },
   get npc() { return actorState.npc; },
   nearestPost, stationDistance, nearestWorker, worldDistance, setJumpLabel, updateGatherHint, updateCameraHint,

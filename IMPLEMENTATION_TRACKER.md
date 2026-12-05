@@ -1,5 +1,7 @@
 # Implementation tracker
 
+**Regional fauna and motor vehicles, 2026-12-05.** New encounter cohorts grow from three to up to five within the existing live budget and choose species by climate/biome. Hatchback, pickup, camper, sedan and compact minibus reuse rover controls and collisions, with distinct shells, speed limits and saved types. Regional rovers consider more sites and boats can use shallower-cell edge fallbacks only where the hull actually fits. Deep ocean without a shore, unsafe polar collision, unloaded simulation and final creature art remain outside this slice.
+
 **Reference creature replacement, 2026-12-05 — partial release scope.** Briar, Scree, Cairn, Tall Mantle and Layered Mantle replace the five existing alien skins; grizzly refinement preserves paw support, original clips and license. Sources, clip/rig checks and pack sizes are recorded in `ASSET_CATALOG.md`; actual gameplay and offline evidence is in `TEST_REPORT.md`. Additional distinct reference designs and wider wildlife finish remain open, as do full regression and physical-device acceptance.
 
 **Creature contact repair, 2026-12-05 — verified local gameplay, not final art.** Releases start at the carried torso while preserving solid-overlap guards; segment contact no longer adds artificial rebound, and living systems no longer overwrite dead worker poses. Stationary NPCs follow edited terrain and retain that support on Continue; all 11 quadruped species share bounded slope posture. The final reference creature models and full-device/regression acceptance remain open.
