@@ -3,6 +3,7 @@ import type { Outfit } from './assets';
 import type { NpcState } from './systems/npc/taru';
 import { isNavigationAnchor } from './systems/npc/travel-motion';
 import { safeSpawn } from './world';
+import { EARTH_TERRAIN_PROFILE } from './systems/terrain/earth';
 import { isAppearance, type CharacterAppearance } from './appearance';
 import { isWildlifeState, type AnimalState } from './wildlife';
 import { FLOOR_HEIGHT, MAX_BUILD_LEVEL, MIN_BUILD_LEVEL, isDoor, isEdgePiece, isFloorPiece, isLadder, isStructuralPiece, isWindow, type RoofStyle, type StructuralPiece, type StructureOwner } from './construction';
@@ -39,6 +40,7 @@ export interface SaveData {
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
   seed: number;
   highlandTerrain?: true;
+  terrainProfile?: typeof EARTH_TERRAIN_PROFILE;
   outfit: Outfit;
   appearance?: CharacterAppearance;
   playerName?: string;
@@ -127,8 +129,10 @@ export function isSaveData(value: unknown): value is SaveData {
   if (typeof value === 'object' && value !== null && 'bodies' in value
     && (value as SaveData).bodies !== undefined && !isBodyStateList((value as SaveData).bodies)) return false;
   if (!isObject(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== 6 && value.version !== 7 && value.version !== 8 && value.version !== 9 && value.version !== 10 && value.version !== 11 && value.version !== 12 && value.version !== 13)
-    || !isNumber(value.seed) || !safeSpawn(value.seed) || !['ember', 'sage', 'azure'].includes(String(value.outfit))
+    || !isNumber(value.seed) || (value.terrainProfile === undefined && !safeSpawn(value.seed))
+    || !['ember', 'sage', 'azure'].includes(String(value.outfit))
     || (value.highlandTerrain !== undefined && value.highlandTerrain !== true)
+    || (value.terrainProfile !== undefined && (value.version !== 13 || value.terrainProfile !== EARTH_TERRAIN_PROFILE))
     || !isPosition(value.player, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
     || !isPosition(value.npc, value.version >= 6 ? PLANET_WIDTH * 2 : 48)
     || (value.npc.y !== undefined && (!isNumber(value.npc.y) || Math.abs(value.npc.y) > 10000))
@@ -288,7 +292,8 @@ export function isSaveData(value: unknown): value is SaveData {
   if (value.health !== undefined && (!isNumber(value.health) || value.health < 0 || value.health > 100)) return false;
   if (value.needs !== undefined && !isNeeds(value.needs)) return false;
   if (value.healingCredit !== undefined && !isHealingCredit(value.healingCredit)) return false;
-  if (value.serviceStation !== undefined && !isServiceStation(value.serviceStation)) return false;
+  if (value.serviceStation !== undefined && !isServiceStation(value.serviceStation,
+    value.terrainProfile === EARTH_TERRAIN_PROFILE ? PLANET_WIDTH / 2 : undefined)) return false;
   if (value.autonomousNpc !== undefined && !isAutonomousNpc(value.autonomousNpc)) return false;
   if (value.secondSurvivor !== undefined && !isSecondSurvivor(value.secondSurvivor)) return false;
   if (value.additionalWorkers !== undefined && !isAdditionalPopulation(value.additionalWorkers)) return false;

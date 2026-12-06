@@ -65,6 +65,16 @@ afterEach(() => {
 });
 
 describe('save import', () => {
+  it('rejects classic saves before opening the public Earth save slot', async () => {
+    const storage = fakeStorage(undefined);
+    const toast = vi.fn();
+    const clear = vi.fn();
+    await importSave(saveFile(legacySave(3)), toast, clear);
+    expect(toast).toHaveBeenCalledWith('Classic saves are not supported. Start a new Earth world.');
+    expect(storage.indexedDB.open).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid data before accessing stored worlds', async () => {
     const storage = fakeStorage(legacySave(3));
     const toast = vi.fn();
@@ -83,7 +93,7 @@ describe('save import', () => {
     vi.stubGlobal('window', { confirm });
     const clear = vi.fn();
 
-    await importSave(saveFile(legacySave(23)), vi.fn(), clear);
+    await importSave(saveFile(legacySave(23)), vi.fn(), clear, true);
 
     expect(confirm).toHaveBeenCalledOnce();
     expect(storage.writes).toEqual([]);
@@ -99,7 +109,7 @@ describe('save import', () => {
     const toast = vi.fn();
     const clear = vi.fn(() => storage.events.push('cleared'));
 
-    await importSave(saveFile(replacement), toast, clear);
+    await importSave(saveFile(replacement), toast, clear, true);
 
     expect(storage.db.transaction).toHaveBeenCalledWith('saves', 'readwrite');
     expect(storage.writes).toEqual([[original, 'pre-import-backup'], [replacement, 'primary']]);
@@ -115,7 +125,7 @@ describe('save import', () => {
     vi.stubGlobal('window', { confirm });
     const clear = vi.fn();
 
-    await importSave(saveFile(replacement), vi.fn(), clear);
+    await importSave(saveFile(replacement), vi.fn(), clear, true);
 
     expect(confirm).not.toHaveBeenCalled();
     expect(storage.writes).toEqual([[replacement, 'primary']]);
@@ -130,7 +140,7 @@ describe('save import', () => {
     const toast = vi.fn();
     const clear = vi.fn();
 
-    await importSave(saveFile(legacySave(23)), toast, clear);
+    await importSave(saveFile(legacySave(23)), toast, clear, true);
 
     expect(storage.events).toEqual(['aborted']);
     expect(storage.db.close).toHaveBeenCalledTimes(2);

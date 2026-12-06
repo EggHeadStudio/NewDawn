@@ -102,7 +102,9 @@ export function wildlifeMovementSpeed(species: Species, behavior: AnimalBehavior
   return speeds[species] * (followingGroup ? 0.65 : behavior === 'wander' ? 0.35 : 1);
 }
 
-export function createWildlife(seed: number, spawn: { x: number; z: number }): AnimalState[] {
+export function createWildlife(seed: number, spawn: { x: number; z: number },
+  heightAt = (x: number, z: number) => terrainHeight(x, z, seed),
+  habitatAt = (x: number, z: number) => biomeAt(x, z, seed)): AnimalState[] {
   const animals: AnimalState[] = [];
   for (const [species, count] of speciesCounts) {
     for (let index = 0; index < count; index++) {
@@ -116,12 +118,13 @@ export function createWildlife(seed: number, spawn: { x: number; z: number }): A
         const point = grouped ? movePlanetPosition(leader, angle * 180 / Math.PI, distance)
           : movePlanetPosition(spawn, angle * 180 / Math.PI, 6 + seededNoise(n + speciesOffset, 10, seed) * 50);
         const { x, z } = point;
-        if (terrainHeight(x, z, seed) < 0.6 || !inWildlifeHabitat(species, biomeAt(x, z, seed))) continue;
+        const height = heightAt(x, z);
+        if (height < 0.6 || !inWildlifeHabitat(species, habitatAt(x, z))) continue;
         if (planetDistanceMeters({ x, z }, spawn) < (species === 'wolf' ? 14 : 6)) continue;
         if ((grouped || species === 'horse') && animals.some(animal =>
           planetDistanceMeters({ x, z }, animal) < (species === 'horse' ? 2.8 : 1.5))) continue;
         animals.push({
-          id: `${species}-${index}`, species, x, z, geographic: planetPositionToGeographic(x, z, terrainHeight(x, z, seed)),
+          id: `${species}-${index}`, species, x, z, geographic: planetPositionToGeographic(x, z, height),
           homeX: x, homeZ: z,
           heading: seededNoise(n, 30, seed) * Math.PI * 2,
           health: maxHealth[species], behavior: 'wander', decisionTimer: 1, attackTimer: 0, decisions: 0,
@@ -200,6 +203,7 @@ export function updateWildlife(
   environment?: WildlifeEnvironment,
   carcassTimeScale = 1,
   controlledAnimalId?: string,
+  habitatAt = (x: number, z: number) => biomeAt(x, z, seed),
 ) {
   if (!Number.isFinite(dt) || dt < 0) return;
   const snapshot = animals.map(animal => ({ ...animal }));
@@ -302,7 +306,7 @@ export function updateWildlife(
         // seasonal feeding or home-directed sleep. No stale threat references.
         target = movePlanetPosition(animal, animal.heading * 180 / Math.PI, 1, animal.geographic);
       } else if ((!restPeriod || (animal.hunger ?? 0) >= 0.8) && (wildlifeNeedsFood(animal) || wasFeeding && (animal.hunger ?? 0) > 0.05)
-        && mayGraze(animal.species, biomeAt(animal.x, animal.z, seed), environment)
+        && mayGraze(animal.species, habitatAt(animal.x, animal.z), environment)
         && heightAt(animal.x, animal.z) > 0.1) {
         graze(animal, dt);
         // Threat and close-group alarm handling above always takes priority.

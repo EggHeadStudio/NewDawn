@@ -59,7 +59,7 @@ export interface AtlasPanelDependencies {
   readonly communities?: CommunityControls;
   readonly state: AtlasState;
   readonly seed: number;
-  readonly world: Pick<World, 'heightAt'>;
+  readonly world: Pick<World, 'heightAt' | 'earthTerrain' | 'atlasBiome'>;
   readonly day: number;
   readonly player: Pick<Object3D, 'position'>;
   readonly playerGeographic: GeographicPosition;

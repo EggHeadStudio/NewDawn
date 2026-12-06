@@ -1,6 +1,6 @@
 import { renderCharacterPanel } from './character';
 
-export function renderMainMenu() {
+export function renderMainMenu(classicFixture: boolean) {
   return `  <div id="menu" class="screen active">
     <div class="menu-vignette"></div>
     <div class="brand"><span>EggHeadStudio</span><h1><img class="brand-logo" src="${import.meta.env.BASE_URL}assets/branding/newdawn-logo.png" width="1024" height="341" alt="NEW DAWN" /></h1></div>
@@ -14,7 +14,7 @@ export function renderMainMenu() {
         <div id="outfits" class="outfits"><button data-outfit="ember" class="selected">Ember</button><button data-outfit="sage">Sage</button><button data-outfit="azure">Azure</button></div>
       </label>
       <button id="customizeCharacter" class="secondary">CUSTOMIZE CHARACTER</button>
-      <button id="newGame" class="primary">NEW WORLD</button>
+      <button id="newGame" class="primary">${classicFixture ? 'NEW WORLD' : 'NEW EARTH WORLD'}</button>
       <button id="continueGame" class="secondary">CONTINUE</button>
       <button id="exportSave" class="secondary">EXPORT SAVE</button>
       <button id="importSave" class="secondary">IMPORT SAVE</button>

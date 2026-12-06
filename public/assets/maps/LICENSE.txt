@@ -10,3 +10,18 @@ https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2
 
 Reproduce the offline JSON with: node scripts/import-historical-atlas.mjs
 The importer verifies SHA-256 checksums before transforming source data.
+
+Earth terrain profile (earth-terrain-v1.pack)
+
+Land polygons: Natural Earth 1:10m, version 5.1.1, public domain.
+https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/
+
+Elevation and bathymetry: Amante, C. and B. W. Eakins (2009), ETOPO1
+1 Arc-Minute Global Relief Model, NOAA NGDC, DOI: 10.7289/V5C8276M.
+https://doi.org/10.7289/V5C8276M
+https://coastwatch.pfeg.noaa.gov/erddap/griddap/etopo180.html
+Freely redistributable; not for navigation or legal use. The game samples
+the ice-surface grid at six arc minutes and generates meter-scale detail.
+
+Reproduce with: python3 scripts/import-earth-terrain.py
+Requires curl, NumPy and SciPy. Both downloads are checksum-pinned.

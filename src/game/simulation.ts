@@ -165,6 +165,9 @@ export function createSimulationSystem(deps: SimulationDependencies): GameSystem
         context.scene.fog.far = Math.min(context.scene.fog.far, 28);
       }
       if (context.scene.background instanceof Color) {
+        context.world.updateEarthHorizon(context.player.position.x, context.player.position.z,
+          deps.cameraGlobalPosition.y < deps.waterLevel, context.scene.background, lighting.daylight,
+          weather === 'Rain' || weather === 'Storm' || weather === 'Snow');
         deps.sky.update(deps.cameraGlobalPosition, celestial, lighting.daylight, lighting.twilight, context.scene.background, weather, wind, dt, cloudless);
       }
       context.world.updateTreeOcclusion(deps.cameraGlobalPosition, focus, dt);

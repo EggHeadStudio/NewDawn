@@ -74,7 +74,8 @@ export function abstractSettlement(seed: number, site: SettlementSite, day: numb
 }
 export function regionalWildlife(seed: number, region: LifeRegion, heightAt: (x: number, z: number) => number,
   canOccupy: (animal: AnimalState) => boolean = () => true,
-  { available = WILDLIFE_COHORT, approach }: { available?: number; approach?: LifePoint } = {}) {
+  { available = WILDLIFE_COHORT, approach, habitatAt = (x, z) => biomeAt(x, z, seed) }:
+  { available?: number; approach?: LifePoint; habitatAt?: (x: number, z: number) => ReturnType<typeof biomeAt> } = {}) {
   const animals: AnimalState[] = [];
   const predator = seededNoise(region.index, 913, seed) < 0.26;
   const polar = Math.abs(region.anchor.z) >= PLANET_HEIGHT * 0.36;
@@ -90,7 +91,7 @@ export function regionalWildlife(seed: number, region: LifeRegion, heightAt: (x:
       const height = heightAt(point.x, point.z);
       if (!Number.isFinite(height) || height <= 0.6
         || animals.some(a => planetDistanceMeters(a, point) < 3)) continue;
-      const biome = biomeAt(point.x, point.z, seed);
+      const biome = habitatAt(point.x, point.z);
       const pool = (slot === WILDLIFE_COHORT - 1 && predator ? REGIONAL_PREDATORS[biome] : undefined)
         ?? REGIONAL_SPECIES[biome];
       const kind = pool[Math.floor(seededNoise(region.index + slot, attempt + 1201, seed) * pool.length)];
@@ -113,6 +114,8 @@ interface Dependencies {
   player(): LifePoint;
   animals(): AnimalState[];
   heightAt(x: number, z: number): number;
+  habitatAt?(x: number, z: number): ReturnType<typeof biomeAt>;
+  siteTerrainClear?(site: SettlementSite): boolean;
   canOccupy(animal: AnimalState): boolean;
   /** Full live reservation query, before any founding resources or pieces are transferred. */
   siteClear(site: SettlementSite, worker: AdditionalWorkerState, pieces: StructuralPiece[]): boolean;
@@ -128,6 +131,7 @@ export function createWorldLife(deps: Dependencies) {
   let elapsed = 0, warned = false;
   let atlas: SettlementSite[] | undefined;
   const encounterAt = (id: string) => state.encounters.find(e => e.id === id);
+  const siteAt = (region: LifeRegion) => settlementSite(deps.seed(), region, deps.heightAt, deps.habitatAt, deps.siteTerrainClear);
   function rememberBirths() {
     for (const animal of deps.animals()) {
       if (animal.birthSerial === undefined) continue;
@@ -184,7 +188,7 @@ export function createWorldLife(deps: Dependencies) {
           else {
             const candidates = regionalWildlife(deps.seed(), region, deps.heightAt, a =>
               planetDistanceMeters(a, player) > (a.species === 'bear' || a.species === 'wolf' ? 24 : 9) && deps.canOccupy(a),
-            { available: MAX_WILDLIFE - animals.length, approach: player });
+            { available: MAX_WILDLIFE - animals.length, approach: player, habitatAt: deps.habitatAt });
             // Unusable ocean/obstructed cells are not extinct populations.
             if (candidates.length) {
               encounter = { id, animals: candidates };
@@ -210,14 +214,14 @@ export function createWorldLife(deps: Dependencies) {
     if (candidate) {
       const id = `settlement:${candidate.key}`;
       if (!state.settlements.some(s => s.id === id)) {
-        const site = settlementSite(deps.seed(), candidate, deps.heightAt);
+        const site = atlas?.find(s => s.id === id) ?? siteAt(candidate);
         if (site && planetDistanceMeters(site, player) < 100) {
           if (state.settlements.length >= MAX_WORLD_SETTLEMENTS) limit();
           else {
             const macro = abstractSettlement(deps.seed(), site, deps.day());
             if (deps.siteClear(site, macro.worker, macro.pieces) && deps.install(macro.worker, macro.pieces)) {
               state.settlements.push(site); changed = true;
-            }
+            } else if (deps.siteTerrainClear) settlementQueue.push(candidate);
           }
         }
       }
@@ -238,10 +242,10 @@ export function createWorldLife(deps: Dependencies) {
       scanned = undefined; wildlifeQueue = []; settlementQueue = []; elapsed = 0; warned = false; atlas = undefined;
     },
     markers(): MapMarker[] {
-      atlas ??= atlasSettlementSites(deps.seed(), deps.heightAt);
+      atlas ??= atlasSettlementSites(deps.seed(), deps.heightAt, deps.habitatAt, deps.siteTerrainClear);
       const nearby = nearbyLifeRegions(deps.player(), SETTLEMENT_CELL_METERS)
-        .flatMap(r => { const s = settlementSite(deps.seed(), r, deps.heightAt); return s ? [s] : []; });
-      return [...new Map([...atlas, ...nearby, ...state.settlements].map(site => [site.id, site])).values()].map(site => {
+        .flatMap(r => { const s = siteAt(r); return s ? [s] : []; });
+      return [...new Map([...nearby, ...atlas, ...state.settlements].map(site => [site.id, site])).values()].map(site => {
         const live = state.settlements.some(s => s.id === site.id);
         return { id: site.id, name: `Hamlet ${site.index} (${live ? 'encountered' : `${abstractSettlement(deps.seed(), site, deps.day()).stage}/8 built`})`,
           ...planetPositionToGeographic(site.x, site.z, site.y), kind: 'settlement' };

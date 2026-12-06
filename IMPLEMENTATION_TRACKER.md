@@ -1,5 +1,7 @@
 # Implementation tracker
 
+**Earth terrain, 2026-12-06.** Earth is the sole public world. Play, collision and Atlas share offline Natural Earth coastlines and sampled NOAA elevations. Regional land fauna match the terrain biome; eligible marked hamlets instantiate a resident and home on approach within existing discovery limits. Classic saves are rejected. Small shore features are simplified, inland water is incomplete, and fine ground detail is procedural. See `TEST_REPORT.md` for measured acceptance.
+
 **Regional fauna and motor vehicles, 2026-12-05.** New encounter cohorts grow from three to up to five within the existing live budget and choose species by climate/biome. Hatchback, pickup, camper, sedan and compact minibus reuse rover controls and collisions, with distinct shells, speed limits and saved types. Regional rovers consider more sites and boats can use shallower-cell edge fallbacks only where the hull actually fits. Deep ocean without a shore, unsafe polar collision, unloaded simulation and final creature art remain outside this slice.
 
 **Reference creature replacement, 2026-12-05 — partial release scope.** Briar, Scree, Cairn, Tall Mantle and Layered Mantle replace the five existing alien skins; grizzly refinement preserves paw support, original clips and license. Sources, clip/rig checks and pack sizes are recorded in `ASSET_CATALOG.md`; actual gameplay and offline evidence is in `TEST_REPORT.md`. Additional distinct reference designs and wider wildlife finish remain open, as do full regression and physical-device acceptance.

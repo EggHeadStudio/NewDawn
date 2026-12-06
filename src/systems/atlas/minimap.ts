@@ -17,7 +17,8 @@ export const minimapSystem: GameSystem = {
         const wx = player.position.x + x;
         const wz = player.position.z - y;
         const h = world.heightAt(wx, wz);
-        ctx.fillStyle = h < 0 ? '#4e9daa' : h > 4.4 ? '#7d8580' : '#72a85d';
+        const alpine = world.earthTerrain ? ['rock', 'snow'].includes(world.atlasBiome(wx, wz, h)) : h > 4.4;
+        ctx.fillStyle = h < 0 ? '#4e9daa' : alpine ? '#7d8580' : '#72a85d';
         ctx.fillRect(map.width / 2 + x * scale - 3, map.height / 2 + y * scale - 3, 7, 7);
       }
     }

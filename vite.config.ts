@@ -35,7 +35,7 @@ function offlineShell(): Plugin {
         './icon-maskable-192.png', './icon-maskable-512.png', './apple-touch-icon.png',
         './favicon.ico', './favicon-16x16.png', './favicon-32x32.png',
         './assets/branding/newdawn-logo.png', './assets/environment/sky/moon.jpg',
-        './assets/maps/historical-earth.json', './assets/maps/LICENSE.txt',
+        './assets/maps/historical-earth.json', './assets/maps/earth-terrain-v1.pack', './assets/maps/LICENSE.txt',
         './assets/environment/sky/moon-LICENSE.txt',
         './assets/characters/equipment/hiking-backpack.glb',
         './assets/characters/equipment/denim-color.jpg',

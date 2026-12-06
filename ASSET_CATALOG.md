@@ -1,5 +1,9 @@
 # Asset catalog
 
+## Earth geography
+
+`public/assets/maps/earth-terrain-v1.pack` packages public-domain Natural Earth 1:10m coastline vectors and freely redistributable NOAA ETOPO1 ice-surface elevation and bathymetry, sampled at six arc minutes. `scripts/import-earth-terrain.py` checks both source hashes before building the offline pack. Attribution and limitations are in `public/assets/maps/LICENSE.txt`.
+
 ## Procedural land vehicles
 
 The rover, hatchback, pickup, camper, sedan and compact minibus use the same animated chassis and bounded per-material geometry batches. Body profiles, windshields, passenger windows and trim are authored in `src/rover.ts`; they require no external assets, textures or network fetches. The shared physics footprint is unchanged. Forward caps: rover 14, hatchback 17, pickup 15, camper 11, sedan 20 and minibus 9 m/s.

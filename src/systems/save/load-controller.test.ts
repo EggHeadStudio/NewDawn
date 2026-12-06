@@ -14,7 +14,7 @@ function savedWorld(): SaveData {
   };
 }
 
-function fixture() {
+function fixture(classicFixture = true) {
   const state: { barrier: Promise<void> | null } = { barrier: null };
   const whenIdle = vi.fn(async () => {});
   const read = vi.fn(async (): Promise<unknown> => savedWorld());
@@ -27,11 +27,19 @@ function fixture() {
   const controller = createLoadController({
     get residenceSaveBarrier() { return state.barrier; },
     whenIdle, read, markLoaded, restoreDive, backupLegacy, restoreWorld, toast, logError,
-  });
+  }, classicFixture);
   return { state, whenIdle, read, markLoaded, restoreDive, backupLegacy, restoreWorld, toast, logError, controller };
 }
 
 describe('load controller', () => {
+  it('does not apply a classic save to the Earth release', async () => {
+    const f = fixture(false);
+    expect(await f.controller.loadGame()).toBe(false);
+    expect(f.toast).toHaveBeenCalledWith('Classic saves are not supported. Start a new Earth world.');
+    expect(f.markLoaded).not.toHaveBeenCalled();
+    expect(f.restoreWorld).not.toHaveBeenCalled();
+  });
+
   it('waits for writes, restores dive recovery, and backs up an old save before applying it', async () => {
     const f = fixture();
     const calls: string[] = [];

@@ -1,5 +1,18 @@
 # Test report
 
+## Earth-only release and regional life — 2026-12-06
+
+- Full Vitest **1664/1664** across 214 files after making the classic test fixtures opt in. The first run had 17 failures and type errors because those fixtures had not yet opted in; production now rejects classic saves before restoring or importing them. After widening Earth hamlet candidate coverage, the directly affected world-life units passed **25/25** and the final production build passed. The Earth pack matches the precached source bytes.
+- Initial serial Chrome batch **4/5** (`earth-release-browser.json`): both classic-fixture Atlas cases, Earth geography/Continue, and production offline Continue passed; the sparse Earth Atlas did not offer a hamlet in one target region. The final Earth batch **3/3** in 43.8 s (`earth-release-marks.json`) after expanding coarse-grid site search. Two named Atlas hamlets (central North America and Australia) produced a live resident, owned home and regional wildlife; Continue retained each resident without duplicates. Inspected both 1280x720 captures: the Australian scene shows the resident and home in frame; the North American camera faces away from them.
+- Public production menu exposes only Earth and continues an Earth save fully offline. The full browser suite and physical mobile devices were not run for this release.
+
+## Earth terrain and Atlas — 2026-12-06, local
+
+- Vitest **1662/1662** across 214 files. The first production build caught a horizon-loop variable error missed by the unit suite; after correction, `npm run build` passed at `/NewDawn/`. Main JS: 1,613.84 kB / 484.36 kB gzip (existing chunk warning). The 11,248,477-byte terrain pack matched the source and was listed in the generated service worker.
+- Serial Chrome: Earth and classic Atlas **3/3** in 30.1 s (`earth-world-geography.json`); after the Earth station bounds and treeline corrections, **1/1** in 18.8 s (`earth-world-station.json`). The final 1280x800 gameplay and Atlas captures were inspected: Dutch starter coast, world map with historical overlay, and grounded Himalayan Continue. The station was present within 90 m of the starter save. Initial Earth runs failed to fetch the `.gz` asset in Vite; the `.pack` route fixed it. A subsequent run exposed incorrect ridge sample coordinates, corrected against the source data.
+- Gameplay height queries measured about **7 m** across the sampled low Dutch shore band, with a largest **0.091 m** height change between adjacent metre-spaced samples. Atlantic basin **-4,934 m**, western Pacific trench **-9,847 m**, mid-ocean ridge **3,206 m** shallower than the comparison basin, Andes **5,123 m**, Himalayas **6,893 m**. The sampled antimeridian wrap alias matched exactly. These are approximate terrain samples, not worldwide survey accuracy or traversal verification for every coast.
+- Local production Chrome offline Continue **1/1** in 9.3 s (`earth-world-offline-final.json`): save an Earth world, disable the network, reload, and recover gameplay and the Atlas location. The initial invocation found no matching test because the case was nested inside another test; moved it to top-level registration. No full browser regression or physical-device test was run for this checkpoint.
+
 ## Regional wildlife and road vehicles — 2026-12-05
 
 - Final Vitest **1662/1662** in 214 files (11.46 s) and `/NewDawn/` production build passed. The first combined run timed out on two ±85° collision probes while Chrome was running (1660/1662); the polar band now keeps the original maximum 48 probes and three animals per cell. Main JS is 1,604.98 kB / 480.59 kB gzip; the existing chunk warning remains.

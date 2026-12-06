@@ -22,10 +22,10 @@ import { renderPerformancePanel } from './panels/performance';
 import { renderToast } from './panels/toast';
 import { renderRoofConfirm } from './panels/roof-confirm';
 
-export function renderGameLayout() {
+export function renderGameLayout(classicFixture = false) {
   return `
   <canvas id="game"></canvas>
-` + renderMainMenu() + renderHud() + renderBuildPanel()
+` + renderMainMenu(classicFixture) + renderHud() + renderBuildPanel()
     + renderPlacementToolbar() + renderRemovalToolbar() + renderTerrainToolbar()
     + renderPaintToolbar() + renderRoadToolbar() + renderToolHub()
     + renderAtlasPanel() + renderTaruPanel() + renderWorkerPanel()

@@ -379,7 +379,7 @@ function fixture(requiredRemainder?: 1 | 2) {
     restoreWorld: save => ctx.restoreSavedWorld(save),
     toast: message => ctx.toast(message),
     logError: error => ctx.console.error('Could not load world', error),
-  });
+  }, true);
   Object.assign(ctx, createWorkerSurface({
     get world() { return ctx.world; },
     get structures() { return ctx.structures; },

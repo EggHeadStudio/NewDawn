@@ -1,16 +1,17 @@
 import { atlasBiomeAtCell, atlasBiomeColors } from './biomes';
-import { ATLAS_TILE_SIZE, AtlasDetailCache, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from './detail';
+import { ATLAS_TILE_SIZE, AtlasDetailCache, atlasReliefShade, sampleAtlasTile, visibleAtlasTiles, type AtlasTile } from './detail';
 import type { AtlasRoutePoint } from './measurement';
 import { climateZone, geographicBearing, geographicDistanceMeters, moveGeographic, regionIdForCoordinates, seasonsForLatitude,
   type AtlasState, type GeographicPosition, type MapMarker } from '../../geography';
 import type { World } from '../../world';
+import { geographicToPlanetPosition } from '../../planet';
 import type { Community } from '../settlements/community';
 import { drawCommunityBorders, drawHistoricalAtlas, loadHistoricalAtlas, type HistoricalAtlas } from './historical';
 
 interface AtlasRenderSource {
   readonly state: AtlasState;
   readonly seed: number;
-  readonly world: Pick<World, 'heightAt'>;
+  readonly world: Pick<World, 'heightAt' | 'earthTerrain' | 'atlasBiome'>;
   readonly day: number;
   readonly destination: { latitude: number; longitude: number } | null;
   readonly routePoints: readonly AtlasRoutePoint[];
@@ -26,6 +27,7 @@ interface AtlasRenderSource {
 export class AtlasRenderer {
   private readonly raster = document.createElement('canvas');
   private rasterSeed: number | undefined;
+  private rasterEarth: boolean | undefined;
   private readonly detailCache = new AtlasDetailCache();
   private readonly tileImages = new WeakMap<AtlasTile, { canvas: HTMLCanvasElement; completed: number }>();
   private frame: number | null = null;
@@ -48,22 +50,32 @@ export class AtlasRenderer {
   }
 
   private atlasImage() {
-    const seed = this.source.seed;
-    if (this.rasterSeed === seed) return this.raster;
+    const { seed, world } = this.source;
+    const earth = world.earthTerrain;
+    if (this.rasterSeed === seed && this.rasterEarth === !!earth) return this.raster;
     const context = this.raster.getContext('2d')!;
     const image = context.createImageData(this.raster.width, this.raster.height);
     for (let latitude = -90; latitude < 90; latitude++) {
       for (let longitude = -180; longitude < 180; longitude++) {
-        const color = Number.parseInt(atlasBiomeColors[atlasBiomeAtCell(latitude, longitude, seed)].slice(1), 16);
+        let biome;
+        let shade = 0;
+        if (earth) {
+          const point = geographicToPlanetPosition(latitude + 0.5, longitude + 0.5);
+          const ground = earth.height(point.x, point.z, seed);
+          biome = world.atlasBiome(point.x, point.z, ground);
+          shade = atlasReliefShade(ground);
+        } else biome = atlasBiomeAtCell(latitude, longitude, seed);
+        const color = Number.parseInt(atlasBiomeColors[biome].slice(1), 16);
         const index = ((89 - latitude) * this.raster.width + longitude + 180) * 4;
-        image.data[index] = color >> 16;
-        image.data[index + 1] = (color >> 8) & 255;
-        image.data[index + 2] = color & 255;
+        image.data[index] = (color >> 16) + shade;
+        image.data[index + 1] = ((color >> 8) & 255) + shade;
+        image.data[index + 2] = (color & 255) + shade;
         image.data[index + 3] = 255;
       }
     }
     context.putImageData(image, 0, 0);
     this.rasterSeed = seed;
+    this.rasterEarth = !!earth;
     return this.raster;
   }
 
@@ -117,7 +129,8 @@ export class AtlasRenderer {
       for (const placement of visibleAtlasTiles(atlasState.centerLatitude, atlasState.centerLongitude, zoom)) {
         const tile = this.detailCache.get(placement.level, placement.x, placement.y, seed);
         if (tile.completed < ATLAS_TILE_SIZE ** 2) {
-          if (budget > 0) budget -= sampleAtlasTile(tile, seed, budget, (x, z) => world.heightAt(x, z));
+          if (budget > 0) budget -= sampleAtlasTile(tile, seed, budget, (x, z) => world.heightAt(x, z),
+            world.earthTerrain ? (x, z, height) => world.atlasBiome(x, z, height) : undefined);
           if (tile.completed < ATLAS_TILE_SIZE ** 2) incomplete = true;
         }
         if (!tile.completed) continue;

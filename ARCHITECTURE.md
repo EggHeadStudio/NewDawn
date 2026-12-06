@@ -66,6 +66,10 @@ The quadruped binding and animal-corpse runtime use configurable topology for al
 
 ### Coastal water
 
+The public game starts and restores only Earth worlds (`terrainProfile: "earth-v1"`, version 13). A bundled Natural Earth coastline and NOAA ETOPO1 relief feed the Atlas, streamed ground, and collision. Coast vectors preserve the land/water sign independently of the 6-arc-minute relief; coastline-local blending produces metre-scale banks, not a widened coarse-grid beach. Distant relief uses a fixed-size visual mesh without colliders. Classic generation remains only as a dev-only Playwright fixture for coordinate-specific regression tests.
+
+Earth hamlet markers and discovery share terrain and natural-obstacle clearance. Discovery keeps a marked site fixed and retries transient reservation failures while nearby; it never builds through an occupied site. Regional wildlife uses the Earth terrain's biome and existing encounter limits.
+
 `systems/terrain/coastal-water.ts` shades the streamed water mesh using seabed depth, wind and smoothed resolved weather energy. Deeper storm swells, surface normals and foam are visual; swimming and underwater transitions still use the existing sea level.
 
 ### Regional vehicles and grass fire

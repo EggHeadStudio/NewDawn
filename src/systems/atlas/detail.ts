@@ -37,6 +37,14 @@ function biomeColor(biome: Biome) {
   return channels;
 }
 
+function classicAtlasBiome(x: number, z: number, seed: number, height: number): Biome {
+  if (height < -0.15) return 'ocean';
+  if (height < 0.45) return 'beach';
+  if (height >= HIGHLAND_SNOW_LINE) return 'snow';
+  const biome = biomeAt(x, z, seed);
+  return biome === 'ocean' || biome === 'beach' ? 'grass' : biome;
+}
+
 export function atlasDetailLevel(zoom: number) {
   return Math.max(4, Math.min(21, Math.floor(Math.log2(Math.max(1, zoom))) + 4));
 }
@@ -91,7 +99,8 @@ export function atlasTileSamplePosition(tile: Pick<AtlasTile, 'level' | 'x' | 'y
 }
 
 export function sampleAtlasTile(tile: AtlasTile, seed: number, budget: number,
-  heightAt: (x: number, z: number) => number = (x, z) => terrainHeight(x, z, seed)) {
+  heightAt: (x: number, z: number) => number = (x, z) => terrainHeight(x, z, seed),
+  profileBiome?: (x: number, z: number, height: number) => Biome) {
   if (!Number.isFinite(budget) || budget < 0 || !Number.isFinite(seed)) throw new RangeError('Invalid atlas sample request');
   const end = Math.min(ATLAS_TILE_SIZE ** 2, tile.completed + Math.max(0, Math.floor(budget)));
   const start = tile.completed;
@@ -100,11 +109,10 @@ export function sampleAtlasTile(tile: AtlasTile, seed: number, budget: number,
     const position = geographicToPlanetPosition(point.latitude, point.longitude);
     const ground = heightAt(position.x, position.z);
     if (!Number.isFinite(ground)) throw new RangeError('Atlas terrain sample is unavailable');
-    const generated = biomeAt(position.x, position.z, seed);
-    const biome = ground < -0.15 ? 'ocean' : ground < 0.45 ? 'beach' : ground >= HIGHLAND_SNOW_LINE ? 'snow'
-      : generated === 'ocean' || generated === 'beach' ? 'grass' : generated;
+    const biome = profileBiome ? profileBiome(position.x, position.z, ground)
+      : classicAtlasBiome(position.x, position.z, seed, ground);
     const color = biomeColor(biome);
-    const shade = Math.max(-12, Math.min(12, ground * 1.2));
+    const shade = profileBiome ? atlasReliefShade(ground) : Math.max(-12, Math.min(12, ground * 1.2));
     const offset = tile.completed * 4;
     tile.pixels[offset] = Math.round(color[0] + shade);
     tile.pixels[offset + 1] = Math.round(color[1] + shade);
@@ -112,6 +120,10 @@ export function sampleAtlasTile(tile: AtlasTile, seed: number, budget: number,
     tile.pixels[offset + 3] = 255;
   }
   return tile.completed - start;
+}
+
+export function atlasReliefShade(height: number) {
+  return Math.round(Math.max(-30, Math.min(25, height / (height < 0 ? 280 : 220))));
 }
 
 export class AtlasDetailCache {

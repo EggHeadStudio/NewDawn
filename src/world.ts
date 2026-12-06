@@ -21,6 +21,8 @@ import { COASTAL_REPEAT_METERS, SEA_LEVEL, seaDisplacement } from './systems/ter
 import type { VegetationFirePoint } from './systems/fire/brush';
 import { BURNT_GRASS_LIMIT, grassCell, grassId } from './systems/fire/grass';
 import { highlandCentres, highlandSnowCoverage, highlandUplift, HIGHLAND_SNOW_LINE } from './systems/terrain/highlands';
+import { earthSnowLine, type EarthTerrain } from './systems/terrain/earth';
+import { EarthHorizon } from './systems/terrain/earth-horizon';
 import { computeFullCoverBounds, coverCount, treeDetail, type TreeDetail, type VegetationQuality } from './vegetation-lod';
 import { isFloorPiece, type StructuralPiece } from './construction';
 import type { RoadSegment } from './roads';
@@ -124,7 +126,10 @@ export function biomeAt(x: number, z: number, seed: number): Biome {
 }
 
 export function vegetationFamilyAt(x: number, z: number, seed: number): VegetationFamily {
-  const biome = biomeAt(x, z, seed);
+  return vegetationFamilyForBiome(biomeAt(x, z, seed), x, z);
+}
+
+function vegetationFamilyForBiome(biome: Biome, x: number, z: number): VegetationFamily {
   if (biome === 'desert') return 'cactus';
   if (biome === 'snow') return 'conifer';
   if (biome === 'forest') return Math.abs(planetCoordinates(x, z).z / PLANET_HEIGHT * 180) >= 45 ? 'conifer' : 'deciduous';
@@ -257,10 +262,17 @@ export class World {
   readonly step = 1;
 
   private readonly mountains: ReturnType<typeof highlandCentres> | undefined;
+  private readonly earthSpawn: { x: number; z: number } | null;
+  private readonly earthHorizon: EarthHorizon | undefined;
 
-  constructor(seed: number, renderDistance = 1, alphaCoverage = false, readonly highlandTerrain = false) {
+  constructor(seed: number, renderDistance = 1, alphaCoverage = false, readonly highlandTerrain = false,
+    readonly earthTerrain?: EarthTerrain) {
     this.seed = seed;
-    this.mountains = highlandTerrain ? highlandCentres(seed) : undefined;
+    this.earthSpawn = earthTerrain?.spawn(seed) ?? null;
+    if (earthTerrain && !this.earthSpawn) throw new Error('No safe coastal Earth spawn found');
+    this.mountains = highlandTerrain && !earthTerrain ? highlandCentres(seed) : undefined;
+    this.earthHorizon = earthTerrain && new EarthHorizon(earthTerrain, seed);
+    if (this.earthHorizon) this.group.add(this.earthHorizon.mesh);
     this.radius = Math.max(1, Math.min(3, Math.floor(renderDistance)));
     this.natureAssets = typeof document === 'undefined' ? null : new NatureAssets(family => {
       for (const chunk of this.chunks.values()) {
@@ -280,7 +292,7 @@ export class World {
         this.colorChunk(chunk);
       }
     }, alphaCoverage) : null;
-    this.updateChunks(0, 0, true);
+    this.updateChunks(this.earthSpawn?.x ?? 0, this.earthSpawn?.z ?? 0, true);
   }
 
   setRenderDistance(radius: number) {
@@ -402,7 +414,7 @@ export class World {
     const ash = scorched ? new THREE.Color('#302822') : undefined;
     for (let i = 0; i < colors.count; i++) {
       const base = new THREE.Color().setRGB(chunk.baseColors[i * 3], chunk.baseColors[i * 3 + 1], chunk.baseColors[i * 3 + 2]);
-      if (this.highlandTerrain && positions.getY(i) >= HIGHLAND_SNOW_LINE) base.set('#e5edf0');
+      if (this.mountains && positions.getY(i) >= HIGHLAND_SNOW_LINE) base.set('#e5edf0');
       else if (autumn && this.highlandTerrain) base.multiply(autumn);
       if (this.season === 'Winter' && positions.getY(i) > 0.45) base.lerp(snow, 0.75);
       const x = chunk.x * CHUNK_SIZE + CHUNK_SIZE / 2 + chunk.terrainCoordinates[i * 2];
@@ -414,7 +426,7 @@ export class World {
       const biome = this.surfaceBiome(x, z);
       blends.setY(i, biome === 'desert' ? 1 : THREE.MathUtils.clamp((0.7 - positions.getY(i)) / 0.7, 0, 1));
       blends.setZ(i, this.season === 'Winter' && positions.getY(i) > 0.45 ? 1
-        : this.highlandTerrain && positions.getY(i) >= HIGHLAND_SNOW_LINE - 5
+        : this.mountains && positions.getY(i) >= HIGHLAND_SNOW_LINE - 5
           ? highlandSnowCoverage(x, z, positions.getY(i)) : biome === 'snow' ? 1 : 0);
       blends.setW(i, biome === 'rock' ? 1 : 0);
     }
@@ -484,7 +496,8 @@ export class World {
       const biome = this.surfaceBiome(x, z);
       const geographic = planetCoordinates(x, z);
       const latitude = geographic.z / PLANET_HEIGHT * 180;
-      const climate = climateZone(latitude, (this.highlandTerrain ? Math.min(7, pos.getY(i)) : pos.getY(i)) * 100, 800,
+      const climate = climateZone(latitude, this.earthTerrain ? pos.getY(i)
+        : (this.highlandTerrain ? Math.min(7, pos.getY(i)) : pos.getY(i)) * 100, 800,
         0.5 + seededNoise(geographic.x, geographic.z, this.seed) * 0.35, this.seed);
       color.set(terrainPalette(biome, climate));
       const variation = Math.sin(geographic.x * 0.31 + this.seed) * Math.cos(geographic.z * 0.27 - this.seed);
@@ -493,7 +506,7 @@ export class World {
       const forest = 0.45 + 0.3 * Math.sin(geographic.x * 0.09 + this.seed)
         * Math.cos(geographic.z * 0.11 - this.seed);
       const sand = biome === 'desert' ? 1 : THREE.MathUtils.clamp((0.7 - pos.getY(i)) / 0.7, 0, 1);
-      const snow = this.highlandTerrain && pos.getY(i) >= HIGHLAND_SNOW_LINE - 5
+      const snow = this.mountains && pos.getY(i) >= HIGHLAND_SNOW_LINE - 5
         ? highlandSnowCoverage(x, z, pos.getY(i)) : biome === 'snow' ? 1 : 0;
       blends.push(forest, sand, snow, biome === 'rock' ? 1 : 0);
     }
@@ -620,7 +633,8 @@ export class World {
       for (let x = chunk.x * CHUNK_SIZE + 6; x < (chunk.x + 1) * CHUNK_SIZE; x += 12) {
         const point = planetCoordinates(x, z);
         const id = coordinateKey(x, z);
-        if ((this.mining.get(id) ?? 0) >= 3 || this.depositBlocked(x, z) || terrainHeight(x, z, this.seed) <= 0.45) continue;
+        if ((this.mining.get(id) ?? 0) >= 3 || this.depositBlocked(x, z)
+          || (this.earthTerrain ? this.baseHeight(x, z) : terrainHeight(x, z, this.seed)) <= 0.45) continue;
         const mineral = depositKinds[Math.floor(seededNoise(point.x, point.z, this.seed + 937) * depositKinds.length)];
         const deposit = new THREE.Group();
         deposit.position.set(x, this.heightAt(x, z), z);
@@ -671,10 +685,13 @@ export class World {
     const harvest = this.treeHarvest.get(id);
     const px = x + seededNoise(point.x, point.z, this.seed) - 0.5;
     const pz = z + (seededNoise(point.z, point.x, this.seed + 3) - 0.5) * (point.reflected ? -1 : 1);
-    const h = legacy ? terrainHeight(px, pz, this.seed) : this.heightAt(px, pz);
-    const surface = legacy ? this.heightAt(px, pz) : h;
+    const surface = this.heightAt(px, pz);
+    const h = this.earthTerrain ? this.baseHeight(px, pz)
+      : legacy ? terrainHeight(px, pz, this.seed) : surface;
     const biome = this.surfaceBiome(px, pz);
-    const family = this.highlandTerrain && (biome === 'rock' || this.baseHeight(px, pz) >= HIGHLAND_SNOW_LINE)
+    const family = this.earthTerrain ? biome === 'snow' && h >= earthSnowLine(point.z / PLANET_HEIGHT * 180)
+      ? 'none' : vegetationFamilyForBiome(biome, px, pz)
+      : this.highlandTerrain && (biome === 'rock' || this.baseHeight(px, pz) >= HIGHLAND_SNOW_LINE)
       ? 'none' : vegetationFamilyAt(px, pz, this.seed);
     const canGrowTree = (family === 'deciduous' || family === 'conifer')
       && seededNoise(point.x, point.z, this.seed + 8) > (family === 'conifer' ? 0.52 : 0.42);
@@ -729,7 +746,7 @@ export class World {
       } else if (placement.kind === 'food') {
         const bush = new THREE.Group();
         bush.position.set(px, surface, pz);
-        const frosted = this.highlandTerrain && surface >= HIGHLAND_SNOW_LINE;
+        const frosted = this.mountains && surface >= HIGHLAND_SNOW_LINE;
         if (family === 'cactus' || frosted) {
           bush.userData.aridShrub = family === 'cactus';
           bush.userData.frostedShrub = frosted;
@@ -786,7 +803,8 @@ export class World {
         const pz = z + (seededNoise(point.z, point.x, this.seed + 71) - 0.5) * (point.reflected ? -1 : 1);
         const y = this.heightAt(px, pz);
         const biome = this.surfaceBiome(px, pz);
-        if (y < 0.5 || y >= HIGHLAND_SNOW_LINE || biome === 'rock' || biome === 'ocean' || biome === 'desert') continue;
+        if (y < 0.5 || (this.earthTerrain ? biome === 'snow' : y >= HIGHLAND_SNOW_LINE)
+          || biome === 'rock' || biome === 'ocean' || biome === 'desert') continue;
         const meadow = 0.5 + 0.5 * Math.sin(point.x * 0.19 + this.seed) * Math.cos(point.z * 0.21 - this.seed);
         const cutoff = biome === 'grass' ? 0.5 - 0.22 * meadow : biome === 'forest' ? 0.58 - 0.12 * meadow : 0.58;
         if (n < cutoff) continue;
@@ -1041,7 +1059,8 @@ export class World {
       for (let z = cz * CHUNK_SIZE + 6; z < (cz + 1) * CHUNK_SIZE; z += 12) {
         for (let x = cx * CHUNK_SIZE + 6; x < (cx + 1) * CHUNK_SIZE; x += 12) {
           const id = coordinateKey(x, z);
-          if ((this.mining.get(id) ?? 0) >= 3 || this.depositBlocked(x, z) || terrainHeight(x, z, this.seed) <= 0.45) continue;
+          if ((this.mining.get(id) ?? 0) >= 3 || this.depositBlocked(x, z)
+            || (this.earthTerrain ? this.baseHeight(x, z) : terrainHeight(x, z, this.seed)) <= 0.45) continue;
           const item = this.simpleResourceCollider(id, x, z, this.heightAt(x, z), 'deposit');
           if (item) result.push(item);
         }
@@ -1816,12 +1835,17 @@ export class World {
 
   private baseHeight(x: number, z: number) {
     const point = planetCoordinates(x, z);
+    if (this.earthTerrain) return this.earthTerrain.height(point.x, point.z, this.seed);
     const base = canonicalTerrainHeight(point, this.seed);
     if (!this.mountains) return base;
     return base + highlandUplift(point.x, point.z, this.mountains);
   }
 
   private surfaceBiome(x: number, z: number): Biome {
+    if (this.earthTerrain) {
+      const point = planetCoordinates(x, z);
+      return this.atlasBiome(x, z, this.earthTerrain.height(point.x, point.z, this.seed));
+    }
     if (this.mountains) {
       const point = planetCoordinates(x, z);
       const uplift = highlandUplift(point.x, point.z, this.mountains);
@@ -1836,6 +1860,26 @@ export class World {
       }
     }
     return biomeAt(x, z, this.seed);
+  }
+
+  spawnPoint() { return this.earthSpawn ?? safeSpawn(this.seed); }
+
+  biomeAt(x: number, z: number) { return this.surfaceBiome(x, z); }
+
+  updateEarthHorizon(x: number, z: number, underwater: boolean, haze: THREE.Color, daylight: number, storm: boolean) {
+    this.earthHorizon?.update(x, z, underwater, haze, daylight, storm);
+  }
+
+  atlasBiome(x: number, z: number, height: number): Biome {
+    if (!this.earthTerrain) return this.surfaceBiome(x, z);
+    if (height < SEA_LEVEL) return 'ocean';
+    if (height < 0.45) return 'beach';
+    const point = planetCoordinates(x, z);
+    const latitude = Math.abs(point.z / PLANET_HEIGHT * 180);
+    if (height >= earthSnowLine(latitude) || latitude > 72 || point.z < -PLANET_HEIGHT * 0.33) return 'snow';
+    if (height >= earthSnowLine(latitude) * 0.67) return 'rock';
+    if (desertCoordinates(point, this.seed)) return 'desert';
+    return seededNoise(Math.floor(point.x / 5), Math.floor(point.z / 5), this.seed) > 0.48 ? 'forest' : 'grass';
   }
 
   private vertexHeight(x: number, z: number) {

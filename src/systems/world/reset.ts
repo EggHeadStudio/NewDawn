@@ -32,8 +32,10 @@ import { resetPopulationState, type PopulationState } from '../npc/population-st
 import type { NpcState } from '../npc/taru';
 import { resetSurvivalNeeds, type SurvivalState } from '../survival/state';
 import { disposeStorageVisual } from '../storage/model';
+import type { EarthTerrain } from '../terrain/earth';
 
-type ResettableWorld = Pick<World, 'group' | 'dispose' | 'heightAt' | 'setVegetationQuality'>;
+type ResettableWorld = Pick<World, 'group' | 'dispose' | 'heightAt' | 'setVegetationQuality'>
+  & Partial<Pick<World, 'spawnPoint' | 'biomeAt' | 'earthTerrain'>>;
 
 interface WorldResetDependencies<TWorld extends ResettableWorld> {
   readonly scene: Pick<THREE.Scene, 'add' | 'remove'>;
@@ -73,7 +75,8 @@ interface WorldResetDependencies<TWorld extends ResettableWorld> {
   readonly effects: Pick<Effects, 'reset'>;
   readonly footprints: Pick<Footprints, 'reset'>;
   readonly constructionStages: Pick<ConstructionStages, 'clear'>;
-  createWorld(seed: number, renderDistance: number, foliageAlphaCoverage: boolean, highlandTerrain: boolean): TWorld;
+  createWorld(seed: number, renderDistance: number, foliageAlphaCoverage: boolean, highlandTerrain: boolean,
+    earthTerrain?: EarthTerrain): TWorld;
   useAuthoredCharacter: ReturnType<typeof createAuthoredCharacterLoader>;
   exitToolModes(): void;
   detachHeldStone(): void;
@@ -103,7 +106,7 @@ interface WorldResetDependencies<TWorld extends ResettableWorld> {
 }
 
 export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldResetDependencies<TWorld>) {
-  return function resetWorld(highlandTerrain = false) {
+  return function resetWorld(highlandTerrain = false, earthTerrain?: EarthTerrain) {
     const {
       scene, renderSettings, foliageAlphaCoverage, characterProfile, populationState, inventoryState,
       survivalState, playerMotion, cameraInput, vehicleMotion, combat, pointerInput, gameSession, npcState,
@@ -116,7 +119,9 @@ export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldRese
     (0, deps.exitToolModes)();
     scene.remove(deps.world.group);
     deps.world.dispose();
-    deps.world = (0, deps.createWorld)(deps.seed, renderSettings.renderDistance, foliageAlphaCoverage, highlandTerrain);
+    deps.world = earthTerrain
+      ? (0, deps.createWorld)(deps.seed, renderSettings.renderDistance, foliageAlphaCoverage, false, earthTerrain)
+      : (0, deps.createWorld)(deps.seed, renderSettings.renderDistance, foliageAlphaCoverage, highlandTerrain);
     deps.world.setVegetationQuality(renderSettings.graphicsQuality);
     scene.add(deps.world.group);
     (0, deps.detachHeldStone)();
@@ -183,8 +188,9 @@ export function createWorldReset<TWorld extends ResettableWorld>(deps: WorldRese
     combat.selectedWeapon = 'fists';
     Object.assign(npcState, { recruited: false, job: 'idle', carrying: null, carryingAmount: undefined, trust: undefined });
     combat.health = 100;
-    const spawn = safeSpawn(deps.seed)!;
-    (0, deps.resetWildlife)(createWildlife(deps.seed, spawn));
+    const spawn = (deps.world.spawnPoint?.() ?? safeSpawn(deps.seed))!;
+    const earth = deps.world.earthTerrain && deps.world;
+    (0, deps.resetWildlife)(createWildlife(deps.seed, spawn, earth?.heightAt.bind(earth), earth?.biomeAt?.bind(earth)));
     deps.npc.position.set(spawn.x - 4, deps.world.heightAt(spawn.x - 4, spawn.z - 3), spawn.z - 3);
     deps.npcGeographic = planetPositionToGeographic(deps.npc.position.x, deps.npc.position.z, deps.npc.position.y);
     vehicle.position.set(spawn.x + 8, deps.world.heightAt(spawn.x + 8, spawn.z - 1), spawn.z - 1);

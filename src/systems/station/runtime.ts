@@ -1,16 +1,16 @@
 import type { Group, MeshStandardMaterial, Object3D, Scene, Vector3 } from 'three';
 import { pieceBlocks, type StructuralPiece } from '../../construction';
 import { buildingRadius, type BuildingKind } from '../../gameplay';
-import { nearestPlanetPosition, planetCoordinates, planetDistanceMeters } from '../../planet';
+import { nearestPlanetPosition, PLANET_WIDTH, planetCoordinates, planetDistanceMeters } from '../../planet';
 import type { RoadSegment } from '../../roads';
 import { createServiceStation, findServiceSite, STATION_RADIUS, type ServiceStation } from '../../service-station';
 import { createServiceStationModel, disposeServiceStationModel, installStationGrowth } from '../../service-station-render';
-import { safeSpawn, type World } from '../../world';
+import type { World } from '../../world';
 
 interface StationRuntimeDependencies {
   scene: Scene;
   readonly world: Pick<World, 'size' | 'setRenderDistance' | 'updateChunks' | 'heightAt'
-    | 'findNearest' | 'findNearestDeposit' | 'copyGroundCoverVisual'>;
+    | 'findNearest' | 'findNearestDeposit' | 'copyGroundCoverVisual' | 'spawnPoint' | 'earthTerrain'>;
   readonly seed: number;
   readonly renderDistance: number;
   readonly player: Object3D;
@@ -31,7 +31,8 @@ export function createStationRuntime(deps: StationRuntimeDependencies) {
     if (saved) {
       deps.serviceStation = { ...saved };
     } else {
-      const spawn = safeSpawn(deps.seed)!;
+      const spawn = deps.world.spawnPoint();
+      if (!spawn) throw new Error('Cannot place the station without a world spawn');
       deps.world.setRenderDistance(2);
       deps.world.updateChunks(spawn.x, spawn.z, true);
       const size = deps.world.size;
@@ -59,7 +60,8 @@ export function createStationRuntime(deps: StationRuntimeDependencies) {
           || Boolean(deps.world.findNearest(x, z, STATION_RADIUS) || deps.world.findNearestDeposit(x, z, STATION_RADIUS)), maxRadius,
         (x, z, height) => pathBuildings.some(building => Math.hypot(x - building.x, z - building.z)
           < (building.kind === 'shelter' ? 2 : building.kind === 'storage' ? 1.6 : 1))
-          || pathPieces.some(piece => pieceBlocks(piece, x, height, z)));
+          || pathPieces.some(piece => pieceBlocks(piece, x, height, z)),
+        deps.world.earthTerrain ? PLANET_WIDTH / 2 : undefined);
       let site = search(2, 44);
       if (!site) {
         deps.world.setRenderDistance(3);

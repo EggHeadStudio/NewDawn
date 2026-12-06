@@ -1,11 +1,13 @@
 import { Group, Scene, Vector3, type MeshStandardMaterial, type Object3D } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServiceStation, type ServiceStation } from '../../service-station';
+import { safeSpawn } from '../../world';
 import { createStationRuntime } from './runtime';
 
 function makeWorld(height: number) {
   return {
     size: 24 as const,
+    spawnPoint: () => safeSpawn(1847),
     setRenderDistance: vi.fn((_radius: number) => {}),
     updateChunks: vi.fn((_x: number, _z: number, _immediate?: boolean) => {}),
     heightAt: vi.fn((_x: number, _z: number) => height),

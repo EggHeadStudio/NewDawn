@@ -1,5 +1,6 @@
 import { isSaveData } from '../../save';
 import { openDatabase, readSaveRecord } from './database';
+import { CLASSIC_SAVE_MESSAGE } from './load-controller';
 
 type Notify = (message: string) => void;
 
@@ -21,11 +22,12 @@ export async function exportSave(toast: Notify) {
   }
 }
 
-export async function importSave(file: File, toast: Notify, clearDiveRecovery: () => void) {
+export async function importSave(file: File, toast: Notify, clearDiveRecovery: () => void, classicFixture = false) {
   try {
     if (file.size > 5 * 1024 * 1024) { toast('Save file is too large'); return; }
     const saved: unknown = JSON.parse(await file.text());
     if (!isSaveData(saved)) { toast('Save is invalid or from an unsupported version'); return; }
+    if (!classicFixture && !saved.terrainProfile) { toast(CLASSIC_SAVE_MESSAGE); return; }
     const existing = await readSaveRecord('primary');
     if (existing && !window.confirm('Replace the current saved world? A backup will be kept in this browser.')) return;
     const db = await openDatabase();

@@ -24,31 +24,43 @@ export function nearbyLifeRegions(point: LifePoint, meters: number) {
 }
 export const SETTLEMENT_CELL_METERS = 384;
 export interface SettlementSite extends LifePoint { id: string; index: number; y: number }
-export function settlementSite(seed: number, region: LifeRegion, heightAt: (x: number, z: number) => number): SettlementSite | null {
+export function settlementSite(seed: number, region: LifeRegion, heightAt: (x: number, z: number) => number,
+  habitatAt = (x: number, z: number) => biomeAt(x, z, seed),
+  terrainClear?: (site: SettlementSite) => boolean): SettlementSite | null {
   // Sparse hamlets; snow/ice, desert and ocean are not silently populated with farmers.
   if (seededNoise(region.index, 71, seed) < 0.7) return null;
   for (let attempt = 0; attempt < 12; attempt++) {
     const point = movePlanetPosition(region.anchor, seededNoise(region.index, attempt, seed) * 360, attempt * 8);
     const x = Math.round(point.x / 2) * 2, z = Math.round(point.z / 2) * 2;
     if (lifeRegion({ x, z }, SETTLEMENT_CELL_METERS).key !== region.key) continue;
-    const biome = biomeAt(x, z, seed);
+    const biome = habitatAt(x, z);
     if (biome !== 'grass' && biome !== 'forest') continue;
     const y = Math.round(heightAt(x, z) * 4) / 4;
     if (!Number.isFinite(y) || y <= 0.6) continue;
-    if ([-2.25, 0, 2.25].some(dx => [-2.25, 0, 2.25].some(dz => {
+    const offsets = terrainClear ? [-2.25, -1.25, 0, 1.25, 2.25] : [-2.25, 0, 2.25];
+    if (offsets.some(dx => offsets.some(dz => {
       const height = heightAt(x + dx, z + dz);
       return !Number.isFinite(height) || height <= 0.6 || Math.abs(height - y) > 0.2;
     }))) continue;
-    return { id: `settlement:${region.key}`, index: region.index, x, z, y };
+    const site = { id: `settlement:${region.key}`, index: region.index, x, z, y };
+    if (!terrainClear || terrainClear(site)) return site;
   }
   return null;
 }
 /** Representative, real sites visible immediately at world scale; local cells use the same generator. */
-export function atlasSettlementSites(seed: number, heightAt: (x: number, z: number) => number) {
+export function atlasSettlementSites(seed: number, heightAt: (x: number, z: number) => number,
+  habitatAt?: (x: number, z: number) => ReturnType<typeof biomeAt>, terrainClear?: (site: SettlementSite) => boolean) {
   const sites: SettlementSite[] = [];
   for (let latitude = -60; latitude <= 60; latitude += 15) for (let longitude = -180; longitude < 180; longitude += 15) {
-    const site = settlementSite(seed, lifeRegion(geographicToPlanetPosition(latitude, longitude), SETTLEMENT_CELL_METERS), heightAt);
-    if (site) sites.push(site);
+    const point = geographicToPlanetPosition(latitude, longitude);
+    // A continent's coarse Atlas sample can land offshore, in a desert or on a steep ridge.
+    const candidates = terrainClear ? [point, ...Array.from({ length: 8 }, (_, i) =>
+      movePlanetPosition(point, i * 45, 300_000))] : [point];
+    for (const candidate of candidates) {
+      if (terrainClear && heightAt(candidate.x, candidate.z) < -10) continue;
+      const site = settlementSite(seed, lifeRegion(candidate, SETTLEMENT_CELL_METERS), heightAt, habitatAt, terrainClear);
+      if (site) { sites.push(site); break; }
+    }
   }
   return sites;
 }

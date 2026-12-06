@@ -75,7 +75,7 @@ interface RestoreWorldDependencies {
   readonly vehicleMotion: VehicleMotionState;
   readonly waterLevel: number;
   readonly surfaceSwimY: number;
-  resetWorld(highlandTerrain?: boolean): void;
+  resetWorld(highlandTerrain?: boolean, earthTerrain?: import('../terrain/earth').EarthTerrain): void;
   setBackpackVisible(visible: boolean): void;
   resetWildlife(animals: NonNullable<SaveData['wildlife']>): void;
   updateHeldStoneVisual(): void;
@@ -104,13 +104,14 @@ interface RestoreWorldDependencies {
 }
 
 export function createWorldRestore(deps: RestoreWorldDependencies) {
-  return function restoreWorld(save: SaveData) {
+  return function restoreWorld(save: SaveData, earthTerrain?: import('../terrain/earth').EarthTerrain) {
     deps.seed = save.seed;
     deps.outfit = save.outfit;
     deps.appearance = save.appearance ?? defaultAppearance(save.outfit);
     deps.characterName = save.playerName ?? 'Survivor';
     deps.npcAppearanceSeed = save.npcAppearanceSeed ?? (((deps.seed >>> 0) + 53917) >>> 0);
-    (0, deps.resetWorld)(save.highlandTerrain === true);
+    if (earthTerrain) (0, deps.resetWorld)(false, earthTerrain);
+    else (0, deps.resetWorld)(save.highlandTerrain === true);
     deps.seededFounders = save.seededFounders === true || (save.additionalWorkers?.some(worker =>
       !isWandererId(worker.id) && worker.generatedIdentity !== undefined) ?? false);
     deps.backpackEquipped = save.backpackEquipped ?? true;

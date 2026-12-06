@@ -16,7 +16,8 @@ export const STATION_REPAIR_COST = { wood: 4, stone: 2 } as const;
 
 export function findServiceSite(seed: number, spawn: { x: number; z: number },
   heightAt: (x: number, z: number) => number, blocked: (x: number, z: number) => boolean, maxRadius = 44,
-  pathBlocked: (x: number, z: number, height: number) => boolean = () => false) {
+  pathBlocked: (x: number, z: number, height: number) => boolean = () => false,
+  coordinateLimit = 100) {
   const angleOffset = ((Math.sin(seed * 0.017) + 1) / 2) * Math.PI * 2;
   let reachable: Set<string> | undefined;
   const canReachEntrance = (x: number, z: number) => {
@@ -56,7 +57,7 @@ export function findServiceSite(seed: number, spawn: { x: number; z: number },
         const angle = angleOffset + index * Math.PI * 2 / 64;
         const x = Math.round(spawn.x + Math.cos(angle) * radius);
         const z = Math.round(spawn.z + Math.sin(angle) * radius);
-        if (Math.abs(x) > 100 || Math.abs(z) > 100) continue;
+        if (Math.abs(x) > coordinateLimit || Math.abs(z) > coordinateLimit) continue;
         const offsets = [-2.4, -1.2, 0, 1.2, 2.4];
         const samples = offsets.flatMap(dx => offsets.map(dz => heightAt(x + dx, z + dz)));
         if (samples.some(height => !Number.isFinite(height))
@@ -74,13 +75,13 @@ export function createServiceStation(site: { x: number; z: number }): ServiceSta
   return { ...site, discovered: false, part: 'available', food: 2, suppliesWater: 2, water: STATION_WATER };
 }
 
-export function isServiceStation(value: unknown): value is ServiceStation {
+export function isServiceStation(value: unknown, coordinateLimit = 100): value is ServiceStation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const state = value as Record<string, unknown>;
   const count = (key: string, max: number) => typeof state[key] === 'number'
     && Number.isInteger(state[key]) && (state[key] as number) >= 0 && (state[key] as number) <= max;
-  return typeof state.x === 'number' && Number.isFinite(state.x) && Math.abs(state.x) <= 100
-    && typeof state.z === 'number' && Number.isFinite(state.z) && Math.abs(state.z) <= 100
+  return typeof state.x === 'number' && Number.isFinite(state.x) && Math.abs(state.x) <= coordinateLimit
+    && typeof state.z === 'number' && Number.isFinite(state.z) && Math.abs(state.z) <= coordinateLimit
     && typeof state.discovered === 'boolean'
     && (state.part === 'available' || state.part === 'carried' || state.part === 'installed')
     && count('food', 2) && count('suppliesWater', 2) && count('water', STATION_WATER)

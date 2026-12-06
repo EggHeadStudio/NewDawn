@@ -1,5 +1,9 @@
 # Development status
 
+## Earth terrain — 2026-12-06
+
+Choose **New Earth World** to start on the Dutch coast. It is the only public world; **Continue** and import accept Earth saves, not classic terrain saves. The Atlas and terrain use offline Natural Earth coastlines and NOAA ETOPO1 relief. Low shores are narrow and walkable; higher coasts can meet the sea steeply. Regional wildlife streams in suitable land biomes. Eligible Atlas hamlets gain a real home and resident when approached; finite discovery limits and the live occupancy checks remain. This is approximate world geography, not meter-accurate real elevation or a navigation map.
+
 ## Regional wildlife and road vehicles — 2026-12-05
 
 Newly explored dry regions produce up to five animals per encounter (three in the polar band), with distinct desert, snow, grass, forest and rocky populations. The player's own nonpolar cell prefers nearby safe terrain, while wolves and bears are sparse and keep greater clearance. Blocked sites and ocean cells do not consume new encounter records. Saved populations and extinction records are preserved, with the existing 40-active / 256-record bounds.

@@ -2,12 +2,14 @@ import { Fog, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'thr
 import { atmosphericFogRange } from '../../environment-lighting';
 import type { RenderSettings } from '../../game/render-settings';
 import { renderPixelRatio } from '../../render-quality';
+import { EARTH_VIEW_DISTANCE } from '../terrain/earth-horizon';
 
 interface ViewportDependencies {
   scene: Scene;
   camera: PerspectiveCamera;
   renderer: Pick<WebGLRenderer, 'setPixelRatio' | 'setSize'>;
   settings: RenderSettings;
+  earthWorld?(): boolean;
 }
 
 export function createViewportRuntime(deps: ViewportDependencies) {
@@ -18,7 +20,7 @@ export function createViewportRuntime(deps: ViewportDependencies) {
     );
     deps.scene.fog.near = fog.near;
     deps.scene.fog.far = fog.far;
-    deps.camera.far = Math.max(800, deps.settings.renderDistance * 24 + 140);
+    deps.camera.far = deps.earthWorld?.() ? EARTH_VIEW_DISTANCE : Math.max(800, deps.settings.renderDistance * 24 + 140);
     deps.camera.updateProjectionMatrix();
   }
 

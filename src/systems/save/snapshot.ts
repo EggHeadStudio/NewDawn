@@ -19,6 +19,7 @@ export interface SaveSnapshotDependencies {
   npcGeographic: NonNullable<NonNullable<SaveData['planetPositions']>['npc']>;
   seed: number;
   highlandTerrain?: boolean;
+  terrainProfile?: SaveData['terrainProfile'];
   outfit: SaveData['outfit'];
   appearance: NonNullable<SaveData['appearance']>;
   characterName: string;
@@ -83,6 +84,7 @@ export function captureSaveSnapshot(deps: SaveSnapshotDependencies): SaveData {
   return structuredClone({
     version: 13,
     ...(deps.highlandTerrain ? { highlandTerrain: true as const } : {}),
+    ...(deps.terrainProfile ? { terrainProfile: deps.terrainProfile } : {}),
     seed,
     outfit,
     appearance: { ...appearance },

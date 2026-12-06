@@ -10,7 +10,7 @@ import { HIGHLAND_SNOW_LINE } from '../terrain/highlands';
 
 interface SurfaceEffectsDependencies {
   readonly player: Object3D;
-  readonly world: Pick<World, 'heightAt'>;
+  readonly world: Pick<World, 'heightAt'> & Partial<Pick<World, 'earthTerrain' | 'biomeAt'>>;
   readonly seed: number;
   readonly structures: readonly StructuralPiece[];
   readonly playerMotion: PlayerMotionState;
@@ -33,7 +33,9 @@ export function createSurfaceEffects(deps: SurfaceEffectsDependencies) {
     footprints.update(dt, deps.player.position, !onBoat && !vehicleMotion.driving && playerMotion.grounded && !touchingWater && !(0, deps.gameplayBlocked)(), (x, z) => {
       const height = deps.world.heightAt(x, z);
       if (floorSurface(structures, x, z, deps.player.position.y, height) > height + 0.05) return undefined;
-      return footprintSurface(height >= HIGHLAND_SNOW_LINE ? 'snow' : biomeAt(x, z, deps.seed), season, weather, height);
+      const biome = deps.world.earthTerrain && deps.world.biomeAt ? deps.world.biomeAt(x, z)
+        : height >= HIGHLAND_SNOW_LINE ? 'snow' : biomeAt(x, z, deps.seed);
+      return footprintSurface(biome, season, weather, height);
     }, (x, z) => deps.world.heightAt(x, z));
     playerMotion.rippleTimer = Math.max(0, playerMotion.rippleTimer - dt);
     if (touchingWater && !playerMotion.waterContact) {

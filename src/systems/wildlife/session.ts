@@ -39,7 +39,8 @@ export function createWildlifeSession(deps: WildlifeSessionDependencies) {
     habitat: () => ({
       environment,
       heightAt: (x, z) => deps.world().heightAt(x, z),
-      suitableHabitat: (species, x, z) => inHabitat(species, biomeAt(x, z, deps.seed())),
+      suitableHabitat: (species, x, z) => inHabitat(species, deps.world().earthTerrain
+        ? deps.world().biomeAt(x, z) : biomeAt(x, z, deps.seed())),
       hasNest: animal => Boolean(homes.resolve(animal)),
       canOccupy(child) {
         if (planetDistanceMeters(child, deps.player()) > 80) return false;

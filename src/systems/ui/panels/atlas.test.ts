@@ -82,14 +82,14 @@ function fixture() {
   const player = new Group();
   player.position.set(100, 4, 200);
   const live: {
-    world: { heightAt(x: number, z: number): number };
+    world: AtlasPanelDependencies['world'];
     player: Group;
     geographic: GeographicPosition;
     gameStarted: boolean;
     blocked: boolean;
     toolMode: string;
   } = {
-    world: { heightAt: () => 4 }, player, geographic: planetPositionToGeographic(100, 200, 4),
+    world: { heightAt: () => 4, atlasBiome: () => 'grass' }, player, geographic: planetPositionToGeographic(100, 200, 4),
     gameStarted: true, blocked: false, toolMode: 'normal',
   };
   const saveGame = vi.fn(async (_notify: boolean) => true);
@@ -133,7 +133,7 @@ describe('Atlas panel controller', () => {
 
     f.live.player = new Group();
     f.live.player.position.set(7, 0, 9);
-    f.live.world = { heightAt: (x, z) => x + z };
+    f.live.world = { heightAt: (x, z) => x + z, atlasBiome: () => 'grass' };
     f.live.geographic = planetPositionToGeographic(7, 9);
     expect(f.panel.atlasPosition()).toEqual({ ...f.live.geographic, altitude: 16 });
   });

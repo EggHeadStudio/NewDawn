@@ -2,6 +2,8 @@
 
 This is the durable vision, not a claim that the features exist. See [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md), [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) and [TEST_REPORT.md](TEST_REPORT.md) for current evidence and limitations.
 
+**Earth terrain checkpoint, 2026-12-06:** use real Earth as the only public world, aligned with its historical Atlas, and include broad real-world relief, ocean basins, variable shore widths, regional fauna and discoverable Atlas hamlets. Classic saves are not playable in this release. Meter-accurate survey data, live political boundaries, fully detailed inland waters and unloaded ocean simulation remain separate requirements.
+
 **Regional fauna and transport, 2026-12-05:** improve the bounded, climate-matched encounters and land/coast vehicle discovery. The five new drivable shells reuse the rover chassis; richer vehicle interiors, passengers, cargo, fabrication, offscreen ocean simulation, and the remaining creature art and ecology targets stay on the roadmap.
 
 **Creature art/contact checkpoint, 2026-12-05:** shoulder-local release, damped limb-interior contact, single-owner corpse poses, stationary NPC support after terrain editing and bounded live quadruped slope posture are verified. The five current alien slots and grizzly have original replacements or licensed refinements; earlier rejected studies stay outside runtime. The bounded set is a partial release, not completion of the distinct hooked-tail/multi-limb and pale crouched reference targets, broader wildlife finish, full contact simulation or deferred milestones.
